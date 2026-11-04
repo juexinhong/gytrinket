@@ -424,9 +424,10 @@ public class ConfigEntriesScreen extends AbstractPanelScreen {
                     if (entry.bool) {
                         applyEntry(entry, entry.getter.getAsDouble() != 0.0 ? 0.0 : 1.0);
                     } else if (entry.choices > 0) {
-                        // 多选一：点击循环到下一个选项，不需要编辑框
+                        // 多选一：点击循环到下一个选项（值域 entry.min .. entry.min+choices-1）
+                        int base = (int) Math.round(entry.min);
                         int current = (int) Math.round(entry.getter.getAsDouble());
-                        applyEntry(entry, (current + 1) % entry.choices);
+                        applyEntry(entry, base + (current - base + 1) % entry.choices);
                     } else {
                         openEditor(entry);
                     }

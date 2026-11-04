@@ -1,6 +1,7 @@
 package com.gy_mod.gy_trinket.event;
 
 import com.gy_mod.gy_trinket.config.ClientConfig;
+import com.gy_mod.gy_trinket.config.Config;
 import com.gy_mod.gy_trinket.core.shield.ShieldManager;
 import com.gy_mod.gy_trinket.gytrinket;
 import com.gy_mod.gy_trinket.network.NetworkHandler;
@@ -263,9 +264,11 @@ public class ShieldIdleParticleEvent {
             // 每圈偏移30度，使六边形交错排列
             double offsetAngle = circle * Math.PI / 6;
 
-            // 计算延迟：中心0，一圈2，二圈和三圈4
+            // 计算延迟：错开 = 按出场顺序 2/4/6 刻；否则中心 0、内圈 2、外两圈同时 4
             int delayTicks;
-            if (reverseOrder) {
+            if (Config.SHIELD_RING_STAGGER.get()) {
+                delayTicks = (idx + 1) * 2;
+            } else if (reverseOrder) {
                 delayTicks = idx == 0 ? 2 : 4;
             } else {
                 delayTicks = circle == 0 ? 2 : 4;

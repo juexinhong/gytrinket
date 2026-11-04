@@ -1,5 +1,6 @@
 package com.gytrinket.gytrinket.core.damage;
 
+import com.gytrinket.gytrinket.config.Config;
 import com.gytrinket.gytrinket.core.shield.ShieldManager;
 import com.gytrinket.gytrinket.core.shield_transfer.ShieldTransferManager;
 import com.gytrinket.gytrinket.event.ShieldIdleParticleEvent;
@@ -138,7 +139,8 @@ public class ShieldParticleHandler implements DamageHandler {
             
             double offsetAngle = circle * Math.PI / 6;
             
-            int delayTicks = circle == 0 ? 2 : 4;
+            // 圈层节奏：错开 = 内→外 2/4/6 刻依次展开；否则内圈 2 刻、外两圈同时 4 刻
+            int delayTicks = Config.SHIELD_RING_STAGGER.get() ? (circle + 1) * 2 : (circle == 0 ? 2 : 4);
             
             for (double hexAngle : hexagonAngles) {
                 double angle = hexAngle + offsetAngle;

@@ -29,7 +29,10 @@ import java.nio.file.Path;
  * shielddemo [x y z] [age]  在坐标（或视线前方）摆一圈护盾粒子并冻结年龄
  * shieldage n               把现有粒子年龄改成 n 刻
  * shieldfreeze [0]          冻结/解冻粒子计时
- * shieldstyle 0|1|2         切换护盾粒子形象（水晶/旧立体/平面）
+ * shieldstyle 1|2|3         切换护盾粒子形象（1 水晶 / 2 立体宝石 / 3 平面）
+ * shieldrandom 0|1          平面粒子是否随机材质
+ * shieldopacity n           粒子全局透明度（0..100）
+ * shieldstagger 0|1         圈层是否错开（四圈 2/4/6 刻）
  * shieldclear               清掉护盾粒子与演示实体
  * wavedemo [length] [color] 在视线前方生成一发爆炸能量波（光影兼容自检）
  * </pre>
@@ -480,6 +483,21 @@ public final class ClientConsole {
                     com.gytrinket.gytrinket.config.ClientConfig.SHIELD_PARTICLE_STYLE.set(style);
                     gytrinket.LOGGER.info("[cmd] shieldstyle {}", style);
                 }
+                case "shieldrandom" -> {
+                    boolean on = p.length > 1 && !"0".equals(p[1]);
+                    com.gytrinket.gytrinket.config.ClientConfig.SHIELD_PARTICLE_FLAT_RANDOM_TEXTURE.set(on);
+                    gytrinket.LOGGER.info("[cmd] shieldrandom {}", on);
+                }
+                case "shieldopacity" -> {
+                    int percent = p.length > 1 ? Integer.parseInt(p[1]) : 100;
+                    com.gytrinket.gytrinket.config.ClientConfig.SHIELD_PARTICLE_OPACITY.set(percent);
+                    gytrinket.LOGGER.info("[cmd] shieldopacity {}", percent);
+                }
+                case "shieldstagger" -> {
+                    boolean on = p.length > 1 && !"0".equals(p[1]);
+                    com.gytrinket.gytrinket.config.Config.SHIELD_RING_STAGGER.set(on);
+                    gytrinket.LOGGER.info("[cmd] shieldstagger {}", on);
+                }
                 case "shieldclear" -> {
                     ShieldDemoHarness.stop(mc);
                     gytrinket.LOGGER.info("[cmd] shieldclear");
@@ -609,9 +627,10 @@ public final class ClientConsole {
                     double cur = p.length > 1 ? Double.parseDouble(p[1]) : 80.0D;
                     double max = p.length > 2 ? Double.parseDouble(p[2]) : 120.0D;
                     double adaptive = p.length > 3 ? Double.parseDouble(p[3]) : 0.15D;
+                    double locked = p.length > 4 ? Double.parseDouble(p[4]) : 0.0D;
                     com.gytrinket.gytrinket.client.shield.ShieldHudRenderer.getInstance()
-                            .updateShieldData(cur, max, adaptive);
-                    gytrinket.LOGGER.info("[cmd] hudshield current={} max={} adaptive={}", cur, max, adaptive);
+                            .updateShieldData(cur, max, locked, adaptive);
+                    gytrinket.LOGGER.info("[cmd] hudshield current={} max={} locked={} adaptive={}", cur, max, locked, adaptive);
                 }
                 case "click" -> {
                     // 通用界面点击（像素坐标）：验证按钮/行点击

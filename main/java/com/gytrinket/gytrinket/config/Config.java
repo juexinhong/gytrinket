@@ -227,6 +227,8 @@ public class Config {
     // ===== 34. 其他通用设置 =====
     public static final ForgeConfigSpec.ConfigValue<Boolean> HARDCORE_MODE_ENABLED;
     public static final ForgeConfigSpec.IntValue SHIELD_BLOCK_INVULNERABLE_TICKS;
+    /** 护盾粒子的圈层节奏：true = 四圈错开（2/4/6 刻），false = 最后两圈同时 */
+    public static final ForgeConfigSpec.ConfigValue<Boolean> SHIELD_RING_STAGGER;
     public static final ForgeConfigSpec.DoubleValue IGNITE_DEFAULT_DAMAGE;
     public static final ForgeConfigSpec.IntValue IGNITE_DEFAULT_DURATION;
     public static final ForgeConfigSpec.DoubleValue NATURAL_RECOVERY_PLAYER_HEALTH;
@@ -846,6 +848,19 @@ public class Config {
             "当护盾完全吸收伤害时，被攻击者获得短暂无敌帧",
             "默认5刻（0.25秒）"
         ).defineInRange("blockInvulnerableTicks", 5, 0, 100);
+
+        // ===== 护盾粒子 =====
+        BUILDER.comment("护盾粒子配置").push("shield_particle");
+
+        SHIELD_RING_STAGGER = BUILDER.comment(
+            "圈层错开",
+            "实际是 4 圈：中心 1 颗 + 三圈各 6 颗（画面上最后那一圈其实是代码里的两圈叠在一起）",
+            "启用：内→外按 2/4/6 刻依次展开（沿用旧版的 2 刻间距，但不复刻旧版把最内圈和中心撞在一起的 bug）",
+            "禁用：内圈 2 刻，最后两圈同时 4 刻（画面表现为 3 圈）",
+            "三种粒子形象共用这一个节奏，默认启用"
+        ).define("ringStagger", true);
+
+        BUILDER.pop();
 
         BUILDER.comment("点燃系统配置").push("ignite_system");
 

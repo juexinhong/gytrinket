@@ -36,10 +36,9 @@ public class ShieldParticleRenderEvent {
         if (ShaderModCompat.isRenderingShadows()) return;
 
         boolean shaderActive = ShaderModCompat.isShaderPackInUse();
-        boolean volumetricEnabled = ClientConfig.SHIELD_PARTICLE_VOLUMETRIC_RENDERING.get();
 
-        if (shaderActive && volumetricEnabled) {
-            // 光影 + 体积渲染：两阶段矩阵保存/恢复
+        if (shaderActive) {
+            // 光影下三套形象统一走两阶段矩阵保存/恢复（Iris composite 会锁 colorMask）
             if (event.getStage() == RenderLevelStageEvent.Stage.AFTER_PARTICLES) {
                 // Iris composite之前：保存正确的矩阵状态
                 savedProjectionMatrix = new Matrix4f(RenderSystem.getProjectionMatrix());
@@ -60,7 +59,7 @@ public class ShieldParticleRenderEvent {
                         savedProjectionMatrix, savedModelViewMatrix, savedPoseStackMatrix);
             }
         } else if (event.getStage() == RenderLevelStageEvent.Stage.AFTER_PARTICLES) {
-            // 无光影 或 非体积渲染：正常渲染
+            // 无光影：正常渲染
             float partialTicks = event.getPartialTick().getGameTimeDeltaPartialTick(false);
             PoseStack poseStack = event.getPoseStack();
 
@@ -77,7 +76,6 @@ public class ShieldParticleRenderEvent {
      */
     public static void renderAfterSky() {
         if (ShaderModCompat.isRenderingShadows()) return;
-        if (!ClientConfig.SHIELD_PARTICLE_VOLUMETRIC_RENDERING.get()) return;
         if (!com.gytrinket.gytrinket.client.world.IslandSky.willPaintAfterLevel()) return;
         if (savedProjectionMatrix == null || savedModelViewMatrix == null || savedPoseStackMatrix == null) return;
 

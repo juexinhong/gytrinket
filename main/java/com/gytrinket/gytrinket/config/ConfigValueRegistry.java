@@ -90,9 +90,15 @@ public final class ConfigValueRegistry {
         add(new Entry(id, group, getter, applier, min, max, bool, true, 0));
     }
 
-    /** 注册客户端专属的「多选一」配置项：界面点击在 0..choices-1 之间循环 */
+    /** 注册客户端专属的「多选一」配置项：值域 base..base+choices-1，界面点击循环 */
     private static void ce(String id, int group, DoubleSupplier getter, DoubleConsumer applier, int choices) {
-        add(new Entry(id, group, getter, applier, 0, choices - 1, false, true, choices));
+        ce(id, group, getter, applier, choices, 0);
+    }
+
+    /** 注册客户端专属的「多选一」配置项（自定义起始值，例如 1..3） */
+    private static void ce(String id, int group, DoubleSupplier getter, DoubleConsumer applier,
+                           int choices, int base) {
+        add(new Entry(id, group, getter, applier, base, base + choices - 1, false, true, choices));
     }
 
     public static List<Entry> entries() {
@@ -249,6 +255,9 @@ public final class ConfigValueRegistry {
         b("secondary_damage_merge.secondaryDamageMergeEnabled", GROUP_MECHANICS, () -> Config.SECONDARY_DAMAGE_MERGE_ENABLED.get() ? 1.0 : 0.0, v -> Config.SECONDARY_DAMAGE_MERGE_ENABLED.set(v != 0.0));
         i("secondary_damage_merge.secondaryDamageMergeWindowTicks", GROUP_MECHANICS, () -> Config.SECONDARY_DAMAGE_MERGE_WINDOW_TICKS.get(), v -> Config.SECONDARY_DAMAGE_MERGE_WINDOW_TICKS.set((int) Math.round(v)), 1, 100);
 
+        // 护盾粒子圈层节奏（服务端生成延迟，三套形象共用）
+        b("shield_particle.ringStagger", GROUP_MECHANICS, () -> Config.SHIELD_RING_STAGGER.get() ? 1.0 : 0.0, v -> Config.SHIELD_RING_STAGGER.set(v != 0.0));
+
         // 弹射物爆炸：数值已迁移到 values 段，无全局配置项
 
         // ==================== 自然恢复 ====================
@@ -261,8 +270,9 @@ public final class ConfigValueRegistry {
 
         // ==================== 客户端 HUD（客户端专属，不走网络同步） ====================
         c("shield_idle_particle.enabled", GROUP_HUD, () -> ClientConfig.SHIELD_IDLE_PARTICLE_ENABLED.get() ? 1.0 : 0.0, v -> ClientConfig.SHIELD_IDLE_PARTICLE_ENABLED.set(v != 0.0), 0, 1, true);
-        c("shield_particle_rendering.volumetricRendering", GROUP_HUD, () -> ClientConfig.SHIELD_PARTICLE_VOLUMETRIC_RENDERING.get() ? 1.0 : 0.0, v -> ClientConfig.SHIELD_PARTICLE_VOLUMETRIC_RENDERING.set(v != 0.0), 0, 1, true);
-        ce("shield_particle_rendering.style", GROUP_HUD, () -> (double) ClientConfig.SHIELD_PARTICLE_STYLE.get(), v -> ClientConfig.SHIELD_PARTICLE_STYLE.set((int) Math.round(v)), 3);
+        ce("shield_particle_rendering.style", GROUP_HUD, () -> (double) ClientConfig.SHIELD_PARTICLE_STYLE.get(), v -> ClientConfig.SHIELD_PARTICLE_STYLE.set((int) Math.round(v)), 3, 1);
+        c("shield_particle_rendering.flatRandomTexture", GROUP_HUD, () -> ClientConfig.SHIELD_PARTICLE_FLAT_RANDOM_TEXTURE.get() ? 1.0 : 0.0, v -> ClientConfig.SHIELD_PARTICLE_FLAT_RANDOM_TEXTURE.set(v != 0.0), 0, 1, true);
+        c("shield_particle_rendering.opacity", GROUP_HUD, () -> (double) ClientConfig.SHIELD_PARTICLE_OPACITY.get(), v -> ClientConfig.SHIELD_PARTICLE_OPACITY.set((int) Math.round(v)), 0, 100, false);
 
         c("shield_hud.vanillaStyle", GROUP_HUD, () -> ClientConfig.VANILLA_STYLE_HUD.get() ? 1.0 : 0.0, v -> ClientConfig.VANILLA_STYLE_HUD.set(v != 0.0), 0, 1, true);
 

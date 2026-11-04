@@ -26,9 +26,9 @@ import org.joml.Quaternionf;
 import org.joml.Vector3f;
 
 /**
- * 立体护盾粒子渲染器。
+ * 护盾粒子渲染器（三套形象）。
  * <p>
- * 外形保持旧版：贴图轮廓挤出的六边形棱柱（带 0.06 格厚度）。
+ * <b>style 0 / 1（立体）</b>：外形保持旧版——贴图轮廓挤出的六边形棱柱（带 0.06 格厚度）。
  * 材质换成「三渲二水晶」质感（参考 BV1izTWzbEsV《blender三渲二水晶-风格化》成片）：
  * <ol>
  *   <li>垂直色带：壳底深蓝 → 中段蓝 → 上段青 → 壳顶近白；</li>
@@ -36,16 +36,40 @@ import org.joml.Vector3f;
  *   <li>轮廓辉光 + 刻面棱线 + 裂纹（Voronoi）+ 加色 Bloom 光晕。</li>
  * </ol>
  * 每帧只有三次 draw call：光晕、本体、高光。
+ * <p>
+ * <b>style 2（平面）</b>：还原 1.0.9 那版「真粒子」的观感——五帧贴图随机取帧、
+ * 0.17 恒定尺寸、绕 Y/X 的立式朝向、每刻 alpha ×0.8 的指数淡出，见
+ * {@link #renderVanillaQuads}。跟随主体与让位机制保留。
  */
 public class ShieldParticleRenderer {
 
-    static final ResourceLocation[] SHIELD_TEXTURES = {
-        ResourceLocation.fromNamespaceAndPath("gytrinket", "textures/particle/shield_particle_1_1.png"),
-        ResourceLocation.fromNamespaceAndPath("gytrinket", "textures/particle/shield_particle_1_2.png"),
-        ResourceLocation.fromNamespaceAndPath("gytrinket", "textures/particle/shield_particle_1_3.png"),
-        ResourceLocation.fromNamespaceAndPath("gytrinket", "textures/particle/shield_particle_1_4.png"),
-        ResourceLocation.fromNamespaceAndPath("gytrinket", "textures/particle/shield_particle_1_5.png")
+    /**
+     * 平面形象（style 2）用的贴图：1.0.9「真粒子」版那五帧六边形精灵。
+     * <p>
+     * 这五张是旧版 jar 里的原始文件（边缘高光 + 半透明芯，和后来那套「实心冷白」不一样）。
+     * 旧的 {@code shield_particle_1_*} 仍然被立体形象引用（style 1 的贴图棱柱），不要删。
+     */
+    static final ResourceLocation[] LEGACY_TEXTURES = {
+        ResourceLocation.fromNamespaceAndPath("gytrinket", "textures/particle/shield_particle_legacy_1_1.png"),
+        ResourceLocation.fromNamespaceAndPath("gytrinket", "textures/particle/shield_particle_legacy_1_2.png"),
+        ResourceLocation.fromNamespaceAndPath("gytrinket", "textures/particle/shield_particle_legacy_1_3.png"),
+        ResourceLocation.fromNamespaceAndPath("gytrinket", "textures/particle/shield_particle_legacy_1_4.png"),
+        ResourceLocation.fromNamespaceAndPath("gytrinket", "textures/particle/shield_particle_legacy_1_5.png")
     };
+
+    /** 旧版 quadSize = 0.17（顶点在 ±quadSize 上，所以半边长就是 0.17） */
+    private static final float LEGACY_HALF_SIZE = 0.17F;
+
+    /** 旧版每刻 alpha *= 0.8，没有出现动画 */
+    private static final float LEGACY_ALPHA_DECAY = 0.8F;
+
+    // ===== 形象编号（与 ClientConfig 的 style 一致） =====
+    /** 三渲二水晶（14 面网格 + 自定义着色器） */
+    public static final int STYLE_CRYSTAL = 1;
+    /** 立体宝石（贴图轮廓挤出的六棱柱） */
+    public static final int STYLE_GEM = 2;
+    /** 平面粒子（旧版真粒子观感） */
+    public static final int STYLE_FLAT = 3;
 
     // ===== 外观参数 =====
     /** 粒子最大半径（格），与旧版一致 */
@@ -67,26 +91,27 @@ public class ShieldParticleRenderer {
             return;
         }
 
-        if (ClientConfig.SHIELD_PARTICLE_VOLUMETRIC_RENDERING.get()) {
-            int style = ClientConfig.SHIELD_PARTICLE_STYLE.get();
-            if (style == 2) {
-                renderVanilla(poseStack, camera, partialTicks);
-            } else if (style == 1) {
-                // 旧版「贴图转立体」：git 历史里的棱柱渲染器原样
-                ShieldParticleTexturedRenderer.renderStyle(poseStack, camera, partialTicks);
-            } else {
-                renderVolumetric(poseStack, camera, partialTicks, style);
-            }
-        } else {
-            renderVanilla(poseStack, camera, partialTicks);
+        int style = ClientConfig.SHIELD_PARTICLE_STYLE.get();
+        switch (style) {
+            case STYLE_FLAT ->
+                    // 旧版「真粒子」观感：五帧精灵 + 立式朝向 + 指数淡出
+                    renderVanilla(poseStack, camera, partialTicks);
+            case STYLE_GEM ->
+                    // 立体宝石：贴图轮廓挤出的六棱柱（历史贴图棱柱渲染器）
+                    ShieldParticleTexturedRenderer.renderStyle(poseStack, camera, partialTicks);
+            default ->
+                    // 三渲二水晶
+                    renderVolumetric(poseStack, camera, partialTicks);
         }
     }
 
     /**
-     * 出现 / 消散 / 让位 的透明度包络 —— **三套形象共用这一份**。
+     * 立体两套形象（三渲二水晶 / 立体宝石）的出现 / 消散 / 让位透明度包络。
      * <p>
      * 让位规则：被标记后先等出现动画走完（{@link ShieldParticleRenderManager#APPEAR_TICKS}），
      * 再在 {@link ShieldParticleRenderManager#FADE_TICKS} 刻内压到 0。
+     * <p>
+     * 平面形象不用这份：它走旧版的指数衰减 {@link #legacyAlpha}。
      */
     static float particleAlpha(ShieldParticleData particle, float partialTicks) {
         float age = particle.age + partialTicks;
@@ -106,10 +131,25 @@ public class ShieldParticleRenderer {
             t = t < 0.0F ? 0.0F : (t > 1.0F ? 1.0F : t);
             leaving = 1.0F - t;
         }
-        return 0.95F * fadeIn * fadeOut * leaving;
+        return globalOpacity() * 0.95F * fadeIn * fadeOut * leaving;
     }
 
-    // ===== 原版透明度渲染（平面四边形回退） =====
+    /** 全局透明度系数（0..1）：客户端配置里的百分比，叠在三套形象各自的透明度上 */
+    static float globalOpacity() {
+        if (!ClientConfig.isLoaded()) {
+            return 1.0F;
+        }
+        int percent = ClientConfig.SHIELD_PARTICLE_OPACITY.get();
+        if (percent >= 100) {
+            return 1.0F;
+        }
+        if (percent <= 0) {
+            return 0.0F;
+        }
+        return percent / 100.0F;
+    }
+
+    // ===== 旧版粒子观感（平面四边形，style 2） =====
 
     private static void renderVanilla(PoseStack poseStack,
                                       Camera camera,
@@ -126,7 +166,23 @@ public class ShieldParticleRenderer {
     }
 
     /**
-     * 平面四边形本体。传入的矩阵已经包含「相机旋转 × 平移(-相机位置)」：
+     * 平面形象（style 3）本体：复刻 1.0.9 那版「真粒子」的观感。
+     * <p>
+     * 旧版 {@code ShieldParticle} 是注册进粒子引擎的 {@code TextureSheetParticle}，
+     * 这里不真的换成真粒子，只把它当时的渲染规则照搬：
+     * <ul>
+     *   <li><b>尺寸</b>：{@code quadSize = 0.17} 恒定，出现即满尺寸，没有放大动画；</li>
+     *   <li><b>朝向</b>：绕 Y 偏航 + 绕 X 俯仰（旧版自定义 {@code FacingCameraMode}），
+     *       六边形的竖边始终落在竖直平面里，不像球面基向量那样随方位角自转；</li>
+     *   <li><b>透明度</b>：每刻 {@code alpha *= 0.8} 指数衰减，没有淡入；</li>
+     *   <li><b>材质</b>：默认随年龄每 2 刻换一帧（1→5 后停在最后一帧）；
+     *       开「随机材质」则退化成旧版的整颗随机取帧、寿命内不换帧；</li>
+     *   <li><b>单颗</b>：每处只画一颗（旧版的「每处连发两颗」双倍规则已取消）；</li>
+     *   <li><b>无辉光层</b>：旧版没有额外加色光晕，亮边全靠贴图自己带。</li>
+     * </ul>
+     * 跟随主体与让位机制保持不变：位置仍按实体插值算，让位只是额外乘一个淡出系数。
+     * <p>
+     * 传入的矩阵已经包含「相机旋转 × 平移(-相机位置)」：
      * 非光影路径由 PoseStack 传入，光影路径传入 AFTER_PARTICLES 保存的矩阵。
      */
     private static void renderVanillaQuads(Matrix4f matrix, float partialTicks) {
@@ -144,87 +200,54 @@ public class ShieldParticleRenderer {
         RenderSystem.setShader(GameRenderer::getPositionTexColorShader);
 
         for (ShieldParticleData particle : manager.getParticles()) {
-            int textureIndex = Math.min(particle.age - 1, SHIELD_TEXTURES.length - 1);
-            if (textureIndex < 0) continue;
-
             Entity entity = mc.level.getEntity(particle.entityId);
             if (entity == null) continue;
+
+            float alpha = legacyAlpha(particle, partialTicks);
+            if (alpha <= 0.004F) continue;
+
+            // 材质帧：随机机制 = 整颗随机一帧（旧版做法）；否则随年龄每 2 刻换一帧 1→5
+            int frame = ClientConfig.SHIELD_PARTICLE_FLAT_RANDOM_TEXTURE.get()
+                    ? legacyFrame(particle.seedA)
+                    : legacyFrameByAge(particle.age);
 
             double entityX = entity.xOld + (entity.getX() - entity.xOld) * partialTicks;
             double entityY = entity.yOld + (entity.getY() - entity.yOld) * partialTicks;
             double entityZ = entity.zOld + (entity.getZ() - entity.zOld) * partialTicks;
 
-            double originX = entityX + particle.originOffsetX;
-            double originY = entityY + particle.originOffsetY;
-            double originZ = entityZ + particle.originOffsetZ;
+            float px = (float) (entityX + particle.originOffsetX + particle.offsetX);
+            float py = (float) (entityY + particle.originOffsetY + particle.offsetY);
+            float pz = (float) (entityZ + particle.originOffsetZ + particle.offsetZ);
 
-            double px = originX + particle.offsetX;
-            double py = originY + particle.offsetY;
-            double pz = originZ + particle.offsetZ;
-
-            ResourceLocation texture = SHIELD_TEXTURES[textureIndex];
-
-            float size = calculateSize(particle.age);
-            float alpha = particleAlpha(particle, partialTicks);
-            if (alpha <= 0.004F) continue;
-
-            float dx = (float) (px - originX);
-            float dy = (float) (py - originY);
-            float dz = (float) (pz - originZ);
+            // 球心指向粒子的单位方向（= 旧版 this.dirX/dirY/dirZ）
+            float dx = (float) particle.offsetX;
+            float dy = (float) particle.offsetY;
+            float dz = (float) particle.offsetZ;
             float r = (float) Math.sqrt(dx * dx + dy * dy + dz * dz);
-
-            float rightX, rightY, rightZ, upX, upY, upZ;
-
-            if (r > 0.0001f) {
-                float theta = (float) Math.acos(Math.max(-1.0, Math.min(1.0, dy / r)));
-                float phi = (float) Math.atan2(dz, dx);
-                float sinTheta = (float) Math.sin(theta);
-                float cosTheta = (float) Math.cos(theta);
-                float sinPhi = (float) Math.sin(phi);
-                float cosPhi = (float) Math.cos(phi);
-
-                rightX = -sinPhi; rightY = 0; rightZ = cosPhi;
-                upX = -cosTheta * cosPhi; upY = sinTheta; upZ = -cosTheta * sinPhi;
-
-                if (sinTheta < 0.01f) {
-                    float hDirX = (float) (originX - px), hDirZ = (float) (originZ - pz);
-                    float hLen = (float) Math.sqrt(hDirX * hDirX + hDirZ * hDirZ);
-                    if (hLen > 0.001f) {
-                        upX = hDirX / hLen; upY = 0; upZ = hDirZ / hLen;
-                        rightX = -upZ; rightY = 0; rightZ = upX;
-                    }
-                }
-            } else {
-                rightX = 1; rightY = 0; rightZ = 0;
-                upX = 0; upY = 1; upZ = 0;
+            float nx = 0.0F, ny = 1.0F, nz = 0.0F;
+            if (r > 1.0E-4F) {
+                nx = dx / r;
+                ny = dy / r;
+                nz = dz / r;
             }
 
-            float[] uvs = {0, 1, 0, 0, 1, 0, 1, 1};
+            // 旧版朝向：FacingCameraMode 里 yaw = atan2(nx, nz)、pitch = asin(ny)，
+            // 而它给的四元数是 (dirX, -dirY, dirZ) —— y 分量取过反，所以这里 pitch 也要取反。
+            float yaw = (float) Math.atan2(nx, nz);
+            float pitch = (float) Math.asin(Math.max(-1.0F, Math.min(1.0F, -ny)));
+            float cy = (float) Math.cos(yaw);
+            float sy = (float) Math.sin(yaw);
+            float cp = (float) Math.cos(pitch);
+            float sp = (float) Math.sin(pitch);
 
-            float glowSize = size * 1.1F;
-            float glowAlpha = alpha * 0.5F;
+            // right = RotY(yaw) · (1,0,0)；up = RotY(yaw) · RotX(pitch) · (0,1,0)
+            float rightX = cy, rightY = 0.0F, rightZ = -sy;
+            float upX = sy * sp, upY = cp, upZ = cy * sp;
 
-            RenderSystem.setShaderTexture(0, texture);
+            int color = ShieldShardMesh.packColor(1.0F, 1.0F, 1.0F, alpha);
 
-            BufferBuilder bufferBuilder = Tesselator.getInstance().begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_TEX_COLOR);
-            float[] glowXyz = calculateVertices(px, py, pz, rightX, rightY, rightZ, upX, upY, upZ, glowSize);
-            int glowPackedColor = ShieldShardMesh.packColor(0.5F, 0.7F, 1.0F, glowAlpha);
-            for (int i = 0; i < 4; i++) {
-                bufferBuilder.addVertex(matrix, glowXyz[i * 3], glowXyz[i * 3 + 1], glowXyz[i * 3 + 2])
-                             .setUv(uvs[i * 2], uvs[i * 2 + 1])
-                             .setColor(glowPackedColor);
-            }
-            BufferUploader.drawWithShader(bufferBuilder.buildOrThrow());
-
-            bufferBuilder = Tesselator.getInstance().begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_TEX_COLOR);
-            float[] xyz = calculateVertices(px, py, pz, rightX, rightY, rightZ, upX, upY, upZ, size);
-            int packedColor = ShieldShardMesh.packColor(1.0F, 1.0F, 1.0F, alpha);
-            for (int i = 0; i < 4; i++) {
-                bufferBuilder.addVertex(matrix, xyz[i * 3], xyz[i * 3 + 1], xyz[i * 3 + 2])
-                             .setUv(uvs[i * 2], uvs[i * 2 + 1])
-                             .setColor(packedColor);
-            }
-            BufferUploader.drawWithShader(bufferBuilder.buildOrThrow());
+            // 每处只画一颗（旧版的「每处连发两颗」双倍规则已取消）
+            drawLegacyQuad(matrix, px, py, pz, rightX, rightY, rightZ, upX, upY, upZ, color, frame);
         }
 
         RenderSystem.depthMask(true);
@@ -233,30 +256,79 @@ public class ShieldParticleRenderer {
         RenderSystem.defaultBlendFunc();
     }
 
-    private static float[] calculateVertices(double px, double py, double pz,
-                                             float rightX, float rightY, float rightZ,
-                                             float upX, float upY, float upZ,
-                                             float size) {
-        float halfSize = size;
-        float[] xyz = new float[12];
+    /** 旧版五帧里按 seed 随机取一帧 */
+    private static int legacyFrame(float seed) {
+        int frame = (int) (seed * LEGACY_TEXTURES.length);
+        if (frame < 0) {
+            return 0;
+        }
+        return Math.min(frame, LEGACY_TEXTURES.length - 1);
+    }
 
-        xyz[0] = (float) (px + (-halfSize * rightX - halfSize * upX));
-        xyz[1] = (float) (py + (-halfSize * rightY - halfSize * upY));
-        xyz[2] = (float) (pz + (-halfSize * rightZ - halfSize * upZ));
+    /** 随年龄换帧：每 2 刻换一帧，1→5，之后停在最后一帧 */
+    private static int legacyFrameByAge(int age) {
+        if (age <= 0) {
+            return 0;
+        }
+        return Math.min(age / 2, LEGACY_TEXTURES.length - 1);
+    }
 
-        xyz[3] = (float) (px + (-halfSize * rightX + halfSize * upX));
-        xyz[4] = (float) (py + (-halfSize * rightY + halfSize * upY));
-        xyz[5] = (float) (pz + (-halfSize * rightZ + halfSize * upZ));
+    /** 旧版一颗四边形：{@code quadSize} 就是半边长，顶点在 ±quadSize 上 */
+    private static void drawLegacyQuad(Matrix4f matrix,
+                                       float px, float py, float pz,
+                                       float rightX, float rightY, float rightZ,
+                                       float upX, float upY, float upZ,
+                                       int color, int frame) {
+        RenderSystem.setShaderTexture(0, LEGACY_TEXTURES[frame]);
+        BufferBuilder buffer = Tesselator.getInstance().begin(VertexFormat.Mode.QUADS,
+                DefaultVertexFormat.POSITION_TEX_COLOR);
 
-        xyz[6] = (float) (px + (halfSize * rightX + halfSize * upX));
-        xyz[7] = (float) (py + (halfSize * rightY + halfSize * upY));
-        xyz[8] = (float) (pz + (halfSize * rightZ + halfSize * upZ));
+        // 右下
+        buffer.addVertex(matrix,
+                        px + LEGACY_HALF_SIZE * (rightX - upX),
+                        py + LEGACY_HALF_SIZE * (rightY - upY),
+                        pz + LEGACY_HALF_SIZE * (rightZ - upZ))
+              .setUv(1.0F, 1.0F).setColor(color);
+        // 右上
+        buffer.addVertex(matrix,
+                        px + LEGACY_HALF_SIZE * (rightX + upX),
+                        py + LEGACY_HALF_SIZE * (rightY + upY),
+                        pz + LEGACY_HALF_SIZE * (rightZ + upZ))
+              .setUv(1.0F, 0.0F).setColor(color);
+        // 左上
+        buffer.addVertex(matrix,
+                        px + LEGACY_HALF_SIZE * (-rightX + upX),
+                        py + LEGACY_HALF_SIZE * (-rightY + upY),
+                        pz + LEGACY_HALF_SIZE * (-rightZ + upZ))
+              .setUv(0.0F, 0.0F).setColor(color);
+        // 左下
+        buffer.addVertex(matrix,
+                        px + LEGACY_HALF_SIZE * (-rightX - upX),
+                        py + LEGACY_HALF_SIZE * (-rightY - upY),
+                        pz + LEGACY_HALF_SIZE * (-rightZ - upZ))
+              .setUv(0.0F, 1.0F).setColor(color);
 
-        xyz[9] = (float) (px + (halfSize * rightX - halfSize * upX));
-        xyz[10] = (float) (py + (halfSize * rightY - halfSize * upY));
-        xyz[11] = (float) (pz + (halfSize * rightZ - halfSize * upZ));
+        BufferUploader.drawWithShader(buffer.buildOrThrow());
+    }
 
-        return xyz;
+    /**
+     * 旧版透明度：每刻 {@code alpha *= 0.8}，没有出现动画。
+     * <p>
+     * 让位是后来才有的机制（旧版没有），这里作为额外系数叠上去：
+     * 被标记后按 {@link ShieldParticleRenderManager#FADE_TICKS} 刻线性压到 0。
+     */
+    static float legacyAlpha(ShieldParticleData particle, float partialTicks) {
+        float alpha = (float) Math.pow(LEGACY_ALPHA_DECAY, particle.age);
+        if (alpha <= 0.004F) {
+            return 0.0F;
+        }
+        if (particle.yielding) {
+            float age = particle.age + partialTicks;
+            float t = (age - particle.yieldMarkAge) / (float) ShieldParticleRenderManager.FADE_TICKS;
+            t = t < 0.0F ? 0.0F : (t > 1.0F ? 1.0F : t);
+            alpha *= 1.0F - t;
+        }
+        return alpha * globalOpacity();
     }
 
     // ===== 体积渲染（六边形晶体 + 光晕） =====
@@ -275,8 +347,8 @@ public class ShieldParticleRenderer {
 
         int style = ClientConfig.SHIELD_PARTICLE_STYLE.get();
 
-        // 旧立体宝石走历史贴图棱柱渲染器：它自己会压入/恢复投影与 model-view，直接委托
-        if (style == 1) {
+        // 立体宝石走历史贴图棱柱渲染器：它自己会压入/恢复投影与 model-view，直接委托
+        if (style == STYLE_GEM) {
             ShieldParticleTexturedRenderer.renderWithSavedMatrices(poseStack, bufferSource, camera, partialTicks,
                     savedProjection, savedModelView, savedPoseStackMat);
             return;
@@ -298,11 +370,11 @@ public class ShieldParticleRenderer {
 
         Matrix4f matrix = new Matrix4f(savedModelView);
         matrix.translate((float) -cameraPos.x, (float) -cameraPos.y, (float) -cameraPos.z);
-        if (style == 2) {
-            // 平面四边形：用同一份矩阵直接画四边形，保证和另外两套形象同位置、同动画
+        if (style == STYLE_FLAT) {
+            // 平面粒子：用同一份矩阵直接画四边形，保证和另外两套形象同位置、同动画
             renderVanillaQuads(matrix, partialTicks);
         } else {
-            drawParticles(matrix, cam, partialTicks, 0);
+            drawParticles(matrix, cam, partialTicks);
         }
 
         modelViewStack.popMatrix();
@@ -310,7 +382,7 @@ public class ShieldParticleRenderer {
         RenderSystem.setProjectionMatrix(irisProjection, VertexSorting.DISTANCE_TO_ORIGIN);
     }
 
-    private static void renderVolumetric(PoseStack poseStack, Camera camera, float partialTicks, int style) {
+    private static void renderVolumetric(PoseStack poseStack, Camera camera, float partialTicks) {
         ShieldParticleRenderManager manager = ShieldParticleRenderManager.getInstance();
         if (manager.getParticles().isEmpty()) return;
 
@@ -322,11 +394,11 @@ public class ShieldParticleRenderer {
 
         poseStack.pushPose();
         poseStack.translate(-cameraPos.x, -cameraPos.y, -cameraPos.z);
-        drawParticles(poseStack.last().pose(), cam, partialTicks, style);
+        drawParticles(poseStack.last().pose(), cam, partialTicks);
         poseStack.popPose();
     }
 
-    private static void drawParticles(Matrix4f matrix, Camera camera, float partialTicks, int style) {
+    private static void drawParticles(Matrix4f matrix, Camera camera, float partialTicks) {
         ShieldParticleRenderManager manager = ShieldParticleRenderManager.getInstance();
         if (manager.getParticles().isEmpty()) return;
 
@@ -346,10 +418,10 @@ public class ShieldParticleRenderer {
         if (uTime != null) {
             uTime.set(animationTime(mc, partialTicks));
         }
-        // 形象：0 = 三渲二水晶，1 = 旧立体宝石（同一套几何，换材质）
+        // 形象：0 = 三渲二水晶（立体宝石已经走贴图棱柱渲染器，不再共用这套网格）
         Uniform uStyle = shader.getUniform("StyleMode");
         if (uStyle != null) {
-            uStyle.set(style >= 1 ? 1.0F : 0.0F);
+            uStyle.set(0.0F);
         }
 
         Quaternionf camRotation = new Quaternionf(camera.rotation());
@@ -403,7 +475,7 @@ public class ShieldParticleRenderer {
         BufferBuilder bodyBuffer = Tesselator.getInstance().begin(VertexFormat.Mode.TRIANGLES,
                 DefaultVertexFormat.POSITION_TEX_COLOR_NORMAL);
         for (Pose pose : poses) {
-            emitShard(style, bodyBuffer, matrix, pose);
+            emitShard(bodyBuffer, matrix, pose);
         }
         BufferUploader.drawWithShader(bodyBuffer.buildOrThrow());
 
@@ -415,7 +487,7 @@ public class ShieldParticleRenderer {
         BufferBuilder highlightBuffer = Tesselator.getInstance().begin(VertexFormat.Mode.TRIANGLES,
                 DefaultVertexFormat.POSITION_TEX_COLOR_NORMAL);
         for (Pose pose : poses) {
-            emitShard(style, highlightBuffer, matrix, pose);
+            emitShard(highlightBuffer, matrix, pose);
         }
         BufferUploader.drawWithShader(highlightBuffer.buildOrThrow());
 
@@ -425,19 +497,12 @@ public class ShieldParticleRenderer {
         RenderSystem.defaultBlendFunc();
     }
 
-    /** 按形象选网格：0 = 新（14 面水晶），1 = 旧版立体宝石 */
-    private static void emitShard(int style, BufferBuilder buffer, Matrix4f matrix, Pose pose) {
-        if (style >= 1) {
-            ShieldShardMeshLegacy.buildShard(buffer, matrix, pose.x, pose.y, pose.z,
-                    pose.right, pose.up, pose.dir,
-                    pose.size, pose.alpha, pose.seedA, pose.seedB, pose.heightT,
-                    pose.viewX, pose.viewY, pose.viewZ);
-        } else {
-            ShieldShardMesh.buildShard(buffer, matrix, pose.x, pose.y, pose.z,
-                    pose.right, pose.up, pose.dir,
-                    pose.size, pose.alpha, pose.seedA, pose.seedB, pose.heightT,
-                    pose.viewX, pose.viewY, pose.viewZ);
-        }
+    /** 三渲二水晶的 14 面网格（立体宝石走 {@link ShieldParticleTexturedRenderer}，不在这里） */
+    private static void emitShard(BufferBuilder buffer, Matrix4f matrix, Pose pose) {
+        ShieldShardMesh.buildShard(buffer, matrix, pose.x, pose.y, pose.z,
+                pose.right, pose.up, pose.dir,
+                pose.size, pose.alpha, pose.seedA, pose.seedB, pose.heightT,
+                pose.viewX, pose.viewY, pose.viewZ);
     }
     private static float animationTime(Minecraft mc, float partialTicks) {
         long gameTime = mc.level != null ? mc.level.getGameTime() : 0L;
@@ -592,25 +657,4 @@ public class ShieldParticleRenderer {
         return x * x * (3.0F - 2.0F * x);
     }
 
-    private static float calculateAlpha(int age) {
-        float alpha = 1.0F;
-        if (age > 1) {
-            alpha = 1.0F - (float) (age) * 0.08F;
-        }
-        return Math.max(0.0F, alpha);
-    }
-
-    private static float calculateSize(int age) {
-        if (age <= 1) {
-            return 0.034F;
-        } else if (age <= 2) {
-            return 0.065F;
-        } else if (age <= 3) {
-            return 0.096F;
-        } else if (age <= 4) {
-            return 0.128F;
-        } else {
-            return 0.16F;
-        }
-    }
 }

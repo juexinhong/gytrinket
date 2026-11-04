@@ -18,9 +18,12 @@ public class ClientConfig {
     public static final ModConfigSpec.ConfigValue<Boolean> SHIELD_IDLE_PARTICLE_ENABLED;
 
     // ===== 护盾粒子渲染 =====
-    public static final ModConfigSpec.ConfigValue<Boolean> SHIELD_PARTICLE_VOLUMETRIC_RENDERING;
-    /** 粒子形象：0 = 三渲二水晶（默认） / 1 = 旧立体宝石 / 2 = 平面四边形 */
+    /** 粒子形象：1 = 三渲二水晶（默认） / 2 = 立体宝石（贴图棱柱） / 3 = 平面（旧版真粒子观感） */
     public static final ModConfigSpec.IntValue SHIELD_PARTICLE_STYLE;
+    /** 平面粒子的材质机制：true = 整颗随机一帧（旧版），false = 随年龄每 2 刻换帧 1→5 */
+    public static final ModConfigSpec.ConfigValue<Boolean> SHIELD_PARTICLE_FLAT_RANDOM_TEXTURE;
+    /** 粒子全局透明度（百分比 0..100），三套形象共用 */
+    public static final ModConfigSpec.IntValue SHIELD_PARTICLE_OPACITY;
 
     // ===== 护盾HUD =====
     public static final ModConfigSpec.ConfigValue<Boolean> VANILLA_STYLE_HUD;
@@ -61,20 +64,25 @@ public class ClientConfig {
 
         BUILDER.comment("护盾粒子渲染配置").push("shield_particle_rendering");
 
-        SHIELD_PARTICLE_VOLUMETRIC_RENDERING = BUILDER.comment(
-            "是否启用护盾粒子体积渲染（宝石质感）",
-            "启用：使用自定义着色器渲染3D棱柱体，具有宝石/水晶质感",
-            "禁用：使用原版透明度渲染（平面四边形）",
-            "默认启用"
-        ).define("volumetricRendering", true);
-
         SHIELD_PARTICLE_STYLE = BUILDER.comment(
-            "护盾粒子的形象（三选一）",
-            "0 = 三渲二水晶：14 面刻面、固定三档配色、按面选面的光带（默认）",
-            "1 = 旧立体宝石：平滑渐变 + 虹彩的玻璃质感",
-            "2 = 平面四边形：原版透明渲染（最省性能）",
-            "注意：三种形象共用同一套出现/让位动画（2 刻淡出、按圈涌动）"
-        ).defineInRange("style", 0, 0, 2);
+            "护盾粒子的形象（三选一，直接决定用哪一套渲染）",
+            "1 = 三渲二水晶：14 面刻面、固定三档配色、按面选面的光带（默认）",
+            "2 = 立体宝石：贴图轮廓挤出的六棱柱，玻璃/虹彩材质",
+            "3 = 平面粒子：还原 1.0.x 真粒子的贴图精灵外观（0.17 恒定尺寸、每刻 ×0.8 指数淡出）",
+            "注意：三种形象共用同一套让位机制（按圈涌动、2 刻淡出）"
+        ).defineInRange("style", 1, 1, 3);
+
+        SHIELD_PARTICLE_FLAT_RANDOM_TEXTURE = BUILDER.comment(
+            "平面粒子是否启用随机材质机制",
+            "启用：每颗粒子整颗随机取一帧，寿命内不换帧（1.0.9 旧版机制，一簇里既有实心亮片也有亮边环）",
+            "禁用（默认）：材质随粒子年龄变化——每 2 刻换下一帧，1→5，之后停在最后一帧"
+        ).define("flatRandomTexture", false);
+
+        SHIELD_PARTICLE_OPACITY = BUILDER.comment(
+            "护盾粒子全局透明度（百分比）",
+            "叠在三套形象各自的透明度上；100 = 原样，0 = 完全透明",
+            "默认 100"
+        ).defineInRange("opacity", 100, 0, 100);
 
         BUILDER.pop();
 

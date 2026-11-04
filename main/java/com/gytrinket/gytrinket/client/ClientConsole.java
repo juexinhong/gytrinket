@@ -35,7 +35,10 @@ import java.nio.file.Path;
  * shieldfreeze 0|1          冻结/解冻粒子年龄（固定姿态截图用）
  * shieldage n               把所有粒子年龄固定到第 n 刻
  * shieldburst               立刻生成一次受击粒子
- * shieldstyle n             切换护盾粒子形象（0 水晶 / 1 旧立体 / 2 平面）
+ * shieldstyle n             切换护盾粒子形象（1 水晶 / 2 立体宝石 / 3 平面）
+ * shieldrandom 0|1          平面粒子是否随机材质
+ * shieldopacity n           粒子全局透明度（0..100）
+ * shieldstagger 0|1         圈层是否错开（4 圈 0/0/2/4 刻）
  * shieldclear               清空当前粒子
  * </pre>
  */
@@ -242,6 +245,21 @@ public final class ClientConsole {
                     int style = Integer.parseInt(p[1]);
                     com.gytrinket.gytrinket.config.ClientConfig.SHIELD_PARTICLE_STYLE.set(style);
                     gytrinket.LOGGER.info("[cmd] shieldstyle {}", style);
+                }
+                case "shieldrandom" -> {
+                    boolean on = p.length > 1 && !"0".equals(p[1]);
+                    com.gytrinket.gytrinket.config.ClientConfig.SHIELD_PARTICLE_FLAT_RANDOM_TEXTURE.set(on);
+                    gytrinket.LOGGER.info("[cmd] shieldrandom {}", on);
+                }
+                case "shieldopacity" -> {
+                    int percent = p.length > 1 ? Integer.parseInt(p[1]) : 100;
+                    com.gytrinket.gytrinket.config.ClientConfig.SHIELD_PARTICLE_OPACITY.set(percent);
+                    gytrinket.LOGGER.info("[cmd] shieldopacity {}", percent);
+                }
+                case "shieldstagger" -> {
+                    boolean on = p.length > 1 && !"0".equals(p[1]);
+                    com.gytrinket.gytrinket.config.Config.SHIELD_RING_STAGGER.set(on);
+                    gytrinket.LOGGER.info("[cmd] shieldstagger {}", on);
                 }
                 case "shieldclear" -> {
                     com.gytrinket.gytrinket.client.effect.particle.ShieldParticleRenderManager

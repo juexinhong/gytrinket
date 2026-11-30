@@ -207,6 +207,42 @@ public final class DevCommands {
                                                         Vec3Argument.getVec3(ctx, "from"),
                                                         Vec3Argument.getVec3(ctx, "to"),
                                                         IntegerArgumentType.getInteger(ctx, "duration")))))))
+                .then(Commands.literal("vfx")
+                        .requires(source -> source.hasPermission(2))
+                        .then(Commands.literal("reflect")
+                                .then(Commands.argument("pos", Vec3Argument.vec3())
+                                        .then(Commands.argument("dir", Vec3Argument.vec3())
+                                                .then(Commands.argument("length", DoubleArgumentType.doubleArg(0.5, 20.0))
+                                                        .executes(ctx -> spawnTestReflect(ctx.getSource(),
+                                                                Vec3Argument.getVec3(ctx, "pos"),
+                                                                Vec3Argument.getVec3(ctx, "dir"),
+                                                                DoubleArgumentType.getDouble(ctx, "length")))
+                                                        .then(Commands.argument("particles", IntegerArgumentType.integer(0, 128))
+                                                                .executes(ctx -> spawnTestReflectWithParticles(ctx.getSource(),
+                                                                        Vec3Argument.getVec3(ctx, "pos"),
+                                                                        Vec3Argument.getVec3(ctx, "dir"),
+                                                                        DoubleArgumentType.getDouble(ctx, "length"),
+                                                                        IntegerArgumentType.getInteger(ctx, "particles"))))))))
+                        .then(Commands.literal("wave")
+                                .then(Commands.argument("pos", Vec3Argument.vec3())
+                                        .then(Commands.argument("dir", Vec3Argument.vec3())
+                                                .then(Commands.argument("length", DoubleArgumentType.doubleArg(0.5, 20.0))
+                                                        .executes(ctx -> spawnTestWave(ctx.getSource(),
+                                                                Vec3Argument.getVec3(ctx, "pos"),
+                                                                Vec3Argument.getVec3(ctx, "dir"),
+                                                                DoubleArgumentType.getDouble(ctx, "length")))))))
+                        .then(Commands.literal("swarm")
+                                .then(Commands.argument("pos", Vec3Argument.vec3())
+                                        .then(Commands.argument("dir", Vec3Argument.vec3())
+                                                .executes(ctx -> spawnTestSwarmWave(ctx.getSource(),
+                                                        Vec3Argument.getVec3(ctx, "pos"),
+                                                        Vec3Argument.getVec3(ctx, "dir"))))))
+                        .then(Commands.literal("trail")
+                                .then(Commands.argument("pos", Vec3Argument.vec3())
+                                        .then(Commands.argument("vel", Vec3Argument.vec3())
+                                                .executes(ctx -> spawnTestBullet(ctx.getSource(),
+                                                        Vec3Argument.getVec3(ctx, "pos"),
+                                                        Vec3Argument.getVec3(ctx, "vel")))))))
                 .then(Commands.literal("wave")
                         .requires(source -> source.hasPermission(2))
                         .executes(ctx -> sendEnergyWave(ctx.getSource(), 8.0D, 1))
@@ -522,6 +558,49 @@ public final class DevCommands {
         com.gytrinket.gytrinket.network.NetworkHandler.sendLightningToAll(source.getLevel(), segs, duration, -1.0f);
         gytrinket.LOGGER.info("[dev] spawned test lightning len={} segs={} duration={}", String.format("%.2f", len), segs.size(), duration);
         return segs.size();
+    }
+
+    private static int spawnTestReflect(CommandSourceStack source, Vec3 pos, Vec3 dir, double length) {
+        return spawnTestReflectWithParticles(source, pos, dir, length, 24);
+    }
+
+    private static int spawnTestReflectWithParticles(CommandSourceStack source, Vec3 pos, Vec3 dir, double length, int particles) {
+        Vec3 norm = dir.lengthSqr() < 1e-8 ? new Vec3(0, 0, 1) : dir.normalize();
+        com.gytrinket.gytrinket.network.NetworkHandler.sendReflectShieldWaveToAll(
+                source.getLevel(), pos, norm, length, -1.0, -1, 0.0);
+        if (particles > 0 && source.getEntity() instanceof ServerPlayer sp) {
+            com.gytrinket.gytrinket.network.NetworkHandler.sendReflectParticlesToPlayer(
+                    sp, pos.x, pos.y, pos.z, norm.x, norm.y, norm.z, particles, 40.0, 1.4);
+        }
+        gytrinket.LOGGER.info("[dev] spawned test reflect wave len={}", String.format("%.2f", length));
+        return 1;
+    }
+
+    private static int spawnTestWave(CommandSourceStack source, Vec3 pos, Vec3 dir, double length) {
+        Vec3 norm = dir.lengthSqr() < 1e-8 ? new Vec3(0, 0, 1) : dir.normalize();
+        com.gytrinket.gytrinket.network.NetworkHandler.sendEnergyWaveExplosionToAll(
+                source.getLevel(), pos, norm, length, -1, 0, 0.0);
+        gytrinket.LOGGER.info("[dev] spawned test energy wave len={}", String.format("%.2f", length));
+        return 1;
+    }
+
+    private static int spawnTestSwarmWave(CommandSourceStack source, Vec3 pos, Vec3 dir) {
+        Vec3 norm = dir.lengthSqr() < 1e-8 ? new Vec3(0, 0, 1) : dir.normalize();
+        com.gytrinket.gytrinket.network.NetworkHandler.sendSwarmEnergyWaveToAll(
+                source.getLevel(), -1, pos, norm, false);
+        gytrinket.LOGGER.info("[dev] spawned test swarm wave");
+        return 1;
+    }
+
+    private static int spawnTestBullet(CommandSourceStack source, Vec3 pos, Vec3 vel) {
+        net.minecraft.world.entity.Entity bullet = new com.gytrinket.gytrinket.core.entity.construct.drone.DroneBullet(
+                com.gytrinket.gytrinket.core.entity.construct.drone.ModEntities.DRONE_BULLET.get(),
+                source.getLevel());
+        bullet.setPos(pos.x, pos.y, pos.z);
+        bullet.setDeltaMovement(vel);
+        source.getLevel().addFreshEntity(bullet);
+        gytrinket.LOGGER.info("[dev] spawned test drone bullet at {} vel={}", pos, vel);
+        return 1;
     }
 
     private static int dumpParts(CommandSourceStack source, double radius) {

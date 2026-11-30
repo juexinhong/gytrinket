@@ -308,6 +308,13 @@ public abstract class AbstractConstructEntity extends PathfinderMob implements I
      * 使用插值朝向指定位置（偏航角和俯仰角每刻最多转动 rotationSpeed 度）
      */
     public void facePositionWithInterpolation(Vec3 targetPos, float rotationSpeed) {
+        facePositionWithInterpolation(targetPos, rotationSpeed, rotationSpeed);
+    }
+
+    /**
+     * 使用插值朝向指定位置（可分别限制偏航角与俯仰角每刻最大转动角度）
+     */
+    public void facePositionWithInterpolation(Vec3 targetPos, float yawSpeed, float pitchSpeed) {
         Vec3 pos = this.position();
 
         double dx = targetPos.x - pos.x;
@@ -315,25 +322,29 @@ public abstract class AbstractConstructEntity extends PathfinderMob implements I
         double dz = targetPos.z - pos.z;
 
         double horizontalDistance = Math.sqrt(dx * dx + dz * dz);
-        float targetYaw = (float) (Math.atan2(dz, dx) * (180.0 / Math.PI)) - 90.0f;
-        float targetPitch = -(float) (Math.atan2(dy, horizontalDistance) * (180.0 / Math.PI));
+        float rotMult = (float) getRotationSpeedMultiplier();
 
         float currentYaw = this.getYRot();
+        float newYaw = currentYaw;
+        if (horizontalDistance > 1.0E-4) {
+            float targetYaw = (float) (Math.atan2(dz, dx) * (180.0 / Math.PI)) - 90.0f;
+            float deltaYaw = targetYaw - currentYaw;
+            while (deltaYaw > 180.0f) deltaYaw -= 360.0f;
+            while (deltaYaw < -180.0f) deltaYaw += 360.0f;
 
-        float deltaYaw = targetYaw - currentYaw;
-        while (deltaYaw > 180.0f) deltaYaw -= 360.0f;
-        while (deltaYaw < -180.0f) deltaYaw += 360.0f;
+            float effectiveYawSpeed = yawSpeed * rotMult;
+            float yawStep = Math.min(Math.abs(deltaYaw), effectiveYawSpeed);
+            if (deltaYaw < 0) yawStep = -yawStep;
+            newYaw = currentYaw + yawStep;
+        }
 
-        // 自转速度受 rotationSpeedMultiplier 影响（炉心融解等模块）
-        float effectiveSpeed = rotationSpeed * (float) getRotationSpeedMultiplier();
-        float yawStep = Math.min(Math.abs(deltaYaw), effectiveSpeed);
-        if (deltaYaw < 0) yawStep = -yawStep;
-        float newYaw = currentYaw + yawStep;
-
-        // 俯仰角同样按 effectiveSpeed 插值限制（避免瞬间跳变，与偏航角速度一致）
+        // 水平距离极近时限制俯仰分母下界，避免微小水平位移引起俯仰角剧烈抖动
+        double stableHoriz = Math.max(horizontalDistance, 0.35);
+        float targetPitch = Mth.clamp(-(float) (Math.atan2(dy, stableHoriz) * (180.0 / Math.PI)), -75.0f, 75.0f);
         float currentPitch = this.getXRot();
         float deltaPitch = targetPitch - currentPitch;
-        float pitchStep = Math.min(Math.abs(deltaPitch), effectiveSpeed);
+        float effectivePitchSpeed = pitchSpeed * rotMult;
+        float pitchStep = Math.min(Math.abs(deltaPitch), effectivePitchSpeed);
         if (deltaPitch < 0) pitchStep = -pitchStep;
         float newPitch = currentPitch + pitchStep;
 

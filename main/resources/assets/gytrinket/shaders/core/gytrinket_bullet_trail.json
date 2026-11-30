@@ -1,0 +1,19 @@
+{
+    "blend": {
+        "func": "add",
+        "srcrgb": "one",
+        "dstrgb": "oneminussrcalpha"
+    },
+    "vertex": "gytrinket:gytrinket_bullet_trail",
+    "fragment": "gytrinket:gytrinket_bullet_trail",
+    "attributes": ["Position", "UV0", "Color"],
+    "samplers": [
+        { "name": "SceneDepth" }
+    ],
+    "uniforms": [
+        { "name": "ModelViewMat", "type": "matrix4x4", "count": 16, "values": [ 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0 ] },
+        { "name": "ProjMat", "type": "matrix4x4", "count": 16, "values": [ 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0 ] },
+        { "name": "ViewportSize", "type": "float", "count": 2, "values": [ 1920.0, 1080.0 ] },
+        { "name": "UseSceneDepth", "type": "float", "count": 1, "values": [ 0.0 ] }
+    ]
+}

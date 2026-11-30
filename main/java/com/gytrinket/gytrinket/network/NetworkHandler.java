@@ -118,6 +118,7 @@ public class NetworkHandler {
         specs.add(spec(Direction.S2C, "config_values_sync", ConfigValuesSyncMessage.class, ConfigValuesSyncMessage::toBytes, ConfigValuesSyncMessage::new, ConfigValuesSyncMessage::handle));
         specs.add(spec(Direction.S2C, "config_mechanic_values", ConfigMechanicValuesMessage.class, ConfigMechanicValuesMessage::toBytes, ConfigMechanicValuesMessage::new, ConfigMechanicValuesMessage::handle));
         specs.add(spec(Direction.S2C, "config_shield_values", ConfigShieldValuesMessage.class, ConfigShieldValuesMessage::toBytes, ConfigShieldValuesMessage::new, ConfigShieldValuesMessage::handle));
+        specs.add(spec(Direction.S2C, "reflect_shield_wave", ReflectShieldWavePacket.class, ReflectShieldWavePacket::toBytes, ReflectShieldWavePacket::new, ReflectShieldWavePacket::handle));
         NetChannel.registerAll(specs);
     }
 
@@ -260,7 +261,9 @@ public class NetworkHandler {
      * 发送蜂群能量波渲染包给所有玩家
      */
     public static void sendSwarmEnergyWaveToAll(net.minecraft.server.level.ServerLevel level, int entityId, Vec3 position, Vec3 direction, boolean isRepair) {
-        INSTANCE.send(PacketDistributor.ALL.noArg(), new SwarmEnergyWavePacket(entityId, position.x, position.y, position.z, direction.x, direction.y, direction.z, isRepair));
+        INSTANCE.send(PacketDistributor.NEAR.with(() -> new PacketDistributor.TargetPoint(
+                position.x, position.y, position.z, 96, level.dimension())),
+                new SwarmEnergyWavePacket(entityId, position.x, position.y, position.z, direction.x, direction.y, direction.z, isRepair));
     }
 
     public static void sendEnergyWaveExplosionToAll(net.minecraft.server.level.ServerLevel level, Vec3 center, Vec3 direction, double splashLength) {
@@ -283,7 +286,17 @@ public class NetworkHandler {
      * @param offsetDistance       位置同步时的沿方向偏移距离（格）
      */
     public static void sendEnergyWaveExplosionToAll(net.minecraft.server.level.ServerLevel level, Vec3 center, Vec3 direction, double splashLength, int positionSyncEntityId, int colorType, double offsetDistance) {
-        INSTANCE.send(PacketDistributor.ALL.noArg(), new EnergyWaveExplosionPacket(center.x, center.y, center.z, direction.x, direction.y, direction.z, splashLength, positionSyncEntityId, colorType, offsetDistance));
+        INSTANCE.send(PacketDistributor.NEAR.with(() -> new PacketDistributor.TargetPoint(
+                center.x, center.y, center.z, 96 + Math.abs(splashLength) + Math.abs(offsetDistance), level.dimension())),
+                new EnergyWaveExplosionPacket(center.x, center.y, center.z, direction.x, direction.y, direction.z, splashLength, positionSyncEntityId, colorType, offsetDistance));
+    }
+
+    public static void sendReflectShieldWaveToAll(net.minecraft.server.level.ServerLevel level, Vec3 center, Vec3 direction,
+                                                  double length, double sizeScale, int positionSyncEntityId, double offsetDistance) {
+        var message = new ReflectShieldWavePacket(center.x, center.y, center.z, direction.x, direction.y, direction.z,
+                length, sizeScale, positionSyncEntityId, offsetDistance);
+        INSTANCE.send(PacketDistributor.NEAR.with(() -> new PacketDistributor.TargetPoint(
+                center.x, center.y, center.z, 96 + Math.abs(length) + Math.abs(offsetDistance), level.dimension())), message);
     }
 
     public static void sendExplosiveShieldFlashToAll(net.minecraft.server.level.ServerLevel level, net.minecraft.world.entity.Entity entity) {

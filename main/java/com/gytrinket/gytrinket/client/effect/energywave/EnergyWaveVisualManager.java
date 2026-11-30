@@ -1,16 +1,13 @@
 package com.gytrinket.gytrinket.client.effect.energywave;
 
-import com.gytrinket.gytrinket.client.compat.ShaderModCompat;
 import com.gytrinket.gytrinket.core.entity.construct.swarm.client.EnergyWaveVolumetricRenderer;
-import com.mojang.blaze3d.systems.RenderSystem;
+import com.gytrinket.gytrinket.client.effect.WorldEffectRender;
+import com.mojang.blaze3d.pipeline.RenderTarget;
 import net.minecraft.client.Minecraft;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.phys.Vec3;
-import net.minecraftforge.client.event.RenderLevelLastEvent;
-import net.minecraftforge.client.event.RenderLevelStageEvent;
-import com.mojang.math.Matrix4f;
 
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -29,12 +26,12 @@ public class EnergyWaveVisualManager {
     public static final int TOTAL_DURATION_TICKS = GROWTH_TICKS + EXPAND_TICKS;
     public static final float END_SCALE = 3.5f;
 
-    /** 默认颜色方案：黄→橙→红 */
+    /** 默认颜色方案：通透金阳炽焰色系（白炽日金 → 亮琥珀金 → 炽橘橙 → 熔岩赤橙，杜绝发粉/发脏） */
     private static final float[] DEFAULT_COLORS = {
-        0.9f, 0.9f, 0.0f, 1.0f,   // center: bright yellow
-        0.9f, 0.6f, 0.0f, 0.8f,   // color: orange
-        0.9f, 0.35f, 0.0f, 0.7f,  // outer: red-orange
-        0.9f, 0.35f, 0.0f, 0.7f   // bloom: red-orange
+        1.00f, 0.95f, 0.34f, 1.00f,  // center: radiant sunlight gold-yellow (blazing solar white at root)
+        1.00f, 0.66f, 0.08f, 0.94f,  // color: luminous golden amber-orange
+        0.98f, 0.28f, 0.03f, 0.84f,  // outer: rich molten crimson-orange tip (zero salmon-pink)
+        1.00f, 0.46f, 0.05f, 0.70f   // bloom: warm golden-tangerine outer aura
     };
 
     /** 蓝色颜色方案：亮蓝→深蓝→蓝紫 */
@@ -100,9 +97,6 @@ public class EnergyWaveVisualManager {
 
     // ===== 光影兼容：保存的矩阵状态 =====
     // 在AFTER_PARTICLES（Iris composite之前）保存，在AFTER_LEVEL（composite之后）使用
-    private static Matrix4f savedProjectionMatrix = null;
-    private static Matrix4f savedModelViewMatrix = null;
-    private static Matrix4f savedPoseStackMatrix = null;
     /** AFTER_PARTICLES 时保存的插值时间，composite 后补画时直接复用 */
     private static float savedPartialTicks = 0.0F;
 
@@ -122,12 +116,13 @@ public class EnergyWaveVisualManager {
         float targetOuterHW = SWARM_WIDTH_COEFF * scale * 0.1f * SWARM_OUTER_WIDTH_MULT;
         float targetOuterLen = SWARM_LENGTH_COEFF * scale * 0.1f * SWARM_OUTER_LENGTH_MULT;
 
-        waves.add(new WaveVisualData(entityId, -1, x, y, z, dirX, dirY, dirZ, isRepair, currentTime,
+        // 蜂群能量波一旦发出即固定在发射点与初始朝向，不再跟随蜂群转向或移动
+        waves.add(new WaveVisualData(-1, -1, x, y, z, dirX, dirY, dirZ, isRepair, currentTime,
             targetCenterHW, targetCenterLen, targetColorHW, targetColorLen, targetOuterHW, targetOuterLen,
-            0.9f, 0.9f, 0.0f, 1.0f,   // center color
-            0.9f, 0.6f, 0.0f, 0.8f,   // color layer
-            0.9f, 0.35f, 0.0f, 0.7f,  // outer layer
-            0.9f, 0.35f, 0.0f, 0.7f,  // bloom color
+            DEFAULT_COLORS[0], DEFAULT_COLORS[1], DEFAULT_COLORS[2], DEFAULT_COLORS[3],
+            DEFAULT_COLORS[4], DEFAULT_COLORS[5], DEFAULT_COLORS[6], DEFAULT_COLORS[7],
+            DEFAULT_COLORS[8], DEFAULT_COLORS[9], DEFAULT_COLORS[10], DEFAULT_COLORS[11],
+            DEFAULT_COLORS[12], DEFAULT_COLORS[13], DEFAULT_COLORS[14], DEFAULT_COLORS[15],
             END_SCALE, TOTAL_DURATION_TICKS, 0.0f  // 蜂群波尺寸小，使用基础持续时间，无偏移
         ));
     }
@@ -170,32 +165,28 @@ public class EnergyWaveVisualManager {
     public static void addExplosionWave(double x, double y, double z,
                                          double dirX, double dirY, double dirZ,
                                          double splashLength, int positionSyncEntityId, int colorType, double offsetDistance) {
+        if (colorType == 1) {
+            com.gytrinket.gytrinket.client.effect.reflectshield.ReflectShieldVisualManager.addReflectWave(
+                    x, y, z, dirX, dirY, dirZ, splashLength, positionSyncEntityId, offsetDistance);
+            return;
+        }
         long currentTime = Minecraft.getInstance().level != null ? Minecraft.getInstance().level.getGameTime() : 0;
 
-        // 溅射长度 × 0.4 转化为能量波长度
-        double convertedLen = splashLength * 0.75;
-        // 长度截断
-        double cappedLen = Math.min(convertedLen, EXPLOSION_LENGTH_CAP);
-        // 宽度规则：
-        // 1. 未达极限：宽度 = 转化长度 / 14（随长度成长）
-        // 2. 达到极限后：基础宽度 = 极限值 / 14（停止成长），超出长度以 1/28 比例提升宽度
-        // 3. 宽度不超过 极限值 / 10
-        double excessLen = Math.max(0, convertedLen - EXPLOSION_LENGTH_CAP);
-        double hw = cappedLen / 14.0 + excessLen / 28.0;
-        hw = Math.min(hw, EXPLOSION_LENGTH_CAP / 10.0);
+        // 解除能量波爆炸长度与宽度硬上限，按有效溅射长度自由缩放
+        double uncappedLen = Math.max(0.1, splashLength);
+        double hw = waveWidth(uncappedLen);
 
-        float targetCenterHW = (float) hw * EXPLOSION_CENTER_WIDTH_MULT;
-        float targetCenterLen = (float) cappedLen * EXPLOSION_CENTER_LENGTH_MULT;
-        float targetColorHW = (float) hw * EXPLOSION_COLOR_WIDTH_MULT;
-        float targetColorLen = (float) cappedLen * EXPLOSION_COLOR_LENGTH_MULT;
-        float targetOuterHW = (float) hw * EXPLOSION_OUTER_WIDTH_MULT;
-        float targetOuterLen = (float) cappedLen * EXPLOSION_OUTER_LENGTH_MULT;
+        float targetCenterHW = (float) (hw * 0.60);
+        float targetCenterLen = (float) (uncappedLen * 0.64);
+        float targetColorHW = (float) (hw * 0.80);
+        float targetColorLen = (float) (uncappedLen * 0.78);
+        float targetOuterHW = (float) hw;
+        float targetOuterLen = (float) uncappedLen;
 
         float[] colors = getColors(colorType);
 
-        // 根据波大小动态计算持续时间：越大存在越久
-        // 基础11 ticks + 中心层长度 × 2.0，使大波有足够时间展示
-        int durationTicks = TOTAL_DURATION_TICKS + Math.round(targetCenterLen * 0.5f);
+        // 根据波大小动态计算持续时间（过大时平滑封顶持续时间，避免超长波滞留过久）
+        int durationTicks = TOTAL_DURATION_TICKS + Math.min(12, Math.round(targetCenterLen * 0.5f));
 
         waves.add(new WaveVisualData(-1, positionSyncEntityId, x, y, z, dirX, dirY, dirZ, false, currentTime,
             targetCenterHW, targetCenterLen, targetColorHW, targetColorLen, targetOuterHW, targetOuterLen,
@@ -207,64 +198,13 @@ public class EnergyWaveVisualManager {
         ));
     }
 
-    /**
-     * 渲染事件处理器：自动分发到体积或矢量渲染器。
-     * 光影模式下使用保存矩阵机制兼容Iris composite pass：
-     * - AFTER_PARTICLES：保存正确的矩阵（Iris composite之前）
-     * - composite 之后：由 {@link #onRenderLevelLastEvent} 用保存的矩阵补画
-     *   （1.19.2 没有 AFTER_LEVEL，等价时机是 GameRenderer 派发的 RenderLevelLastEvent）
-     */
-    public static void onRenderLevelLast(RenderLevelStageEvent event) {
-        Minecraft mc = Minecraft.getInstance();
-        if (mc.level == null) return;
-
-        // 阴影pass中跳过渲染
-        if (ShaderModCompat.isRenderingShadows()) return;
-
-        long currentTime = mc.level.getGameTime();
-        waves.removeIf(w -> w.isExpired(currentTime));
-        if (waves.isEmpty()) return;
-
-        boolean shaderActive = ShaderModCompat.isShaderPackInUse();
-
-        if (shaderActive) {
-            // 光影模式：composite 之前只保存矩阵，composite 之后补画
-            if (event.getStage() == RenderLevelStageEvent.Stage.AFTER_PARTICLES) {
-                // Iris composite之前：保存正确的矩阵状态
-                savedProjectionMatrix = new Matrix4f(RenderSystem.getProjectionMatrix());
-                savedModelViewMatrix = new Matrix4f(RenderSystem.getModelViewStack().last().pose());
-                savedPoseStackMatrix = new Matrix4f(event.getPoseStack().last().pose());
-                savedPartialTicks = event.getPartialTick();
-            }
-        } else {
-            // 非光影模式：直接在AFTER_PARTICLES渲染
-            if (event.getStage() == RenderLevelStageEvent.Stage.AFTER_PARTICLES) {
-                EnergyWaveVolumetricRenderer.renderWaves(event, waves);
-            }
-        }
+    public static boolean hasWaves(long time) {
+        waves.removeIf(wave -> wave.isExpired(time));
+        return !waves.isEmpty();
     }
 
-    /**
-     * 1.19.2 的"composite 之后"渲染入口（对应 1.20.1 的 AFTER_LEVEL）。
-     * <p>
-     * RenderLevelLastEvent 由 GameRenderer 在 LevelRenderer.renderLevel 返回后派发，
-     * Iris 已在 renderLevel 的 RETURN 处执行完 composite；此时 shouldOverrideShaders()=false，
-     * 自定义 ShaderInstance 可以正常写颜色。
-     */
-    public static void onRenderLevelLastEvent(RenderLevelLastEvent event) {
-        if (!ShaderModCompat.isShaderPackInUse()) return;
-        if (savedProjectionMatrix == null || savedModelViewMatrix == null || savedPoseStackMatrix == null) return;
-
-        Minecraft mc = Minecraft.getInstance();
-        if (mc.level == null) return;
-
-        long currentTime = mc.level.getGameTime();
-        waves.removeIf(w -> w.isExpired(currentTime));
-        if (waves.isEmpty()) return;
-
-        EnergyWaveVolumetricRenderer.renderWavesWithSavedMatrices(
-                savedPartialTicks, mc.gameRenderer.getMainCamera().getPosition(), waves,
-                savedProjectionMatrix, savedModelViewMatrix, savedPoseStackMatrix);
+    public static void render(WorldEffectRender.Frame frame, RenderTarget target, int depth) {
+        EnergyWaveVolumetricRenderer.renderWaves(frame, waves, target, depth);
     }
 
     /**
@@ -494,5 +434,8 @@ public class EnergyWaveVisualManager {
         public boolean isDynamic() {
             return dynamic;
         }
+    }
+    public static void clear() {
+        waves.clear();
     }
 }

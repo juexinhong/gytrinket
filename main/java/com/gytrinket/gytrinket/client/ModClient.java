@@ -2,11 +2,10 @@ package com.gytrinket.gytrinket.client;
 
 import com.gytrinket.gytrinket.blocks.ModBlockEntities;
 import com.gytrinket.gytrinket.core.attack_mode.electric_discharge.client.LightningRenderManager;
-import com.gytrinket.gytrinket.core.entity.construct.drone.client.renderer.DroneBulletTrailManager;
-import com.gytrinket.gytrinket.client.effect.energywave.EnergyWaveVisualManager;
 import com.gytrinket.gytrinket.client.effect.particle.ShieldParticleRenderEvent;
 import com.gytrinket.gytrinket.client.effect.particle.ShieldParticleTickEvent;
 import com.gytrinket.gytrinket.client.world.IslandSky;
+import com.gytrinket.gytrinket.client.effect.WorldEffectRender;
 import com.gytrinket.gytrinket.client.shader.ModShaders;
 import com.gytrinket.gytrinket.core.entity.construct.drone.ModEntities;
 import com.gytrinket.gytrinket.core.entity.meteor.MeteorEntities;
@@ -64,13 +63,12 @@ public class ModClient {
         });
 
         MinecraftForge.EVENT_BUS.addListener(LightningRenderManager::onRenderLevelLast);
+        MinecraftForge.EVENT_BUS.addListener(WorldEffectRender::onRenderStage);
+        MinecraftForge.EVENT_BUS.addListener(WorldEffectRender::onRenderLevelLast);
         MinecraftForge.EVENT_BUS.addListener(LightningRenderManager::onRenderLevelLastEvent);
-        MinecraftForge.EVENT_BUS.addListener(EnergyWaveVisualManager::onRenderLevelLast);
-        MinecraftForge.EVENT_BUS.addListener(EnergyWaveVisualManager::onRenderLevelLastEvent);
         // 光影孤岛天空补画：必须在护盾粒子/能量波之前（HIGHEST），粒子才能叠在天空上
         MinecraftForge.EVENT_BUS.addListener(net.minecraftforge.eventbus.api.EventPriority.HIGHEST,
                 IslandSky::onRenderLevelLast);
-        MinecraftForge.EVENT_BUS.addListener(DroneBulletTrailManager::onRenderLevelLast);
         ShieldParticleRenderEvent.init();
         ShieldParticleTickEvent.init();
         com.gytrinket.gytrinket.client.attack_mode.burst_fire.BurstFireClientHandler.init();
@@ -133,6 +131,22 @@ public class ModClient {
                 DefaultVertexFormat.POSITION_TEX
             ),
             ModShaders::setEnergyWaveVolShader
+        );
+        event.registerShader(
+            new ShaderInstance(
+                event.getResourceManager(),
+                new ResourceLocation(com.gytrinket.gytrinket.gytrinket.MODID, "gytrinket_reflect_shield_vol"),
+                DefaultVertexFormat.POSITION_TEX
+            ),
+            ModShaders::setReflectShieldVolShader
+        );
+        event.registerShader(
+            new ShaderInstance(
+                event.getResourceManager(),
+                new ResourceLocation(com.gytrinket.gytrinket.gytrinket.MODID, "gytrinket_bullet_trail"),
+                DefaultVertexFormat.POSITION_TEX_COLOR
+            ),
+            ModShaders::setBulletTrailShader
         );
         event.registerShader(
             new ShaderInstance(

@@ -21,8 +21,8 @@ import java.util.Set;
  */
 public final class NetChannel {
 
-    public static final String PROTOCOL_VERSION = "2";
-    public static final int EXPECTED_MESSAGES = 65;
+    public static final String PROTOCOL_VERSION = "4";
+    public static final int EXPECTED_MESSAGES = 66;
 
     public static final SimpleChannel INSTANCE = NetworkRegistry.newSimpleChannel(
             new ResourceLocation("gytrinket", "main"),

@@ -105,6 +105,34 @@ public class IgniteManager {
     }
 
     /**
+     * 对目标施加或刷新不可叠加的同名点燃（还原《Nova Drift》同源点燃不叠层、重复命中刷新 3 秒持续时间的机制）。
+     */
+    public static void applyOrRefreshIgnite(LivingEntity target, IIgniteSource source, String igniteName) {
+        applyOrRefreshIgnite(target, igniteName, (float) Config.getIgniteDefaultDamage(), source, Config.getIgniteDefaultDuration());
+    }
+
+    /**
+     * 对目标施加或刷新不可叠加的同名点燃（自定义伤害与秒数）。
+     */
+    public static void applyOrRefreshIgnite(LivingEntity target, String igniteName, float damagePerTick, IIgniteSource source, int durationSeconds) {
+        if (target == null || target.isDeadOrDying()) {
+            return;
+        }
+        int durationTicks = durationSeconds * 20 + 1;
+        long currentTick = target.getLevel().getGameTime();
+        List<IgniteData> igniteDataList = getOrCreateIgniteDataList(target.getUUID());
+        for (IgniteData existing : igniteDataList) {
+            if (existing.getIgniteName().equals(igniteName) && existing.isIgniting()) {
+                existing.refresh(currentTick, durationTicks, damagePerTick, source);
+                return;
+            }
+        }
+        IgniteData newIgniteData = new IgniteData(target, igniteName, damagePerTick, source, durationTicks, false);
+        newIgniteData.startIgnite(currentTick);
+        igniteDataList.add(newIgniteData);
+    }
+
+    /**
      * 获取或创建实体的点燃数据列表
      * @param targetUUID 目标UUID
      * @return 点燃数据列表

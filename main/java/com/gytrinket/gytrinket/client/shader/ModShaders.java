@@ -109,6 +109,17 @@ public class ModShaders {
         return lightningVolShader;
     }
 
+    private static ShaderInstance lightningCompositeShader;
+
+    public static void setLightningCompositeShader(ShaderInstance shader) {
+        lightningCompositeShader = shader;
+    }
+
+    @Nullable
+    public static ShaderInstance getLightningCompositeShader() {
+        return lightningCompositeShader;
+    }
+
     // ===== IslandSky 着色器（孤岛维度全程序化星云天空） =====
 
     private static ShaderInstance islandSkyShader;

@@ -237,11 +237,23 @@ public class NetworkHandler {
     }
 
     public static void sendLightningToAll(net.minecraft.server.level.ServerLevel level, List<com.gytrinket.gytrinket.core.attack_mode.electric_discharge.ElectricDischargeManager.LightningSegment> segments) {
-        INSTANCE.send(PacketDistributor.ALL.noArg(), new LightningRenderMessage(segments));
+        sendLightningToAll(level, segments, 6, -1.0f);
     }
 
     public static void sendLightningToAll(net.minecraft.server.level.ServerLevel level, List<com.gytrinket.gytrinket.core.attack_mode.electric_discharge.ElectricDischargeManager.LightningSegment> segments, int duration, float maxWidth) {
-        INSTANCE.send(PacketDistributor.ALL.noArg(), new LightningRenderMessage(segments, duration, maxWidth));
+        if (segments.isEmpty()) return;
+        var first = segments.get(0);
+        var bounds = new net.minecraft.world.phys.AABB(first.start(), first.end());
+        for (var segment : segments) {
+            bounds = bounds.minmax(new net.minecraft.world.phys.AABB(segment.start(), segment.end()));
+        }
+        bounds = bounds.inflate(Math.max(96, 16 * level.getServer().getPlayerList().getViewDistance()));
+        LightningRenderMessage message = null;
+        for (ServerPlayer viewer : level.players()) {
+            if (!bounds.contains(viewer.position())) continue;
+            if (message == null) message = new LightningRenderMessage(segments, duration, maxWidth);
+            INSTANCE.send(PacketDistributor.PLAYER.with(() -> viewer), message);
+        }
     }
 
     /**

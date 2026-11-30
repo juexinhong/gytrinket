@@ -4,6 +4,9 @@ import com.gytrinket.gytrinket.client.compat.ShaderModCompat;
 import com.gytrinket.gytrinket.client.shader.ModShaders;
 import com.gytrinket.gytrinket.core.attack_mode.electric_discharge.ElectricDischargeManager;
 import com.gytrinket.gytrinket.core.attack_mode.electric_discharge.LightningRenderData;
+import com.mojang.blaze3d.pipeline.RenderTarget;
+import com.mojang.blaze3d.pipeline.TextureTarget;
+import com.mojang.blaze3d.platform.GlStateManager;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.*;
 import net.minecraft.client.Minecraft;
@@ -11,421 +14,464 @@ import net.minecraft.client.renderer.ShaderInstance;
 import net.minecraft.util.Mth;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.client.event.RenderLevelStageEvent;
+import net.minecraftforge.client.event.RenderLevelLastEvent;
 import com.mojang.math.Matrix4f;
+import org.lwjgl.opengl.GL13;
+import org.lwjgl.system.MemoryStack;
+import org.lwjgl.opengl.GL11;
+import org.lwjgl.opengl.GL12;
+import org.lwjgl.opengl.GL14;
+import org.lwjgl.opengl.GL30;
 
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.FloatBuffer;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.CopyOnWriteArrayList;
 
 /**
- * 闪电体积渲染器（逐段渲染）。
+ * 闪电体积场渲染器（GL_MAX 统一等离子体场 + 单次屏幕合成）。
  * <p>
- * 每条闪电段（节点到节点）作为独立胶囊体渲染，延申/消退在 Java 端按根距计算。
- * 端帽上的描边在着色器内被抑制，避免在连接处出现圆形分割。
+ * 渲染架构：
+ * <ol>
+ *   <li>将所有可见闪电段打包上传至 {@code GL_RGBA32F} 数据纹理，仅用一次批量绘制将全部闪电段渲染到离屏场缓冲；</li>
+ *   <li>离屏场缓冲使用 {@code GL_MAX} 混合方程累积 4 通道等离子体场
+ *       {@code (whiteCore, cyanCore, sqrt(innerCorona), sqrt(outerBloom))}。
+ *       由于单调递减函数满足 {@code max(f(d1), f(d2)) == f(min(d1, d2))}，
+ *       相邻线段在任意锐角拐点与多叉节点处自动形成精确 SDF 并集，彻底消除拐点透明度叠加导致的亮斑；</li>
+ *   <li>在着色器内基于精确段中心深度对照 {@code SceneDepth} 完成方块/实体遮挡（原生与 Iris 光影统一路径）；</li>
+ *   <li>最后通过单次全屏合成着色器将统一的等离子体场按物理空气电离色带预乘混合回主场景。</li>
+ * </ol>
  */
 public class LightningRenderManager {
-    private static final List<LightningRenderData> lightningDataList = new CopyOnWriteArrayList<>();
+    private static final List<LightningRenderData> lightningDataList = new ArrayList<>();
+    private static final int DEFAULT_DURATION_TICKS = 6;
+    private static final int INITIAL_SEG_CAPACITY = 256;
 
-    // ===== 动画常量 =====
-    /** 闪电前端（延申中）的亮度 */
-    private static final float HEAD_BRIGHTNESS = 15.0f;
-    /** 消退结束时的最低亮度（从15消退至10） */
-    private static final float MIN_BRIGHTNESS = 10.0f;
-    /** 消退终点蓝色 */
-    private static final float[] BLUE_COLOR = {0.35f, 0.65f, 1.0f};
-    /** 辉光范围（格），用于包围盒外扩和着色器辉光衰减 */
-    private static final float GLOW_RANGE = 0.18f;
+    // ===== 离屏场缓冲与段数据纹理 =====
+    private static TextureTarget lightningTarget;
+    private static int segDataTexId = -1;
+    private static int segDataCapacity = 0;
+    private static FloatBuffer segDataBuffer;
 
     // ===== 光影兼容：保存的矩阵状态 =====
-    private static Matrix4f savedProjectionMatrix = null;
-    private static Matrix4f savedModelViewMatrix = null;
-    private static Matrix4f savedPoseStackMatrix = null;
+    private static Frame deferredFrame;
 
     public static void addLightning(List<ElectricDischargeManager.LightningSegment> segments) {
-        addLightning(segments, 6, -1.0f);
+        addLightning(segments, DEFAULT_DURATION_TICKS, -1.0f);
     }
 
     /**
      * 添加闪电线段到渲染列表。
      * <p>
-     * duration 为基础持续时间（tick，默认 2 刻）；主干每增加一段，总时间增加 0.5 刻，
-     * 最后向下取整。分支的段数不计入时间（分支随主干时间分配，不额外延长闪电）。
+     * 默认持续时间（6 刻）随主干长度对数微增，使短闪电利落干脆、长闪电有充足延申与回击余辉；
+     * 显式传入其他 duration 时直接遵循调用方设定。
      */
     public static void addLightning(List<ElectricDischargeManager.LightningSegment> segments, int duration, float maxWidth) {
+        if (segments == null || segments.isEmpty()) return;
         long currentTime = Minecraft.getInstance().level != null ? Minecraft.getInstance().level.getGameTime() : 0;
 
-        double totalLength = 0;
-        for (ElectricDischargeManager.LightningSegment segment : segments) {
-            totalLength += segment.start().distanceTo(segment.end());
-        }
-
-        // 主干段数：从第一段开始连续相连的段（遇到断点即为主干结束，之后的段为分支）
-        int mainChainSegments = 1;
-        if (!segments.isEmpty()) {
-            for (int i = 1; i < segments.size(); i++) {
-                if (segments.get(i).start().distanceTo(segments.get(i - 1).end()) < 1e-6) {
-                    mainChainSegments++;
-                } else {
-                    break;
-                }
+        double totalLength = 0.0;
+        double mainLength = 0.0;
+        boolean inMainChain = true;
+        for (int i = 0; i < segments.size(); i++) {
+            ElectricDischargeManager.LightningSegment segment = segments.get(i);
+            double segLen = segment.start().distanceTo(segment.end());
+            totalLength += segLen;
+            if (i > 0 && inMainChain && segment.start().distanceToSqr(segments.get(i - 1).end()) > 1e-12) {
+                inMainChain = false;
+            }
+            if (inMainChain) {
+                mainLength += segLen;
             }
         }
 
-        // 总时间 = 基础时间 + 主干每增加一段加 0.5 刻，向下取整
-        double durationD = Math.max(1, duration) + 0.3 * (mainChainSegments - 1);
-        int totalDuration = (int) Math.floor(durationD);
+        int totalDuration;
+        if (duration == DEFAULT_DURATION_TICKS) {
+            double scaled = DEFAULT_DURATION_TICKS + Math.min(6.0, 2.2 * Math.log1p(mainLength / 4.0));
+            totalDuration = Math.max(7, (int) Math.floor(scaled));
+        } else {
+            totalDuration = Math.max(2, duration);
+        }
+
         lightningDataList.add(new LightningRenderData(segments, currentTime, totalDuration, totalLength, maxWidth));
     }
 
-    /**
-     * 渲染事件处理器：自动分发到光影/非光影渲染路径。
-     */
+    public static void clear() {
+        lightningDataList.clear();
+        deferredFrame = null;
+
+        TextureTarget oldTarget = lightningTarget;
+        lightningTarget = null;
+        int oldTex = segDataTexId;
+        segDataTexId = -1;
+        segDataCapacity = 0;
+        segDataBuffer = null;
+
+        if (oldTarget != null || oldTex > 0) {
+            Runnable release = () -> {
+                if (oldTarget != null) oldTarget.destroyBuffers();
+                if (oldTex > 0) GlStateManager._deleteTexture(oldTex);
+            };
+            if (RenderSystem.isOnRenderThread()) {
+                release.run();
+            } else {
+                RenderSystem.recordRenderCall(release::run);
+            }
+        }
+    }
+
+
     public static void onRenderLevelLast(RenderLevelStageEvent event) {
+
+        if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_PARTICLES
+                || ShaderModCompat.isRenderingShadows()) return;
+        deferredFrame = null;
         Minecraft mc = Minecraft.getInstance();
-        if (mc.level == null) return;
+        if (mc.level == null || lightningDataList.isEmpty()) return;
 
-        if (ShaderModCompat.isRenderingShadows()) return;
-
-        long currentTime = mc.level.getGameTime();
-        lightningDataList.removeIf(data -> data.isExpired(currentTime));
+        long time = mc.level.getGameTime();
+        lightningDataList.removeIf(data -> data.isExpired(time));
         if (lightningDataList.isEmpty()) return;
 
-        boolean shaderActive = ShaderModCompat.isShaderPackInUse();
-
-        if (shaderActive) {
-            // 光影：composite 之前只保存矩阵，composite 之后由 onRenderLevelLastEvent 补画
-            if (event.getStage() == RenderLevelStageEvent.Stage.AFTER_PARTICLES) {
-                savedProjectionMatrix = new Matrix4f(RenderSystem.getProjectionMatrix());
-                savedModelViewMatrix = new Matrix4f(RenderSystem.getModelViewStack().last().pose());
-                savedPoseStackMatrix = new Matrix4f(event.getPoseStack().last().pose());
-            }
+        // 两个 Forge 版本都在事件 PoseStack 内提供相机旋转。顶点已减去相机位置。
+        Frame frame = new Frame(event.getProjectionMatrix().copy(), event.getPoseStack().last().pose().copy(),
+                event.getCamera().getPosition(), time + (double) event.getPartialTick());
+        if (ShaderModCompat.isShaderPackInUse()) {
+            deferredFrame = frame;
         } else {
-            // 非光影：AFTER_PARTICLES 渲染（与 1.20.1 旧版闪电/护盾粒子一致：顶点矩阵预变换 + 默认 modelview）
-            if (event.getStage() == RenderLevelStageEvent.Stage.AFTER_PARTICLES) {
-                render(event);
-            }
+            RenderTarget main = mc.getMainRenderTarget();
+            renderFieldAndComposite(main, main.getDepthTextureId(), frame);
         }
     }
 
-    /**
-     * 1.19.2 的"composite 之后"渲染入口（对应 1.20.1 的 AFTER_LEVEL）。
-     * RenderLevelLastEvent 由 GameRenderer 在 LevelRenderer.renderLevel 返回后派发，
-     * 晚于 Iris 的 finalizeLevelRendering；此时 shouldOverrideShaders()=false，自定义着色器可正常写颜色。
-     */
-    public static void onRenderLevelLastEvent(net.minecraftforge.client.event.RenderLevelLastEvent event) {
-        if (!ShaderModCompat.isShaderPackInUse()) return;
-        if (savedProjectionMatrix == null || savedModelViewMatrix == null || savedPoseStackMatrix == null) {
-            return;
-        }
-        Minecraft mc = Minecraft.getInstance();
-        if (mc.level == null) return;
-        renderWithSavedMatrices(mc.gameRenderer.getMainCamera().getPosition());
+    public static void onRenderLevelLastEvent(RenderLevelLastEvent event) {
+        renderDeferred();
     }
 
-    /**
-     * 非光影模式：在 AFTER_PARTICLES 直接渲染。
-     * 与护盾粒子（1.20.1 验证能显示）一致：poseStack.translate(-camPos) + 世界坐标顶点预变换，
-     * ModelViewMat 由 drawWithShader 自动设置，InvModelViewMat = vertexMatrix 的逆。
-     */
-    private static void render(RenderLevelStageEvent event) {
-        Minecraft mc = Minecraft.getInstance();
-        ShaderInstance shader = ModShaders.getLightningVolShader();
-        if (shader == null) return;
-
-        Vec3 camPos = event.getCamera().getPosition();
-        PoseStack poseStack = event.getPoseStack();
-
-        long currentTime = mc.level.getGameTime();
-
-        RenderSystem.enableBlend();
-        RenderSystem.blendFunc(com.mojang.blaze3d.platform.GlStateManager.SourceFactor.SRC_ALPHA,
-                com.mojang.blaze3d.platform.GlStateManager.DestFactor.ONE_MINUS_SRC_ALPHA);
-        RenderSystem.disableCull();
-        RenderSystem.depthMask(false);
-
-        poseStack.pushPose();
-        poseStack.translate(-camPos.x, -camPos.y, -camPos.z);
-        Matrix4f vertexMatrix = new Matrix4f(poseStack.last().pose());
-        Matrix4f invModelView = vertexMatrix.copy();
-        invModelView.invert();
-
-        RenderSystem.setShader(() -> shader);
-
-        for (LightningRenderData data : lightningDataList) {
-            renderData(shader, vertexMatrix, invModelView, data, camPos, currentTime, true);
-        }
-
-        poseStack.popPose();
-
-        RenderSystem.depthMask(true);
-        RenderSystem.enableCull();
-        RenderSystem.disableBlend();
+    private static void renderDeferred() {
+        Frame frame = deferredFrame;
+        deferredFrame = null;
+        if (frame == null || !ShaderModCompat.isShaderPackInUse() || ShaderModCompat.isRenderingShadows()) return;
+        RenderTarget main = Minecraft.getInstance().getMainRenderTarget();
+        int depthTexture = ShaderModCompat.getIrisDepthTexture();
+        renderFieldAndComposite(main, depthTexture > 0 ? depthTexture : main.getDepthTextureId(), frame);
     }
 
-    /** 光影模式：在 composite 之后使用保存的矩阵渲染（对应 1.20.1 的 AFTER_LEVEL）。 */
-    private static void renderWithSavedMatrices(Vec3 camPos) {
-        if (savedProjectionMatrix == null || savedModelViewMatrix == null || savedPoseStackMatrix == null) {
-            return;
-        }
-        Minecraft mc = Minecraft.getInstance();
-        ShaderInstance shader = ModShaders.getLightningVolShader();
-        if (shader == null) return;
+    private static final BufferBuilder BUFFER = new BufferBuilder(8192);
 
-        long currentTime = mc.level.getGameTime();
+    private static void renderFieldAndComposite(RenderTarget scene, int sceneDepth, Frame frame) {
+        ShaderInstance fieldShader = ModShaders.getLightningVolShader();
+        ShaderInstance compositeShader = ModShaders.getLightningCompositeShader();
+        if (fieldShader == null || compositeShader == null || scene.viewWidth <= 0 || scene.viewHeight <= 0) return;
 
-        Matrix4f irisProjection = new Matrix4f(RenderSystem.getProjectionMatrix());
-        RenderSystem.setProjectionMatrix(savedProjectionMatrix);
-
-        com.mojang.blaze3d.vertex.PoseStack modelViewStack = RenderSystem.getModelViewStack();
-        modelViewStack.pushPose();
-        // 顶点矩阵用 AFTER_PARTICLES 保存的事件 poseStack（相机旋转 R，与能量波光影路径一致），
-        // 而不是 modelViewStack（Iris 在 AFTER_LEVEL 可能已修改，导致渲染偏移）
-        modelViewStack.setIdentity();
-        Matrix4f vertexMatrix = new Matrix4f(savedPoseStackMatrix);
-        Matrix4f invModelView = vertexMatrix.copy();
-        invModelView.invert();
-
-        RenderSystem.enableBlend();
-        RenderSystem.defaultBlendFunc();
-        RenderSystem.disableCull();
-        RenderSystem.depthMask(false);
-
-        for (LightningRenderData data : lightningDataList) {
-            renderData(shader, vertexMatrix, invModelView, data, camPos, currentTime, false);
-        }
-
-        RenderSystem.depthMask(true);
-        RenderSystem.enableCull();
-        RenderSystem.disableBlend();
-
-        modelViewStack.popPose();
-        RenderSystem.setProjectionMatrix(irisProjection);
-        RenderSystem.depthMask(true);
-        RenderSystem.enableCull();
-        RenderSystem.disableBlend();
-    }
-
-    /**
-     * 渲染一条闪电的所有分段：按渐进式延申生命周期计算可见状态，逐段绘制胶囊体。
-     */
-    private static void renderData(ShaderInstance shader, Matrix4f vertexMatrix, Matrix4f invModelView,
-                                   LightningRenderData data, Vec3 camPos, long currentTime, boolean worldSpace) {
-        List<ElectricDischargeManager.LightningSegment> segments = data.getSegments();
+        List<SegmentGpuData> segments = collectVisibleSegments(frame.camera(), frame.time());
         if (segments.isEmpty()) return;
 
-        double totalLength = data.getTotalLength();
-        if (totalLength <= 0) return;
+        int readFramebuffer = GL11.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING);
+        int drawFramebuffer = GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING);
+        int activeTexture = GL11.glGetInteger(GL13.GL_ACTIVE_TEXTURE);
+        RenderSystem.activeTexture(GL13.GL_TEXTURE0);
+        int texture0 = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
+        RenderSystem.activeTexture(GL13.GL_TEXTURE1);
+        int texture1 = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
+        RenderSystem.activeTexture(GL13.GL_TEXTURE0);
 
-        Vec3 origin = segments.get(0).start();
+        boolean depthTest = GL11.glIsEnabled(GL11.GL_DEPTH_TEST);
+        boolean depthMask = GL11.glGetBoolean(GL11.GL_DEPTH_WRITEMASK);
+        boolean cull = GL11.glIsEnabled(GL11.GL_CULL_FACE);
+        int cullFace = GL11.glGetInteger(GL11.GL_CULL_FACE_MODE);
+        boolean blend = GL11.glIsEnabled(GL11.GL_BLEND);
+        int blendRgb = GL11.glGetInteger(org.lwjgl.opengl.GL20.GL_BLEND_EQUATION_RGB);
+        int blendAlpha = GL11.glGetInteger(org.lwjgl.opengl.GL20.GL_BLEND_EQUATION_ALPHA);
+        int sourceRgb = GL11.glGetInteger(GL14.GL_BLEND_SRC_RGB);
+        int destRgb = GL11.glGetInteger(GL14.GL_BLEND_DST_RGB);
+        int sourceAlpha = GL11.glGetInteger(GL14.GL_BLEND_SRC_ALPHA);
+        int destAlpha = GL11.glGetInteger(GL14.GL_BLEND_DST_ALPHA);
 
-        int extendTicks = data.getExtendTicks();
-        int fadeTicks = data.getFadeTicks();
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            var viewport = stack.mallocInt(4);
+            GL11.glGetIntegerv(GL11.GL_VIEWPORT, viewport);
+            var colorMask = stack.malloc(4);
+            GL11.glGetBooleanv(GL11.GL_COLOR_WRITEMASK, colorMask);
+            try {
+                int width = scene.viewWidth;
+                int height = scene.viewHeight;
+                ensureOffscreenTarget(width, height);
+                lightningTarget.bindWrite(true);
 
-        float maxWidth;
-        float minWidth;
-        float maxWidthOverride = data.getMaxWidthOverride();
-        if (maxWidthOverride > 0) {
-            maxWidth = maxWidthOverride;
-            minWidth = maxWidth * 0.05f;
-        } else {
-            double defaultLength = 6.0;
-            double scaleRatio = Math.max(0.3, 1 + (totalLength / defaultLength - 1) * 0.25);
-            maxWidth = 0.08f * (float) scaleRatio;
-            minWidth = 0.01f * (float) scaleRatio;
-        }
+                RenderSystem.colorMask(true, true, true, true);
+                GL30.glClearBufferfv(GL11.GL_COLOR, 0, stack.floats(0f, 0f, 0f, 0f));
+                RenderSystem.disableDepthTest();
+                RenderSystem.depthMask(false);
+                RenderSystem.enableCull();
+                GL11.glCullFace(GL11.GL_FRONT);
 
-        // 收集可见段，按透明度升序绘制：重叠处最后绘制的是最不透明者，避免透明度叠加产生亮斑
-        List<RenderJob> jobs = new ArrayList<>();
+                fieldShader.MODEL_VIEW_MATRIX.set(frame.view());
+                fieldShader.PROJECTION_MATRIX.set(frame.projection());
+                fieldShader.setSampler("SceneDepth", Math.max(0, sceneDepth));
+                setUniformSafe(fieldShader, "UseSceneDepth", sceneDepth > 0 ? 1.0f : 0.0f);
+                setUniformSafe(fieldShader, "ViewportSize", (float) width, (float) height);
+                setUniformSafe(fieldShader, "Time", (float) (frame.time() % 48000.0));
 
-        // 将平铺线段分组为连续链（主路径 + 各分支）
-        List<List<ElectricDischargeManager.LightningSegment>> chains = new ArrayList<>();
-        List<ElectricDischargeManager.LightningSegment> currentChain = new ArrayList<>();
-        Vec3 lastEnd = null;
-        for (ElectricDischargeManager.LightningSegment seg : segments) {
-            if (lastEnd != null && seg.start().distanceTo(lastEnd) > 1e-6) {
-                chains.add(currentChain);
-                currentChain = new ArrayList<>();
-            }
-            currentChain.add(seg);
-            lastEnd = seg.end();
-        }
-        if (!currentChain.isEmpty()) {
-            chains.add(currentChain);
-        }
-
-        for (List<ElectricDischargeManager.LightningSegment> chain : chains) {
-            double chainLen = 0;
-            for (ElectricDischargeManager.LightningSegment seg : chain) {
-                chainLen += seg.start().distanceTo(seg.end());
-            }
-            if (chainLen <= 1e-4) continue;
-
-            Vec3 chainStart = chain.get(0).start();
-            double chainStartDist = origin.distanceTo(chainStart);
-            float chainStartFrac = (float) Math.min(1.0, chainStartDist / totalLength);
-            // 链起点半径 = 主路径在该位置（分叉点）的全局半径，保证与主干连续
-            float chainStartRadius = minWidth + (maxWidth - minWidth) * (1.0f - (float) Math.sqrt(chainStartFrac));
-
-            double cumLen = 0;
-
-            for (ElectricDischargeManager.LightningSegment segment : chain) {
-                Vec3 start = segment.start();
-                Vec3 end = segment.end();
-
-                double distanceFromOrigin = origin.distanceTo(start);
-                double segLen = start.distanceTo(end);
-                if (segLen <= 1e-4) continue;
-
-                float segStartFrac = (float) Math.min(1.0, distanceFromOrigin / totalLength);
-                float segEndFrac = (float) Math.min(1.0, (distanceFromOrigin + segLen) / totalLength);
-
-                float segStartTime = data.getStartTime() + extendTicks * segStartFrac;
-                float segEndTime = data.getStartTime() + extendTicks * segEndFrac;
-
-                // 尚未延申到该段：不渲染
-                if (currentTime < segStartTime) {
-                    cumLen += segLen;
-                    continue;
-                }
-
-                // 每段一旦点亮，渲染完整圆柱体
-                float fadeT = 0.0f;
-                if (currentTime >= segEndTime) {
-                    fadeT = (float) (currentTime - segEndTime) / fadeTicks;
-                    fadeT = Mth.clamp(fadeT, 0.0f, 1.0f);
-                    if (fadeT >= 1.0f) {
-                        cumLen += segLen;
-                        continue;
+                int maxTextureSize = GL11.glGetInteger(GL11.GL_MAX_TEXTURE_SIZE);
+                for (int offset = 0; offset < segments.size(); offset += maxTextureSize) {
+                    List<SegmentGpuData> batch = segments.subList(offset, Math.min(offset + maxTextureSize, segments.size()));
+                    uploadSegmentData(batch, maxTextureSize);
+                    fieldShader.setSampler("SegData", segDataTexId);
+                    BUFFER.begin(VertexFormat.Mode.TRIANGLES, DefaultVertexFormat.POSITION_TEX);
+                    for (int i = 0; i < batch.size(); i++) {
+                        appendSegmentBox(BUFFER, batch.get(i), i + 0.5f);
                     }
+                    drawPass(fieldShader, BUFFER.end(), GL14.GL_MAX, GlStateManager.DestFactor.ONE);
                 }
 
-                float alpha = 1.0f - fadeT;
-                float brightness = Mth.lerp(fadeT, HEAD_BRIGHTNESS, MIN_BRIGHTNESS);
-                float red, green, blue;
-                if (fadeT <= 0.0f) {
-                    red = 1.0f;
-                    green = 1.0f;
-                    blue = 1.0f;
-                } else {
-                    red = Mth.lerp(fadeT, 1.0f, BLUE_COLOR[0]);
-                    green = Mth.lerp(fadeT, 1.0f, BLUE_COLOR[1]);
-                    blue = Mth.lerp(fadeT, 1.0f, BLUE_COLOR[2]);
-                }
+                scene.bindWrite(true);
+                RenderSystem.disableCull();
+                compositeShader.setSampler("LightningField", lightningTarget.getColorTextureId());
+                BUFFER.begin(VertexFormat.Mode.TRIANGLES, DefaultVertexFormat.POSITION_TEX);
+                BUFFER.vertex(-1, -1, 0).uv(0, 0).endVertex();
+                BUFFER.vertex( 1, -1, 0).uv(1, 0).endVertex();
+                BUFFER.vertex( 1,  1, 0).uv(1, 1).endVertex();
+                BUFFER.vertex(-1, -1, 0).uv(0, 0).endVertex();
+                BUFFER.vertex( 1,  1, 0).uv(1, 1).endVertex();
+                BUFFER.vertex(-1,  1, 0).uv(0, 1).endVertex();
+                drawPass(compositeShader, BUFFER.end(), GL14.GL_FUNC_ADD, GlStateManager.DestFactor.ONE_MINUS_SRC_ALPHA);
+            } finally {
+                RenderSystem.colorMask(colorMask.get(0) != 0, colorMask.get(1) != 0,
+                        colorMask.get(2) != 0, colorMask.get(3) != 0);
+                GL11.glCullFace(cullFace);
+                if (cull) RenderSystem.enableCull(); else RenderSystem.disableCull();
+                if (depthTest) RenderSystem.enableDepthTest(); else RenderSystem.disableDepthTest();
+                RenderSystem.depthMask(depthMask);
+                org.lwjgl.opengl.GL20.glBlendEquationSeparate(blendRgb, blendAlpha);
+                GlStateManager._blendFuncSeparate(sourceRgb, destRgb, sourceAlpha, destAlpha);
+                if (blend) RenderSystem.enableBlend(); else RenderSystem.disableBlend();
 
-                // 半径：链内局部收窄（链起点粗、末端细）。
-                // 段数越少的分支，收窄越陡峭，尖端越细。
-                float localStart = (float) Math.min(1.0, cumLen / chainLen);
-                float localEnd = (float) Math.min(1.0, (cumLen + segLen) / chainLen);
-                float startRadius = minWidth + (chainStartRadius - minWidth) * (1.0f - (float) Math.sqrt(localStart));
-                float endRadius = minWidth + (chainStartRadius - minWidth) * (1.0f - (float) Math.sqrt(localEnd));
-
-                jobs.add(new RenderJob(alpha, start, end, startRadius, endRadius, red, green, blue, brightness));
-
-                cumLen += segLen;
+                GlStateManager._glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, readFramebuffer);
+                GlStateManager._glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, drawFramebuffer);
+                RenderSystem.viewport(viewport.get(0), viewport.get(1), viewport.get(2), viewport.get(3));
+                RenderSystem.activeTexture(GL13.GL_TEXTURE0);
+                RenderSystem.bindTexture(texture0);
+                RenderSystem.activeTexture(GL13.GL_TEXTURE1);
+                RenderSystem.bindTexture(texture1);
+                RenderSystem.activeTexture(activeTexture);
             }
-        }
-
-        jobs.sort((a, b) -> Float.compare(a.alpha, b.alpha));
-
-        // 两趟渲染：先画泛光底层（0），再画不透明的核心层（1）覆盖其上。
-        // 这样弯曲连接处由核心覆盖，泛光不产生连接描边。
-        for (RenderJob job : jobs) {
-            renderSegment(shader, vertexMatrix, invModelView, job.start, job.end,
-                    job.startRadius, job.endRadius, job.red, job.green, job.blue, job.alpha, job.brightness, camPos, 0.0f, worldSpace);
-        }
-        for (RenderJob job : jobs) {
-            renderSegment(shader, vertexMatrix, invModelView, job.start, job.end,
-                    job.startRadius, job.endRadius, job.red, job.green, job.blue, job.alpha, job.brightness, camPos, 1.0f, worldSpace);
         }
     }
 
-    /** 单个闪电段的渲染任务（按透明度升序排序，重叠处最不透明者胜出） */
-    private static final class RenderJob {
-        final float alpha;
-        final Vec3 start;
-        final Vec3 end;
-        final float startRadius;
-        final float endRadius;
-        final float red, green, blue, brightness;
-
-        RenderJob(float alpha, Vec3 start, Vec3 end, float startRadius, float endRadius,
-                  float red, float green, float blue, float brightness) {
-            this.alpha = alpha;
-            this.start = start;
-            this.end = end;
-            this.startRadius = startRadius;
-            this.endRadius = endRadius;
-            this.red = red;
-            this.green = green;
-            this.blue = blue;
-            this.brightness = brightness;
+    private static void drawPass(ShaderInstance shader, BufferBuilder.RenderedBuffer buffer, int equation,
+                                 GlStateManager.DestFactor destination) {
+        try {
+            shader.apply();
+            // 旧版 ShaderInstance.apply() 会应用 JSON 的 BlendMode，因此在绑定之后设置实际混合。
+            RenderSystem.enableBlend();
+            RenderSystem.blendEquation(equation);
+            RenderSystem.blendFuncSeparate(GlStateManager.SourceFactor.ONE, destination,
+                    GlStateManager.SourceFactor.ZERO, GlStateManager.DestFactor.ONE);
+            BufferUploader.draw(buffer);
+        } finally {
+            shader.clear();
         }
+    }
+
+    private record Frame(Matrix4f projection, Matrix4f view, Vec3 camera, double time) {}
+
+
+    /**
+     * 收集当前帧所有可见闪电段并计算生命周期动力学参数：
+     * 梯级先导延申 -> 主通道完成瞬间的回击爆闪 -> 高频复击闪烁与冷却收细消散。
+     */
+    private static List<SegmentGpuData> collectVisibleSegments(Vec3 camPos, double currentTime) {
+        List<SegmentGpuData> batch = new ArrayList<>(64);
+
+        for (LightningRenderData data : lightningDataList) {
+            List<LightningRenderData.Stroke> strokes = data.getStrokes();
+            if (strokes.isEmpty()) continue;
+
+            double age = currentTime - data.getStartTime();
+            float extendTicks = data.getExtendDuration();
+            float fadeTicks = data.getFadeDuration();
+            float seed = data.getBoltSeed();
+            double mainReach = Math.max(data.getMainReach(), 2.0);
+            float lengthScale = (float) Math.pow(mainReach / 6.0, 0.34);
+
+            float maxRadius;
+            float minRadius;
+            float maxWidthOverride = data.getMaxWidthOverride();
+            if (maxWidthOverride > 0.0f) {
+                maxRadius = maxWidthOverride;
+                minRadius = maxRadius * 0.08f;
+            } else {
+                // 更锐利的高压白炽细芯，避免粗塑料管感
+                maxRadius = 0.038f * lengthScale;
+                minRadius = 0.0040f * lengthScale;
+            }
+
+            // 主通道延申完毕瞬间触发全局回击爆闪（Return Stroke Surge）
+            float postExtend = (float) ((age - extendTicks) / Math.max(1.0f, fadeTicks));
+            float globalReturnSurge = (postExtend >= -0.06f && postExtend < 0.34f)
+                    ? (float) Math.exp(-Math.pow((postExtend - 0.03f) / 0.12f, 2.0))
+                    : 0.0f;
+
+            float restrikeCenter = 0.36f + seed * 0.18f;
+
+            // 还原 Nova Drift dischargeHalo：释放瞬间在护盾原点激发短促电离光晕，随后迅速散去
+            float flashWindow = Math.max(1.2f, extendTicks * 1.35f);
+            if (age >= 0.0 && age < flashWindow) {
+                Vec3 originRel = strokes.get(0).start().subtract(camPos);
+                double camDist = originRel.length();
+                if (camDist > 0.25) {
+                    float flashT = Mth.clamp((float) (age / flashWindow), 0.0f, 1.0f);
+                    float camComfort = Mth.clamp((float) ((camDist - 0.55) / 1.35), 0.20f, 1.0f);
+                    float flashAlpha = (1.0f - flashT) * (1.0f - flashT) * 0.88f * camComfort;
+                    float sparkRad = maxRadius * Mth.lerp(flashT, 1.45f, 0.30f);
+                    float haloGlow = Mth.clamp(Mth.lerp(flashT, maxRadius * 8.0f + 0.22f, maxRadius * 14.0f + 0.56f), 0.22f, 0.96f);
+                    float eps = 0.002f;
+                    batch.add(new SegmentGpuData(
+                            (float) originRel.x - eps, (float) originRel.y, (float) originRel.z, sparkRad,
+                            (float) originRel.x + eps, (float) originRel.y, (float) originRel.z, sparkRad,
+                            flashAlpha, 1.0f - 0.35f * flashT, haloGlow, seed,
+                            0.0f, 0.01f, 0.0f, 0.0f
+                    ));
+                }
+            }
+
+            for (LightningRenderData.Stroke stroke : strokes) {
+                float startTime = extendTicks * stroke.startFraction();
+                if (age <= startTime) continue;
+
+                float endTime = extendTicks * stroke.endFraction();
+                float travel = Mth.clamp((float) ((age - startTime) / Math.max(1e-5f, endTime - startTime)), 0.0f, 1.0f);
+
+                int depth = stroke.branchDepth();
+                float fadeRate = depth == 0 ? 1.0f : (depth == 1 ? 1.28f : 1.62f);
+                float branchIntensity = depth == 0 ? 1.0f : (depth == 1 ? 0.76f : 0.54f);
+                float surgeWeight = depth == 0 ? 1.0f : (depth == 1 ? 0.60f : 0.35f);
+
+                // 回击后整体协同消散（仅保留 18% 沿程波滞），避免根部先消失而末端悬空漂浮
+                float fadeStart = Mth.lerp(0.18f, (float) extendTicks, endTime);
+                float localFade = Mth.clamp((float) ((age - fadeStart) / Math.max(1e-4f, fadeTicks)) * fadeRate, 0.0f, 1.0f);
+                if (localFade >= 1.0f) continue;
+
+                Vec3 tipWorld = travel >= 1.0f ? stroke.end() : stroke.start().lerp(stroke.end(), travel);
+                Vec3 a = stroke.start().subtract(camPos);
+                Vec3 b = tipWorld.subtract(camPos);
+                if (a.distanceToSqr(b) < 1e-6) continue;
+
+                // 高压复击脉动 + 细微电离颤动
+                float restrike = (float) Math.exp(-Math.pow((localFade - restrikeCenter) / 0.07f, 2.0));
+                float microBuzz = 0.92f + 0.08f * (float) Math.sin(age * 5.2 + seed * 43.0);
+                float surge = globalReturnSurge * surgeWeight;
+                float flicker = Mth.clamp((0.88f + 0.24f * restrike) * microBuzz + 0.26f * surge, 0.0f, 1.35f);
+
+                // 通道半径：回击瞬间略微膨胀，随后随等离子体冷却逐步收细
+                float widthAnim = (1.0f + 0.22f * surge) * Mth.lerp(localFade, 1.0f, 0.44f);
+                float rStart = Mth.lerp(stroke.startWidthFactor(), minRadius, maxRadius) * widthAnim;
+                float rEndFull = Mth.lerp(stroke.endWidthFactor(), minRadius, maxRadius) * widthAnim;
+                float rEnd = Mth.lerp(travel, rStart, rEndFull);
+
+                float alpha = Mth.clamp((float) Math.pow(1.0f - localFade, 1.05) * flicker * branchIntensity, 0.0f, 1.0f);
+                float heat = travel < 0.99f
+                        ? 1.0f
+                        : Mth.clamp((float) Math.pow(1.0f - localFade, 1.30) + 0.40f * surge + 0.24f * restrike, 0.0f, 1.0f);
+
+                float segMaxRad = Math.max(rStart, rEnd);
+                // 丰盈的空气电离大气辉光半径：随通道粗细与闪电尺度协调扩张
+                float glowRange = Mth.clamp(segMaxRad * 9.2f + 0.14f * lengthScale, 0.18f, 0.95f);
+                float fracEnd = Mth.lerp(travel, stroke.startFraction(), stroke.endFraction());
+
+                batch.add(new SegmentGpuData(
+                        (float) a.x, (float) a.y, (float) a.z, rStart,
+                        (float) b.x, (float) b.y, (float) b.z, rEnd,
+                        alpha, heat, glowRange, seed,
+                        stroke.startFraction(), fracEnd, localFade, (float) depth
+                ));
+            }
+        }
+
+        return batch;
+    }
+
+    private static void ensureOffscreenTarget(int width, int height) {
+        if (lightningTarget == null || lightningTarget.width != width || lightningTarget.height != height) {
+            if (lightningTarget != null) {
+                lightningTarget.destroyBuffers();
+            }
+            lightningTarget = new TextureTarget(width, height, false, Minecraft.ON_OSX);
+            lightningTarget.setFilterMode(GL11.GL_LINEAR);
+        }
+    }
+
+    private static void uploadSegmentData(List<SegmentGpuData> batch, int maxTextureSize) {
+        int count = batch.size();
+        if (segDataTexId <= 0 || count > segDataCapacity) {
+            int newCapacity = Math.max(INITIAL_SEG_CAPACITY, segDataCapacity);
+            while (newCapacity < count) {
+                newCapacity = Math.min(maxTextureSize, newCapacity * 2);
+            }
+            if (segDataTexId <= 0) {
+                segDataTexId = GlStateManager._genTexture();
+            }
+            segDataCapacity = newCapacity;
+            segDataBuffer = ByteBuffer.allocateDirect(segDataCapacity * 16 * Float.BYTES)
+                    .order(ByteOrder.nativeOrder())
+                    .asFloatBuffer();
+
+            RenderSystem.bindTexture(segDataTexId);
+            GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_NEAREST);
+            GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_NEAREST);
+            GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_S, GL12.GL_CLAMP_TO_EDGE);
+            GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_T, GL12.GL_CLAMP_TO_EDGE);
+            GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL12.GL_TEXTURE_BASE_LEVEL, 0);
+            GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL12.GL_TEXTURE_MAX_LEVEL, 0);
+            GL11.glTexImage2D(GL11.GL_TEXTURE_2D, 0, GL30.GL_RGBA32F, 4, segDataCapacity, 0,
+                    GL11.GL_RGBA, GL11.GL_FLOAT, (FloatBuffer) null);
+        }
+
+        segDataBuffer.clear();
+        for (SegmentGpuData seg : batch) {
+            segDataBuffer.put(seg.ax).put(seg.ay).put(seg.az).put(seg.rStart);
+            segDataBuffer.put(seg.bx).put(seg.by).put(seg.bz).put(seg.rEnd);
+            segDataBuffer.put(seg.alpha).put(seg.heat).put(seg.glowRange).put(seg.seed);
+            segDataBuffer.put(seg.fracA).put(seg.fracB).put(seg.coolFade).put(seg.branchDepth);
+        }
+        segDataBuffer.flip();
+
+        RenderSystem.bindTexture(segDataTexId);
+        GL11.glPixelStorei(GL11.GL_UNPACK_ROW_LENGTH, 0);
+        GL11.glPixelStorei(GL11.GL_UNPACK_SKIP_ROWS, 0);
+        GL11.glPixelStorei(GL11.GL_UNPACK_SKIP_PIXELS, 0);
+        GL11.glPixelStorei(GL11.GL_UNPACK_ALIGNMENT, 4);
+        GL11.glTexSubImage2D(GL11.GL_TEXTURE_2D, 0, 0, 0, 4, count,
+                GL11.GL_RGBA, GL11.GL_FLOAT, segDataBuffer);
     }
 
     /**
-     * 为单个闪电段构建包围盒并设置着色器 uniform，绘制一个 3D 胶囊体。
-     *
-     * @param worldSpace true = 非光影路径（顶点世界坐标 + translate(-camPos) 预变换），
-     *                   SegStart/SegEnd 使用世界坐标（与 fsh 中 ro=世界坐标一致）；
-     *                   false = 光影路径（顶点相机相对坐标 + vertexMatrix=相机旋转 R），
-     *                   SegStart/SegEnd 使用相机相对坐标（与 fsh 中 ro=相机相对一致）。
+     * 为单个闪电段追加右手外法线（CCW）有向包围盒（12 个三角形），UV0.x 编码段索引。
      */
-    private static void renderSegment(ShaderInstance shader, Matrix4f vertexMatrix, Matrix4f invModelView,
-                                      Vec3 start, Vec3 end, float startRadius, float endRadius,
-                                      float red, float green, float blue, float alpha, float brightness,
-                                      Vec3 camPos, float renderMode, boolean worldSpace) {
-        Vec3 a = start.subtract(camPos);
-        Vec3 b = end.subtract(camPos);
+    private static void appendSegmentBox(BufferBuilder buffer, SegmentGpuData seg, float segIndexUv) {
+        Vec3 a = new Vec3(seg.ax, seg.ay, seg.az);
+        Vec3 b = new Vec3(seg.bx, seg.by, seg.bz);
         Vec3 ab = b.subtract(a);
         float len = (float) ab.length();
-        if (len < 1e-3f) return;
+        if (len < 1e-4f) return;
 
-        Vec3 axis = ab.normalize();
+        Vec3 axis = ab.scale(1.0 / len);
+        Vec3 refUp = Math.abs(axis.y) < 0.9 ? new Vec3(0, 1, 0) : new Vec3(1, 0, 0);
+        // 严格右手正交基：right × up == +axis
+        Vec3 right = refUp.cross(axis).normalize();
+        Vec3 up = axis.cross(right).normalize();
 
-        Vec3 up = findUp(axis);
-        Vec3 right = axis.cross(up).normalize();
-        up = right.cross(axis).normalize();
+        float maxRad = Math.max(seg.rStart, seg.rEnd);
+        float cracklePad = Math.min(len * 0.05f, Math.max(maxRad * 1.6f, 0.09f));
+        float boxRad = maxRad + seg.glowRange * 1.10f + cracklePad + 0.04f;
+        float halfLen = len * 0.5f + boxRad + 0.04f;
+        Vec3 center = a.add(b).scale(0.5);
 
-        float maxRadius = Math.max(startRadius, endRadius);
-        float boxRad = maxRadius + GLOW_RANGE;
-        float halfLen = len * 0.5f + boxRad + 0.06f;
-        // 非光影路径使用世界坐标顶点（vertexMatrix 含 translate(-camPos) 预变换），
-        // 光影路径使用相机相对坐标顶点（vertexMatrix = 相机旋转 R）
-        Vec3 center = worldSpace ? start.add(end).scale(0.5) : a.add(b).scale(0.5);
-        // SegStart/SegEnd 与顶点同一坐标系，保证 fsh 中胶囊体 SDF 位置与射线一致
-        Vec3 segStart = worldSpace ? start : a;
-        Vec3 segEnd = worldSpace ? end : b;
-
-        setUniformSafe(shader, "SegStart", (float) segStart.x, (float) segStart.y, (float) segStart.z);
-        setUniformSafe(shader, "SegEnd", (float) segEnd.x, (float) segEnd.y, (float) segEnd.z);
-        setUniformSafe(shader, "SegAxis", (float) axis.x, (float) axis.y, (float) axis.z);
-        setUniformSafe(shader, "RadiusStart", startRadius);
-        setUniformSafe(shader, "RadiusEnd", endRadius);
-        setUniformSafe(shader, "CylColor", red, green, blue, alpha);
-        setUniformSafe(shader, "Brightness", brightness);
-        setUniformSafe(shader, "BoxRad", boxRad);
-        setUniformSafe(shader, "RenderMode", renderMode);
-        if (shader.getUniform("InvModelViewMat") != null) {
-            shader.getUniform("InvModelViewMat").set(invModelView);
-        }
-
-        BufferBuilder buffer = Tesselator.getInstance().getBuilder();
-        buffer.begin(VertexFormat.Mode.TRIANGLES, DefaultVertexFormat.POSITION_TEX);
-        renderBox(buffer, vertexMatrix, center, right, up, axis, boxRad, boxRad, halfLen);
-
-        RenderSystem.setShader(() -> shader);
-        BufferUploader.drawWithShader(buffer.end());
-    }
-
-    /**
-     * 渲染一个由局部基向量 (u, v, w) 定义的有向包围盒（12个三角形）。
-     */
-    private static void renderBox(BufferBuilder buffer, Matrix4f matrix,
-                                  Vec3 center, Vec3 u, Vec3 v, Vec3 w,
-                                  float hu, float hv, float hw) {
-        Vec3 uP = u.scale(hu), uN = u.scale(-hu);
-        Vec3 vP = v.scale(hv), vN = v.scale(-hv);
-        Vec3 wP = w.scale(hw), wN = w.scale(-hw);
+        Vec3 uP = right.scale(boxRad), uN = right.scale(-boxRad);
+        Vec3 vP = up.scale(boxRad), vN = up.scale(-boxRad);
+        Vec3 wP = axis.scale(halfLen), wN = axis.scale(-halfLen);
 
         Vec3 v000 = center.add(uN).add(vN).add(wN);
         Vec3 v001 = center.add(uN).add(vN).add(wP);
@@ -436,34 +482,26 @@ public class LightningRenderManager {
         Vec3 v110 = center.add(uP).add(vP).add(wN);
         Vec3 v111 = center.add(uP).add(vP).add(wP);
 
-        quad(buffer, matrix, v001, v101, v111, v011);
-        quad(buffer, matrix, v100, v000, v010, v110);
-        quad(buffer, matrix, v101, v111, v110, v100);
-        quad(buffer, matrix, v000, v001, v011, v010);
-        quad(buffer, matrix, v011, v111, v110, v010);
-        quad(buffer, matrix, v000, v100, v101, v001);
+        // 全部 6 个面均为严格逆时针外朝向（配合 GL_FRONT 剔除仅绘制背面）
+        quad(buffer, v001, v101, v111, v011, segIndexUv); // +axis
+        quad(buffer, v100, v000, v010, v110, segIndexUv); // -axis
+        quad(buffer, v101, v100, v110, v111, segIndexUv); // +right
+        quad(buffer, v000, v001, v011, v010, segIndexUv); // -right
+        quad(buffer, v011, v111, v110, v010, segIndexUv); // +up
+        quad(buffer, v000, v100, v101, v001, segIndexUv); // -up
     }
 
-    private static void quad(BufferBuilder buffer, Matrix4f matrix, Vec3 a, Vec3 b, Vec3 c, Vec3 d) {
-        vertex(buffer, matrix, a);
-        vertex(buffer, matrix, b);
-        vertex(buffer, matrix, c);
-        vertex(buffer, matrix, a);
-        vertex(buffer, matrix, c);
-        vertex(buffer, matrix, d);
+    private static void quad(BufferBuilder buffer, Vec3 a, Vec3 b, Vec3 c, Vec3 d, float segIndexUv) {
+        vertex(buffer, a, segIndexUv);
+        vertex(buffer, b, segIndexUv);
+        vertex(buffer, c, segIndexUv);
+        vertex(buffer, a, segIndexUv);
+        vertex(buffer, c, segIndexUv);
+        vertex(buffer, d, segIndexUv);
     }
 
-    private static void vertex(BufferBuilder buffer, Matrix4f matrix, Vec3 pos) {
-        // 顶点用矩阵预变换（相机相对坐标 × 相机旋转），ModelViewMat uniform 由 drawWithShader 自动设置
-        buffer.vertex(matrix, (float) pos.x, (float) pos.y, (float) pos.z).uv(0.0f, 0.0f).endVertex();
-    }
-
-    private static Vec3 findUp(Vec3 axis) {
-        Vec3 up = new Vec3(0, 1, 0);
-        if (Math.abs(axis.dot(up)) > 0.99) {
-            up = new Vec3(1, 0, 0);
-        }
-        return up.subtract(axis.scale(axis.dot(up))).normalize();
+    private static void vertex(BufferBuilder buffer, Vec3 pos, float segIndexUv) {
+        buffer.vertex(pos.x, pos.y, pos.z).uv(segIndexUv, 0.0f).endVertex();
     }
 
     private static void setUniformSafe(ShaderInstance shader, String name, float value) {
@@ -472,15 +510,16 @@ public class LightningRenderManager {
         }
     }
 
-    private static void setUniformSafe(ShaderInstance shader, String name, float v0, float v1, float v2, float v3) {
+    private static void setUniformSafe(ShaderInstance shader, String name, float v0, float v1) {
         if (shader.getUniform(name) != null) {
-            shader.getUniform(name).set(v0, v1, v2, v3);
+            shader.getUniform(name).set(v0, v1);
         }
     }
 
-    private static void setUniformSafe(ShaderInstance shader, String name, float v0, float v1, float v2) {
-        if (shader.getUniform(name) != null) {
-            shader.getUniform(name).set(v0, v1, v2);
-        }
-    }
+    private record SegmentGpuData(
+            float ax, float ay, float az, float rStart,
+            float bx, float by, float bz, float rEnd,
+            float alpha, float heat, float glowRange, float seed,
+            float fracA, float fracB, float coolFade, float branchDepth
+    ) {}
 }

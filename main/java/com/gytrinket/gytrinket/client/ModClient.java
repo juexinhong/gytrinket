@@ -145,6 +145,14 @@ public class ModClient {
         event.registerShader(
             new ShaderInstance(
                 event.getResourceManager(),
+                new ResourceLocation(com.gytrinket.gytrinket.gytrinket.MODID, "gytrinket_lightning_composite"),
+                DefaultVertexFormat.POSITION_TEX
+            ),
+            ModShaders::setLightningCompositeShader
+        );
+        event.registerShader(
+            new ShaderInstance(
+                event.getResourceManager(),
                 new ResourceLocation(com.gytrinket.gytrinket.gytrinket.MODID, "island_sky"),
                 DefaultVertexFormat.POSITION
             ),

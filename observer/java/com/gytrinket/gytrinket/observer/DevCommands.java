@@ -195,6 +195,18 @@ public final class DevCommands {
                         .then(Commands.argument("radius", DoubleArgumentType.doubleArg(1.0D, 256.0D))
                                 .executes(ctx -> dumpParts(ctx.getSource(),
                                         DoubleArgumentType.getDouble(ctx, "radius")))))
+                .then(Commands.literal("lightning")
+                        .requires(source -> source.hasPermission(2))
+                        .then(Commands.argument("from", Vec3Argument.vec3())
+                                .then(Commands.argument("to", Vec3Argument.vec3())
+                                        .executes(ctx -> spawnTestLightning(ctx.getSource(),
+                                                Vec3Argument.getVec3(ctx, "from"),
+                                                Vec3Argument.getVec3(ctx, "to"), 30))
+                                        .then(Commands.argument("duration", IntegerArgumentType.integer(2, 400))
+                                                .executes(ctx -> spawnTestLightning(ctx.getSource(),
+                                                        Vec3Argument.getVec3(ctx, "from"),
+                                                        Vec3Argument.getVec3(ctx, "to"),
+                                                        IntegerArgumentType.getInteger(ctx, "duration")))))))
                 .then(Commands.literal("wave")
                         .requires(source -> source.hasPermission(2))
                         .executes(ctx -> sendEnergyWave(ctx.getSource(), 8.0D, 1))
@@ -503,6 +515,15 @@ public final class DevCommands {
     /**
      * 列出附近多体节实体的父实体与全部体节碰撞箱（诊断用）。
      */
+    private static int spawnTestLightning(CommandSourceStack source, Vec3 from, Vec3 to, int duration) {
+        double len = from.distanceTo(to);
+        var segs = com.gytrinket.gytrinket.core.attack_mode.electric_discharge.ElectricDischargeManager
+                .generateFractalLightningSegments(from, to, Math.max(1.0, len), new java.util.Random());
+        com.gytrinket.gytrinket.network.NetworkHandler.sendLightningToAll(source.getLevel(), segs, duration, -1.0f);
+        gytrinket.LOGGER.info("[dev] spawned test lightning len={} segs={} duration={}", String.format("%.2f", len), segs.size(), duration);
+        return segs.size();
+    }
+
     private static int dumpParts(CommandSourceStack source, double radius) {
         Vec3 pos = source.getPosition();
         java.util.List<net.minecraft.world.entity.Entity> parents = source.getLevel().getEntities(

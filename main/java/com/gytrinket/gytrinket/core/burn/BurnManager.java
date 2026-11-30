@@ -71,6 +71,23 @@ public class BurnManager {
         setCooldown(cooldownKey);
     }
 
+    /**
+     * 逐刻（帧级）立即向目标的灼烧累加器注入灼烧充能，不受 5 刻冷却限制。
+     * <p>
+     * 用于还原《Nova Drift》电能释放等逐帧接触灼烧来源：每 tick 将接触灼烧量累加入
+     * {@link BurnData}，仍由 {@link BurnManager} 按 1 秒累加器节奏统一弹出伤害，
+     * 避免原版受击无敌帧冲突。
+     */
+    public static void applyBurnChargeImmediate(LivingEntity target, float chargeAmount, IBurnSource source) {
+        if (target == null || target.isDeadOrDying() || chargeAmount <= 0f) {
+            return;
+        }
+
+        long currentTick = target.getLevel().getGameTime();
+        BurnData burnData = getOrCreateBurnData(target);
+        burnData.addCharge(chargeAmount, source, currentTick);
+    }
+
     @SubscribeEvent
     public static void onServerTick(TickEvent.ServerTickEvent event) {
         if (event.phase != TickEvent.Phase.END) {

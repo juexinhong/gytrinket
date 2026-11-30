@@ -8,11 +8,11 @@
       "values": {
         "electric_discharge_items": {
           "burn_duration": {
-            "value": 10,
+            "value": 5.0,
             "stackable": false
           },
           "burn_charge": {
-            "value": 0.5,
+            "value": 1.0,
             "stackable": false
           }
         }

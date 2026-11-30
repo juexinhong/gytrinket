@@ -17,10 +17,10 @@ public class IgniteData {
     private final UUID igniteUUID;
     /** 点燃名称（用于区分不同类型的点燃） */
     private final String igniteName;
-    /** 单次伤害（每刻伤害） */
-    private final float damagePerTick;
+    /** 单次伤害（每秒伤害） */
+    private float damagePerTick;
     /** 点燃施加者 */
-    private final IIgniteSource source;
+    private IIgniteSource source;
     /** 点燃持续时间（游戏刻，1秒=20刻） */
     private final int durationTicks;
     /** 是否可叠加（同名是否可以有多个） */
@@ -31,6 +31,8 @@ public class IgniteData {
     private LivingEntity target;
     /** 点燃开始时间（游戏刻） */
     private long startTick;
+    /** 刷新时延后结束时间，维持原有伤害节拍。 */
+    private long endTick;
 
     /**
      * 构造函数
@@ -51,6 +53,7 @@ public class IgniteData {
         this.targetUUID = target.getUUID();
         this.target = target;
         this.startTick = -1;
+        this.endTick = -1;
     }
 
     /**
@@ -59,6 +62,15 @@ public class IgniteData {
      */
     public void startIgnite(long currentTick) {
         this.startTick = currentTick;
+        this.endTick = currentTick + durationTicks;
+    }
+
+    public void refresh(long currentTick, int duration, float damage, IIgniteSource newSource) {
+        endTick = Math.max(endTick, currentTick + duration);
+        if (damage >= damagePerTick) {
+            damagePerTick = damage;
+            if (newSource != null) source = newSource;
+        }
     }
 
     /**
@@ -78,7 +90,7 @@ public class IgniteData {
         if (!isIgniting()) {
             return false;
         }
-        return (currentTick - startTick) >= durationTicks;
+        return currentTick >= endTick;
     }
 
     /**
@@ -90,8 +102,8 @@ public class IgniteData {
         if (!isIgniting()) {
             return 0f;
         }
-        long elapsed = currentTick - startTick;
-        return Math.min(1f, (float) elapsed / durationTicks);
+        long elapsed = Math.max(0L, currentTick - startTick);
+        return Math.min(1f, (float) elapsed / Math.max(1L, endTick - startTick));
     }
 
     /**

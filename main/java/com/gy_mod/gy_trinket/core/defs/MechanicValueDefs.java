@@ -34,8 +34,8 @@ public final class MechanicValueDefs {
     private static final double EXPLOSIVE_DAMAGE = 10.0;
     private static final double WEAPONIZED_RADIUS = 4.0;
     private static final double WEAPONIZED_VULNERABILITY = 0.2;
-    private static final double ELECTRIC_BURN_DURATION = 10.0;
-    private static final double ELECTRIC_BURN_CHARGE = 0.5;
+    private static final double ELECTRIC_BURN_DURATION = 5.0;
+    private static final double ELECTRIC_BURN_CHARGE = 1.0;
 
     /** 以下机制的行为参数已迁移到 item_definitions 的 values 段（Config 全局项已移除） */
     private static final double NEAR_DEATH_INVINCIBLE_DURATION = 20.0;

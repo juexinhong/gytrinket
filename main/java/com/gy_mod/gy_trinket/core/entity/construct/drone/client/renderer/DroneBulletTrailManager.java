@@ -1,25 +1,32 @@
 package com.gy_mod.gy_trinket.core.entity.construct.drone.client.renderer;
 
-import net.minecraft.client.Minecraft;
+import com.gy_mod.gy_trinket.client.effect.WorldEffectRender;
+import com.gy_mod.gy_trinket.client.shader.ModShaders;
+import com.mojang.blaze3d.pipeline.RenderTarget;
+import com.mojang.blaze3d.vertex.BufferBuilder;
+import com.mojang.blaze3d.vertex.DefaultVertexFormat;
+import com.mojang.blaze3d.vertex.VertexFormat;
+import net.minecraft.client.renderer.ShaderInstance;
 import net.minecraft.world.entity.projectile.ThrowableItemProjectile;
-import net.minecraftforge.client.event.RenderLevelStageEvent;
+import net.minecraft.world.phys.Vec3;
 
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.Map;
 
 /**
- * 无人机子弹拖尾管理器。
+ * 无人机子弹 / 爆破弹拖尾管理器。
  * <p>
- * 维护每颗活跃子弹对应的 {@link DroneBulletTrail}。
- * 使用全局渲染事件驱动，即使子弹实体被移除，拖尾仍能继续渲染到最终位置。
+ * 维护所有活跃子弹的 {@link DroneBulletTrail}，单次合批渲染全部全视角光带，
+ * 同时兼容原生管线与 Iris 光影（AFTER_PARTICLES 保存矩阵 → AFTER_LEVEL 采样场景深度合成）。
  */
 public class DroneBulletTrailManager {
     private static final Map<ThrowableItemProjectile, DroneBulletTrail> trailMap = new HashMap<>();
 
+    private static final BufferBuilder BUFFER = new BufferBuilder(8192);
+
     /**
-     * 注册子弹的拖尾（由DroneBulletRenderer调用）。
-     * 若该子弹尚未有拖尾对象则创建一个。
+     * 注册子弹的拖尾（由 DroneBulletRenderer 调用）。
      */
     public static void registerTrail(ThrowableItemProjectile bullet) {
         registerTrail(bullet, TrailType.DRONE_BULLET);
@@ -30,37 +37,45 @@ public class DroneBulletTrailManager {
         trailMap.computeIfAbsent(bullet, b -> new DroneBulletTrail(b, trailType));
     }
 
-    /**
-     * 全局渲染事件：渲染所有活跃的拖尾，并处理分离逻辑。
-     */
-    public static void onRenderLevelLast(RenderLevelStageEvent event) {
-        if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_PARTICLES) return;
-        if (trailMap.isEmpty()) return;
+    public static void clear() {
+        trailMap.clear();
+    }
 
-        Minecraft mc = Minecraft.getInstance();
-        if (mc.level == null) return;
+    public static boolean advance(float partialTicks) {
+        updateTrails(partialTicks);
+        return !trailMap.isEmpty();
+    }
 
-        float partialTicks = event.getPartialTick();
-
-        // 遍历所有拖尾，检测子弹是否已移除并触发分离
+    private static void updateTrails(float partialTicks) {
         Iterator<Map.Entry<ThrowableItemProjectile, DroneBulletTrail>> it = trailMap.entrySet().iterator();
         while (it.hasNext()) {
             Map.Entry<ThrowableItemProjectile, DroneBulletTrail> entry = it.next();
             DroneBulletTrail trail = entry.getValue();
 
-            if (entry.getKey().isRemoved()) {
-                if (!trail.isDetached()) {
-                    trail.detach();
-                }
+            if (entry.getKey().isRemoved() && !trail.isDetached()) {
+                trail.detach();
             }
 
-            // 渲染拖尾
-            trail.render(event.getPoseStack(), partialTicks);
+            trail.updateFrame(partialTicks);
 
-            // 移除已完成的拖尾
             if (trail.shouldBeRemoved()) {
                 it.remove();
             }
         }
+    }
+
+    public static void render(WorldEffectRender.Frame frame, RenderTarget target, int sceneDepth) {
+        ShaderInstance shader = ModShaders.getBulletTrailShader();
+        if (shader == null) return;
+
+        BUFFER.begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_TEX_COLOR);
+        for (DroneBulletTrail trail : trailMap.values()) {
+            trail.appendVertices(BUFFER, frame.camera(), frame.right(), frame.up(), frame.partialTick());
+        }
+        BufferBuilder.RenderedBuffer mesh = BUFFER.endOrDiscardIfEmpty();
+        if (mesh == null) return;
+
+        WorldEffectRender.setupShader(shader, frame, target, sceneDepth);
+        WorldEffectRender.draw(shader, mesh, false, sceneDepth <= 0);
     }
 }

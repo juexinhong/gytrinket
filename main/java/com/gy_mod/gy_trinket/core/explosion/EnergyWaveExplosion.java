@@ -24,19 +24,13 @@ import java.util.function.Predicate;
  * 能量波爆炸
  * <p>
  * 以爆心为基点，沿溅射方向形成长方形伤害区域（与能量波视觉几何一致）。
- * 长方形参数：长度 = 有效溅射长度（极限 {@link #SPLASH_LENGTH_CAP} 格），
- * 宽度 = 长度/16（宽度极限 = 长度/12），恒定半宽，含身后判定。
- * <p>
- * 长度极限机制：攻击范围极限 20 格，同时也是能量波长度极限。
+ * 长度按有效溅射长度缩放，半宽为长度的 1/20 乘以宽度倍率。
  * <p>
  * 爆炸属性增幅（如果提供了owner）：
  * - explosion_damage 属性组 → 爆炸伤害乘区
  * - explosion_radius 属性组 → 溅射长度乘区
  */
 public class EnergyWaveExplosion {
-
-    /** 攻击范围/能量波长度极限（格） */
-    private static final double SPLASH_LENGTH_CAP = 20.0;
 
     /**
      * 执行能量波爆炸（无玩家owner，不应用爆炸属性增幅，显示视觉特效）
@@ -110,6 +104,15 @@ public class EnergyWaveExplosion {
                                 boolean resetInvulnerable, Player owner,
                                 Consumer<LivingEntity> postHitCallback,
                                 boolean showVisual, double behindLength, String mergeType) {
+        return execute(level, center, splashDirection, splashLength, damage, damageSource,
+                entityFilter, resetInvulnerable, owner, postHitCallback, showVisual, behindLength, mergeType, 1.0);
+    }
+
+    /** 使用指定宽度倍率的能量波命中判定。 */
+    public static boolean execute(Level level, Vec3 center, Vec3 splashDirection, double splashLength,
+                                  float damage, DamageSource damageSource, Predicate<LivingEntity> entityFilter,
+                                  boolean resetInvulnerable, Player owner, Consumer<LivingEntity> postHitCallback,
+                                  boolean showVisual, double behindLength, String mergeType, double widthMultiplier) {
         if (level.isClientSide) return false;
 
         // 应用玩家爆炸属性增幅
@@ -122,13 +125,13 @@ public class EnergyWaveExplosion {
 
         Vec3 direction = splashDirection.normalize();
 
-        // 长度极限机制：攻击范围/能量波长度上限20格
-        double effectiveLength = Math.min(splashLength, SPLASH_LENGTH_CAP);
+        double effectiveLength = Math.max(0.0, splashLength);
+        if (!Double.isFinite(effectiveLength)) return false;
 
         Vec3 rayEnd = center.add(direction.scale(effectiveLength));
 
-        // 长方形半宽：宽度 = 长度/16（宽度极限 = 长度/12，与能量波机制一致）
-        double baseHalfWidth = EnergyWaveVisualManager.waveWidth(effectiveLength);
+        // 长方形半宽与能量波特效一致。
+        double baseHalfWidth = EnergyWaveVisualManager.waveWidth(effectiveLength) * Math.max(0.0, widthMultiplier);
 
         // 身后起点（沿溅射反方向延伸behindLength格）
         Vec3 behindStart = center.subtract(direction.scale(behindLength));

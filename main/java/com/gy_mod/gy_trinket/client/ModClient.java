@@ -2,10 +2,9 @@ package com.gy_mod.gy_trinket.client;
 
 import com.gy_mod.gy_trinket.blocks.ModBlockEntities;
 import com.gy_mod.gy_trinket.core.attack_mode.electric_discharge.client.LightningRenderManager;
-import com.gy_mod.gy_trinket.core.entity.construct.drone.client.renderer.DroneBulletTrailManager;
-import com.gy_mod.gy_trinket.client.effect.energywave.EnergyWaveVisualManager;
 import com.gy_mod.gy_trinket.client.effect.particle.ShieldParticleRenderEvent;
 import com.gy_mod.gy_trinket.client.effect.particle.ShieldParticleTickEvent;
+import com.gy_mod.gy_trinket.client.effect.WorldEffectRender;
 import com.gy_mod.gy_trinket.client.shader.ModShaders;
 import com.gy_mod.gy_trinket.client.world.IslandSky;
 import com.gy_mod.gy_trinket.core.entity.construct.drone.ModEntities;
@@ -65,8 +64,7 @@ public class ModClient {
         });
 
         MinecraftForge.EVENT_BUS.addListener(LightningRenderManager::onRenderLevelLast);
-        MinecraftForge.EVENT_BUS.addListener(EnergyWaveVisualManager::onRenderLevelLast);
-        MinecraftForge.EVENT_BUS.addListener(DroneBulletTrailManager::onRenderLevelLast);
+        MinecraftForge.EVENT_BUS.addListener(WorldEffectRender::onRenderStage);
         // 孤岛天空补画必须在 AFTER_LEVEL 的护盾粒子/能量波/闪电之前（HIGHEST），
         // 否则全屏天空会盖住天空像素里的粒子。
         MinecraftForge.EVENT_BUS.addListener(EventPriority.HIGHEST, IslandSky::paintWithShaders);
@@ -132,6 +130,22 @@ public class ModClient {
                 DefaultVertexFormat.POSITION_TEX
             ),
             ModShaders::setEnergyWaveVolShader
+        );
+        event.registerShader(
+            new ShaderInstance(
+                event.getResourceProvider(),
+                new ResourceLocation(com.gy_mod.gy_trinket.gytrinket.MODID, "gytrinket_reflect_shield_vol"),
+                DefaultVertexFormat.POSITION_TEX
+            ),
+            ModShaders::setReflectShieldVolShader
+        );
+        event.registerShader(
+            new ShaderInstance(
+                event.getResourceProvider(),
+                new ResourceLocation(com.gy_mod.gy_trinket.gytrinket.MODID, "gytrinket_bullet_trail"),
+                DefaultVertexFormat.POSITION_TEX_COLOR
+            ),
+            ModShaders::setBulletTrailShader
         );
         event.registerShader(
             new ShaderInstance(

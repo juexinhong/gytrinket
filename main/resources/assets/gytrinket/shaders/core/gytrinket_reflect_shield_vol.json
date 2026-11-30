@@ -1,0 +1,36 @@
+{
+    "vertex": "gytrinket:gytrinket_reflect_shield_vol",
+    "fragment": "gytrinket:gytrinket_reflect_shield_vol",
+    "attributes": [
+        "Position",
+        "UV0"
+    ],
+    "samplers": [
+        { "name": "SceneDepth" }
+    ],
+    "uniforms": [
+        { "name": "ModelViewMat", "type": "matrix4x4", "count": 16, "values": [ 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0 ] },
+        { "name": "ProjMat", "type": "matrix4x4", "count": 16, "values": [ 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0 ] },
+        { "name": "InvModelViewMat", "type": "matrix4x4", "count": 16, "values": [ 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0 ] },
+        { "name": "InvProjMat", "type": "matrix4x4", "count": 16, "values": [ 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0 ] },
+        { "name": "ViewportSize", "type": "float", "count": 2, "values": [ 1920.0, 1080.0 ] },
+        { "name": "UseSceneDepth", "type": "float", "count": 1, "values": [ 0.0 ] },
+        { "name": "CamRight", "type": "float", "count": 3, "values": [ 1.0, 0.0, 0.0 ] },
+        { "name": "CamUp", "type": "float", "count": 3, "values": [ 0.0, 1.0, 0.0 ] },
+        { "name": "Forward", "type": "float", "count": 3, "values": [ 0.0, 0.0, 1.0 ] },
+        { "name": "WaveCenter", "type": "float", "count": 3, "values": [ 0.0, 0.0, 0.0 ] },
+        { "name": "MaxSpan", "type": "float", "count": 1, "values": [ 1.0 ] },
+        { "name": "MaxBack", "type": "float", "count": 1, "values": [ 1.0 ] },
+        { "name": "MaxForward", "type": "float", "count": 1, "values": [ 2.0 ] },
+        { "name": "OuterHW", "type": "float", "count": 1, "values": [ 0.16 ] },
+        { "name": "OuterLen", "type": "float", "count": 1, "values": [ 4.5 ] },
+        { "name": "DiffHW", "type": "float", "count": 1, "values": [ 0.22 ] },
+        { "name": "DiffLen", "type": "float", "count": 1, "values": [ 4.1 ] },
+        { "name": "DiffAlpha", "type": "float", "count": 1, "values": [ 0.6 ] },
+        { "name": "BurstRadius", "type": "float", "count": 1, "values": [ 0.30 ] },
+        { "name": "BurstAlpha", "type": "float", "count": 1, "values": [ 1.0 ] },
+        { "name": "Progress", "type": "float", "count": 1, "values": [ 0.0 ] },
+        { "name": "FadeAlpha", "type": "float", "count": 1, "values": [ 1.0 ] },
+        { "name": "Seed", "type": "float", "count": 1, "values": [ 0.0 ] }
+    ]
+}

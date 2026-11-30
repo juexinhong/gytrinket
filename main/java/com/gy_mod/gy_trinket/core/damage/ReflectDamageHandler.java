@@ -29,10 +29,10 @@ import java.util.UUID;
  * <p>
  * 爆炸参数（每实例独立）：
  * - 初始溅射长度：1格
- * - 爆心：被攻击实体身高一半处，朝攻击方向延伸1格
+ * - 爆心：与受击护盾球面中心对齐，朝攻击方向延伸 1 格
  * - 朝向：攻击者方向
- * - 初始爆炸伤害：1
- * - 受到伤害大于阈值（1）时，每超出1点伤害，提高0.3点爆炸伤害和0.3格溅射长度
+ * - 初始爆炸伤害：0.3
+ * - 伤害线性增长，溅射长度按超出阈值伤害的 0.9 次幂增长。
  * <p>
  * 反射粒子（每实例独立）：
  * - 初始10个粒子，朝向攻击者方向，带随机偏移
@@ -48,15 +48,26 @@ public class ReflectDamageHandler implements DamageHandler {
     public static final String MECHANIC_SET = "reflect_damage_items";
 
     /** 初始爆炸伤害 */
-    public static final float BASE_EXPLOSION_DAMAGE = 1.0f;
+    public static final float BASE_EXPLOSION_DAMAGE = 0.3f;
     /** 初始溅射长度（格） */
     public static final double BASE_SPUTTER_LENGTH = 1.0;
     /** 伤害阈值，超出此值才开始增加爆炸参数 */
-    public static final float DAMAGE_THRESHOLD = 1.0f;
+    public static final float DAMAGE_THRESHOLD = 0.0f;
     /** 每超出1点伤害增加的爆炸伤害 */
     public static final double DAMAGE_BONUS_PER_EXCESS = 0.3;
     /** 每超出1点伤害增加的溅射长度（格） */
     public static final double LENGTH_BONUS_PER_EXCESS = 0.3;
+    /** 仿照 Nova Drift retaliationShield powerSafe(damageTaken, 0.9) 的亚线性长度指数 */
+    public static final double LENGTH_POWER_EXPONENT = 0.9;
+    /**
+     * Nova Drift oBurstRetaliate 宽/长增长比（精确值 5/9）：
+     * sx_peak = 0.2 + (0.04 + sizeScale) / 0.15 = (7/15) * (1 + sizeScale / 0.07)
+     * sy_peak = 0.2 + (0.015 + 0.5 * sizeScale) / 0.24 = (21/80) * (1 + (5/9) * (sizeScale / 0.07))
+     * 令相对长度增长率 g = lengthGrowth / baseLength，则 sizeScale = 0.07 * g，
+     * 宽度相对标准 L/20 的缩放倍率为 (1 + 5g/9) / (1 + g)，伤害越高光枪越细长。
+     */
+    public static final double ND_SIZE_SCALE_PER_GROWTH = 0.07;
+    public static final double ND_WIDTH_GROWTH_RATIO = 5.0 / 9.0;
     /** 初始粒子数量 */
     public static final int BASE_PARTICLE_COUNT = 10;
     /** 每超出1点伤害增加的粒子数 */
@@ -113,29 +124,30 @@ public class ReflectDamageHandler implements DamageHandler {
         double shieldEffect = AttributeManager.getGroupAttribute(shieldOwnerUUID, "shield_effect");
         double shieldEffectRadius = AttributeManager.getGroupAttribute(shieldOwnerUUID, "shield_effect_radius");
 
-        // 基础位置：被攻击实体身高一半处
+        // 基础位置：与护盾受击粒子环（ShieldParticleHandler）保持完全一致的球心高度 bbHeight / 1.5
         Vec3 baseCenter = new Vec3(
             attackedEntity.getX(),
-            attackedEntity.getY() + attackedEntity.getBbHeight() / 2.0,
+            attackedEntity.getY() + attackedEntity.getBbHeight() / 1.5,
             attackedEntity.getZ()
         );
 
-        // 计算方向：朝向攻击者
+        // 计算方向：朝向攻击者（与护盾粒子环中心对齐）
         Entity attackerEntity = context.getAttacker();
         Vec3 direction;
 
         if (attackerEntity != null && attackerEntity != attackedEntity && attackerEntity instanceof LivingEntity) {
             Vec3 attackerPos = new Vec3(
                 attackerEntity.getX(),
-                attackerEntity.getY() + attackerEntity.getBbHeight() / 2.0,
+                attackerEntity.getY() + attackerEntity.getBbHeight() / 1.5,
                 attackerEntity.getZ()
             );
-            direction = attackerPos.subtract(baseCenter).normalize();
+            Vec3 delta = attackerPos.subtract(baseCenter);
+            direction = delta.lengthSqr() > 1.0e-8 ? delta.normalize() : attackedEntity.getLookAngle().normalize();
         } else {
             direction = attackedEntity.getLookAngle().normalize();
         }
 
-        // 爆心：基础位置朝攻击方向延伸1格
+        // 爆心：基础球心朝攻击方向延伸 1 格（正好落在护盾球面 BUBBLE_RADIUS=1.0 的受击粒子环中心）
         Vec3 center = baseCenter.add(direction.scale(1.0));
 
         // 每个物品实例独立触发一次反射（参数按物品解析，互不合并）
@@ -156,16 +168,25 @@ public class ReflectDamageHandler implements DamageHandler {
         // 计算超出伤害（超过阈值的伤害量）
         double excessDamage = Math.max(0, originalDamage - param(server, itemId, "damage_threshold", DAMAGE_THRESHOLD));
 
-        // 计算爆炸伤害和溅射长度（每点超出伤害按实例参数提升）
+        // 计算爆炸伤害（维持定稿线性公式）
         float explosionDamage = (float)(param(server, itemId, "base_explosion_damage", BASE_EXPLOSION_DAMAGE)
                 + excessDamage * param(server, itemId, "damage_bonus_per_excess", DAMAGE_BONUS_PER_EXCESS));
         explosionDamage *= shieldEffect;
 
-        double sputterLength = param(server, itemId, "base_sputter_length", BASE_SPUTTER_LENGTH)
-                + excessDamage * param(server, itemId, "length_bonus_per_excess", LENGTH_BONUS_PER_EXCESS);
-        sputterLength *= shieldEffectRadius;
+        // 计算溅射长度（仿照 Nova Drift D^0.9 亚线性增长：1 + 0.3 × D^0.9）
+        double baseLength = Math.max(0.0, param(server, itemId, "base_sputter_length", BASE_SPUTTER_LENGTH));
+        double lengthBonus = Math.max(0.0, param(server, itemId, "length_bonus_per_excess", LENGTH_BONUS_PER_EXCESS));
+        double lengthGrowth = excessDamage > 0.0 ? lengthBonus * Math.pow(excessDamage, LENGTH_POWER_EXPONENT) : 0.0;
+        double sputterLength = (baseLength + lengthGrowth) * shieldEffectRadius;
 
-        // 执行能量波爆炸（不显示默认特效，使用位置同步特效，身后判定1格）
+        // 仿照 Nova Drift oBurstRetaliate 纵横比：伤害越高 sizeScale 越大，宽度增长率仅为长度的 5/9，高伤时更加细长
+        double growthRatio = computeLengthGrowthRatio(baseLength, lengthGrowth);
+        double widthMultiplier = computeReflectWidthMultiplier(growthRatio);
+        double visualSizeScale = computeReflectVisualSizeScale(growthRatio);
+
+        // 执行能量波爆炸（不显示默认特效，使用位置同步特效，身后判定1格，半宽按原版高伤细长比例判定）
+        // 伤害源里的 shieldOwner 只作为归属窗口的载体（斩杀时改判玩家归属），
+        // EnergyWaveExplosion 施加时会换成无归属爆炸源：非致死不产生玩家仇恨/击杀归属
         EnergyWaveExplosion.execute(
             shieldOwner.level(),
             center,
@@ -178,7 +199,9 @@ public class ReflectDamageHandler implements DamageHandler {
             shieldOwner,
             null,
             false,
-            1.0
+            1.0,
+            null,
+            widthMultiplier
         );
 
         // 发送带位置同步的能量波爆炸特效（护盾移植时跟随被保护实体，否则跟随玩家位置，保持初始方向）
@@ -188,8 +211,8 @@ public class ReflectDamageHandler implements DamageHandler {
                 ? attackedEntity.getId()
                 : shieldOwner.getId();
             double explosionRadiusMultiplier = AttributeManager.getGroupAttribute(shieldOwner.getUUID(), "explosion_radius");
-            NetworkHandler.sendEnergyWaveExplosionToAll(serverLevel, center, direction,
-                    sputterLength * explosionRadiusMultiplier, positionSyncId, 1, 1.0);
+            NetworkHandler.sendReflectShieldWaveToAll(serverLevel, center, direction,
+                    sputterLength * explosionRadiusMultiplier, visualSizeScale, positionSyncId, 1.0);
         }
 
         // 计算粒子参数（实例独立）
@@ -210,6 +233,25 @@ public class ReflectDamageHandler implements DamageHandler {
                 direction.x(), direction.y(), direction.z(),
                 particleCount, maxAngleDegrees, speedMultiplier);
         }
+    }
+
+    /** 计算相对长度增长率 g = lengthGrowth / baseLength（用于驱动 Nova Drift 宽/长比例） */
+    public static double computeLengthGrowthRatio(double baseLength, double lengthGrowth) {
+        if (lengthGrowth <= 0.0) {
+            return 0.0;
+        }
+        return lengthGrowth / Math.max(baseLength, 1.0e-4);
+    }
+
+    /** 计算相对 L/20 的宽度倍率 (1 + 5g/9) / (1 + g)：0 伤为 1.0，高伤渐近收敛至 5/9（1.8 倍细长） */
+    public static double computeReflectWidthMultiplier(double growthRatio) {
+        double g = Math.max(0.0, growthRatio);
+        return (1.0 + ND_WIDTH_GROWTH_RATIO * g) / (1.0 + g);
+    }
+
+    /** 将相对长度增长率映射为 Nova Drift oBurstRetaliate 精确 sizeScale（0.07 * g） */
+    public static double computeReflectVisualSizeScale(double growthRatio) {
+        return ND_SIZE_SCALE_PER_GROWTH * Math.max(0.0, growthRatio);
     }
 
     /** 按物品实例解析反射护盾机制参数（单物品直查，未覆盖时取默认值） */

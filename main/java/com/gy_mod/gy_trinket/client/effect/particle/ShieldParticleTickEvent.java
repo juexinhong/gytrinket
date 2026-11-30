@@ -11,6 +11,7 @@ public class ShieldParticleTickEvent {
 
     public static void init() {
         MinecraftForge.EVENT_BUS.addListener(ShieldParticleTickEvent::onClientTick);
+        MinecraftForge.EVENT_BUS.addListener(ShieldParticleTickEvent::unloadEffects);
     }
 
     @SubscribeEvent
@@ -21,5 +22,13 @@ public class ShieldParticleTickEvent {
         }
         ShieldParticleTimerManager.getInstance().tick();
         ShieldParticleRenderManager.getInstance().tick();
+    }
+
+    private static void unloadEffects(net.minecraftforge.event.level.LevelEvent.Unload event) {
+        if (!event.getLevel().isClientSide()) return;
+        com.gy_mod.gy_trinket.client.effect.energywave.EnergyWaveVisualManager.clear();
+        com.gy_mod.gy_trinket.client.effect.reflectshield.ReflectShieldVisualManager.clear();
+        com.gy_mod.gy_trinket.core.entity.construct.drone.client.renderer.DroneBulletTrailManager.clear();
+        com.gy_mod.gy_trinket.client.effect.WorldEffectRender.clear();
     }
 }

@@ -132,5 +132,24 @@ public class ModShaders {
     public static ShaderInstance getIslandSkyShader() {
         return islandSkyShader;
     }
-}
+    private static ShaderInstance reflectShieldVolShader;
+    private static ShaderInstance bulletTrailShader;
 
+    public static void setReflectShieldVolShader(ShaderInstance shader) {
+        reflectShieldVolShader = shader;
+    }
+
+    @Nullable
+    public static ShaderInstance getReflectShieldVolShader() {
+        return reflectShieldVolShader;
+    }
+
+    public static void setBulletTrailShader(ShaderInstance shader) {
+        bulletTrailShader = shader;
+    }
+
+    @Nullable
+    public static ShaderInstance getBulletTrailShader() {
+        return bulletTrailShader;
+    }
+}

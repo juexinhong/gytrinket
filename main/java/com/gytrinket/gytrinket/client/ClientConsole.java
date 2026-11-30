@@ -629,7 +629,7 @@ public final class ClientConsole {
                     double adaptive = p.length > 3 ? Double.parseDouble(p[3]) : 0.15D;
                     double locked = p.length > 4 ? Double.parseDouble(p[4]) : 0.0D;
                     com.gytrinket.gytrinket.client.shield.ShieldHudRenderer.getInstance()
-                            .updateShieldData(cur, max, locked, adaptive);
+                            .updateShieldData(cur, max, adaptive);
                     gytrinket.LOGGER.info("[cmd] hudshield current={} max={} locked={} adaptive={}", cur, max, locked, adaptive);
                 }
                 case "click" -> {

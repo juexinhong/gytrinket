@@ -71,13 +71,7 @@ public class BurnManager {
         setCooldown(cooldownKey);
     }
 
-    /**
-     * 逐刻（帧级）立即向目标的灼烧累加器注入灼烧充能，不受 5 刻冷却限制。
-     * <p>
-     * 用于还原《Nova Drift》电能释放等逐帧接触灼烧来源：每 tick 将接触灼烧量累加入
-     * {@link BurnData}，仍由 {@link BurnManager} 按 1 秒累加器节奏统一弹出伤害，
-     * 避免原版受击无敌帧冲突。
-     */
+    /** 将一次命中的全部充能交给灼烧累加器，跳过普通灼烧的 5 刻施加冷却。 */
     public static void applyBurnChargeImmediate(LivingEntity target, float chargeAmount, IBurnSource source) {
         if (target == null || target.isDeadOrDying() || chargeAmount <= 0f) {
             return;

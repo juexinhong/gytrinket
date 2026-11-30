@@ -1,6 +1,5 @@
 package com.gytrinket.gytrinket.core;
 
-import com.gytrinket.gytrinket.core.attack_mode.electric_discharge.ElectricDischargeManager;
 import com.gytrinket.gytrinket.engine.perf.TickProfiler;
 import com.gytrinket.gytrinket.core.entity.construct.ConstructManager;
 import com.gytrinket.gytrinket.core.entity.construct.drone.DroneManager;
@@ -63,8 +62,6 @@ public class TickScheduler {
                     task.run(currentTick);
                 }
             }
-            
-            ElectricDischargeManager.tick();
             
             // 处理无人机构建逻辑
             if (EffectiveSide.get() == LogicalSide.SERVER) {

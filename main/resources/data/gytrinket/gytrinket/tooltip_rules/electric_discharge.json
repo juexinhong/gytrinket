@@ -2,11 +2,5 @@
   "itemSet": "electric_discharge_items",
   "titleKey": "electric_discharge",
   "descKey": "electric_discharge_effect",
-  "color": "aqua",
-  "params": [
-    {
-      "type": "seconds",
-      "source": "electricDischargeBurnDuration"
-    }
-  ]
+  "color": "aqua"
 }

@@ -36,10 +36,8 @@ import java.util.stream.Collectors;
  * <ul>
  *   <li><b>自伤逻辑（原版 × 1/5）</b>：按不含模组修正的基础攻速换算 60 FPS 间隔帧 {@code rof60 = 60 / baseAttackSpeed}，
  *       护盾自伤 {@code 0.15 * rof60 / 5 = 1.8 / baseAttackSpeed}；仅护盾值 > 0 时触发。</li>
- *   <li><b>帧级接触灼烧（原版 × 1/100）</b>：每刻（= 3 帧 60 FPS）基础接触灼烧
- *       {@code (0.85 + 0.5125 * rof60) * 3 / 100 * shieldEffect * burnScale}，
- *       逐刻实时检测 3D 闪电胶囊段与敌对目标碰撞箱相交，同道闪电按 {@code rootId} 去重、
- *       不同道闪电线性叠加，并通过 {@link BurnManager#applyBurnChargeImmediate} 逐刻注入 1 秒灼烧累加器。</li>
+ *   <li><b>一次施加灼烧</b>：生成电弧时检测闪电段与碰撞箱相交。每道电弧对每个目标
+ *       只注入一次灼烧充能，数值为旧版每刻充能的 15 倍。</li>
  *   <li><b>同源刷新点燃</b>：接触灼烧命中时通过 {@link IgniteManager#applyOrRefreshIgnite} 施加/刷新
  *       3 秒（1.2/秒）不可叠加的 {@code electric_discharge} 点燃。</li>
  *   <li><b>3D 前向锥体链式索敌与尺度不变分形树</b>：射程与粗细按原版 {@code 0.775 + 0.00675 * rof60} 随攻速与护盾属性增长，
@@ -73,41 +71,9 @@ public class ElectricDischargeManager {
     /** 最低基础攻速保护（防止外部模组极低攻速导致数值溢出） */
     public static final double MIN_BASE_ATTACK_SPEED = 0.2;
 
-    /** 服务端活跃闪电表（rootId -> 活跃闪电实例，用于逐 tick 3D 实时接触灼烧） */
-    private static final Map<UUID, ActiveLightningBolt> ACTIVE_BOLTS = new LinkedHashMap<>();
+    private static final int CONTACT_BURN_TICKS = 15;
 
-    /**
-     * 单条活跃 3D 闪电段（与客户端延申进度严格同步）
-     */
-    private record ActiveSegment(Vec3 start, Vec3 end, AABB broadBox, float hitRadiusSq,
-                                 float startTick, float endTick) {}
-
-    /**
-     * 服务端活跃闪电实例（对应 Nova Drift 中共享同一 {@code root} 的一条闪电链）
-     */
-    private static final class ActiveLightningBolt {
-        final UUID rootId;
-        final ServerLevel level;
-        final Player attacker;
-        final List<ActiveSegment> segments;
-        final AABB boltBounds;
-        final float contactBurnPerTick;
-        final int maxAgeTicks;
-        int ageTicks;
-
-        ActiveLightningBolt(UUID rootId, ServerLevel level, Player attacker,
-                            List<ActiveSegment> segments, AABB boltBounds,
-                            float contactBurnPerTick, int maxAgeTicks) {
-            this.rootId = rootId;
-            this.level = level;
-            this.attacker = attacker;
-            this.segments = segments;
-            this.boltBounds = boltBounds;
-            this.contactBurnPerTick = contactBurnPerTick;
-            this.maxAgeTicks = maxAgeTicks;
-            this.ageTicks = 0;
-        }
-    }
+    private record HitSegment(Vec3 start, Vec3 end, AABB bounds, float radiusSqr) {}
 
     // ===== 纯数学换算方法（供运行时与回归测试共用） =====
 
@@ -125,13 +91,12 @@ public class ElectricDischargeManager {
         return (float) (ND_SELF_DAMAGE_PER_ROF60 * computeRof60(baseAttackSpeed) * MC_SELF_DAMAGE_SCALE);
     }
 
-    /**
-     * 计算单道闪电每 MC tick（= 3 帧 60 FPS）注入灼烧累加器的接触灼烧量（原版 1/100 缩放）。
-     */
-    public static float computeContactBurnPerTick(double baseAttackSpeed, double shieldEffect, double burnScale) {
+    /** 计算命中时一次注入的灼烧充能，等于旧版每刻充能的 15 倍。 */
+    public static float computeContactBurnCharge(double baseAttackSpeed, double shieldEffect, double burnScale) {
         double rof60 = computeRof60(baseAttackSpeed);
-        double ndPerMcTick = (ND_BASE_BURN_PER_FRAME60 + ND_SCALING_BURN_PER_ROF60 * rof60) * FRAMES60_PER_MC_TICK;
-        return (float) (ndPerMcTick * MC_DAMAGE_SCALE * Math.max(0.0, shieldEffect) * Math.max(0.0, burnScale));
+        double chargePerTick = (ND_BASE_BURN_PER_FRAME60 + ND_SCALING_BURN_PER_ROF60 * rof60)
+                * FRAMES60_PER_MC_TICK * MC_DAMAGE_SCALE * Math.max(0.0, shieldEffect) * Math.max(0.0, burnScale);
+        return (float) (chargePerTick * CONTACT_BURN_TICKS);
     }
 
     /**
@@ -157,9 +122,9 @@ public class ElectricDischargeManager {
     /**
      * 计算单条闪电的视觉生命周期（刻），与客户端延申节奏保持一致。
      */
-    public static int computeVisualDurationTicks(double mainLength, int burnDurationTicks) {
+    public static int computeVisualDurationTicks(double mainLength, int animationDurationTicks) {
         int base = (int) Math.floor(6.0 + Math.min(6.0, 2.2 * Math.log1p(Math.max(0.0, mainLength) / 4.0)));
-        return Math.max(Math.max(7, burnDurationTicks + 2), base);
+        return Math.max(Math.max(7, animationDurationTicks + 2), base);
     }
 
     /**
@@ -195,7 +160,7 @@ public class ElectricDischargeManager {
         double lightningLength = computeLightningLength(baseAttackSpeed, shieldEffectRadius, random.nextDouble());
         float visualMaxWidth = computeVisualMaxWidth(lightningLength, shieldEffect);
 
-        int burnDurationTicks = Math.max(1, (int) Math.round(DefsManager.resolveMechanicValue(
+        int animationDurationTicks = Math.max(1, (int) Math.round(DefsManager.resolveMechanicValue(
                 player.getServer(), player.getUUID(),
                 "electric_discharge_items", "burn_duration",
                 MechanicValueDefs.defaultValueOf("electric_discharge_items", "burn_duration", 5.0))));
@@ -203,7 +168,7 @@ public class ElectricDischargeManager {
                 player.getServer(), player.getUUID(),
                 "electric_discharge_items", "burn_charge",
                 MechanicValueDefs.defaultValueOf("electric_discharge_items", "burn_charge", 1.0)));
-        float contactBurnPerTick = computeContactBurnPerTick(baseAttackSpeed, shieldEffect, burnScale);
+        float burnCharge = computeContactBurnCharge(baseAttackSpeed, shieldEffect, burnScale);
 
         if (ShieldTransferManager.isShieldTransferEnabled(player.getUUID())) {
             // 护盾移植模式：在每个被保护实体位置释放（无受保护实体时玩家自身不触发）
@@ -217,13 +182,13 @@ public class ElectricDischargeManager {
                         ? entity.getLookAngle().normalize()
                         : player.getLookAngle().normalize();
                 dispatchFromOrigin(player, origin, fallbackDir, lightningLength, visualMaxWidth,
-                        contactBurnPerTick, burnDurationTicks, random);
+                        burnCharge, animationDurationTicks, random);
             }
         } else {
             Vec3 origin = player.position().add(0, 0.6 * player.getBbHeight(), 0);
             Vec3 fallbackDir = player.getLookAngle().normalize();
             dispatchFromOrigin(player, origin, fallbackDir, lightningLength, visualMaxWidth,
-                    contactBurnPerTick, burnDurationTicks, random);
+                    burnCharge, animationDurationTicks, random);
         }
     }
 
@@ -232,7 +197,7 @@ public class ElectricDischargeManager {
      */
     private static void dispatchFromOrigin(Player player, Vec3 origin, Vec3 fallbackDir,
                                            double lightningLength, float visualMaxWidth,
-                                           float contactBurnPerTick, int burnDurationTicks, Random random) {
+                                           float burnCharge, int animationDurationTicks, Random random) {
         List<LivingEntity> targets = findHostileTargets(player, origin, lightningLength * 0.80);
         List<Vec3> targetCenters = new ArrayList<>(targets.size());
         for (LivingEntity target : targets) {
@@ -242,8 +207,8 @@ public class ElectricDischargeManager {
         Set<Integer> usedTargetIndices = new HashSet<>();
         List<LightningSegment> primarySegments = generateFractalLightningWithTargets(
                 origin, fallbackDir, targetCenters, lightningLength, random, usedTargetIndices);
-        spawnActiveBolt(player, primarySegments, lightningLength, visualMaxWidth,
-                contactBurnPerTick, burnDurationTicks);
+        releaseBolt(player, primarySegments, lightningLength, visualMaxWidth,
+                burnCharge, animationDurationTicks);
 
         // 还原 Nova Drift dischargeSpawn 的 1/3 概率额外副翼电弧（优先弧向主干未覆盖的侧翼目标，避免对单目标随机双倍爆发）
         if (random.nextInt(3) == 0) {
@@ -267,188 +232,55 @@ public class ElectricDischargeManager {
             }
             List<LightningSegment> sideSegments = generateFractalLightningWithTargets(
                     origin, sideDir, flankingTargets, sideLen, random, new HashSet<>());
-            spawnActiveBolt(player, sideSegments, sideLen, visualMaxWidth * 0.78f,
-                    contactBurnPerTick, burnDurationTicks);
+            releaseBolt(player, sideSegments, sideLen, visualMaxWidth * 0.78f,
+                    burnCharge, animationDurationTicks);
         }
     }
 
-    /**
-     * 注册服务端活跃闪电并下发客户端渲染。
-     */
-    private static void spawnActiveBolt(Player player, List<LightningSegment> segments, double nominalLength,
-                                        float visualMaxWidth, float contactBurnPerTick, int burnDurationTicks) {
-        if (segments.isEmpty() || !(player.level() instanceof ServerLevel serverLevel)) {
-            return;
-        }
-        int visualDuration = computeVisualDurationTicks(nominalLength, burnDurationTicks);
+    private static void releaseBolt(Player player, List<LightningSegment> segments, double nominalLength,
+                                    float visualMaxWidth, float burnCharge, int animationDurationTicks) {
+        if (segments.isEmpty() || !(player.level() instanceof ServerLevel level)) return;
+
+        int visualDuration = computeVisualDurationTicks(nominalLength, animationDurationTicks);
         double totalLength = 0.0;
-        for (LightningSegment seg : segments) {
-            totalLength += seg.start().distanceTo(seg.end());
+        for (LightningSegment segment : segments) {
+            totalLength += segment.start().distanceTo(segment.end());
         }
+        var layout = new LightningRenderData(segments, 0L, visualDuration, totalLength, visualMaxWidth);
+        if (layout.getStrokes().isEmpty()) return;
 
-        LightningRenderData layout = new LightningRenderData(segments, 0L, visualDuration, totalLength, visualMaxWidth);
-        float extendDuration = layout.getExtendDuration();
-        List<ActiveSegment> activeSegments = new ArrayList<>(layout.getStrokes().size());
-        float maxEndTick = burnDurationTicks;
-        double minX = Double.POSITIVE_INFINITY, minY = Double.POSITIVE_INFINITY, minZ = Double.POSITIVE_INFINITY;
-        double maxX = Double.NEGATIVE_INFINITY, maxY = Double.NEGATIVE_INFINITY, maxZ = Double.NEGATIVE_INFINITY;
-
+        List<HitSegment> hitSegments = new ArrayList<>(layout.getStrokes().size());
+        AABB boltBounds = null;
         for (LightningRenderData.Stroke stroke : layout.getStrokes()) {
-            float startTick = extendDuration * stroke.startFraction();
-            float endTick = startTick + burnDurationTicks;
-            maxEndTick = Math.max(maxEndTick, endTick);
-
-            float segWidth = visualMaxWidth * Math.max(stroke.startWidthFactor(), stroke.endWidthFactor());
-            float hitRadius = stroke.branchDepth() >= 2
-                    ? Math.max(0.32f, 0.25f + segWidth * 3.5f)
-                    : (float) Mth.clamp(0.38 + segWidth * 4.5, 0.42, 1.15);
-
-            Vec3 a = stroke.start();
-            Vec3 b = stroke.end();
-            double x0 = Math.min(a.x, b.x) - hitRadius;
-            double y0 = Math.min(a.y, b.y) - hitRadius;
-            double z0 = Math.min(a.z, b.z) - hitRadius;
-            double x1 = Math.max(a.x, b.x) + hitRadius;
-            double y1 = Math.max(a.y, b.y) + hitRadius;
-            double z1 = Math.max(a.z, b.z) + hitRadius;
-            AABB box = new AABB(x0, y0, z0, x1, y1, z1);
-            minX = Math.min(minX, x0); minY = Math.min(minY, y0); minZ = Math.min(minZ, z0);
-            maxX = Math.max(maxX, x1); maxY = Math.max(maxY, y1); maxZ = Math.max(maxZ, z1);
-            activeSegments.add(new ActiveSegment(a, b, box, hitRadius * hitRadius, startTick, endTick));
+            float width = visualMaxWidth * Math.max(stroke.startWidthFactor(), stroke.endWidthFactor());
+            float radius = stroke.branchDepth() >= 2
+                    ? Math.max(0.32f, 0.25f + width * 3.5f)
+                    : (float) Mth.clamp(0.38 + width * 4.5, 0.42, 1.15);
+            AABB bounds = new AABB(stroke.start(), stroke.end()).inflate(radius);
+            hitSegments.add(new HitSegment(stroke.start(), stroke.end(), bounds, radius * radius));
+            boltBounds = boltBounds == null ? bounds : boltBounds.minmax(bounds);
         }
 
-        if (activeSegments.isEmpty()) {
-            return;
+        // 每道电弧只查询一次。扩大查询范围以覆盖伸出主体碰撞箱的 Boss 体节。
+        AABB searchBounds = boltBounds.inflate(MultipartHitScan.PART_SEARCH_MARGIN);
+        var source = new ElectricDischargeSource(player);
+        for (LivingEntity target : level.getEntitiesOfClass(LivingEntity.class, searchBounds,
+                entity -> isValidTarget(entity, player))) {
+            if (boltHitsTarget(hitSegments, boltBounds, target)) {
+                BurnManager.applyBurnChargeImmediate(target, burnCharge, source);
+                IgniteManager.applyOrRefreshIgnite(target, source, IGNITE_NAME);
+            }
         }
-        AABB boltBounds = new AABB(minX, minY, minZ, maxX, maxY, maxZ);
-        UUID rootId = UUID.randomUUID();
-        int maxAge = Math.max(1, (int) Math.ceil(maxEndTick));
-        ACTIVE_BOLTS.put(rootId, new ActiveLightningBolt(
-                rootId, serverLevel, player, activeSegments, boltBounds, contactBurnPerTick, maxAge));
 
-        NetworkHandler.sendLightningToAll(serverLevel, segments, visualDuration, visualMaxWidth);
+        NetworkHandler.sendLightningToAll(level, segments, visualDuration, visualMaxWidth);
     }
 
-    /**
-     * 每服务端 tick 更新：按维度合并为单次实体查询，逐级 AABB 粗筛 + 3D 胶囊精确相交判定，
-     * 同道闪电按 {@code rootId} 去重、不同道闪电线性叠加注入灼烧累加器，并刷新同源 3 秒点燃。
-     */
-    public static void tick() {
-        if (ACTIVE_BOLTS.isEmpty()) {
-            return;
-        }
-
-        Map<ServerLevel, List<ActiveLightningBolt>> boltsByLevel = new HashMap<>();
-        List<UUID> finishedBolts = new ArrayList<>();
-
-        for (ActiveLightningBolt bolt : ACTIVE_BOLTS.values()) {
-            if (bolt.attacker == null || !bolt.attacker.isAlive() || bolt.attacker.level() != bolt.level) {
-                finishedBolts.add(bolt.rootId);
-                continue;
-            }
-            boltsByLevel.computeIfAbsent(bolt.level, k -> new ArrayList<>()).add(bolt);
-        }
-
-        Map<LivingEntity, Map<Player, Float>> tickBurnCharges = new HashMap<>();
-
-        // 每个维度按空间聚类合并宽相查询（邻近闪电合并为 1 次实体扫描；相距较远的玩家/构造体各自局部查询，避免巨型 AABB）
-        for (Map.Entry<ServerLevel, List<ActiveLightningBolt>> levelEntry : boltsByLevel.entrySet()) {
-            ServerLevel level = levelEntry.getKey();
-            List<ActiveLightningBolt> bolts = levelEntry.getValue();
-
-            List<AABB> clusterBounds = new ArrayList<>();
-            List<List<ActiveLightningBolt>> clusters = new ArrayList<>();
-            for (ActiveLightningBolt bolt : bolts) {
-                int matched = -1;
-                for (int i = 0; i < clusterBounds.size(); i++) {
-                    if (clusterBounds.get(i).inflate(32.0).intersects(bolt.boltBounds)) {
-                        matched = i;
-                        break;
-                    }
-                }
-                if (matched >= 0) {
-                    clusterBounds.set(matched, clusterBounds.get(matched).minmax(bolt.boltBounds));
-                    clusters.get(matched).add(bolt);
-                } else {
-                    clusterBounds.add(bolt.boltBounds);
-                    List<ActiveLightningBolt> group = new ArrayList<>();
-                    group.add(bolt);
-                    clusters.add(group);
-                }
-            }
-
-            for (int c = 0; c < clusters.size(); c++) {
-                // 外扩体节探测边距，保证多体节 Boss（末影龙/娜迦等）的伸出体节也能被一次性扫到
-                AABB searchBox = clusterBounds.get(c).inflate(MultipartHitScan.PART_SEARCH_MARGIN);
-                List<Entity> candidates = level.getEntities((Entity) null, searchBox, e -> e instanceof LivingEntity);
-                if (candidates.isEmpty()) continue;
-
-                List<ActiveLightningBolt> clusterBolts = clusters.get(c);
-                for (Entity candidate : candidates) {
-                    if (!(candidate instanceof LivingEntity target) || !target.isAlive()) {
-                        continue;
-                    }
-                    Entity[] parts = target.getParts();
-                    AABB parentBox = target.getBoundingBox();
-
-                    for (ActiveLightningBolt bolt : clusterBolts) {
-                        if (!isValidTarget(target, bolt.attacker)) {
-                            continue;
-                        }
-                        // 1 级粗筛：整条闪电包围盒先排除无关目标（多体节时逐体节测粗筛）
-                        if (boltIntersectsTarget(bolt, parentBox, parts)) {
-                            // 同道闪电（同 rootId）命中即短路，保证每 tick 每道闪电只结算一次；不同道线性累加
-                            tickBurnCharges.computeIfAbsent(target, ignored -> new LinkedHashMap<>())
-                                    .merge(bolt.attacker, bolt.contactBurnPerTick, Float::sum);
-                        }
-                    }
-                }
-            }
-        }
-
-        for (ActiveLightningBolt bolt : ACTIVE_BOLTS.values()) {
-            bolt.ageTicks++;
-            if (bolt.ageTicks >= bolt.maxAgeTicks) {
-                finishedBolts.add(bolt.rootId);
-            }
-        }
-
-        // 逐刻（帧级）写入灼烧累加器（绕过 5 刻冷却）+ 刷新同源 3 秒不可叠加点燃
-        for (var entry : tickBurnCharges.entrySet()) {
-            LivingEntity target = entry.getKey();
-            if (!target.isAlive()) continue;
-
-            // 保留各玩家的充能贡献，点燃仍只刷新同一个电能释放效果。
-            ElectricDischargeSource igniteSource = null;
-            float largestCharge = -1.0f;
-            for (var contribution : entry.getValue().entrySet()) {
-                var source = new ElectricDischargeSource(contribution.getKey());
-                float charge = contribution.getValue();
-                BurnManager.applyBurnChargeImmediate(target, charge, source);
-                if (charge > largestCharge) {
-                    largestCharge = charge;
-                    igniteSource = source;
-                }
-            }
-            IgniteManager.applyOrRefreshIgnite(target, igniteSource, IGNITE_NAME);
-        }
-
-        for (UUID id : finishedBolts) {
-            ACTIVE_BOLTS.remove(id);
-        }
-    }
-
-    /**
-     * 判断指定活跃闪电在当前 tick 是否与目标（含多体节实体）的任一碰撞箱相交。
-     * 命中任意活跃段即刻短路返回 true（同道闪电天然去重）。
-     */
-    private static boolean boltIntersectsTarget(ActiveLightningBolt bolt, AABB parentBox, Entity[] parts) {
-        if (boltIntersectsBox(bolt, parentBox)) {
-            return true;
-        }
-        if (parts != null && parts.length > 0) {
+    private static boolean boltHitsTarget(List<HitSegment> segments, AABB boltBounds, LivingEntity target) {
+        if (boltHitsBox(segments, boltBounds, target.getBoundingBox())) return true;
+        Entity[] parts = target.getParts();
+        if (parts != null) {
             for (Entity part : parts) {
-                if (part != null && part.isAlive() && boltIntersectsBox(bolt, part.getBoundingBox())) {
+                if (part != null && part.isAlive() && boltHitsBox(segments, boltBounds, part.getBoundingBox())) {
                     return true;
                 }
             }
@@ -456,21 +288,11 @@ public class ElectricDischargeManager {
         return false;
     }
 
-    private static boolean boltIntersectsBox(ActiveLightningBolt bolt, AABB targetBox) {
-        if (!bolt.boltBounds.intersects(targetBox)) {
-            return false;
-        }
-        float age = bolt.ageTicks;
-        for (ActiveSegment seg : bolt.segments) {
-            if (age + 0.5f < seg.startTick || age >= seg.endTick) {
-                continue;
-            }
-            // 2 级粗筛：单段外扩 AABB 不交则直接跳过，零开销
-            if (!seg.broadBox.intersects(targetBox)) {
-                continue;
-            }
-            // 3 级精检：3D 线段到目标 AABB 精确距离 <= 胶囊半径
-            if (segmentToAabbDistSq(seg.start, seg.end, targetBox) <= seg.hitRadiusSq) {
+    private static boolean boltHitsBox(List<HitSegment> segments, AABB boltBounds, AABB targetBox) {
+        if (!boltBounds.intersects(targetBox)) return false;
+        for (HitSegment segment : segments) {
+            if (segment.bounds().intersects(targetBox)
+                    && segmentToAabbDistSq(segment.start(), segment.end(), targetBox) <= segment.radiusSqr()) {
                 return true;
             }
         }

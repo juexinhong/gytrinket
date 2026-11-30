@@ -75,8 +75,8 @@ public final class LightningRegression {
         equal(0.45, ElectricDischargeManager.computeShieldSelfDamage(4.0));
         equal(1.125, ElectricDischargeManager.computeShieldSelfDamage(1.6));
         equal(1.80, ElectricDischargeManager.computeShieldSelfDamage(1.0));
-        equal((0.85 + 0.5125 * 60.0) * 3.0 / 100.0,
-                ElectricDischargeManager.computeContactBurnPerTick(1.0, 1.0, 1.0));
+        equal((0.85 + 0.5125 * 60.0) * 3.0 / 100.0 * 15.0,
+                ElectricDischargeManager.computeContactBurnCharge(1.0, 1.0, 1.0));
         double fastLen = ElectricDischargeManager.computeLightningLength(4.0, 1.0, 0.5);
         double slowLen = ElectricDischargeManager.computeLightningLength(1.0, 1.0, 0.5);
         if (!(slowLen > fastLen * 1.4)) {

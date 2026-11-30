@@ -114,7 +114,7 @@
   "tooltip.gytrinket.adaptive_armor_bond_effect": "Armor stacks additionally provide shield effect and recovery efficiency properties",
 
   "tooltip.gytrinket.electric_discharge": "Electric Discharge",
-  "tooltip.gytrinket.electric_discharge_effect": "Player attacks generate electric arcs that burn nearby enemies for %s s. Slower attack speed means longer arcs and higher damage",
+  "tooltip.gytrinket.electric_discharge_effect": "Player attacks generate electric arcs that apply a single burn charge and ignite enemies on hit. Slower attacks produce longer arcs and deal more damage",
 
   "tooltip.gytrinket.efficiency": "Efficiency",
   "tooltip.gytrinket.efficiency_effect": "When player is not in attack cooldown, provides %s%% independent multiplier shield cooldown reduction and recovery efficiency properties",
@@ -1394,7 +1394,7 @@
   "gui.gytrinket.mechanic_value.conversion.conversion_direction": "Direction (0=both/1=shield->health/2=health->shield)",
   "gui.gytrinket.mechanic_value.barrier.barrier_max_damage": "Max Damage per Hit",
   "gui.gytrinket.mechanic_value.shield_transfer.penalty_per_entity": "Penalty per Entity",
-  "gui.gytrinket.mechanic_value.electric_discharge.burn_duration": "Burn Duration (ticks)",
+  "gui.gytrinket.mechanic_value.electric_discharge.burn_duration": "Arc Animation Duration (ticks)",
   "gui.gytrinket.mechanic_value.electric_discharge.burn_charge": "Burn Charge",
   "gui.gytrinket.mechanic_value.assault.attack_speed_per_stack": "Attack Speed per Stack",
   "gui.gytrinket.mechanic_value.assault.self_damage_per_stack": "Self Damage per Stack",

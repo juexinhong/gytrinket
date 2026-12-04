@@ -1,0 +1,12 @@
+{
+  "items": {
+    "gytrinket:shield_cooldown_reduction_module": {
+      "mechanic": false,
+      "sets": [],
+      "attributes": {
+        "shield_independent": -0.2,
+        "shield_cooldown_reduction_percent": 0.35
+      }
+    }
+  }
+}

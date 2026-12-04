@@ -1,9 +1,31 @@
 package com.gytrinket.gytrinket.client.screen;
 
+import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.network.chat.Component;
 
 public final class ScreenUtils {
     private ScreenUtils() {}
+
+    public static String fitText(Font font, String text, int maxWidth) {
+        if (maxWidth <= 0) return "";
+        if (font.width(text) <= maxWidth) return text;
+        String ellipsis = "…";
+        int prefixWidth = maxWidth - font.width(ellipsis);
+        return prefixWidth < 0 ? "" : font.plainSubstrByWidth(text, prefixWidth) + ellipsis;
+    }
+
+    public static void drawFittedText(GuiGraphics graphics, Font font, String text, int x, int y, int width, int color) {
+        graphics.drawString(font, fitText(font, text, width), x, y, color, false);
+    }
+
+    public static void drawFittedLabel(GuiGraphics graphics, Font font, Component label, int x, int y, int width, int color) {
+        if (font.width(label) <= width) {
+            graphics.drawString(font, label, x, y, color, false);
+        } else {
+            drawFittedText(graphics, font, label.getString(), x, y, width, color);
+        }
+    }
 
     public static void drawBorder(GuiGraphics guiGraphics, int x, int y, int width, int height, int color) {
         guiGraphics.fill(x, y, x + width, y + 1, color);

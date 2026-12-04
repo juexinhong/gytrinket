@@ -1,6 +1,8 @@
 package com.gytrinket.gytrinket.core.entity.construct.drone;
 
 import com.gytrinket.gytrinket.core.entity.construct.swarm.SwarmConstructEntity;
+import com.gytrinket.gytrinket.core.entity.construct.turret.TurretConstructEntity;
+import com.gytrinket.gytrinket.core.entity.construct.turret.TurretMissileEntity;
 import com.gytrinket.gytrinket.core.entity.construct.wingman.ExplosiveProjectile;
 import com.gytrinket.gytrinket.core.entity.construct.wingman.WingmanConstructEntity;
 import com.gytrinket.gytrinket.gytrinket;
@@ -33,16 +35,6 @@ public class ModEntities {
                     .updateInterval(1)
                     .fireImmune()
                     .build("drone_bullet")
-    );
-
-    public static final DeferredHolder<EntityType<?>, EntityType<DroneBeamProjectile>> DRONE_BEAM = ENTITIES.register(
-            "drone_beam",
-            () -> EntityType.Builder.<DroneBeamProjectile>of(DroneBeamProjectile::new, MobCategory.MISC)
-                    .sized(0.1f, 0.1f)
-                    .clientTrackingRange(64)
-                    .updateInterval(1)
-                    .fireImmune()
-                    .build("drone_beam")
     );
 
     public static final DeferredHolder<EntityType<?>, EntityType<ArmorShardEntity>> ARMOR_SHARD = ENTITIES.register(
@@ -80,6 +72,25 @@ public class ModEntities {
                     .clientTrackingRange(8)
                     .updateInterval(3)
                     .build("swarm_construct")
+    );
+
+    public static final DeferredHolder<EntityType<?>, EntityType<TurretConstructEntity>> TURRET_CONSTRUCT = ENTITIES.register(
+            "turret_construct",
+            () -> EntityType.Builder.<TurretConstructEntity>of(TurretConstructEntity::new, MobCategory.CREATURE)
+                    .sized(2.2f, 0.85f)
+                    .clientTrackingRange(8)
+                    .updateInterval(2)
+                    .build("turret_construct")
+    );
+
+    public static final DeferredHolder<EntityType<?>, EntityType<TurretMissileEntity>> TURRET_MISSILE = ENTITIES.register(
+            "turret_missile",
+            () -> EntityType.Builder.<TurretMissileEntity>of(TurretMissileEntity::new, MobCategory.MISC)
+                    .sized(0.32f, 0.32f)
+                    .clientTrackingRange(64)
+                    .updateInterval(1)
+                    .fireImmune()
+                    .build("turret_missile")
     );
 
     public static void register(IEventBus modEventBus) {

@@ -34,7 +34,6 @@ public class RandomBuildHudEvent {
     /** 淡出时长（毫秒）：透明度 1→0，同时向下滑出屏幕 */
     private static final long FADE_MS = 3000;
 
-    private static boolean renderedThisFrame = false;
     /** 上一帧玩家是否可升级（用于"无→有"判定） */
     private static boolean hadAffordable = false;
     /** 当前提醒周期开始时间（毫秒）；-1 = 隐藏状态（位置在屏幕外，透明度保持 0） */
@@ -42,7 +41,9 @@ public class RandomBuildHudEvent {
 
     @SubscribeEvent
     public static void onRenderGameOverlay(RenderGuiLayerEvent.Post event) {
-        if (Minecraft.getInstance().screen != null) return;
+        if (!event.getName().equals(VanillaGuiLayers.HOTBAR)) return;
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.options.hideGui || mc.screen != null || mc.player == null || mc.player.isSpectator()) return;
         if (!Config.isRandomBuildEnabled()) return;
         if (!Config.isShowUpgradeReminderHud()) return;
 
@@ -77,16 +78,7 @@ public class RandomBuildHudEvent {
         // 淡出已结束（透明度 0 且在屏幕外）：不再绘制
         if (fade <= 0.0f) return;
 
-        if (event.getName().equals(VanillaGuiLayers.HOTBAR)) {
-            renderedThisFrame = true;
-            render(event.getGuiGraphics(), fade, slideProgress);
-        } else if (event.getName().equals(VanillaGuiLayers.EXPERIENCE_LEVEL) && !renderedThisFrame) {
-            // HOTBAR 未触发的兜底
-            render(event.getGuiGraphics(), fade, slideProgress);
-        }
-        if (event.getName().equals(VanillaGuiLayers.EXPERIENCE_LEVEL)) {
-            renderedThisFrame = false;
-        }
+        render(event.getGuiGraphics(), fade, slideProgress);
     }
 
     /** 玩家当前是否可升级：光点核心未满，且（代币模式有代币 / 升级点模式升级点足够支付一次获取） */
@@ -106,8 +98,7 @@ public class RandomBuildHudEvent {
         // 使用实际绑定的按键名（玩家可自定义面板打开按键）
         Component keyMessage = KeyInputHandler.getAttributeKey().getTranslatedKeyMessage();
         Component text = Component.translatable("hud.gytrinket.random_build.hint", keyMessage);
-        int textWidth = mc.font.width(text);
-        int barWidth = textWidth + 24;
+        int barWidth = Math.min(width - 8, mc.font.width(text) + 24);
         int barHeight = 14;
         int x = (width - barWidth) / 2;
         // 原版物品栏大约在 guiHeight-44，提示条放在其上方；淡出时向下滑出屏幕
@@ -133,6 +124,6 @@ public class RandomBuildHudEvent {
         // 青色流动字体（与边框同风格），随淡出同步变透明
         int textColor = ScreenUtils.flowingColor(0xFF66F2E0, time, 0.5f);
         textColor = ScreenUtils.withAlpha(textColor, (int) ((textColor >>> 24) * fade));
-        g.drawString(mc.font, text, x + 12, y + 3, textColor, false);
+        ScreenUtils.drawFittedLabel(g, mc.font, text, x + 12, y + 3, barWidth - 24, textColor);
     }
 }

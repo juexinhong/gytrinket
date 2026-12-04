@@ -5,8 +5,10 @@ import com.gytrinket.gytrinket.core.shield.type.ShieldTypeManager;
 import com.gytrinket.gytrinket.core.shield_transfer.ShieldTransferManager;
 import com.gytrinket.gytrinket.core.damage.ModDamageTypes;
 import com.gytrinket.gytrinket.gytrinket;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.tags.DamageTypeTags;
 import net.minecraft.world.damagesource.DamageSource;
+import net.minecraft.world.damagesource.DamageType;
 import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
@@ -72,11 +74,11 @@ public class DamageManager {
         }
 
         var damageTypeKey = source.typeHolder().unwrapKey();
-        if (damageTypeKey.orElse(null) == ModDamageTypes.FINAL_DAMAGE
-                || damageTypeKey.orElse(null) == ModDamageTypes.EXECUTE_DAMAGE) {
+        if (bypassesShieldChain(damageTypeKey.orElse(null))) {
             // FINAL_DAMAGE：已按护盾链处理完毕的最终伤害，不再重复介入
             // EXECUTE_DAMAGE：斩杀伤害必须一击必杀，不进入护盾链削减，
             // 也避免 斩杀→FINAL_DAMAGE→斩杀 的往返递归
+            // CONSTRUCT_SELF_DAMAGE：构造体自伤（如炮台持续流失、炉心融解）不可被护盾阻挡或削减
             return;
         }
 
@@ -131,6 +133,15 @@ public class DamageManager {
                 ), finalDamage);
             }
         }
+    }
+
+    /**
+     * 判断伤害类型是否必须绕过整条护盾伤害处理链。
+     */
+    public static boolean bypassesShieldChain(@Nullable ResourceKey<DamageType> damageTypeKey) {
+        return damageTypeKey == ModDamageTypes.FINAL_DAMAGE
+                || damageTypeKey == ModDamageTypes.EXECUTE_DAMAGE
+                || damageTypeKey == ModDamageTypes.CONSTRUCT_SELF_DAMAGE;
     }
 
     private static boolean shouldPreventFinalDamageConversion(LivingEntity attackedEntity, DamageSource source) {

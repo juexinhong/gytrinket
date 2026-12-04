@@ -1,6 +1,7 @@
 package com.gytrinket.gytrinket.event;
 
 import com.gytrinket.gytrinket.config.Config;
+import com.gytrinket.gytrinket.compat.ShieldEquipmentPolicy;
 import com.gytrinket.gytrinket.core.defs.DefsManager;
 import com.gytrinket.gytrinket.core.level.ModLevelManager;
 import com.gytrinket.gytrinket.core.random_build.RandomBuildManager;
@@ -52,6 +53,11 @@ public class QuickEquipEvent {
         String itemId = BuiltInRegistries.ITEM.getKey(item).toString();
 
         if (!isQuickEquipItem(itemId, item)) {
+            return;
+        }
+
+        // Pack mode: let Curios handle a shield's normal equip action; never insert it into the core.
+        if (!ShieldEquipmentPolicy.canPlaceInCore(stack)) {
             return;
         }
 

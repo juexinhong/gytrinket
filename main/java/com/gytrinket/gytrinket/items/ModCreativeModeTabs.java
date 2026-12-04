@@ -26,6 +26,7 @@ public class ModCreativeModeTabs {
                         output.accept(ModItems.SWARM_MODULE.get());
                         output.accept(ModItems.GHOST_FUSELAGE.get());
                         output.accept(ModItems.ENGINEERING_FUSELAGE.get());
+                        output.accept(ModItems.ARCHITECT_FUSELAGE.get());
 
                         // 基础护盾物品
                         output.accept(ModItems.SHIELD_GY.get());
@@ -162,6 +163,14 @@ public class ModCreativeModeTabs {
                         output.accept(ModItems.SHOCKWAVE_MODULE.get());
                         output.accept(ModItems.WRENCH.get());
 
+                        // 炮台物品
+                        output.accept(ModItems.TURRET_MODULE.get());
+                        output.accept(ModItems.TURRET_POINT_DEFENSE_MODULE.get());
+                        output.accept(ModItems.TURRET_WAR_MACHINE_MODULE.get());
+                        output.accept(ModItems.TURRET_COUNTER_ARTILLERY_MODULE.get());
+                        output.accept(ModItems.PORTABLE_TURRET_PACK.get());
+                        output.accept(ModItems.EMPTY_PORTABLE_TURRET_PACK.get());
+
                         // 超越模块
                         output.accept(ModItems.CHARGED_SHIELD_MODULE.get());
                         output.accept(ModItems.GRUDGE_MODULE.get());
@@ -215,6 +224,10 @@ public class ModCreativeModeTabs {
                         output.accept(ModItems.SHOCKWAVE_PART.get());
                         output.accept(ModItems.NANO_REGEN_PART.get());
                         output.accept(ModItems.SUPPRESSION_PART.get());
+                        output.accept(ModItems.TURRET_PART.get());
+                        output.accept(ModItems.TURRET_POINT_DEFENSE_PART.get());
+                        output.accept(ModItems.TURRET_WAR_MACHINE_PART.get());
+                        output.accept(ModItems.TURRET_COUNTER_ARTILLERY_PART.get());
                         output.accept(ModItems.WAR_SOUL.get());
 
                         // 代币

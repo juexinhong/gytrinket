@@ -10,10 +10,13 @@ import com.gytrinket.gytrinket.core.entity.construct.IEntityRestorer;
 import com.gytrinket.gytrinket.core.entity.construct.drone.*;
 import com.gytrinket.gytrinket.core.entity.construct.swarm.SwarmConstructData;
 import com.gytrinket.gytrinket.core.entity.construct.swarm.SwarmConstructTypes;
+import com.gytrinket.gytrinket.core.entity.construct.turret.TurretConstructData;
+import com.gytrinket.gytrinket.core.entity.construct.turret.TurretConstructTypes;
 import com.gytrinket.gytrinket.core.entity.construct.wingman.WingmanConstructData;
 import com.gytrinket.gytrinket.core.entity.construct.wingman.WingmanConstructTypes;
 import com.gytrinket.gytrinket.core.entity.construct.wingman.InterceptorWeaponManager;
 import com.gytrinket.gytrinket.core.entity.construct.wingman.attack_mode.InterceptorAttackModeManager;
+import com.gytrinket.gytrinket.core.modifier.player.health.PlayerHealthManager;
 import com.gytrinket.gytrinket.network.NetworkHandler;
 import com.gytrinket.gytrinket.core.shield.ShieldData;
 import com.gytrinket.gytrinket.core.shield.ShieldManager;
@@ -98,8 +101,9 @@ public class DataCenterLifecycleHandler {
         // Phase 3: 恢复当前血量
         Double savedHealth = PlayerDataCenter.getData(player.getUUID(), "health");
         if (savedHealth != null && savedHealth > 0) {
-            float maxHealth = serverPlayer.getMaxHealth();
-            float restoredHealth = (float) Math.min(savedHealth, maxHealth);
+            // 恢复血量同样受生命锁定软上限约束（最大生命本身不变）
+            float healthCap = PlayerHealthManager.getPlayerHealthCap(serverPlayer);
+            float restoredHealth = (float) Math.min(savedHealth, healthCap);
             serverPlayer.setHealth(restoredHealth);
         }
 
@@ -291,6 +295,10 @@ public class DataCenterLifecycleHandler {
             CompoundTag arrayTag = attachment.getExtraData("drone_array");
             dam.loadFromNBT(player, arrayTag);
         }
+        // 待机阵列登录时无论是否存有构造体备份，均同步开启构建禁用态（高阶构造体仍可在待机下继续构建并暂存）
+        if (dam.isInStandby(playerUUID)) {
+            cm.setBuildingDisabled(player, true);
+        }
 
         // 加载拦截机武器/攻击模式数据
         if (attachment.hasExtraData("interceptor")) {
@@ -325,6 +333,8 @@ public class DataCenterLifecycleHandler {
                     data = WingmanConstructData.loadFromNBT(dataTag);
                 } else if ("swarm".equals(typeId)) {
                     data = SwarmConstructData.loadFromNBT(dataTag);
+                } else if ("turret".equals(typeId)) {
+                    data = TurretConstructData.loadFromNBT(dataTag);
                 } else {
                     data = ConstructData.loadFromNBT(dataTag);
                 }
@@ -334,7 +344,6 @@ public class DataCenterLifecycleHandler {
             if (isStandby) {
                 Map<String, List<ConstructData>> backups = new HashMap<>();
                 for (ConstructData data : allData) {
-                    cm.addConstruct(player, data);
                     backups.computeIfAbsent(data.getConstructId(), k -> new ArrayList<>()).add(data);
                 }
                 for (Map.Entry<String, List<ConstructData>> entry : backups.entrySet()) {
@@ -354,6 +363,7 @@ public class DataCenterLifecycleHandler {
                 loadConstructDataByType(player, DroneConstructTypes.DRONE, arrayType);
                 loadConstructDataByType(player, WingmanConstructTypes.WINGMAN, arrayType);
                 loadConstructDataByType(player, SwarmConstructTypes.SWARM, arrayType);
+                loadConstructDataByType(player, TurretConstructTypes.TURRET, arrayType);
             }
         }
     }

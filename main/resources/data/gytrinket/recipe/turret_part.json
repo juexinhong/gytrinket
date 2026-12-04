@@ -1,0 +1,19 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "pattern": [
+    "DC ",
+    "CHC",
+    " CB"
+  ],
+  "key": {
+    "D": { "item": "minecraft:dispenser" },
+    "C": { "item": "minecraft:copper_block" },
+    "H": { "item": "minecraft:hopper" },
+    "B": { "item": "minecraft:chest" }
+  },
+  "result": {
+    "id": "gytrinket:turret_part",
+    "count": 1
+  }
+}

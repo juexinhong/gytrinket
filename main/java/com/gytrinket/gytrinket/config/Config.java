@@ -5,6 +5,7 @@ import com.gytrinket.gytrinket.core.attribute.AttributeManager;
 import com.gytrinket.gytrinket.core.attribute.ItemAttributeConfig;
 import com.gytrinket.gytrinket.core.attribute.AttributeType;
 import com.gytrinket.gytrinket.core.defs.DefsManager;
+import com.gytrinket.gytrinket.core.defs.ThreatExclusions;
 import com.gytrinket.gytrinket.core.shield.DisableSystem;
 import com.gytrinket.gytrinket.core.shield.type.ShieldTypeManager;
 import com.gytrinket.gytrinket.core.upgrade.UpgradeManager;
@@ -50,6 +51,9 @@ public class Config {
     // ===== 合成禁用 (crafting_disable) =====
     /** 合成禁用模式：0=不禁用，1=禁用本模组命名空间下注册了实际效果的物品合成，2=禁用所有注册了实际效果的物品合成 */
     public static final ModConfigSpec.IntValue DISABLE_CRAFTING_MODE;
+
+    /** 整合包可选规则：护盾只能在唯一的 Curios shield 槽生效。 */
+    public static final ModConfigSpec.BooleanValue CURIOS_SHIELD_SLOT_ONLY;
 
     // ===== 33.5 随机构建系统 (random_build) =====
     public static final ModConfigSpec.BooleanValue RANDOM_BUILD_ENABLED;
@@ -779,6 +783,14 @@ public class Config {
 
         BUILDER.pop();
 
+        BUILDER.comment("装备位置规则（整合包可选；未安装 Curios 时保留原有核心装备行为）").push("equipment");
+        CURIOS_SHIELD_SLOT_ONLY = BUILDER.comment(
+            "启用后，声明了护盾类型的物品只能在 Curios shield 槽的第一格生效；",
+            "禁止放入个人光点核心，也不再通过右键快速装备。已有核心物品保留且可取出。",
+            "默认 false，不改变原模组行为；需要整合包另行分配大小为 1 的 shield 饰品槽。"
+        ).define("curiosShieldSlotOnly", false);
+        BUILDER.pop();
+
         // ===== 34. 其他通用设置 =====
         BUILDER.comment("困难模式配置").push("hardcore_mode");
 
@@ -890,6 +902,10 @@ public class Config {
     private static final Set<Item> WINGMAN_NANO_REGEN_MODULE_ITEM_SET = new HashSet<>();
     private static final Set<Item> WINGMAN_SHOCKWAVE_MODULE_ITEM_SET = new HashSet<>();
     private static final Set<Item> SWARM_MODULE_ITEM_SET = new HashSet<>();
+    private static final Set<Item> TURRET_MODULE_ITEM_SET = new HashSet<>();
+    private static final Set<Item> TURRET_POINT_DEFENSE_MODULE_ITEM_SET = new HashSet<>();
+    private static final Set<Item> TURRET_WAR_MACHINE_MODULE_ITEM_SET = new HashSet<>();
+    private static final Set<Item> TURRET_COUNTER_ARTILLERY_MODULE_ITEM_SET = new HashSet<>();
     private static final Set<Item> ADAPTIVE_ARMOR_ITEM_SET = new HashSet<>();
     private static final Set<Item> ADAPTIVE_ARMOR_SHIELD_EFFECT_ITEM_SET = new HashSet<>();
     private static final Set<Item> BARRIER_ITEM_SET = new HashSet<>();
@@ -903,8 +919,6 @@ public class Config {
     private static final Set<Item> WEAPONIZED_SHIELD_ITEM_SET = new HashSet<>();
     private static final Set<Item> CONVERSION_ITEM_SET = new HashSet<>();
     private static final Set<String> DANGEROUS_ENTITY_SET = new HashSet<>();
-    /** 威胁排除名单（第一优先级）：名单内实体不构成任何威胁，护盾系统永不将其作为目标（如伪无敌 boss） */
-    private static final Set<String> THREAT_EXCLUDED_ENTITY_SET = new HashSet<>();
     private static final Set<Item> NEAR_DEATH_PROTECTION_ITEM_SET = new HashSet<>();
     private static final Set<Item> NEAR_DEATH_EXPLOSION_ITEM_SET = new HashSet<>();
     private static final Set<Item> SELF_DESTRUCT_ITEM_SET = new HashSet<>();
@@ -927,6 +941,7 @@ public class Config {
     private static final Set<Item> SPECIAL_MECHANIC_ITEM_SET = new HashSet<>();
     private static final Set<Item> CHARGED_SHIELD_ITEM_SET = new HashSet<>();
     private static final Set<Item> GHOST_FUSELAGE_ITEM_SET = new HashSet<>();
+    private static final Set<Item> ARCHITECT_FUSELAGE_ITEM_SET = new HashSet<>();
     private static final Set<Item> GRUDGE_ITEM_SET = new HashSet<>();
     private static final Set<Item> PRECISION_CONSTRUCT_ITEM_SET = new HashSet<>();
     private static final Set<Item> ADVANCED_ENGINEERING_ITEM_SET = new HashSet<>();
@@ -1279,6 +1294,10 @@ public class Config {
         loadItemSetFromDefs(WINGMAN_NANO_REGEN_MODULE_ITEM_SET, "wingman_nano_regen_module_items", "纳米再生模块");
         loadItemSetFromDefs(WINGMAN_SHOCKWAVE_MODULE_ITEM_SET, "wingman_shockwave_module_items", "震撼弹模块");
         loadItemSetFromDefs(SWARM_MODULE_ITEM_SET, "swarm_module_items", "蜂群构建");
+        loadItemSetFromDefs(TURRET_MODULE_ITEM_SET, "turret_module_items", "炮台构建");
+        loadItemSetFromDefs(TURRET_POINT_DEFENSE_MODULE_ITEM_SET, "turret_point_defense_items", "据点防守模块");
+        loadItemSetFromDefs(TURRET_WAR_MACHINE_MODULE_ITEM_SET, "turret_war_machine_items", "战争机器模块");
+        loadItemSetFromDefs(TURRET_COUNTER_ARTILLERY_MODULE_ITEM_SET, "turret_counter_artillery_items", "炮火反制模块");
         loadItemSetFromDefs(ARC_BARRIER_ITEM_SET, "arc_barrier_items", "弧形屏障启用");
         loadItemSetFromDefs(RESHAPING_ITEM_SET, "reshaping_items", "重塑启用");
         loadItemSetFromDefs(COUNTER_PULSE_ITEM_SET, "counter_pulse_items", "反制脉冲启用");
@@ -1287,6 +1306,7 @@ public class Config {
         loadItemSetFromDefs(JOURNEY_MODULE_ITEM_SET, "journey_module_items", "征途模块");
         loadItemSetFromDefs(CHARGED_SHIELD_ITEM_SET, "charged_shield_items", "充能护盾模块");
         loadItemSetFromDefs(GHOST_FUSELAGE_ITEM_SET, "ghost_fuselage_items", "幽灵机身模块");
+        loadItemSetFromDefs(ARCHITECT_FUSELAGE_ITEM_SET, "architect_fuselage_items", "缔造机身");
         loadItemSetFromDefs(GRUDGE_ITEM_SET, "grudge_items", "积怨模块");
         loadItemSetFromDefs(PRECISION_CONSTRUCT_ITEM_SET, "precision_construct_items", "精妙构造前置");
         loadItemSetFromDefs(ADVANCED_ENGINEERING_ITEM_SET, "advanced_engineering_items", "高等工程前置");
@@ -1309,8 +1329,7 @@ public class Config {
         DANGEROUS_ENTITY_SET.addAll(DefsManager.getEntitySet("dangerous_entities"));
 
         // 威胁排除名单（第一优先级）
-        THREAT_EXCLUDED_ENTITY_SET.clear();
-        THREAT_EXCLUDED_ENTITY_SET.addAll(DefsManager.getEntitySet("threat_excluded_entities"));
+        ThreatExclusions.reload();
 
         // 依赖定义数据的子系统重载
         DisableSystem.loadConfig();
@@ -1457,6 +1476,24 @@ public class Config {
         return SWARM_MODULE_ITEM_SET.contains(item);
     }
 
+    // ===== 炮台配置方法 =====
+
+    public static boolean isTurretModuleItem(Item item) {
+        return TURRET_MODULE_ITEM_SET.contains(item);
+    }
+
+    public static boolean isTurretPointDefenseModuleItem(Item item) {
+        return TURRET_POINT_DEFENSE_MODULE_ITEM_SET.contains(item);
+    }
+
+    public static boolean isTurretWarMachineModuleItem(Item item) {
+        return TURRET_WAR_MACHINE_MODULE_ITEM_SET.contains(item);
+    }
+
+    public static boolean isTurretCounterArtilleryModuleItem(Item item) {
+        return TURRET_COUNTER_ARTILLERY_MODULE_ITEM_SET.contains(item);
+    }
+
     public static int getSwarmCountLimit() {
         return SWARM_COUNT_LIMIT.get();
     }
@@ -1571,7 +1608,7 @@ public class Config {
 
     /** 威胁排除名单（第一优先级）：名单内实体不构成任何威胁，护盾系统永不将其作为目标 */
     public static boolean isThreatExcluded(String entityId) {
-        return THREAT_EXCLUDED_ENTITY_SET.contains(entityId);
+        return ThreatExclusions.contains(entityId);
     }
 
     public static boolean isArcBarrierItem(Item item) {
@@ -1631,6 +1668,10 @@ public class Config {
 
     public static boolean isGhostFuselageItem(Item item) {
         return GHOST_FUSELAGE_ITEM_SET.contains(item);
+    }
+
+    public static boolean isArchitectFuselageItem(Item item) {
+        return ARCHITECT_FUSELAGE_ITEM_SET.contains(item);
     }
 
     public static boolean isGrudgeItem(Item item) {

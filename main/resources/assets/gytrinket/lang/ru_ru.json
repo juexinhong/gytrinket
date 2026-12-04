@@ -389,6 +389,18 @@
   "message.gytrinket.upgrade.materials_returned": "Материалы для улучшения возвращены",
 
   "screen.gytrinket.player_panel": "Панель игрока",
+  "screen.gytrinket.no_active_attributes": "Нет активных атрибутов",
+  "screen.gytrinket.item_disabled": "[Отключено]",
+  "screen.gytrinket.interceptor_weapon_short": "Оружие",
+  "config.gytrinket.entry.equipment.curiosShieldSlotOnly": "Только слоты щита Curios",
+  "screen.gytrinket.random_pool": "Случайный выбор",
+  "screen.gytrinket.upgrade_points": "Очки улучшения",
+  "screen.gytrinket.random_points": "Очки обновления",
+  "screen.gytrinket.token": "Жетоны",
+  "screen.gytrinket.refresh_pool": "Обновить",
+  "screen.gytrinket.upgrade_points_real": "Фактические очки улучшения: %s",
+  "screen.gytrinket.upgrade_points_cost": "Предмет стоит %s очков улучшения",
+  "screen.gytrinket.token_shift_hint": "Удерживайте Shift, чтобы увидеть очки улучшения",
   "screen.gytrinket.equipped_items": "Экипированные предметы",
   "screen.gytrinket.attributes": "Атрибуты",
   "screen.gytrinket.upgrade_info": "Информация об улучшении",
@@ -420,7 +432,6 @@
   "entity.gytrinket.wingman_construct": "Ведомый",
   "entity.gytrinket.swarm_construct": "Рой",
   "entity.gytrinket.drone_bullet": "Пуля дрона",
-  "entity.gytrinket.drone_beam": "Луч дрона",
   "entity.gytrinket.explosive_projectile": "Взрывной снаряд",
   "entity.gytrinket.armor_shard": "Осколок брони"
 }

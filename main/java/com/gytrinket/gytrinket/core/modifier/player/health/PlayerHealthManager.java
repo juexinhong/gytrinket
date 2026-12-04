@@ -7,10 +7,14 @@ import com.gytrinket.gytrinket.event.PlayerAttributesCalculatedEvent;
 import com.gytrinket.gytrinket.gytrinket;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.ai.attributes.AttributeInstance;
 import net.minecraft.world.entity.ai.attributes.AttributeModifier;
 import net.minecraft.world.entity.ai.attributes.Attributes;
+import net.neoforged.neoforge.event.entity.living.LivingHealEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
+import net.neoforged.neoforge.event.tick.PlayerTickEvent;
+import net.neoforged.bus.api.EventPriority;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.server.ServerLifecycleHooks;
@@ -31,6 +35,14 @@ public class PlayerHealthManager {
     private static final Map<UUID, Float> PLAYER_MAX_HEALTH_MAP = new ConcurrentHashMap<>();
     /** 未加转化固定修正的乘后最大生命（转化机制的比较基准，避免从含修正的 maxHealth 反推失真） */
     private static final Map<UUID, Float> PLAYER_NO_FLAT_MAX_HEALTH_MAP = new ConcurrentHashMap<>();
+    /**
+     * 生命锁定后的当前生命软上限缓存：最大生命 + 对应软上限。
+     * 最大生命未变时直接复用，避免每 tick 重算属性组；生命锁定属性变化时由 applyHealthModifiers 主动刷新。
+     */
+    private static final Map<UUID, HealthCapCache> PLAYER_HEALTH_CAP_CACHE = new ConcurrentHashMap<>();
+
+    private record HealthCapCache(float maxHealth, float healthCap) {
+    }
 
     @SubscribeEvent
     public static void onAttributesCalculated(PlayerAttributesCalculatedEvent event) {
@@ -57,7 +69,10 @@ public class PlayerHealthManager {
         String attrName = event.getAttributeName();
 
         if (!attrName.equals("player_health_percent") && !attrName.equals("player_health_independent")
-                && !attrName.equals("player_health_flat")) {
+                && !attrName.equals("player_health_flat")
+                && !attrName.equals("player_health_lock")
+                && !attrName.equals("player_health_lock_percent")
+                && !attrName.equals("player_health_lock_independent")) {
             return;
         }
 
@@ -122,8 +137,97 @@ public class PlayerHealthManager {
         PLAYER_MAX_HEALTH_MAP.put(playerUUID, maxHealth);
         PLAYER_NO_FLAT_MAX_HEALTH_MAP.put(playerUUID, (float) noFlat);
 
-        if (player.getHealth() > maxHealth) {
-            player.setHealth(maxHealth);
+        // 生命锁定：只压低当前生命的软上限，最大生命（含其他模组修饰符）保持原值，
+        // 因此按最大生命计数的效果（转化、恢复基数、护盾增幅等）不受锁定影响。
+        float healthCap = computeHealthCap(playerUUID, maxHealth);
+        cacheHealthCap(playerUUID, maxHealth, healthCap);
+        if (player.getHealth() > healthCap) {
+            player.setHealth(healthCap);
+        }
+    }
+
+    /**
+     * 计算锁定后的当前生命软上限：
+     * 锁定值 = 最大生命 × [(1 + Σ百分比) × Π(1 + 独立乘区) - 1] + 底数，
+     * 底数在百分比/独立乘区之后额外锁定，不参与乘区缩放。
+     * 软上限 = 最大生命 - 锁定值，最大生命本身不变。
+     */
+    private static float computeHealthCap(UUID playerUUID, float maxHealth) {
+        double locked = AttributeManager.getGroupLockAmount(playerUUID, "player_health_lock", maxHealth);
+        return (float) Math.max(0.0, maxHealth - locked);
+    }
+
+    private static void cacheHealthCap(UUID playerUUID, float maxHealth, float healthCap) {
+        PLAYER_HEALTH_CAP_CACHE.put(playerUUID, new HealthCapCache(maxHealth, healthCap));
+    }
+
+    /** 获取玩家当前生命软上限（缓存值；未计算时回退最大生命） */
+    public static float getPlayerHealthCap(UUID playerUUID) {
+        HealthCapCache cache = PLAYER_HEALTH_CAP_CACHE.get(playerUUID);
+        return cache != null ? cache.healthCap() : getPlayerMaxHealth(playerUUID);
+    }
+
+    /**
+     * 获取玩家当前生命软上限。
+     * <p>
+     * 热路径：最大生命未变化时直接复用缓存，只有最大生命变化或缓存缺失才重算属性组。
+     * 生命锁定属性本身变化时，{@code applyHealthModifiers} 会主动更新缓存。
+     */
+    public static float getPlayerHealthCap(ServerPlayer player) {
+        UUID playerUUID = player.getUUID();
+        float maxHealth = player.getMaxHealth();
+        HealthCapCache cache = PLAYER_HEALTH_CAP_CACHE.get(playerUUID);
+        if (cache != null && Float.compare(cache.maxHealth(), maxHealth) == 0) {
+            return cache.healthCap();
+        }
+
+        float cap = computeHealthCap(playerUUID, maxHealth);
+        cacheHealthCap(playerUUID, maxHealth, cap);
+        return cap;
+    }
+
+    /** 通用 Player 入口：服务端玩家实时重算，其他情况回退缓存 */
+    public static float getPlayerHealthCap(Player player) {
+        if (player instanceof ServerPlayer serverPlayer) {
+            return getPlayerHealthCap(serverPlayer);
+        }
+        return getPlayerHealthCap(player.getUUID());
+    }
+
+    /** 将当前生命钳制到锁定后的软上限 */
+    public static void clampHealth(ServerPlayer player) {
+        float cap = getPlayerHealthCap(player);
+        if (player.getHealth() > cap) {
+            player.setHealth(cap);
+        }
+    }
+
+    /**
+     * 每 tick 兜底钳制：覆盖 /sethealth、其他模组 setHealth、最大生命变化等不经过 heal 的路径。
+     */
+    @SubscribeEvent
+    public static void onPlayerTick(PlayerTickEvent.Post event) {
+        if (!(event.getEntity() instanceof ServerPlayer player) || !player.isAlive()) {
+            return;
+        }
+        clampHealth(player);
+    }
+
+    /**
+     * 治疗/回血入口限制：不允许治疗把当前生命推高到软上限之上。
+     * 放在 LOWEST：其他模组对治疗量的增减先结算，最后再做锁定钳制。
+     */
+    @SubscribeEvent(priority = EventPriority.LOWEST)
+    public static void onLivingHeal(LivingHealEvent event) {
+        if (!(event.getEntity() instanceof ServerPlayer player)) {
+            return;
+        }
+        float cap = getPlayerHealthCap(player);
+        float allowed = cap - player.getHealth();
+        if (allowed <= 0) {
+            event.setCanceled(true);
+        } else if (event.getAmount() > allowed) {
+            event.setAmount(allowed);
         }
     }
 
@@ -131,6 +235,7 @@ public class PlayerHealthManager {
     public static void onPlayerClone(PlayerEvent.Clone event) {
         AttributeInstance attribute = event.getEntity().getAttribute(Attributes.MAX_HEALTH);
         ModifierHelper.removeAllModModifiers(attribute);
+        PLAYER_HEALTH_CAP_CACHE.remove(event.getEntity().getUUID());
     }
 
     @SubscribeEvent
@@ -143,7 +248,8 @@ public class PlayerHealthManager {
         Float maxHealth = PLAYER_MAX_HEALTH_MAP.get(playerUUID);
 
         if (maxHealth != null && maxHealth > 0) {
-            player.setHealth(maxHealth);
+            // 重生回满时也要受生命锁定限制（锁定部分不可用）
+            player.setHealth(Math.min(maxHealth, getPlayerHealthCap(player)));
         }
     }
 
@@ -155,6 +261,7 @@ public class PlayerHealthManager {
         UUID playerUUID = player.getUUID();
         PLAYER_MAX_HEALTH_MAP.remove(playerUUID);
         PLAYER_NO_FLAT_MAX_HEALTH_MAP.remove(playerUUID);
+        PLAYER_HEALTH_CAP_CACHE.remove(playerUUID);
     }
 
     public static float getPlayerMaxHealth(UUID playerUUID) {
@@ -175,6 +282,9 @@ public class PlayerHealthManager {
      *    (原版最大生命 + player_health) × player_health_percent × player_health_independent + player_health_flat。
      * <p>
      * 例：原版最大生命 20（其他模组 +20 不计入，限为 20），本模组 45% 生命提升 -> 20 × 1.45 = 29。
+     * <p>
+     * 注意：这是“最大生命”口径，不含 player_health_lock 的当前生命软上限——
+     * 锁定不修改最大生命，按最大生命计数的恢复基数也就不受锁定影响。
      */
     public static double getNaturalRecoveryMaxHealth(UUID playerUUID, ServerPlayer player) {
         AttributeInstance attribute = player.getAttribute(Attributes.MAX_HEALTH);
@@ -205,10 +315,12 @@ public class PlayerHealthManager {
     public static void clearPlayerData(UUID playerUUID) {
         PLAYER_MAX_HEALTH_MAP.remove(playerUUID);
         PLAYER_NO_FLAT_MAX_HEALTH_MAP.remove(playerUUID);
+        PLAYER_HEALTH_CAP_CACHE.remove(playerUUID);
     }
 
     public static void clearAllData() {
         PLAYER_MAX_HEALTH_MAP.clear();
         PLAYER_NO_FLAT_MAX_HEALTH_MAP.clear();
+        PLAYER_HEALTH_CAP_CACHE.clear();
     }
 }

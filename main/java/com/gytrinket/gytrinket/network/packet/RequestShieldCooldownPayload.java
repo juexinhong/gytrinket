@@ -7,7 +7,6 @@ import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
-import net.neoforged.neoforge.network.PacketDistributor;
 import net.neoforged.neoforge.network.handling.IPayloadContext;
 
 public record RequestShieldCooldownPayload() implements CustomPacketPayload {
@@ -24,9 +23,7 @@ public record RequestShieldCooldownPayload() implements CustomPacketPayload {
             if (context.player() instanceof ServerPlayer player) {
                 double currentShield = ShieldManager.getCurrentShield(player.getUUID());
                 double maxShield = ShieldManager.getMaxShield(player.getUUID());
-                // 复用统一的同步消息构建逻辑（与 sendShieldSyncToPlayer 同一实现）
-                PacketDistributor.sendToPlayer(player,
-                    NetworkHandler.buildShieldSyncMessage(player, currentShield, maxShield));
+                NetworkHandler.sendShieldSyncToPlayer(player, currentShield, maxShield);
             }
         });
     }

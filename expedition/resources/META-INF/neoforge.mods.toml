@@ -1,0 +1,44 @@
+modLoader="javafml"
+loaderVersion="[4,)"
+license="All Rights Reserved"
+[[mods]]
+modId="expedition"
+version="0.2.0"
+displayName="光点远征 · 定制规则"
+description='''One shield slot, persistent vulnerability, a one-time starter, and a crafted exploration progression.'''
+[[dependencies.expedition]]
+modId="neoforge"
+type="required"
+versionRange="[21.1.233,)"
+ordering="NONE"
+side="BOTH"
+[[dependencies.expedition]]
+modId="minecraft"
+type="required"
+versionRange="[1.21.1]"
+ordering="NONE"
+side="BOTH"
+[[dependencies.expedition]]
+modId="gytrinket"
+type="required"
+versionRange="[1.2.5,)"
+ordering="AFTER"
+side="BOTH"
+[[dependencies.expedition]]
+modId="curios"
+type="required"
+versionRange="[9.4.0,)"
+ordering="AFTER"
+side="BOTH"
+[[dependencies.expedition]]
+modId="paraglider"
+type="required"
+versionRange="[21.1.5,)"
+ordering="AFTER"
+side="BOTH"
+[[dependencies.expedition]]
+modId="explorerscompass"
+type="required"
+versionRange="*"
+ordering="AFTER"
+side="BOTH"

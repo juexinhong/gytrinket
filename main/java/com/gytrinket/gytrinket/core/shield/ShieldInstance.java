@@ -21,10 +21,15 @@ public class ShieldInstance {
     private final boolean globalPool;
 
     private double maxShield;
+    /** 护盾值锁定中分摊到本实例的锁定部分：只压低当前值上限，maxShield 本身保持原值 */
+    private double lockedShield;
     private double currentShield;
     private boolean broken;
     private double cooldownProgress;
     private int maxCooldown;
+
+    /** 本次变更中，池量是否从 &gt;0 被扣到了 0（护盾破裂事件用，取一次就清） */
+    private boolean justDepleted;
 
     public ShieldInstance(String itemId, String shieldTypeName, ItemStack source, boolean globalPool,
                           double maxShield, int maxCooldown) {
@@ -65,6 +70,19 @@ public class ShieldInstance {
         return maxShield;
     }
 
+    /** 本实例被锁定的护盾值（仅限制当前值，不改变 getMaxShield） */
+    public double getLockedShield() {
+        return lockedShield;
+    }
+
+    /**
+     * 本实例当前值可达到的有效上限 = 最大护盾值 - 锁定值。
+     * 效果若按“最大护盾值”计数仍读 {@link #getMaxShield()}，不受锁定影响。
+     */
+    public double getEffectiveMaxShield() {
+        return Math.max(0, maxShield - lockedShield);
+    }
+
     public double getCurrentShield() {
         return currentShield;
     }
@@ -88,18 +106,43 @@ public class ShieldInstance {
 
     public void setMaxShield(double newMax) {
         this.maxShield = Math.max(0, newMax);
-        if (this.currentShield > this.maxShield) {
-            this.currentShield = this.maxShield;
+        this.lockedShield = Math.min(this.lockedShield, this.maxShield);
+        if (this.currentShield > getEffectiveMaxShield()) {
+            this.currentShield = getEffectiveMaxShield();
+        }
+    }
+
+    /** 设置本实例分摊到的锁定值：锁定部分不可用，当前值随之钳制 */
+    public void setLockedShield(double locked) {
+        this.lockedShield = Math.max(0, Math.min(locked, this.maxShield));
+        if (this.currentShield > getEffectiveMaxShield()) {
+            this.currentShield = getEffectiveMaxShield();
         }
     }
 
     public void setCurrentShield(double value) {
-        this.currentShield = Math.max(0, Math.min(value, this.maxShield));
+        double clamped = Math.max(0, Math.min(value, getEffectiveMaxShield()));
+        // 单个实例的池量被打空：记一笔，护盾破裂粒子靠它按"实例"触发
+        if (this.currentShield > 0 && clamped <= 0) {
+            this.justDepleted = true;
+        }
+        this.currentShield = clamped;
     }
 
-    /** 冷却充能中：护盾未满（受损或破盾）且冷却未完成 */
+    /**
+     * 取走"本次变更池量被扣到 0"的标记。
+     * <p>
+     * 同一个实例只报告一次；由 {@link ShieldManager#afterInstanceMutation} 在实例变更后统一收集。
+     */
+    public boolean consumeJustDepleted() {
+        boolean flag = this.justDepleted;
+        this.justDepleted = false;
+        return flag;
+    }
+
+    /** 冷却充能中：护盾未满（受损或破盾）且冷却未完成；满值按扣除锁定后的有效上限判断 */
     public boolean isCoolingDown() {
-        return maxCooldown > 0 && cooldownProgress < maxCooldown && currentShield < maxShield;
+        return maxCooldown > 0 && cooldownProgress < maxCooldown && currentShield < getEffectiveMaxShield();
     }
 
     /** HUD 显示用整数进度 */
@@ -133,9 +176,9 @@ public class ShieldInstance {
         }
     }
 
-    /** 冷却完成：回满池量并退出破盾状态 */
+    /** 冷却完成：回满到有效上限（扣除锁定部分）并退出破盾状态 */
     public void completeCooldown() {
-        this.currentShield = this.maxShield;
+        this.currentShield = getEffectiveMaxShield();
         this.broken = false;
         this.cooldownProgress = 0;
     }
@@ -153,15 +196,15 @@ public class ShieldInstance {
     }
 
     /**
-     * 重建时恢复旧实例状态：池量 clamp 到新上限；
+     * 重建时恢复旧实例状态：池量 clamp 到新上限（扣除锁定后的有效上限）；
      * 未破盾实例保持现状；破盾实例进度按新旧上限比例折算；
      * 旧实例冷却已完成或新实例无冷却定义时回满兜底。
      */
     public void restoreState(double oldCurrent, boolean oldBroken, double oldProgress, int oldMaxCooldown) {
-        this.currentShield = Math.max(0, Math.min(oldCurrent, this.maxShield));
+        this.currentShield = Math.max(0, Math.min(oldCurrent, getEffectiveMaxShield()));
         if (!oldBroken) {
             this.broken = false;
-            if (this.maxCooldown > 0 && oldMaxCooldown > 0 && this.currentShield < this.maxShield) {
+            if (this.maxCooldown > 0 && oldMaxCooldown > 0 && this.currentShield < getEffectiveMaxShield()) {
                 // 受损实例的充能进度按新旧上限比例折算保留：重建不重置充能（否则冷却进度反复清零）
                 double ratio = oldProgress / oldMaxCooldown;
                 this.cooldownProgress = Math.min(this.maxCooldown, this.maxCooldown * ratio);

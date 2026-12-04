@@ -1,5 +1,7 @@
 package com.gytrinket.gytrinket.core.entity.construct;
 
+import com.gytrinket.gytrinket.core.defs.ThreatExclusions;
+
 import com.gytrinket.gytrinket.config.Config;
 import com.gytrinket.gytrinket.core.entity.construct.IConstructEntity;
 import com.gytrinket.gytrinket.core.shield_transfer.ShieldTransferManager;
@@ -165,11 +167,13 @@ public class HostileTargetManager {
      * @return 是否为危险实体
      */
     public static boolean isDangerousEntity(Entity entity) {
-        // 威胁排除名单（第一优先级）：显式排除的实体（如伪无敌 boss）永不计入危险物
-        var excludedKey = net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType());
-        if (excludedKey != null && Config.isThreatExcluded(excludedKey.toString())) {
+        if (ThreatExclusions.contains(entity.getType())) {
             return false;
         }
+        return isConfiguredDangerous(entity);
+    }
+
+    private static boolean isConfiguredDangerous(Entity entity) {
         var key = net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType());
         return key != null && Config.isDangerousEntity(key.toString());
     }
@@ -191,7 +195,7 @@ public class HostileTargetManager {
      */
     public static boolean shouldAttackPlayer(Entity entity, Player player) {
         // 空实体或已死亡
-        if (entity == null || !entity.isAlive()) {
+        if (entity == null || !entity.isAlive() || ThreatExclusions.contains(entity.getType())) {
             return false;
         }
 
@@ -209,15 +213,8 @@ public class HostileTargetManager {
             return false;
         }
 
-        // 威胁排除名单（第一优先级）：伪无敌 boss 等特殊实体显式排除，全类别威胁豁免，
-        // 护盾系统（虹吸/光环/增幅/无人机等）永不将其作为目标
-        var excludedKey = net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType());
-        if (excludedKey != null && Config.isThreatExcluded(excludedKey.toString())) {
-            return false;
-        }
-
         if (player == null) {
-            return isDangerousEntity(entity);
+            return isConfiguredDangerous(entity);
         }
         
         // 玩家自己
@@ -261,7 +258,7 @@ public class HostileTargetManager {
         }
         
         // 配置中的危险实体
-        if (isDangerousEntity(entity)) {
+        if (isConfiguredDangerous(entity)) {
             return true;
         }
         

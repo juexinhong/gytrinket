@@ -1,5 +1,6 @@
 package com.gytrinket.gytrinket.client.datacenter;
 
+import com.gytrinket.gytrinket.compat.ShieldEquipmentPolicy;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.Tag;
@@ -17,10 +18,14 @@ public class ClientDataSnapshot {
     private ItemStack[] curiosItems = new ItemStack[0];
     private double currentShield = 0;
     private double maxShield = 0;
+    private Boolean chargedAttackEnabled;
+    private Boolean assaultEnabled;
     private String activeShieldType = "none";
     private Map<String, Double> keyAttributes = new HashMap<>();
 
     public void loadFromNBT(CompoundTag tag) {
+        if (tag.contains("chargedAttackEnabled")) chargedAttackEnabled = tag.getBoolean("chargedAttackEnabled");
+        if (tag.contains("assaultEnabled")) assaultEnabled = tag.getBoolean("assaultEnabled");
         if (tag.contains("items")) {
             ListTag itemList = tag.getList("items", Tag.TAG_COMPOUND);
             items = new ItemStack[27];
@@ -61,7 +66,7 @@ public class ClientDataSnapshot {
             return false;
         }
         for (ItemStack stack : items) {
-            if (!stack.isEmpty() && stack.getItem() == item) {
+            if (!stack.isEmpty() && ShieldEquipmentPolicy.canPlaceInCore(stack) && stack.getItem() == item) {
                 return true;
             }
         }
@@ -73,7 +78,7 @@ public class ClientDataSnapshot {
             return false;
         }
         for (ItemStack stack : items) {
-            if (!stack.isEmpty() && ItemStack.isSameItem(stack, targetStack)) {
+            if (!stack.isEmpty() && ShieldEquipmentPolicy.canPlaceInCore(stack) && ItemStack.isSameItem(stack, targetStack)) {
                 return true;
             }
         }
@@ -138,7 +143,12 @@ public class ClientDataSnapshot {
         return Collections.unmodifiableMap(keyAttributes);
     }
 
+    public Boolean chargedAttackEnabled() { return chargedAttackEnabled; }
+    public Boolean assaultEnabled() { return assaultEnabled; }
+
     public void reset() {
+        chargedAttackEnabled = null;
+        assaultEnabled = null;
         items = new ItemStack[0];
         curiosItems = new ItemStack[0];
         currentShield = 0;

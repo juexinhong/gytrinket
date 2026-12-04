@@ -86,8 +86,6 @@ public class DroneConstructTypes {
 
             droneEntity.setOwnerUUID(player.getUUID());
             droneEntity.setArrayType(arrayType);
-            droneEntity.setBaseMaxHealth(droneData.getMaxHealth());
-            droneEntity.getAttribute(net.minecraft.world.entity.ai.attributes.Attributes.MAX_HEALTH).setBaseValue(droneData.getMaxHealth());
 
             if (droneData.hasAssaultModule()) {
                 droneEntity.addEffectTag(DroneConstructEntity.DroneEffectTag.ASSAULT);

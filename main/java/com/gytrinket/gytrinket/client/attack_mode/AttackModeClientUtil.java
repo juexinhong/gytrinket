@@ -2,6 +2,7 @@ package com.gytrinket.gytrinket.client.attack_mode;
 
 import com.gytrinket.gytrinket.client.datacenter.ClientDataCenter;
 import com.gytrinket.gytrinket.compat.CuriosCompat;
+import com.gytrinket.gytrinket.compat.ShieldEquipmentPolicy;
 import com.gytrinket.gytrinket.config.Config;
 import com.gytrinket.gytrinket.core.attack_mode.charged_attack.ChargedAttackSweepHandler;
 import com.gytrinket.gytrinket.gytrinket;
@@ -63,7 +64,9 @@ public class AttackModeClientUtil {
 
     @SubscribeEvent
     public static void onClientLoggingOut(ClientPlayerNetworkEvent.LoggingOut event) {
-        ClientDataCenter.getSnapshot().updateCuriosItems(List.of());
+        com.gytrinket.gytrinket.client.ClientItemAttributes.disconnect();
+        com.gytrinket.gytrinket.client.storage.ClientPlayerStoreManager.clear();
+        ClientDataCenter.reset();
     }
 
     /** 从客户端本地 Curios 饰品栏刷新快照缓存 */
@@ -223,7 +226,7 @@ public class AttackModeClientUtil {
         var snapshot = ClientDataCenter.getSnapshot();
         for (int i = 0; i < snapshot.getSlotCount(); i++) {
             ItemStack stack = snapshot.getItemInSlot(i);
-            if (!stack.isEmpty() && itemPredicate.test(stack.getItem())) {
+            if (!stack.isEmpty() && ShieldEquipmentPolicy.canPlaceInCore(stack) && itemPredicate.test(stack.getItem())) {
                 return true;
             }
         }
@@ -240,13 +243,15 @@ public class AttackModeClientUtil {
      * 检查玩家是否拥有充能攻击物品
      */
     public static boolean hasChargedAttackItem() {
-        return hasActiveItem(Config::isChargedAttackItem);
+        Boolean enabled = ClientDataCenter.getSnapshot().chargedAttackEnabled();
+        return enabled != null ? enabled : hasActiveItem(Config::isChargedAttackItem);
     }
 
     /**
      * 检查玩家是否拥有强袭物品
      */
     public static boolean hasAssaultItem() {
-        return hasActiveItem(Config::isAssaultItem);
+        Boolean enabled = ClientDataCenter.getSnapshot().assaultEnabled();
+        return enabled != null ? enabled : hasActiveItem(Config::isAssaultItem);
     }
 }

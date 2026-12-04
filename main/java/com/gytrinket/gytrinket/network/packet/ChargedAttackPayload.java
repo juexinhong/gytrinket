@@ -1,5 +1,6 @@
 package com.gytrinket.gytrinket.network.packet;
 
+import com.gytrinket.gytrinket.core.attack_mode.burst_fire.BurstFireManager;
 import com.gytrinket.gytrinket.core.attack_mode.PlayerAttackLockManager;
 import com.gytrinket.gytrinket.core.attack_mode.charged_attack.ChargedAttackDamageTracker;
 import com.gytrinket.gytrinket.core.attack_mode.charged_attack.ChargedAttackEvent;
@@ -88,6 +89,12 @@ public record ChargedAttackPayload(int action) implements CustomPacketPayload {
                     NetworkHandler.sendChargedAttackSyncToPlayer(player, 0);
                 }
                 case 4 -> {
+                    if (!ChargedAttackSweepHandler.isSwordItem(player.getMainHandItem())
+                            || PlayerAttackLockManager.isLocked(uuid)
+                            || BurstFireManager.isInComboCooldown(uuid)) {
+                        NetworkHandler.sendChargedAttackSyncToPlayer(player, 0);
+                        return;
+                    }
                     // 充能横扫攻击释放（剑类物品，替代原版attack）
                     double chargeValue = ChargedAttackDamageTracker.getChargeValue(uuid);
                     if (chargeValue <= 0) {

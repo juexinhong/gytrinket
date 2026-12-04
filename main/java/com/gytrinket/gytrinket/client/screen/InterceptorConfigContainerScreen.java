@@ -38,7 +38,7 @@ public class InterceptorConfigContainerScreen extends AbstractContainerScreen<In
         this.attackModeButton = this.addRenderableWidget(SciFiButton.create(
                 getAttackModeButtonText(),
                 button -> toggleAttackMode()
-        ).bounds(this.leftPos + 116, this.topPos + 20, 52, 20).renderer(renderer).build());
+        ).bounds(this.leftPos + 116, this.topPos + 20, this.imageWidth - 124, 20).renderer(renderer).build());
     }
 
     private Component getAttackModeButtonText() {
@@ -111,26 +111,27 @@ public class InterceptorConfigContainerScreen extends AbstractContainerScreen<In
     @Override
     protected void renderLabels(GuiGraphics guiGraphics, int mouseX, int mouseY) {
         // 标题
-        guiGraphics.drawString(this.font, this.title, this.titleLabelX, this.titleLabelY, renderer.getAccentColor(), false);
+        ScreenUtils.drawFittedLabel(guiGraphics, this.font, this.title, this.titleLabelX, this.titleLabelY,
+                this.imageWidth - 16, renderer.getAccentColor());
 
         // 武器槽标签（槽位下方）
-        guiGraphics.drawString(this.font,
-                Component.translatable("screen.gytrinket.interceptor_weapon"),
-                24, 41, renderer.getTextColor(), false);
+        ScreenUtils.drawFittedLabel(guiGraphics, this.font,
+                Component.translatable("screen.gytrinket.interceptor_weapon_short"),
+                8, 42, 54, renderer.getTextColor());
 
         // 弹药槽标签（槽位下方）
-        guiGraphics.drawString(this.font,
+        ScreenUtils.drawFittedLabel(guiGraphics, this.font,
                 Component.translatable("screen.gytrinket.interceptor_ammo"),
-                78, 41, renderer.getTextColor(), false);
+                63, 42, 51, renderer.getTextColor());
 
         // 攻击模式标签
-        guiGraphics.drawString(this.font,
+        ScreenUtils.drawFittedLabel(guiGraphics, this.font,
                 Component.translatable("screen.gytrinket.interceptor_attack_mode"),
-                118, 10, renderer.getAccentColor(), false);
+                116, 42, this.imageWidth - 124, renderer.getAccentColor());
 
         // 玩家背包标签
-        guiGraphics.drawString(this.font, this.playerInventoryTitle,
-                this.inventoryLabelX, this.inventoryLabelY, renderer.getTextColor(), false);
+        ScreenUtils.drawFittedLabel(guiGraphics, this.font, this.playerInventoryTitle,
+                this.inventoryLabelX, this.inventoryLabelY, this.imageWidth - 16, renderer.getTextColor());
     }
 
     @Override

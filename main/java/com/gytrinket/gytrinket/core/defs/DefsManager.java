@@ -1,6 +1,7 @@
 package com.gytrinket.gytrinket.core.defs;
 
 import com.gytrinket.gytrinket.config.Config;
+import com.gytrinket.shared.defs.DefinitionIndex;
 import com.gytrinket.gytrinket.core.attribute.AttributeType;
 import com.gytrinket.gytrinket.core.shield.DisableSystem;
 import com.gytrinket.gytrinket.gytrinket;
@@ -15,7 +16,6 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
-import net.minecraft.server.packs.repository.PackRepository;
 import net.minecraft.server.packs.resources.ResourceManager;
 import net.minecraft.server.packs.resources.SimplePreparableReloadListener;
 import net.minecraft.util.profiling.ProfilerFiller;
@@ -23,13 +23,10 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
-import net.neoforged.fml.loading.FMLPaths;
 import net.neoforged.neoforge.event.AddReloadListenerEvent;
 import net.neoforged.neoforge.registries.DataPackRegistryEvent;
 
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -40,7 +37,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
-import java.util.TreeMap;
 import java.util.UUID;
 import java.util.function.Function;
 import java.util.function.Predicate;
@@ -71,24 +67,8 @@ public class DefsManager {
 
     // ===== 运行时覆盖层（绕过数据包验证：编辑写入独立 JSON，玩家手动「应用」生效） =====
 
-    /** 覆盖文件（config/gytrinket/gytrinket_ui_overrides.json，位于数据包目录之外，不触发数据包校验/安全模式） */
-    private static final String OVERRIDES_FILE_NAME = "gytrinket_ui_overrides.json";
 
-    /** 分层覆盖文件匹配：override_layer_数字.json（数字为阿拉伯数字，仅用于区分文件；同条目定义时数字越大覆盖优先级越高） */
-    private static final java.util.regex.Pattern OVERRIDE_LAYER_FILE_PATTERN =
-            java.util.regex.Pattern.compile("override_layer_(\\d+)\\.json", java.util.regex.Pattern.CASE_INSENSITIVE);
 
-    /** UI 覆盖文件拥有的条目（specialMechanics 的 itemId）：保存时仅写这些条目，避免分层文件条目被复制进 UI 文件后遮蔽外部分层文件的后续修改 */
-    private static final Set<String> SPECIAL_MECHANIC_UI_OWNED = new HashSet<>();
-
-    /** UI 覆盖文件拥有的条目（shieldTypes 的 itemId），作用同上 */
-    private static final Set<String> SHIELD_TYPE_UI_OWNED = new HashSet<>();
-
-    /** UI 覆盖文件拥有的条目（items 段的物品 id）：统一物品级覆盖的保存范围（旧段条目加载时升级为本集合） */
-    private static final Set<String> ITEM_UI_OWNED = new HashSet<>();
-
-    /** 数据包 item_definitions 声明的物品 id（纯数据文件来源，不含 UI 覆写；删除功能判定用） */
-    private static final Set<String> ITEM_DATA_PACK_IDS = new HashSet<>();
 
     /** 机制参数覆盖值：数值 + 是否可叠加（false = 各物品独立比对取最大，true = 多物品求和） */
     public record ParamValue(double value, boolean stackable) {
@@ -117,6 +97,11 @@ public class DefsManager {
      */
     public record SpecialMechanicOverride(List<String> sets, boolean removed,
                                           Map<String, Map<String, ParamValue>> values) {
+        public SpecialMechanicOverride {
+            sets = List.copyOf(sets);
+            values = values == null ? null : DefinitionIndex.freeze(values, Map::copyOf);
+        }
+
         public SpecialMechanicOverride(List<String> sets, boolean removed) {
             this(sets, removed, Map.of());
         }
@@ -137,15 +122,19 @@ public class DefsManager {
      */
     public record ShieldTypeOverride(List<String> types,
                                      Map<String, Map<String, ParamValue>> values) {
+        public ShieldTypeOverride {
+            types = List.copyOf(types);
+            values = values == null ? null : DefinitionIndex.freeze(values, Map::copyOf);
+        }
+
     }
 
-    private static final Map<String, SpecialMechanicOverride> SERVER_SPECIAL_MECHANIC_OVERRIDES = new HashMap<>();
-    private static final Map<String, ShieldTypeOverride> SERVER_SHIELD_TYPE_OVERRIDES = new HashMap<>();
-    /** 统一物品级覆盖（items 段）：物品 id -> ItemDefinition，对覆盖的物品完全接管（旧段/registry 不再为该物品生效） */
-    private static final Map<String, ItemDefinition> SERVER_ITEM_OVERRIDES = new HashMap<>();
-    /** 客户端：从服务端同步的覆盖数据（面板显示用） */
-    private static final Map<String, SpecialMechanicOverride> CLIENT_SPECIAL_MECHANIC_OVERRIDES = new HashMap<>();
-    private static final Map<String, ShieldTypeOverride> CLIENT_SHIELD_TYPE_OVERRIDES = new HashMap<>();
+    private static volatile ClientOverrides clientOverrides = ClientOverrides.EMPTY;
+
+    private record ClientOverrides(Map<String, SpecialMechanicOverride> mechanics,
+                                   Map<String, ShieldTypeOverride> shields) {
+        private static final ClientOverrides EMPTY = new ClientOverrides(Map.of(), Map.of());
+    }
 
     // ===== registry 键 =====
     public static final ResourceKey<Registry<ItemSetDef>> ITEM_SETS_KEY =
@@ -258,6 +247,10 @@ public class DefsManager {
      * tiers    -- 按阶数排列的模块分组（每层内为并列/抉择模块），最后一层为该树的终阶模块
      */
     public record ModuleTreeDef(String category, List<List<String>> tiers) {
+        public ModuleTreeDef {
+            tiers = tiers == null ? null : DefinitionIndex.freezeLists(tiers);
+        }
+
         static final Codec<ModuleTreeDef> CODEC = RecordCodecBuilder.create(inst -> inst.group(
                 Codec.STRING.optionalFieldOf("category", "").forGetter(ModuleTreeDef::category),
                 Codec.STRING.listOf().listOf().optionalFieldOf("tiers", List.of()).forGetter(ModuleTreeDef::tiers)
@@ -295,6 +288,11 @@ public class DefsManager {
 
     /** 工具提示规则条目：{ "itemSet": "...", "titleKey": "...", "descKey": "...", "color": "...", "params": [...], "branches": [...] } */
     public record TooltipRuleDef(String itemSet, String titleKey, String descriptionKey, String color, List<TooltipParam> params, List<TooltipBranch> branches) {
+        public TooltipRuleDef {
+            params = List.copyOf(params);
+            branches = List.copyOf(branches);
+        }
+
         static final Codec<TooltipRuleDef> CODEC = RecordCodecBuilder.create(inst -> inst.group(
                 Codec.STRING.fieldOf("itemSet").forGetter(TooltipRuleDef::itemSet),
                 Codec.STRING.fieldOf("titleKey").forGetter(TooltipRuleDef::titleKey),
@@ -331,6 +329,15 @@ public class DefsManager {
                                  Map<String, ParamValue> shieldValues,
                                  Map<String, Map<String, ParamValue>> values,
                                  Map<String, ParamValue> attributes) {
+        public ItemDefinition {
+            sets = sets == null ? null : List.copyOf(sets);
+            shieldTypes = shieldTypes == null ? null : List.copyOf(shieldTypes);
+            shieldValues = shieldValues == null ? null : Collections.unmodifiableMap(new LinkedHashMap<>(shieldValues));
+            values = values == null ? null : DefinitionIndex.freeze(values,
+                    map -> Collections.unmodifiableMap(new LinkedHashMap<>(map)));
+            attributes = attributes == null ? null : Collections.unmodifiableMap(new LinkedHashMap<>(attributes));
+        }
+
         static final Codec<ItemDefinition> CODEC = RecordCodecBuilder.create(inst -> inst.group(
                 nullable(Codec.BOOL, "mechanic").forGetter(i -> java.util.Optional.ofNullable(i.mechanic)),
                 Codec.BOOL.optionalFieldOf("removed", false).forGetter(ItemDefinition::removed),
@@ -411,25 +418,9 @@ public class DefsManager {
         ).apply(inst, ItemDefinitionsFile::new));
     }
 
-    // ===== 服务端加载缓存 =====
-    private static final Map<String, Set<String>> ITEM_SETS = new HashMap<>();
-    private static final Map<String, Set<String>> ENTITY_SETS = new HashMap<>();
-    /** 声明为"特殊机制"的物品集合（specialMechanic=true 的物品集合条目并集），供快速装备等统一判定 */
-    private static final Set<String> SPECIAL_MECHANIC_ITEMS = new HashSet<>();
-    private static final Map<String, Boolean> SHIELD_TYPES = new HashMap<>();
-    /** 护盾类型基础参数默认值缓存（shield_types/*.json 的 shieldValues 段）：四项基础属性的类型级回退层 */
-    private static final Map<String, Map<String, ParamValue>> SHIELD_TYPE_PARAM_DEFAULTS = new HashMap<>();
-    private static final Map<String, List<String>> ITEM_SHIELD_TYPES = new HashMap<>();
-    private static final List<AttributeEntry> ATTRIBUTE_DEFS = new ArrayList<>();
-    private static final Map<String, Set<String>> DISABLE_TARGETS = new HashMap<>();
-    private static final Map<String, Set<String>> DEPENDENCIES = new HashMap<>();
-    private static final Map<String, Set<String>> DISABLE_CATEGORIES = new HashMap<>();
-    private static final Map<String, List<List<String>>> DEPENDENCIES_ALL = new HashMap<>();
-    private static final Map<String, ModuleTreeDef> MODULE_TREES = new LinkedHashMap<>();
-    private static final Map<String, List<String>> UPGRADE_PATHS = new HashMap<>();
-    private static final List<TooltipRuleDef> TOOLTIP_RULES = new ArrayList<>();
-    /** 统一物品定义合并缓存：物品 id -> 合并后的 ItemDefinition（registry 各层 + SERVER_ITEM_OVERRIDES 顶层） */
-    private static final Map<String, ItemDefinition> ITEM_DEFINITIONS = new LinkedHashMap<>();
+    private record ServerView(DefsSnapshot definitions, DefsOverrideIO.State overrides) {}
+
+    private static volatile ServerView serverView = new ServerView(DefsSnapshot.EMPTY, new DefsOverrideIO.State());
 
     private DefsManager() {}
 
@@ -470,271 +461,33 @@ public class DefsManager {
         }
     }
 
-    private static void loadFrom(RegistryAccess access, ResourceManager resourceManager) {
-        // 每次定义加载（世界启动/重载/手动应用）先读入运行时覆盖文件，保证持久化与优先级
-        MinecraftServer server = net.neoforged.neoforge.server.ServerLifecycleHooks.getCurrentServer();
-        if (server != null) {
-            loadOverridesFromFile(server);
+    private static synchronized boolean loadFrom(RegistryAccess access, ResourceManager resourceManager) {
+        DefsSnapshot candidate;
+        DefsOverrideIO.State overrides;
+        try {
+            overrides = DefsOverrideIO.load();
+            candidate = DefsLoader.load(access, resourceManager, overrides.items, overrides.mechanics, overrides.shields);
+        } catch (RuntimeException error) {
+            gytrinket.LOGGER.error("定义加载失败，保留上一份定义快照", error);
+            return false;
         }
-
-        ITEM_SETS.clear();
-        ENTITY_SETS.clear();
-        SPECIAL_MECHANIC_ITEMS.clear();
-        SHIELD_TYPES.clear();
-        SHIELD_TYPE_PARAM_DEFAULTS.clear();
-        ITEM_SHIELD_TYPES.clear();
-        ATTRIBUTE_DEFS.clear();
-        DISABLE_TARGETS.clear();
-        DEPENDENCIES.clear();
-        DISABLE_CATEGORIES.clear();
-        DEPENDENCIES_ALL.clear();
-        MODULE_TREES.clear();
-        UPGRADE_PATHS.clear();
-        ITEM_DEFINITIONS.clear();
-
-        access.registry(ITEM_SETS_KEY).ifPresent(reg -> {
-            for (Map.Entry<ResourceKey<ItemSetDef>, ItemSetDef> e : reg.entrySet()) {
-                String setName = e.getKey().location().getPath();
-                ItemSetDef def = e.getValue();
-                if (!def.items().isEmpty()) {
-                    ITEM_SETS.put(setName, new HashSet<>(def.items()));
-                }
-                if (!def.entities().isEmpty()) {
-                    ENTITY_SETS.put(setName, new HashSet<>(def.entities()));
-                }
-            }
-        });
-
-        // 特殊机制（路径定义 + 分类声明）：文件名 = 物品 id（快速装备判定）；内容 sets 并入 ITEM_SETS 分类
-        // 运行时覆盖（SERVER_SPECIAL_MECHANIC_OVERRIDES）优先：removed 撤销声明，sets 覆盖分类
-        // 统一 items 覆写显式接管机制声明时（removed / mechanic 非 null）跳过本 registry
-        access.registry(SPECIAL_MECHANICS_KEY).ifPresent(reg -> {
-            Set<String> seen = new HashSet<>();
-            for (Map.Entry<ResourceKey<SpecialMechanicDef>, SpecialMechanicDef> e : reg.entrySet()) {
-                String itemId = e.getKey().location().toString();
-                seen.add(itemId);
-                if (itemOverrideOwnsMechanic(itemId)) {
-                    continue;
-                }
-                SpecialMechanicOverride ov = SERVER_SPECIAL_MECHANIC_OVERRIDES.get(itemId);
-                if (ov != null) {
-                    if (ov.removed()) {
-                        continue;
-                    }
-                    SPECIAL_MECHANIC_ITEMS.add(itemId);
-                    for (String setName : ov.sets()) {
-                        if (setName == null || setName.isEmpty()) continue;
-                        ITEM_SETS.computeIfAbsent(setName, k -> new HashSet<>()).add(itemId);
-                    }
-                    continue;
-                }
-                if (e.getValue().removed()) {
-                    // 世界数据包覆盖：撤销 JAR 内声明（removed:true），不参与特殊机制与分类
-                    continue;
-                }
-                SPECIAL_MECHANIC_ITEMS.add(itemId);
-                for (String setName : e.getValue().sets()) {
-                    if (setName == null || setName.isEmpty()) continue;
-                    ITEM_SETS.computeIfAbsent(setName, k -> new HashSet<>()).add(itemId);
-                }
-            }
-            // 覆盖：新增 JAR 中不存在的条目（机制声明已被 items 覆写显式接管的除外）
-            for (var e : SERVER_SPECIAL_MECHANIC_OVERRIDES.entrySet()) {
-                if (seen.contains(e.getKey()) || e.getValue().removed() || itemOverrideOwnsMechanic(e.getKey())) {
-                    continue;
-                }
-                SPECIAL_MECHANIC_ITEMS.add(e.getKey());
-                for (String setName : e.getValue().sets()) {
-                    if (setName == null || setName.isEmpty()) continue;
-                    ITEM_SETS.computeIfAbsent(setName, k -> new HashSet<>()).add(e.getKey());
-                }
-            }
-        });
-
-        access.registry(SHIELD_TYPES_KEY).ifPresent(reg -> {
-            for (Map.Entry<ResourceKey<ShieldTypeDef>, ShieldTypeDef> e : reg.entrySet()) {
-                SHIELD_TYPES.put(e.getKey().location().getPath(), e.getValue().compatible());
-                if (!e.getValue().shieldValues().isEmpty()) {
-                    SHIELD_TYPE_PARAM_DEFAULTS.put(e.getKey().location().getPath(), e.getValue().shieldValues());
-                }
-            }
-        });
-
-        access.registry(ITEM_SHIELD_TYPES_KEY).ifPresent(reg -> {
-            for (ItemShieldTypeDef def : reg) {
-                if (itemOverrideOwnsShieldTypes(def.item())) {
-                    continue;
-                }
-                ITEM_SHIELD_TYPES.put(def.item(), new ArrayList<>(def.types()));
-            }
-        });
-
-        // 运行时覆盖：护盾类型以覆盖为准（空列表 = 移除全部类型）。
-        // 统一 items 覆写显式接管护盾类型时（removed / shieldTypes 非 null）跳过旧段覆盖
-        for (var e : SERVER_SHIELD_TYPE_OVERRIDES.entrySet()) {
-            if (itemOverrideOwnsShieldTypes(e.getKey())) {
-                continue;
-            }
-            ITEM_SHIELD_TYPES.put(e.getKey(), new ArrayList<>(e.getValue().types()));
-        }
-
-        access.registry(ATTRIBUTE_DEFS_KEY).ifPresent(reg -> {
-            for (AttributeDefs defs : reg) {
-                ATTRIBUTE_DEFS.addAll(defs.attributes());
-            }
-        });
-
-        access.registry(ITEM_DEPENDENCIES_KEY).ifPresent(reg -> {
-            for (ItemDependencyDef def : reg) {
-                if (!def.disables().isEmpty()) {
-                    DISABLE_TARGETS.put(def.item(), new HashSet<>(def.disables()));
-                }
-                if (!def.dependsOn().isEmpty()) {
-                    DEPENDENCIES.put(def.item(), new HashSet<>(def.dependsOn()));
-                }
-                if (!def.disablesCategories().isEmpty()) {
-                    DISABLE_CATEGORIES.put(def.item(), new HashSet<>(def.disablesCategories()));
-                }
-                if (!def.dependsOnAll().isEmpty()) {
-                    DEPENDENCIES_ALL.put(def.item(), def.dependsOnAll());
-                }
-            }
-        });
-
-        access.registry(MODULE_TREES_KEY).ifPresent(reg -> {
-            for (Map.Entry<ResourceKey<ModuleTreeDef>, ModuleTreeDef> e : reg.entrySet()) {
-                MODULE_TREES.put(e.getKey().location().getPath(), e.getValue());
-            }
-        });
-
-        access.registry(UPGRADE_PATHS_KEY).ifPresent(reg -> {
-            for (UpgradePathDef def : reg) {
-                UPGRADE_PATHS.put(def.base(), new ArrayList<>(def.upgrades()));
-            }
-        });
-
-        access.registry(TOOLTIP_RULES_KEY).ifPresent(reg -> {
-            TOOLTIP_RULES.clear();
-            reg.forEach(TOOLTIP_RULES::add);
-        });
-
-        // 统一物品定义合并：资源管理器直读 item_definitions（/reload 后的最新文件）
-        // + 顶层 SERVER_ITEM_OVERRIDES。资源管理器不可用时回退 registry 快照。
-        ITEM_DATA_PACK_IDS.clear();
-        Map<String, ItemDefinition> dataDefinitions = resourceManager != null
-                ? loadItemDefinitionsFromResources(resourceManager)
-                : loadItemDefinitionsFromRegistry(access);
-        for (var e : dataDefinitions.entrySet()) {
-            ITEM_DEFINITIONS.merge(e.getKey(), e.getValue(), ItemDefinition::merge);
-        }
-        for (var e : SERVER_ITEM_OVERRIDES.entrySet()) {
-            ITEM_DEFINITIONS.merge(e.getKey(), e.getValue(), ItemDefinition::merge);
-        }
-
-        // items 统一定义派生旧缓存：遍历合并后全量条目（JAR 数据 + 覆写），
-        // 显式接管的字段以合并后定义为准（合并链保留下层 sets/shieldTypes）
-        for (var e : ITEM_DEFINITIONS.entrySet()) {
-            String itemId = e.getKey();
-            ItemDefinition def = e.getValue();
-            if (def != null && def.removed()) {
-                // removed：整体撤销机制声明与护盾类型
-                SPECIAL_MECHANIC_ITEMS.remove(itemId);
-                ITEM_SHIELD_TYPES.remove(itemId);
-                continue;
-            }
-            if (def != null && def.mechanic() != null) {
-                if (def.mechanic()) {
-                    SPECIAL_MECHANIC_ITEMS.add(itemId);
-                    if (def.sets() != null) {
-                        for (String setName : def.sets()) {
-                            if (setName == null || setName.isEmpty()) continue;
-                            ITEM_SETS.computeIfAbsent(setName, k -> new HashSet<>()).add(itemId);
-                        }
-                    }
-                } else {
-                    SPECIAL_MECHANIC_ITEMS.remove(itemId);
-                }
-            }
-            if (def != null && def.shieldTypes() != null) {
-                if (def.shieldTypes().isEmpty()) {
-                    ITEM_SHIELD_TYPES.remove(itemId);
-                } else {
-                    ITEM_SHIELD_TYPES.put(itemId, new ArrayList<>(def.shieldTypes()));
-                }
-            }
-        }
-
-        // 填充 Config 集合并触发依赖定义数据的子系统重载
+        serverView = new ServerView(candidate, overrides);
+        gytrinket.LOGGER.debug("Published definitions with {} item sets and {} item definitions",
+                candidate.itemSets.size(), candidate.itemDefinitions.size());
         Config.applyDefs();
+        return true;
     }
 
-    /**
-     * 从资源管理器直接读取 {@code data/<ns>/gytrinket/item_definitions/*.json}。
-     * <p>
-     * 不经过 datapack registry：1.21.1 的 {@code /reload} 只重建战利品表等 RELOADABLE 层，
-     * 自定义 datapack registry 不会重建，{@code server.registryAccess()} 仍是启动时的快照。
-     * 这里使用本次重载传入的 ResourceManager，因此文件改完后 {@code /reload} 即可生效；
-     * 文件按资源位置排序后合并，保持"后声明覆盖前声明"的语义。
-     */
-    private static Map<String, ItemDefinition> loadItemDefinitionsFromResources(ResourceManager resourceManager) {
-        Map<String, ItemDefinition> result = new LinkedHashMap<>();
-        var files = resourceManager.listResources("gytrinket/item_definitions",
-                location -> location.getPath().endsWith(".json"));
-        List<ResourceLocation> locations = new ArrayList<>(files.keySet());
-        locations.sort((a, b) -> a.toString().compareTo(b.toString()));
-        for (ResourceLocation location : locations) {
-            try (var reader = files.get(location).openAsReader()) {
-                com.google.gson.JsonObject root = com.google.gson.JsonParser.parseReader(reader).getAsJsonObject();
-                if (!root.has("items") || !root.get("items").isJsonObject()) {
-                    continue;
-                }
-                for (var entry : root.getAsJsonObject("items").entrySet()) {
-                    ItemDefinition def = parseItemDefinition(entry.getValue());
-                    if (def == null) {
-                        continue;
-                    }
-                    String itemId = normalizeItemId(entry.getKey());
-                    ITEM_DATA_PACK_IDS.add(itemId);
-                    result.merge(itemId, def, ItemDefinition::merge);
-                }
-            } catch (Exception e) {
-                gytrinket.LOGGER.error("读取 item_definitions 资源失败: {}", location, e);
-            }
-        }
-        return result;
-    }
-
-    /** 回退：从 datapack registry 快照读取 item_definitions（资源管理器不可用时，如早期启动阶段） */
-    private static Map<String, ItemDefinition> loadItemDefinitionsFromRegistry(RegistryAccess access) {
-        Map<String, ItemDefinition> result = new LinkedHashMap<>();
-        access.registry(ITEM_DEFINITIONS_KEY).ifPresent(reg -> {
-            List<Map.Entry<ResourceKey<ItemDefinitionsFile>, ItemDefinitionsFile>> entries = new ArrayList<>(reg.entrySet());
-            entries.sort(Map.Entry.comparingByKey());
-            for (var e : entries) {
-                for (var item : e.getValue().items().entrySet()) {
-                    String id = normalizeItemId(item.getKey());
-                    ITEM_DATA_PACK_IDS.add(id);
-                    result.merge(id, item.getValue(), ItemDefinition::merge);
-                }
-            }
-        });
-        return result;
-    }
-
-    /** items 覆写条目是否显式接管该物品的机制声明（removed 撤销，或 mechanic 非 null） */
-    private static boolean itemOverrideOwnsMechanic(String itemId) {
-        ItemDefinition def = SERVER_ITEM_OVERRIDES.get(itemId);
+    static boolean itemOverrideOwnsMechanic(ItemDefinition def) {
         return def != null && (def.removed() || def.mechanic() != null);
     }
 
-    /** items 覆写条目是否显式接管该物品的护盾类型（removed 撤销，或 shieldTypes 非 null） */
-    private static boolean itemOverrideOwnsShieldTypes(String itemId) {
-        ItemDefinition def = SERVER_ITEM_OVERRIDES.get(itemId);
+    static boolean itemOverrideOwnsShieldTypes(ItemDefinition def) {
         return def != null && (def.removed() || def.shieldTypes() != null);
     }
 
     /** 物品 id 规范化：无命名空间时补 gytrinket: */
-    private static String normalizeItemId(String id) {
+    static String normalizeItemId(String id) {
         return id != null && !id.isEmpty() && !id.contains(":") ? gytrinket.MODID + ":" + id : id;
     }
 
@@ -742,304 +495,6 @@ public class DefsManager {
 
     // ===== 运行时覆盖层：文件读写与生效 =====
 
-    /** 覆写定义文件路径：config/gytrinket/gytrinket_ui_overrides.json（全局持久化，所有世界共享） */
-    private static Path getOverridesFile(MinecraftServer server) {
-        return FMLPaths.CONFIGDIR.get().resolve("gytrinket").resolve(OVERRIDES_FILE_NAME);
-    }
-
-    /** 覆盖目录：config/gytrinket（分层覆盖文件 override_layer_数字.json 与 UI 覆盖文件同目录） */
-    private static Path getOverridesDir() {
-        return FMLPaths.CONFIGDIR.get().resolve("gytrinket");
-    }
-
-    /**
-     * 读取覆盖文件到服务端内存。
-     * 读取顺序：分层文件 override_layer_数字.json 按数字升序加载（同条目定义时数字大的覆盖数字小的），
-     * 最后读取 UI 覆盖文件（UI 编辑条目优先级最高，保证编辑保存后立即生效）。
-     * 文件不存在时忽略。
-     */
-    private static void loadOverridesFromFile(MinecraftServer server) {
-        SERVER_SPECIAL_MECHANIC_OVERRIDES.clear();
-        SERVER_SHIELD_TYPE_OVERRIDES.clear();
-        SERVER_ITEM_OVERRIDES.clear();
-        // UI 拥有条目随内存重建：仅 UI 文件与 UI 编辑写入的条目会回存 UI 覆盖文件
-        SPECIAL_MECHANIC_UI_OWNED.clear();
-        SHIELD_TYPE_UI_OWNED.clear();
-        ITEM_UI_OWNED.clear();
-        Path dir = getOverridesDir();
-        if (!Files.isDirectory(dir)) {
-            return;
-        }
-        // 扫描分层覆盖文件并按数字升序排序：后加载条目覆盖先加载条目 → 数字越大优先级越高
-        Map<Integer, Path> layeredFiles = new TreeMap<>();
-        try (var stream = Files.newDirectoryStream(dir)) {
-            for (Path p : stream) {
-                String name = p.getFileName().toString();
-                var m = OVERRIDE_LAYER_FILE_PATTERN.matcher(name);
-                if (m.matches()) {
-                    layeredFiles.put(Integer.parseInt(m.group(1)), p);
-                }
-            }
-        } catch (Exception e) {
-            gytrinket.LOGGER.error("扫描定义覆盖目录失败: {}", dir, e);
-        }
-        for (Path file : layeredFiles.values()) {
-            loadSingleOverridesFile(file, false);
-        }
-        if (!layeredFiles.isEmpty()) {
-        }
-        // UI 覆盖文件最后加载（最高优先级）
-        loadSingleOverridesFile(getOverridesFile(server), true);
-    }
-
-    /** 解析单个覆盖文件并写入服务端覆盖内存（不存在时忽略，解析失败跳过该文件并继续后续层）；UI 文件条目额外登记为 UI 拥有 */
-    private static void loadSingleOverridesFile(Path file, boolean isUiOverrideFile) {
-        if (!Files.exists(file)) {
-            return;
-        }
-        try {
-            com.google.gson.JsonObject root = com.google.gson.JsonParser.parseString(Files.readString(file, StandardCharsets.UTF_8)).getAsJsonObject();
-            // 物品级条目暂存：UI 文件条目（旧段升级 + items 直读，回存 UI 文件）与分层文件 items 条目（仅生效不回存）分开登记
-            Map<String, ItemDefinition> upgraded = new LinkedHashMap<>();
-            Map<String, ItemDefinition> layeredUpgraded = new LinkedHashMap<>();
-            if (root.has("specialMechanics")) {
-                for (var e : root.getAsJsonObject("specialMechanics").entrySet()) {
-                    String itemId = e.getKey();
-                    com.google.gson.JsonObject def = e.getValue().getAsJsonObject();
-                    boolean removed = def.has("removed") && def.get("removed").getAsBoolean();
-                    List<String> sets = new ArrayList<>();
-                    if (def.has("sets") && def.get("sets").isJsonArray()) {
-                        def.getAsJsonArray("sets").forEach(el -> sets.add(el.getAsString()));
-                    }
-                    Map<String, Map<String, ParamValue>> values = parseMechanicValues(def);
-                    SERVER_SPECIAL_MECHANIC_OVERRIDES.put(itemId,
-                            removed ? SpecialMechanicOverride.removedState() : SpecialMechanicOverride.declared(sets, values));
-                    if (isUiOverrideFile) {
-                        SPECIAL_MECHANIC_UI_OWNED.add(itemId);
-                        // 旧段升级：removed=true 仅精确撤销机制（mechanic=false 而非 removed，不误伤护盾定义）
-                        upgraded.merge(itemId,
-                                removed ? new ItemDefinition(false, false, null, null, null, values, null)
-                                        : new ItemDefinition(true, false, sets, null, null, values, null),
-                                ItemDefinition::merge);
-                    }
-                }
-            }
-            if (root.has("shieldTypes")) {
-                for (var e : root.getAsJsonObject("shieldTypes").entrySet()) {
-                    String itemId = e.getKey();
-                    ShieldTypeOverride ov = parseShieldTypeOverride(e.getValue());
-                    SERVER_SHIELD_TYPE_OVERRIDES.put(itemId, ov);
-                    if (isUiOverrideFile) {
-                        SHIELD_TYPE_UI_OWNED.add(itemId);
-                        // 旧段升级：types 整体覆盖 + 各类型 values 拍平为 shieldValues（护盾物品均单类型无歧义）；独占标记弃用（多实例语义取代）
-                        Map<String, ParamValue> shieldValues = new LinkedHashMap<>();
-                        for (var typeEntry : ov.values().entrySet()) {
-                            shieldValues.putAll(typeEntry.getValue());
-                        }
-                        upgraded.merge(itemId,
-                                new ItemDefinition(null, false, null, ov.types(), shieldValues, null, null),
-                                ItemDefinition::merge);
-                    }
-                }
-            }
-            // items 段（统一权威结构）
-            Map<String, ItemDefinition> itemsTarget = isUiOverrideFile ? upgraded : layeredUpgraded;
-            if (root.has("items")) {
-                for (var e : root.getAsJsonObject("items").entrySet()) {
-                    ItemDefinition def = parseItemDefinition(e.getValue());
-                    if (def != null) {
-                        itemsTarget.merge(normalizeItemId(e.getKey()), def, ItemDefinition::merge);
-                    }
-                }
-            }
-            for (var e : upgraded.entrySet()) {
-                SERVER_ITEM_OVERRIDES.put(e.getKey(), e.getValue());
-                ITEM_UI_OWNED.add(e.getKey());
-            }
-            for (var e : layeredUpgraded.entrySet()) {
-                SERVER_ITEM_OVERRIDES.put(e.getKey(), e.getValue());
-            }
-        } catch (Exception e) {
-            gytrinket.LOGGER.error("读取定义覆盖文件失败: {}", file, e);
-        }
-    }
-
-    /** 解析 items 段物品定义为统一权威结构（全部字段可选；缺失 = 未覆盖，保留下层值） */
-    private static ItemDefinition parseItemDefinition(com.google.gson.JsonElement el) {
-        if (!el.isJsonObject()) return null;
-        com.google.gson.JsonObject def = el.getAsJsonObject();
-        Boolean mechanic = def.has("mechanic") && def.get("mechanic").isJsonPrimitive() ? def.get("mechanic").getAsBoolean() : null;
-        boolean removed = def.has("removed") && def.get("removed").getAsBoolean();
-        Map<String, ParamValue> shieldValues = def.has("shieldValues") && def.get("shieldValues").isJsonObject()
-                ? parseParamMap(def.getAsJsonObject("shieldValues")) : null;
-        Map<String, Map<String, ParamValue>> values = null;
-        if (def.has("values") && def.get("values").isJsonObject()) {
-            values = new LinkedHashMap<>();
-            for (var setEntry : def.getAsJsonObject("values").entrySet()) {
-                if (setEntry.getValue().isJsonObject()) {
-                    Map<String, ParamValue> params = parseParamMap(setEntry.getValue().getAsJsonObject());
-                    if (!params.isEmpty()) {
-                        values.put(setEntry.getKey(), params);
-                    }
-                }
-            }
-        }
-        Map<String, ParamValue> attributes = def.has("attributes") && def.get("attributes").isJsonObject()
-                ? parseParamMap(def.getAsJsonObject("attributes")) : null;
-        return new ItemDefinition(mechanic, removed, parseStringList(def, "sets"), parseStringList(def, "shieldTypes"),
-                shieldValues, values, attributes);
-    }
-
-    /** 解析 ParamValue 映射：值可为简写数值或 {value, stackable} 对象 */
-    private static Map<String, ParamValue> parseParamMap(com.google.gson.JsonObject obj) {
-        Map<String, ParamValue> result = new LinkedHashMap<>();
-        for (var e : obj.entrySet()) {
-            try {
-                if (e.getValue().isJsonPrimitive()) {
-                    result.put(e.getKey(), ParamValue.of(e.getValue().getAsDouble()));
-                } else if (e.getValue().isJsonObject()) {
-                    com.google.gson.JsonObject pv = e.getValue().getAsJsonObject();
-                    double value = pv.has("value") ? pv.get("value").getAsDouble() : 0.0;
-                    boolean stackable = !pv.has("stackable") || pv.get("stackable").getAsBoolean();
-                    result.put(e.getKey(), new ParamValue(value, stackable));
-                }
-            } catch (Exception ignored) {
-                // 非法数值跳过
-            }
-        }
-        return result;
-    }
-
-    /** 解析字符串数组字段（缺失或类型不符返回 null，表达"未覆盖"） */
-    private static List<String> parseStringList(com.google.gson.JsonObject def, String name) {
-        if (def.has(name) && def.get(name).isJsonArray()) {
-            List<String> result = new ArrayList<>();
-            def.getAsJsonArray(name).forEach(el -> result.add(el.getAsString()));
-            return result;
-        }
-        return null;
-    }
-
-    /** 解析护盾类型覆盖条目：兼容旧格式（字符串数组），新格式含 values/stackables 数值段 */
-    private static ShieldTypeOverride parseShieldTypeOverride(com.google.gson.JsonElement el) {
-        if (el.isJsonArray()) {
-            List<String> types = new ArrayList<>();
-            el.getAsJsonArray().forEach(t -> types.add(t.getAsString()));
-            return new ShieldTypeOverride(types, Map.of());
-        }
-        com.google.gson.JsonObject def = el.getAsJsonObject();
-        List<String> types = new ArrayList<>();
-        if (def.has("types") && def.get("types").isJsonArray()) {
-            def.getAsJsonArray("types").forEach(t -> types.add(t.getAsString()));
-        }
-        // 数值段结构同机制数值：values={"<type>": {"<param>": value}} + stackables={"<type>": {"<param>": bool}}
-        Map<String, Map<String, ParamValue>> values = parseMechanicValues(def);
-        return new ShieldTypeOverride(types, values);
-    }
-
-    /** 解析机制数值覆盖段：values={"<set>": {"<param>": value}} + stackables={"<set>": {"<param>": bool}}，缺省叠加标记视为可叠加（兼容旧格式文件） */
-    private static Map<String, Map<String, ParamValue>> parseMechanicValues(com.google.gson.JsonObject def) {
-        Map<String, Map<String, ParamValue>> result = new LinkedHashMap<>();
-        if (!def.has("values") || !def.get("values").isJsonObject()) {
-            return result;
-        }
-        com.google.gson.JsonObject stackables = def.has("stackables") && def.get("stackables").isJsonObject()
-                ? def.getAsJsonObject("stackables") : new com.google.gson.JsonObject();
-        for (var setEntry : def.getAsJsonObject("values").entrySet()) {
-            if (!setEntry.getValue().isJsonObject()) continue;
-            Map<String, ParamValue> params = new LinkedHashMap<>();
-            com.google.gson.JsonObject setStackables = stackables.has(setEntry.getKey())
-                    && stackables.get(setEntry.getKey()).isJsonObject()
-                    ? stackables.getAsJsonObject(setEntry.getKey()) : new com.google.gson.JsonObject();
-            for (var paramEntry : setEntry.getValue().getAsJsonObject().entrySet()) {
-                try {
-                    boolean stackable = setStackables.has(paramEntry.getKey())
-                            && setStackables.get(paramEntry.getKey()).isJsonPrimitive()
-                            && setStackables.get(paramEntry.getKey()).getAsBoolean();
-                    params.put(paramEntry.getKey(), new ParamValue(paramEntry.getValue().getAsDouble(), stackable));
-                } catch (Exception ignored) {
-                    // 非法数值跳过（回退 config 默认）
-                }
-            }
-            if (!params.isEmpty()) {
-                result.put(setEntry.getKey(), params);
-            }
-        }
-        return result;
-    }
-
-    /** 将统一物品定义序列化到条目 JSON：仅写非 null 字段；ParamValue 全可叠加时省略 stackable */
-    private static void writeItemDefinitionToJson(com.google.gson.JsonObject def, ItemDefinition d) {
-        if (d.mechanic() != null) {
-            def.addProperty("mechanic", d.mechanic());
-        }
-        if (d.removed()) {
-            def.addProperty("removed", true);
-        }
-        if (d.sets() != null) {
-            com.google.gson.JsonArray sets = new com.google.gson.JsonArray();
-            d.sets().forEach(sets::add);
-            def.add("sets", sets);
-        }
-        if (d.shieldTypes() != null) {
-            com.google.gson.JsonArray types = new com.google.gson.JsonArray();
-            d.shieldTypes().forEach(types::add);
-            def.add("shieldTypes", types);
-        }
-        if (d.shieldValues() != null && !d.shieldValues().isEmpty()) {
-            def.add("shieldValues", writeParamMap(d.shieldValues()));
-        }
-        if (d.values() != null && !d.values().isEmpty()) {
-            com.google.gson.JsonObject valuesJson = new com.google.gson.JsonObject();
-            for (var setEntry : d.values().entrySet()) {
-                if (!setEntry.getValue().isEmpty()) {
-                    valuesJson.add(setEntry.getKey(), writeParamMap(setEntry.getValue()));
-                }
-            }
-            def.add("values", valuesJson);
-        }
-        if (d.attributes() != null && !d.attributes().isEmpty()) {
-            def.add("attributes", writeParamMap(d.attributes()));
-        }
-    }
-
-    /** 序列化 ParamValue 映射：可叠加写简写数值，不可叠加写 {value, stackable:false} */
-    private static com.google.gson.JsonObject writeParamMap(Map<String, ParamValue> params) {
-        com.google.gson.JsonObject result = new com.google.gson.JsonObject();
-        for (var e : params.entrySet()) {
-            if (e.getValue().stackable()) {
-                result.addProperty(e.getKey(), e.getValue().value());
-            } else {
-                com.google.gson.JsonObject pv = new com.google.gson.JsonObject();
-                pv.addProperty("value", e.getValue().value());
-                pv.addProperty("stackable", false);
-                result.add(e.getKey(), pv);
-            }
-        }
-        return result;
-    }
-
-    /** 将服务端内存中的覆盖数据写入覆盖文件（编辑操作持久化，不触发重载）；仅写 items 段（统一权威结构，仅 UI 拥有条目） */
-    private static void saveOverridesToFile(MinecraftServer server) {
-        try {
-            com.google.gson.JsonObject root = new com.google.gson.JsonObject();
-            com.google.gson.JsonObject items = new com.google.gson.JsonObject();
-            for (var e : SERVER_ITEM_OVERRIDES.entrySet()) {
-                if (!ITEM_UI_OWNED.contains(e.getKey())) {
-                    continue;
-                }
-                com.google.gson.JsonObject def = new com.google.gson.JsonObject();
-                writeItemDefinitionToJson(def, e.getValue());
-                items.add(e.getKey(), def);
-            }
-            root.add("items", items);
-            Path file = getOverridesFile(server);
-            Files.createDirectories(file.getParent());
-            Files.writeString(file, new com.google.gson.GsonBuilder().setPrettyPrinting().create().toJson(root), StandardCharsets.UTF_8);
-        } catch (Exception e) {
-            gytrinket.LOGGER.error("保存定义覆盖文件失败", e);
-        }
-    }
 
     /** 编辑操作：更新特殊机制声明（写入统一 items 覆写 + 覆盖文件，立即重新加载生效，不重载数据包） */
     public static void updateSpecialMechanicOverride(MinecraftServer server, String itemId, boolean removed) {
@@ -1051,15 +506,15 @@ public class DefsManager {
                 base != null ? base.shieldValues() : null,
                 base != null ? base.values() : null,
                 base != null ? base.attributes() : null);
-        SERVER_ITEM_OVERRIDES.put(itemId, def);
-        ITEM_UI_OWNED.add(itemId);
-        saveOverridesToFile(server);
+        serverView.overrides().items.put(itemId, def);
+        serverView.overrides().itemsOwned.add(itemId);
+        DefsOverrideIO.save(serverView.overrides());
         applyOverrides(server);
     }
 
     /** 服务端：物品当前生效的特殊机制集合（统一 items 覆写优先，其次旧段覆盖，最后数据驱动声明） */
     public static List<String> getEffectiveSpecialMechanicSets(MinecraftServer server, String itemId) {
-        ItemDefinition item = SERVER_ITEM_OVERRIDES.get(itemId);
+        ItemDefinition item = serverView.overrides().items.get(itemId);
         if (item != null) {
             if (item.removed()) {
                 return new ArrayList<>();
@@ -1070,12 +525,12 @@ public class DefsManager {
             }
             // mechanic=null：部分定义不接管机制，落到旧逻辑
         }
-        SpecialMechanicOverride ov = SERVER_SPECIAL_MECHANIC_OVERRIDES.get(itemId);
+        SpecialMechanicOverride ov = serverView.overrides().mechanics.get(itemId);
         if (ov != null) {
             return new ArrayList<>(ov.removed() ? List.of() : ov.sets());
         }
         // 数据驱动：统一物品定义（item_definitions，mechanic 显式声明时接管机制），其次 special_mechanics 路径定义
-        ItemDefinition dataDef = ITEM_DEFINITIONS.get(itemId);
+        ItemDefinition dataDef = serverView.definitions().itemDefinitions.get(itemId);
         if (dataDef != null) {
             if (dataDef.removed()) {
                 return new ArrayList<>();
@@ -1142,15 +597,15 @@ public class DefsManager {
      * 数据文件因此可以直接在物品的 {@code values} 段声明机制参数，与 UI 覆盖同权。
      */
     private static Map<String, Map<String, ParamValue>> effectiveMechanicValuesOf(String itemId) {
-        ItemDefinition item = ITEM_DEFINITIONS.get(itemId);
+        ItemDefinition item = serverView.definitions().itemDefinitions.get(itemId);
         if (item != null && !item.removed() && item.values() != null) {
             return item.values();
         }
-        ItemDefinition own = SERVER_ITEM_OVERRIDES.get(itemId);
+        ItemDefinition own = serverView.overrides().items.get(itemId);
         if (own != null && !own.removed() && own.values() != null) {
             return own.values();
         }
-        SpecialMechanicOverride ov = SERVER_SPECIAL_MECHANIC_OVERRIDES.get(itemId);
+        SpecialMechanicOverride ov = serverView.overrides().mechanics.get(itemId);
         return ov != null && !ov.removed() ? ov.values() : null;
     }
 
@@ -1170,15 +625,15 @@ public class DefsManager {
                                                        String shieldType, String paramKey, double fallback) {
         if (server == null || itemId == null) return fallback;
         // 物品级定义优先：shieldValues 为拍平结构，按参数键查询（忽略类型分组）
-        ItemDefinition item = ITEM_DEFINITIONS.get(itemId);
-        if (item == null) item = SERVER_ITEM_OVERRIDES.get(itemId);
+        ItemDefinition item = serverView.definitions().itemDefinitions.get(itemId);
+        if (item == null) item = serverView.overrides().items.get(itemId);
         if (item != null) {
             if (item.removed()) return fallback;
             ParamValue pv = item.shieldValues() != null ? item.shieldValues().get(paramKey) : null;
             if (pv != null) return pv.value();
         }
         // 旧段护盾类型覆写（未被统一 items 条目接管的遗留格式）
-        ShieldTypeOverride ov = SERVER_SHIELD_TYPE_OVERRIDES.get(itemId);
+        ShieldTypeOverride ov = serverView.overrides().shields.get(itemId);
         if (ov != null) {
             Map<String, ParamValue> params = ov.values().get(shieldType);
             ParamValue pv = params == null ? null : params.get(paramKey);
@@ -1186,7 +641,7 @@ public class DefsManager {
         }
         // 护盾类型级默认值（shield_types/*.json 的 shieldValues 段）
         if (shieldType != null) {
-            Map<String, ParamValue> typeDefaults = SHIELD_TYPE_PARAM_DEFAULTS.get(shieldType);
+            Map<String, ParamValue> typeDefaults = serverView.definitions().shieldTypeParamDefaults.get(shieldType);
             ParamValue pv = typeDefaults == null ? null : typeDefaults.get(paramKey);
             if (pv != null) return pv.value();
         }
@@ -1209,26 +664,26 @@ public class DefsManager {
                                             String paramKey, double fallback) {
         if (itemId == null) return fallback;
         if (server != null) {
-            ItemDefinition item = SERVER_ITEM_OVERRIDES.get(itemId);
+            ItemDefinition item = serverView.overrides().items.get(itemId);
             if (item != null && !item.removed() && item.shieldValues() != null) {
                 ParamValue pv = item.shieldValues().get(paramKey);
                 if (pv != null) return pv.value();
             }
-            ItemDefinition def = ITEM_DEFINITIONS.get(itemId);
+            ItemDefinition def = serverView.definitions().itemDefinitions.get(itemId);
             if (def != null && !def.removed() && def.shieldValues() != null) {
                 ParamValue pv = def.shieldValues().get(paramKey);
                 if (pv != null) return pv.value();
             }
         }
         if (shieldTypeName != null) {
-            Map<String, ParamValue> typeDefaults = SHIELD_TYPE_PARAM_DEFAULTS.get(shieldTypeName);
+            Map<String, ParamValue> typeDefaults = serverView.definitions().shieldTypeParamDefaults.get(shieldTypeName);
             if (typeDefaults != null) {
                 ParamValue pv = typeDefaults.get(paramKey);
                 if (pv != null) return pv.value();
             }
         }
         if (server != null) {
-            ShieldTypeOverride ov = SERVER_SHIELD_TYPE_OVERRIDES.get(itemId);
+            ShieldTypeOverride ov = serverView.overrides().shields.get(itemId);
             if (ov != null) {
                 for (Map<String, ParamValue> params : ov.values().values()) {
                     ParamValue pv = params.get(paramKey);
@@ -1264,11 +719,11 @@ public class DefsManager {
      */
     public static Map<String, ParamValue> getEffectiveItemAttributes(String itemId) {
         if (itemId == null) return null;
-        ItemDefinition item = SERVER_ITEM_OVERRIDES.get(itemId);
+        ItemDefinition item = serverView.overrides().items.get(itemId);
         if (item != null && !item.removed() && item.attributes() != null) {
             return item.attributes();
         }
-        ItemDefinition def = ITEM_DEFINITIONS.get(itemId);
+        ItemDefinition def = serverView.definitions().itemDefinitions.get(itemId);
         if (def != null && !def.removed() && def.attributes() != null) {
             return def.attributes();
         }
@@ -1283,12 +738,12 @@ public class DefsManager {
      */
     public static Set<String> getEffectiveItemAttributeItemIds() {
         Set<String> ids = new LinkedHashSet<>();
-        for (var e : SERVER_ITEM_OVERRIDES.entrySet()) {
+        for (var e : serverView.overrides().items.entrySet()) {
             if (!e.getValue().removed() && e.getValue().attributes() != null) {
                 ids.add(e.getKey());
             }
         }
-        for (var e : ITEM_DEFINITIONS.entrySet()) {
+        for (var e : serverView.definitions().itemDefinitions.entrySet()) {
             if (!e.getValue().removed() && e.getValue().attributes() != null) {
                 ids.add(e.getKey());
             }
@@ -1329,7 +784,7 @@ public class DefsManager {
                                                      String mechanicSet, String paramKey, double fallback) {
         if (server == null || itemId == null) return fallback;
         // 统一 items 定义优先（含数据包 values 段与 UI 覆写）
-        ItemDefinition item = ITEM_DEFINITIONS.get(itemId);
+        ItemDefinition item = serverView.definitions().itemDefinitions.get(itemId);
         if (item != null) {
             if (item.removed()) return fallback;
             Map<String, ParamValue> params = item.values() != null ? item.values().get(mechanicSet) : null;
@@ -1339,14 +794,14 @@ public class DefsManager {
                 return fallback;
             }
         }
-        ItemDefinition own = SERVER_ITEM_OVERRIDES.get(itemId);
+        ItemDefinition own = serverView.overrides().items.get(itemId);
         if (own != null && !own.removed() && own.values() != null) {
             Map<String, ParamValue> params = own.values().get(mechanicSet);
             ParamValue pv = params == null ? null : params.get(paramKey);
             if (pv != null) return pv.value();
             return fallback;
         }
-        SpecialMechanicOverride ov = SERVER_SPECIAL_MECHANIC_OVERRIDES.get(itemId);
+        SpecialMechanicOverride ov = serverView.overrides().mechanics.get(itemId);
         if (ov == null || ov.removed()) return fallback;
         Map<String, ParamValue> params = ov.values().get(mechanicSet);
         ParamValue pv = params == null ? null : params.get(paramKey);
@@ -1409,19 +864,19 @@ public class DefsManager {
      */
     private static Map<String, Map<String, ParamValue>> copyExistingValues(String itemId) {
         Map<String, Map<String, ParamValue>> values = new LinkedHashMap<>();
-        SpecialMechanicOverride existing = SERVER_SPECIAL_MECHANIC_OVERRIDES.get(itemId);
+        SpecialMechanicOverride existing = serverView.overrides().mechanics.get(itemId);
         if (existing != null && !existing.removed()) {
             for (var e : existing.values().entrySet()) {
                 values.put(e.getKey(), new LinkedHashMap<>(e.getValue()));
             }
         }
-        ItemDefinition own = SERVER_ITEM_OVERRIDES.get(itemId);
+        ItemDefinition own = serverView.overrides().items.get(itemId);
         if (own != null && !own.removed() && own.values() != null) {
             for (var e : own.values().entrySet()) {
                 values.put(e.getKey(), new LinkedHashMap<>(e.getValue()));
             }
         }
-        ItemDefinition merged = ITEM_DEFINITIONS.get(itemId);
+        ItemDefinition merged = serverView.definitions().itemDefinitions.get(itemId);
         if (merged != null && !merged.removed() && merged.values() != null) {
             for (var e : merged.values().entrySet()) {
                 values.put(e.getKey(), new LinkedHashMap<>(e.getValue()));
@@ -1435,7 +890,7 @@ public class DefsManager {
      * 优先 SERVER_ITEM_OVERRIDES 条目；否则从 SPECIAL_MECHANICS registry + 旧段覆写 + 生效护盾类型合成。
      */
     private static ItemDefinition getEffectiveDefinition(MinecraftServer server, String itemId) {
-        ItemDefinition own = SERVER_ITEM_OVERRIDES.get(itemId);
+        ItemDefinition own = serverView.overrides().items.get(itemId);
         if (own != null) {
             return own;
         }
@@ -1451,7 +906,7 @@ public class DefsManager {
                 sets = def.sets();
             }
         }
-        SpecialMechanicOverride smOv = SERVER_SPECIAL_MECHANIC_OVERRIDES.get(itemId);
+        SpecialMechanicOverride smOv = serverView.overrides().mechanics.get(itemId);
         if (smOv != null) {
             if (smOv.removed()) {
                 mechanic = false;
@@ -1464,7 +919,7 @@ public class DefsManager {
         }
         List<String> shieldTypes = null;
         Map<String, ParamValue> shieldValues = null;
-        ShieldTypeOverride stOv = SERVER_SHIELD_TYPE_OVERRIDES.get(itemId);
+        ShieldTypeOverride stOv = serverView.overrides().shields.get(itemId);
         if (stOv != null) {
             shieldTypes = stOv.types();
             if (!stOv.values().isEmpty()) {
@@ -1474,7 +929,7 @@ public class DefsManager {
                 }
             }
         } else {
-            List<String> declared = ITEM_SHIELD_TYPES.get(itemId);
+            List<String> declared = serverView.definitions().itemShieldTypes.get(itemId);
             if (declared != null) {
                 shieldTypes = declared;
             }
@@ -1511,14 +966,14 @@ public class DefsManager {
         }
         boolean declared = !remove || !updated.isEmpty();
         // 声明时 mechanic=true + sets 整体覆盖；全部移除时精确撤销 = mechanic:false（不误伤护盾定义）
-        SERVER_ITEM_OVERRIDES.put(itemId, new ItemDefinition(declared ? Boolean.TRUE : Boolean.FALSE, false,
+        serverView.overrides().items.put(itemId, new ItemDefinition(declared ? Boolean.TRUE : Boolean.FALSE, false,
                 declared ? updated : null,
                 base != null ? base.shieldTypes() : null,
                 base != null ? base.shieldValues() : null,
                 values,
                 base != null ? base.attributes() : null));
-        ITEM_UI_OWNED.add(itemId);
-        saveOverridesToFile(server);
+        serverView.overrides().itemsOwned.add(itemId);
+        DefsOverrideIO.save(serverView.overrides());
         applyOverrides(server);
     }
 
@@ -1548,13 +1003,13 @@ public class DefsManager {
             values.put(mechanicSet, paramValues);
         }
         ItemDefinition base = getEffectiveDefinition(server, itemId);
-        SERVER_ITEM_OVERRIDES.put(itemId, new ItemDefinition(Boolean.TRUE, false, current,
+        serverView.overrides().items.put(itemId, new ItemDefinition(Boolean.TRUE, false, current,
                 base != null ? base.shieldTypes() : null,
                 base != null ? base.shieldValues() : null,
                 values,
                 base != null ? base.attributes() : null));
-        ITEM_UI_OWNED.add(itemId);
-        saveOverridesToFile(server);
+        serverView.overrides().itemsOwned.add(itemId);
+        DefsOverrideIO.save(serverView.overrides());
         applyOverrides(server);
     }
 
@@ -1566,7 +1021,7 @@ public class DefsManager {
     public static void updateShieldTypeOverride(MinecraftServer server, String itemId, List<String> types) {
         ItemDefinition base = getEffectiveDefinition(server, itemId);
         Map<String, ParamValue> shieldValues = base != null ? base.shieldValues() : null;
-        SERVER_ITEM_OVERRIDES.put(itemId, new ItemDefinition(
+        serverView.overrides().items.put(itemId, new ItemDefinition(
                 base != null ? base.mechanic() : null,
                 false,
                 base != null ? base.sets() : null,
@@ -1574,8 +1029,8 @@ public class DefsManager {
                 shieldValues,
                 base != null ? base.values() : null,
                 base != null ? base.attributes() : null));
-        ITEM_UI_OWNED.add(itemId);
-        saveOverridesToFile(server);
+        serverView.overrides().itemsOwned.add(itemId);
+        DefsOverrideIO.save(serverView.overrides());
         applyOverrides(server);
     }
 
@@ -1588,11 +1043,11 @@ public class DefsManager {
      */
     public static void updateShieldTypeValues(MinecraftServer server, String itemId,
                                               String shieldType, Map<String, Double> params) {
-        List<String> declared = ITEM_SHIELD_TYPES.get(itemId);
+        List<String> declared = serverView.definitions().itemShieldTypes.get(itemId);
         if (declared == null || !declared.contains(shieldType)) {
             return;
         }
-        ItemDefinition existing = SERVER_ITEM_OVERRIDES.get(itemId);
+        ItemDefinition existing = serverView.overrides().items.get(itemId);
         if ((params == null || params.isEmpty()) && (existing == null || existing.shieldValues() == null)) {
             return; // 清除数值且无护盾数值覆盖：无需处理
         }
@@ -1607,7 +1062,7 @@ public class DefsManager {
                 shieldValues.put(e.getKey(), new ParamValue(e.getValue(), false));
             }
         }
-        SERVER_ITEM_OVERRIDES.put(itemId, new ItemDefinition(
+        serverView.overrides().items.put(itemId, new ItemDefinition(
                 base != null ? base.mechanic() : null,
                 false,
                 base != null ? base.sets() : null,
@@ -1615,8 +1070,8 @@ public class DefsManager {
                 shieldValues.isEmpty() ? null : shieldValues,
                 base != null ? base.values() : null,
                 base != null ? base.attributes() : null));
-        ITEM_UI_OWNED.add(itemId);
-        saveOverridesToFile(server);
+        serverView.overrides().itemsOwned.add(itemId);
+        DefsOverrideIO.save(serverView.overrides());
         applyOverrides(server);
     }
 
@@ -1670,39 +1125,39 @@ public class DefsManager {
         if (itemId == null || itemId.isEmpty()) {
             return;
         }
-        ItemDefinition override = SERVER_ITEM_OVERRIDES.get(itemId);
+        ItemDefinition override = serverView.overrides().items.get(itemId);
         if (override != null && override.removed()) {
             removeItemOverrideEntry(itemId);
-        } else if (ITEM_DATA_PACK_IDS.contains(itemId)) {
-            SERVER_ITEM_OVERRIDES.put(itemId, ItemDefinition.removedState());
-            ITEM_UI_OWNED.add(itemId);
+        } else if (serverView.definitions().itemDataPackIds.contains(itemId)) {
+            serverView.overrides().items.put(itemId, ItemDefinition.removedState());
+            serverView.overrides().itemsOwned.add(itemId);
         } else {
             removeItemOverrideEntry(itemId);
         }
-        saveOverridesToFile(server);
+        DefsOverrideIO.save(serverView.overrides());
         applyOverrides(server);
     }
 
     /** 移除物品的全部 UI 覆写痕迹：统一 items 条目 + 旧段遗留覆盖（机制/护盾类型），彻底回退到数据文件或未注册状态 */
     private static void removeItemOverrideEntry(String itemId) {
-        SERVER_ITEM_OVERRIDES.remove(itemId);
-        ITEM_UI_OWNED.remove(itemId);
-        SERVER_SPECIAL_MECHANIC_OVERRIDES.remove(itemId);
-        SPECIAL_MECHANIC_UI_OWNED.remove(itemId);
-        SERVER_SHIELD_TYPE_OVERRIDES.remove(itemId);
-        SHIELD_TYPE_UI_OWNED.remove(itemId);
+        serverView.overrides().items.remove(itemId);
+        serverView.overrides().itemsOwned.remove(itemId);
+        serverView.overrides().mechanics.remove(itemId);
+        serverView.overrides().mechanicsOwned.remove(itemId);
+        serverView.overrides().shields.remove(itemId);
+        serverView.overrides().shieldsOwned.remove(itemId);
     }
 
     /** 物品当前是否为 UI 禁用态（覆写 removed=true；禁用态物品保留在配置列表中供再次删除回退） */
     public static boolean isUiDisabledItem(String itemId) {
-        ItemDefinition override = SERVER_ITEM_OVERRIDES.get(itemId);
+        ItemDefinition override = serverView.overrides().items.get(itemId);
         return override != null && override.removed();
     }
 
     /** 全部 UI 禁用态物品 id（配置同步列表补充禁用态物品用） */
     public static Set<String> getUiDisabledItemIds() {
         Set<String> ids = new LinkedHashSet<>();
-        for (var e : SERVER_ITEM_OVERRIDES.entrySet()) {
+        for (var e : serverView.overrides().items.entrySet()) {
             if (e.getValue().removed()) {
                 ids.add(e.getKey());
             }
@@ -1731,7 +1186,7 @@ public class DefsManager {
     private static void writeItemAttributeOverride(MinecraftServer server, String itemId,
                                                    Map<String, ParamValue> attributes) {
         ItemDefinition base = getEffectiveDefinition(server, itemId);
-        SERVER_ITEM_OVERRIDES.put(itemId, new ItemDefinition(
+        serverView.overrides().items.put(itemId, new ItemDefinition(
                 base != null ? base.mechanic() : null,
                 false,
                 base != null ? base.sets() : null,
@@ -1739,17 +1194,14 @@ public class DefsManager {
                 base != null ? base.shieldValues() : null,
                 base != null ? base.values() : null,
                 attributes));
-        ITEM_UI_OWNED.add(itemId);
-        saveOverridesToFile(server);
+        serverView.overrides().itemsOwned.add(itemId);
+        DefsOverrideIO.save(serverView.overrides());
         applyOverrides(server);
     }
 
     /** 应用运行时覆盖：读取覆盖文件 -> 重新加载定义（含覆盖合并）-> 触发 Config.applyDefs 及各子系统刷新（编辑后立即调用） */
     public static void applyOverrides(MinecraftServer server) {
-        loadOverridesFromFile(server);
-        // 使用当前 ResourceManager 直读 item_definitions：UI「恢复默认」/手动应用也能读到
-        // /reload 后或磁盘上最新的数据文件，而不是启动时的 registry 快照
-        loadFrom(server.registryAccess(), server.getResourceManager());
+        if (!loadFrom(server.registryAccess(), server.getResourceManager())) return;
         // 清理孤儿禁用态：物品曾被 UI 禁用，但数据文件已不再定义该物品（禁用失去基线意义），
         // 移除条目使 UI 直接不显示（等价于对该物品执行一次「已禁用态再删除」的回退动作）
         pruneOrphanDisabledOverrides();
@@ -1757,9 +1209,9 @@ public class DefsManager {
 
     /** 清理孤儿禁用态条目（removed=true 且数据文件无定义）：仅禁用态会孤立（UI 自建物品无数据文件但有实际定义，不会进入禁用态） */
     private static void pruneOrphanDisabledOverrides() {
-        for (String itemId : new ArrayList<>(SERVER_ITEM_OVERRIDES.keySet())) {
-            ItemDefinition override = SERVER_ITEM_OVERRIDES.get(itemId);
-            if (override != null && override.removed() && !ITEM_DATA_PACK_IDS.contains(itemId)) {
+        for (String itemId : new ArrayList<>(serverView.overrides().items.keySet())) {
+            ItemDefinition override = serverView.overrides().items.get(itemId);
+            if (override != null && override.removed() && !serverView.definitions().itemDataPackIds.contains(itemId)) {
                 removeItemOverrideEntry(itemId);
             }
         }
@@ -1767,78 +1219,69 @@ public class DefsManager {
 
     /** 重置运行时覆盖：清空内存覆盖 + 删除覆盖文件，恢复数据包默认定义（「恢复默认」按钮使用） */
     public static void resetOverrides(MinecraftServer server) {
-        SERVER_ITEM_OVERRIDES.clear();
-        ITEM_UI_OWNED.clear();
-        SERVER_SPECIAL_MECHANIC_OVERRIDES.clear();
-        SERVER_SHIELD_TYPE_OVERRIDES.clear();
         try {
-            Files.deleteIfExists(getOverridesFile(server));
+            Files.deleteIfExists(DefsOverrideIO.uiFile());
         } catch (Exception e) {
             gytrinket.LOGGER.error("删除定义覆盖文件失败", e);
+            return;
         }
         applyOverrides(server);
     }
 
     public static Set<String> getItemSet(String setName) {
-        return ITEM_SETS.getOrDefault(setName, Set.of());
+        return serverView.definitions().itemSets.getOrDefault(setName, Set.of());
     }
 
     public static Set<String> getEntitySet(String setName) {
-        return ENTITY_SETS.getOrDefault(setName, Set.of());
+        return serverView.definitions().entitySets.getOrDefault(setName, Set.of());
     }
 
     /** 获取所有声明为特殊机制的物品 id（special_mechanics 文件夹声明并集） */
     public static Set<String> getSpecialMechanicItems() {
-        return SPECIAL_MECHANIC_ITEMS;
+        return serverView.definitions().specialMechanicItems;
     }
 
     public static Map<String, Boolean> getShieldTypes() {
-        return SHIELD_TYPES;
+        return serverView.definitions().shieldTypes;
     }
 
     public static Map<String, List<String>> getItemShieldTypes() {
-        return ITEM_SHIELD_TYPES;
+        return serverView.definitions().itemShieldTypes;
     }
 
     public static List<AttributeEntry> getAttributeDefs() {
-        return ATTRIBUTE_DEFS;
+        return serverView.definitions().attributeDefs;
     }
 
     public static Map<String, Set<String>> getDisableTargets() {
-        return DISABLE_TARGETS;
+        return serverView.definitions().disableTargets;
     }
 
     public static Map<String, Set<String>> getDependencies() {
-        return DEPENDENCIES;
+        return serverView.definitions().dependencies;
     }
 
     public static Map<String, Set<String>> getDisableCategories() {
-        return DISABLE_CATEGORIES;
+        return serverView.definitions().disableCategories;
     }
 
     /** AND 依赖（OR 组）：物品 id -> 组列表，每组内 OR、组间 AND，组内元素可为 "category:xxx" 类别引用 */
     public static Map<String, List<List<String>>> getDependenciesAll() {
-        return DEPENDENCIES_ALL;
+        return serverView.definitions().dependenciesAll;
     }
 
     /** 模块树：树 id -> 定义（含类别与分阶模块） */
     public static Map<String, ModuleTreeDef> getModuleTrees() {
-        return MODULE_TREES;
+        return serverView.definitions().moduleTrees;
     }
 
     /** 获取指定类别下所有模块树的终阶模块（最后一层的模块并集） */
     public static Set<String> getCategoryFinalModules(String category) {
-        Set<String> result = new HashSet<>();
-        for (ModuleTreeDef def : MODULE_TREES.values()) {
-            if (!category.equals(def.category())) continue;
-            if (def.tiers() == null || def.tiers().isEmpty()) continue;
-            result.addAll(def.tiers().get(def.tiers().size() - 1));
-        }
-        return result;
+        return serverView.definitions().finalModules.getOrDefault(category, Set.of());
     }
 
     public static Map<String, List<String>> getUpgradePaths() {
-        return UPGRADE_PATHS;
+        return serverView.definitions().upgradePaths;
     }
 
     // ===== 客户端查询（从同步后的 registryAccess 实时读取） =====
@@ -1847,16 +1290,11 @@ public class DefsManager {
     public static boolean itemSetContains(RegistryAccess access, String setName, String itemId) {
         if (access == null) return false;
         // 1. item_sets 显式集合（不受覆盖层影响）
-        Optional<Registry<ItemSetDef>> reg = access.registry(ITEM_SETS_KEY);
-        if (reg.isPresent()) {
-            for (Map.Entry<ResourceKey<ItemSetDef>, ItemSetDef> e : reg.get().entrySet()) {
-                if (e.getKey().location().getPath().equals(setName) && e.getValue().items().contains(itemId)) {
-                    return true;
-                }
-            }
+        if (DefsClientView.forAccess(access).itemSets.getOrDefault(setName, Set.of()).contains(itemId)) {
+            return true;
         }
         // 2. 特殊机制声明（客户端覆盖层优先：面板编辑的机制立即反映到集合判定，tooltip 详细描述兼容覆写物品）
-        SpecialMechanicOverride ov = CLIENT_SPECIAL_MECHANIC_OVERRIDES.get(itemId);
+        SpecialMechanicOverride ov = clientOverrides.mechanics().get(itemId);
         if (ov != null) {
             return !ov.removed() && ov.sets().contains(setName);
         }
@@ -1886,7 +1324,7 @@ public class DefsManager {
 
     /** 客户端查询：物品是否声明为特殊机制（覆盖层优先，其次 item_definitions 显式声明，再次 special_mechanics 路径定义） */
     public static boolean clientIsSpecialMechanic(RegistryAccess access, String itemId) {
-        SpecialMechanicOverride ov = CLIENT_SPECIAL_MECHANIC_OVERRIDES.get(itemId);
+        SpecialMechanicOverride ov = clientOverrides.mechanics().get(itemId);
         if (ov != null) {
             return !ov.removed();
         }
@@ -1948,7 +1386,7 @@ public class DefsManager {
             }
         }
         // 运行时覆盖层：面板添加/移除的机制同步进可选项
-        for (SpecialMechanicOverride ov : CLIENT_SPECIAL_MECHANIC_OVERRIDES.values()) {
+        for (SpecialMechanicOverride ov : clientOverrides.mechanics().values()) {
             if (!ov.removed()) {
                 sets.addAll(ov.sets());
             }
@@ -1971,12 +1409,18 @@ public class DefsManager {
                 }
             }
         }
-        // 回退：去掉 _items 后缀按集合名翻译（无 tooltip_rules 条目的机制在 lang 中补充对应翻译键）
+        // 回退：去掉 _items 后缀按集合名翻译（无 tooltip_rules 条目的机制在 lang 中补充对应翻译键，
+        // 若仍缺失则再尝试 <base>_module 标题键，最后回退原集合名）
         String base = mechanicSet.endsWith("_items")
                 ? mechanicSet.substring(0, mechanicSet.length() - "_items".length()) : mechanicSet;
         String key = "tooltip.gytrinket." + base;
         String translated = Component.translatable(key).getString();
-        return translated.equals(key) ? mechanicSet : translated;
+        if (!translated.equals(key)) {
+            return translated;
+        }
+        String moduleKey = key + "_module";
+        String moduleTranslated = Component.translatable(moduleKey).getString();
+        return moduleTranslated.equals(moduleKey) ? mechanicSet : moduleTranslated;
     }
 
     /** 翻译机制标题键（tooltip.gytrinket.<titleKey>，缺翻译时回退原键名） */
@@ -1988,7 +1432,7 @@ public class DefsManager {
 
     /** 客户端查询：物品当前生效的特殊机制集合（覆盖层优先，其次数据驱动声明） */
     public static List<String> clientSpecialMechanicSets(RegistryAccess access, String itemId) {
-        SpecialMechanicOverride ov = CLIENT_SPECIAL_MECHANIC_OVERRIDES.get(itemId);
+        SpecialMechanicOverride ov = clientOverrides.mechanics().get(itemId);
         if (ov != null) {
             return ov.removed() ? List.of() : List.copyOf(ov.sets());
         }
@@ -2024,19 +1468,7 @@ public class DefsManager {
      * registry 不存在或物品无定义时返回 null。
      */
     private static ItemDefinition clientMergedItemDefinition(RegistryAccess access, String itemId) {
-        return access.registry(ITEM_DEFINITIONS_KEY).map(reg -> {
-            String norm = normalizeItemId(itemId);
-            List<Map.Entry<ResourceKey<ItemDefinitionsFile>, ItemDefinitionsFile>> entries = new ArrayList<>(reg.entrySet());
-            entries.sort(Map.Entry.comparingByKey());
-            ItemDefinition merged = null;
-            for (var e : entries) {
-                ItemDefinition def = e.getValue().items().get(norm);
-                if (def != null) {
-                    merged = merged == null ? def : ItemDefinition.merge(merged, def);
-                }
-            }
-            return merged;
-        }).orElse(null);
+        return DefsClientView.forAccess(access).itemDefinitions.get(normalizeItemId(itemId));
     }
 
     /**
@@ -2086,7 +1518,7 @@ public class DefsManager {
         if (def != null && !def.removed() && def.values() != null) {
             merged.putAll(def.values());
         }
-        SpecialMechanicOverride ov = CLIENT_SPECIAL_MECHANIC_OVERRIDES.get(itemId);
+        SpecialMechanicOverride ov = clientOverrides.mechanics().get(itemId);
         if (ov != null && !ov.removed() && ov.values() != null) {
             merged.putAll(ov.values());
         }
@@ -2095,66 +1527,26 @@ public class DefsManager {
 
     /** 客户端查询：护盾类型名 -> 是否兼容（shield_types 定义） */
     public static Map<String, Boolean> clientShieldTypes(RegistryAccess access) {
-        if (access == null) return Map.of();
-        Optional<Registry<ShieldTypeDef>> reg = access.registry(SHIELD_TYPES_KEY);
-        if (reg.isEmpty()) return Map.of();
-        Map<String, Boolean> result = new HashMap<>();
-        for (Map.Entry<ResourceKey<ShieldTypeDef>, ShieldTypeDef> e : reg.get().entrySet()) {
-            result.put(e.getKey().location().getPath(), e.getValue().compatible());
-        }
-        return result;
+        return DefsClientView.forAccess(access).shieldTypes;
     }
 
     /** 获取物品的护盾类型列表（客户端 tooltip 使用，覆盖层优先） */
     public static List<String> clientItemShieldTypes(RegistryAccess access, String itemId) {
-        ShieldTypeOverride ov = CLIENT_SHIELD_TYPE_OVERRIDES.get(itemId);
+        ShieldTypeOverride ov = clientOverrides.shields().get(itemId);
         if (ov != null) {
             return List.copyOf(ov.types());
         }
         if (access == null) return List.of();
-        Optional<Registry<ItemShieldTypeDef>> reg = access.registry(ITEM_SHIELD_TYPES_KEY);
-        if (reg.isPresent()) {
-            for (ItemShieldTypeDef def : reg.get()) {
-                if (def.item().equals(itemId)) {
-                    return List.copyOf(def.types());
-                }
-            }
-        }
-        // 回退：物品定义（item_definitions/*.json）的 shieldTypes 声明——本项目数据只写在 item_definitions，
-        // 服务端 loadFrom 从此派生 ITEM_SHIELD_TYPES，客户端需对齐同一链路
-        return clientItemDefinitionShieldTypes(access, itemId);
-    }
-
-    /**
-     * 从 item_definitions registry 解析物品的 shieldTypes 声明（客户端镜像服务端派生逻辑）：
-     * 文件按 registry key 排序后遍历，后声明覆盖前声明；removed 撤销全部类型。
-     */
-    private static List<String> clientItemDefinitionShieldTypes(RegistryAccess access, String itemId) {
-        Optional<Registry<ItemDefinitionsFile>> reg = access.registry(ITEM_DEFINITIONS_KEY);
-        if (reg.isEmpty()) return List.of();
-        List<Map.Entry<ResourceKey<ItemDefinitionsFile>, ItemDefinitionsFile>> entries =
-                new ArrayList<>(reg.get().entrySet());
-        entries.sort(Map.Entry.comparingByKey());
-        String normalized = normalizeItemId(itemId);
-        List<String> declared = null;
-        for (var e : entries) {
-            ItemDefinition def = e.getValue().items().get(normalized);
-            if (def == null) continue;
-            if (def.removed()) {
-                declared = null;
-                continue;
-            }
-            if (def.shieldTypes() != null) {
-                declared = def.shieldTypes();
-            }
-        }
-        if (declared == null || declared.isEmpty()) return List.of();
-        return List.copyOf(declared);
+        List<String> explicit = DefsClientView.forAccess(access).itemShieldTypes.get(itemId);
+        if (explicit != null) return explicit;
+        ItemDefinition definition = clientMergedItemDefinition(access, itemId);
+        return definition == null || definition.removed() || definition.shieldTypes() == null
+                ? List.of() : definition.shieldTypes();
     }
 
     /** 客户端查询：物品的护盾类型覆盖条目（无覆盖时返回 null，调用方回退类型级默认兼容性） */
     public static ShieldTypeOverride getClientShieldTypeOverride(String itemId) {
-        return CLIENT_SHIELD_TYPE_OVERRIDES.get(itemId);
+        return clientOverrides.shields().get(itemId);
     }
 
     /**
@@ -2168,7 +1560,7 @@ public class DefsManager {
     public static double clientShieldTypeValueForItem(RegistryAccess access, String itemId, String shieldType,
                                                       String paramKey, double fallback) {
         if (itemId == null) return fallback;
-        ShieldTypeOverride ov = CLIENT_SHIELD_TYPE_OVERRIDES.get(itemId);
+        ShieldTypeOverride ov = clientOverrides.shields().get(itemId);
         if (ov != null) {
             Map<String, ParamValue> params = ov.values().get(shieldType);
             ParamValue pv = params == null ? null : params.get(paramKey);
@@ -2221,7 +1613,7 @@ public class DefsManager {
                                                   String paramKey, double fallback) {
         if (itemId == null) return fallback;
         // UI 覆写层：优先取声明类型组内的覆盖值，未命中再扫全部组（兼容旧段"任意类型组内同键参数"语义）
-        ShieldTypeOverride ov = CLIENT_SHIELD_TYPE_OVERRIDES.get(itemId);
+        ShieldTypeOverride ov = clientOverrides.shields().get(itemId);
         if (ov != null && ov.values() != null) {
             ParamValue pv = null;
             if (shieldTypeName != null) {
@@ -2240,22 +1632,10 @@ public class DefsManager {
             if (pv != null) return pv.value();
         }
         if (access != null) {
-            // 权威物品定义层：文件按 registry key 排序后遍历，后声明覆盖前声明（镜像服务端 loadFrom 合并链）
-            Optional<Registry<ItemDefinitionsFile>> reg = access.registry(ITEM_DEFINITIONS_KEY);
-            if (reg.isPresent()) {
-                List<Map.Entry<ResourceKey<ItemDefinitionsFile>, ItemDefinitionsFile>> entries =
-                        new ArrayList<>(reg.get().entrySet());
-                entries.sort(Map.Entry.comparingByKey());
-                String normalized = normalizeItemId(itemId);
-                for (var e : entries) {
-                    ItemDefinition def = e.getValue().items().get(normalized);
-                    if (def == null) continue;
-                    if (def.removed()) return fallback;
-                    if (def.shieldValues() != null) {
-                        ParamValue pv = def.shieldValues().get(paramKey);
-                        if (pv != null) return pv.value();
-                    }
-                }
+            ItemDefinition definition = clientMergedItemDefinition(access, itemId);
+            if (definition != null && !definition.removed() && definition.shieldValues() != null) {
+                ParamValue parameter = definition.shieldValues().get(paramKey);
+                if (parameter != null) return parameter.value();
             }
             // 护盾类型定义默认值层（shield_types/*.json 的 shieldValues 段）
             Double typeDefault = clientShieldTypeParamDefault(access, shieldTypeName, paramKey);
@@ -2266,7 +1646,7 @@ public class DefsManager {
 
     /** 客户端查询：物品的特殊机制覆盖条目（含机制集合与数值覆盖；无覆盖时返回 null） */
     public static SpecialMechanicOverride getClientSpecialMechanicOverride(String itemId) {
-        return CLIENT_SPECIAL_MECHANIC_OVERRIDES.get(itemId);
+        return clientOverrides.mechanics().get(itemId);
     }
 
     /**
@@ -2300,10 +1680,12 @@ public class DefsManager {
 
     /** 客户端：从服务端同步的覆盖数据更新本地覆盖层（面板显示实时生效） */
     public static void setClientOverrides(Map<String, SpecialMechanicOverride> specialMechanics, Map<String, ShieldTypeOverride> shieldTypes) {
-        CLIENT_SPECIAL_MECHANIC_OVERRIDES.clear();
-        CLIENT_SPECIAL_MECHANIC_OVERRIDES.putAll(specialMechanics);
-        CLIENT_SHIELD_TYPE_OVERRIDES.clear();
-        CLIENT_SHIELD_TYPE_OVERRIDES.putAll(shieldTypes);
+        clientOverrides = new ClientOverrides(Map.copyOf(specialMechanics), Map.copyOf(shieldTypes));
+    }
+
+    public static void clearClientView() {
+        clientOverrides = ClientOverrides.EMPTY;
+        DefsClientView.clear();
     }
 
     /**
@@ -2312,7 +1694,7 @@ public class DefsManager {
      */
     public static Map<String, SpecialMechanicOverride> getServerSpecialMechanicOverrides() {
         Map<String, SpecialMechanicOverride> result = new LinkedHashMap<>();
-        for (var e : SERVER_ITEM_OVERRIDES.entrySet()) {
+        for (var e : serverView.overrides().items.entrySet()) {
             ItemDefinition def = e.getValue();
             if (def.mechanic() == null) continue;
             if (def.mechanic()) {
@@ -2321,8 +1703,8 @@ public class DefsManager {
                 result.put(e.getKey(), SpecialMechanicOverride.removedState());
             }
         }
-        for (var e : SERVER_SPECIAL_MECHANIC_OVERRIDES.entrySet()) {
-            if (!result.containsKey(e.getKey()) && !itemOverrideOwnsMechanic(e.getKey())) {
+        for (var e : serverView.overrides().mechanics.entrySet()) {
+            if (!result.containsKey(e.getKey()) && !itemOverrideOwnsMechanic(serverView.overrides().items.get(e.getKey()))) {
                 result.put(e.getKey(), e.getValue());
             }
         }
@@ -2335,7 +1717,7 @@ public class DefsManager {
      */
     public static Map<String, ShieldTypeOverride> getServerShieldTypeOverrides() {
         Map<String, ShieldTypeOverride> result = new LinkedHashMap<>();
-        for (var e : SERVER_ITEM_OVERRIDES.entrySet()) {
+        for (var e : serverView.overrides().items.entrySet()) {
             ItemDefinition def = e.getValue();
             if (def.shieldTypes() == null) continue;
             Map<String, Map<String, ParamValue>> values = new LinkedHashMap<>();
@@ -2346,8 +1728,8 @@ public class DefsManager {
             }
             result.put(e.getKey(), new ShieldTypeOverride(new ArrayList<>(def.shieldTypes()), values));
         }
-        for (var e : SERVER_SHIELD_TYPE_OVERRIDES.entrySet()) {
-            if (!result.containsKey(e.getKey()) && !itemOverrideOwnsShieldTypes(e.getKey())) {
+        for (var e : serverView.overrides().shields.entrySet()) {
+            if (!result.containsKey(e.getKey()) && !itemOverrideOwnsShieldTypes(serverView.overrides().items.get(e.getKey()))) {
                 result.put(e.getKey(), e.getValue());
             }
         }
@@ -2356,40 +1738,21 @@ public class DefsManager {
 
     /** 统一物品级覆盖的只读视图（p2 阶段 AttributeManager / 护盾多实例接线使用） */
     public static Map<String, ItemDefinition> getItemDefinitions() {
-        return SERVER_ITEM_OVERRIDES;
+        return serverView.overrides().items;
     }
 
     /** 查询属性的组合方式（客户端 tooltip 格式化使用），未找到返回 null */
     public static AttributeType clientAttributeType(RegistryAccess access, String attrName) {
-        if (access == null) return null;
-        Optional<Registry<AttributeDefs>> reg = access.registry(ATTRIBUTE_DEFS_KEY);
-        if (reg.isEmpty()) return null;
-        for (AttributeDefs defs : reg.get()) {
-            for (AttributeEntry e : defs.attributes()) {
-                if (e.name().equals(attrName)) {
-                    try {
-                        return AttributeType.valueOf(e.combine());
-                    } catch (IllegalArgumentException ex) {
-                        return null;
-                    }
-                }
-            }
-        }
-        return null;
+        return DefsClientView.forAccess(access).attributeTypes.get(attrName);
     }
 
     /** 获取服务端加载的工具提示规则 */
     public static List<TooltipRuleDef> getTooltipRules() {
-        return TOOLTIP_RULES;
+        return serverView.definitions().tooltipRules;
     }
 
     /** 从客户端同步的 registry 读取工具提示规则 */
     public static List<TooltipRuleDef> clientTooltipRules(RegistryAccess access) {
-        if (access == null) return List.of();
-        Optional<Registry<TooltipRuleDef>> reg = access.registry(TOOLTIP_RULES_KEY);
-        if (reg.isEmpty()) return List.of();
-        List<TooltipRuleDef> result = new ArrayList<>();
-        reg.get().forEach(result::add);
-        return result;
+        return DefsClientView.forAccess(access).tooltipRules;
     }
 }

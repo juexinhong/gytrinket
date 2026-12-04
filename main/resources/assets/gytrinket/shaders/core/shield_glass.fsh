@@ -35,6 +35,11 @@ uniform float GemTime;
 uniform float PassMode;
 /** 形象：0 = 三渲二水晶（默认），1 = 旧立体宝石 */
 uniform float StyleMode;
+/**
+ * 破裂白热（0..1）：护盾被击碎的那一瞬间，整层壳会发白、裂纹一起亮起来，
+ * 半秒内退回常规水晶色。常规受击粒子这一项恒为 0。
+ */
+uniform float BreakHeat;
 
 out vec4 fragColor;
 
@@ -128,7 +133,11 @@ void main() {
         float pulse = 0.82 + 0.18 * sin(t * 2.1 + seedA * 31.0);
         vec3 tint = mix(C_CYAN, C_WHITE, 0.35);
         float amount = (core * 0.020 + ring * 0.028 + (rayH + rayV) * 0.008) * pulse;
-        fragColor = vec4(tint * amount, vAlpha);
+        // 碎开的一瞬：光晕整个炸大一圈（碎片外飞时也会带着这层光）
+        amount *= 1.0 + 0.75 * BreakHeat;
+        tint = mix(tint, C_WHITE, BreakHeat * 0.45);
+        float haloAlpha = mix(vAlpha, 1.0, BreakHeat * 0.25);
+        fragColor = vec4(tint * amount, haloAlpha);
         return;
     }
 
@@ -227,6 +236,13 @@ void main() {
         // 流动高光（让"流动"在加色层也看得见）
         hi += mix(C_CYAN, C_WHITE, 0.55) * vein * 0.12;
 
+        // ---- 破裂白热：裂开的断面整片发白，棱线上再压一层炽白 ----
+        if (BreakHeat > 0.001) {
+            hi += C_WHITE * crack * crackLit * 0.75 * BreakHeat;
+            hi += C_WHITE * (0.28 + 0.72 * edgeMask) * 0.32 * BreakHeat;
+            hi += C_WHITE * fres * 0.18 * BreakHeat;
+        }
+
         // ---- 受光高光：按「面」选面（回退到 19:21 那版）----
         // 面法线是常量，所以一个面要么整面亮、要么整面不亮：
         // 既不是后处理叠条，也不会横穿单个面；所有宝石共用同一个反射判据。
@@ -261,9 +277,17 @@ void main() {
     // 最亮那一档提一点
     body += C_PALE * pow(bandFine, 3.0) * 0.12;
 
+    // 破裂白热：本体整片往炽白推（碎片炸开时先是一团白光，再露出水晶色）
+    if (BreakHeat > 0.001) {
+        body = mix(body, mix(C_PALE, C_WHITE, 0.55), BreakHeat * 0.34);
+        body += C_WHITE * BreakHeat * 0.06;
+    }
+
     // 通透度：内斜面上薄一点，外小面实
     float alpha = 0.60 + 0.16 * fres + 0.10 * edgeMask + 0.06 * capOut;
     alpha = clamp(alpha, 0.0, 0.96);
+    // 碎开的瞬间更实一点，白光才压得住背景
+    alpha = mix(alpha, 0.96, BreakHeat * 0.30);
 
     fragColor = vec4(body, alpha * vAlpha);
 }

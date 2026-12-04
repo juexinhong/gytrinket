@@ -1,0 +1,6 @@
+{
+  "parent": "minecraft:item/generated",
+  "textures": {
+    "layer0": "gytrinket:item/turret_point_defense_part"
+  }
+}

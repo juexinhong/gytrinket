@@ -52,6 +52,7 @@ public class WingmanConstruct extends AbstractConstruct {
 
         Vec3 spawnPos = owner.position().add(0, 2, 0);
         wingman.setPos(spawnPos.x, spawnPos.y, spawnPos.z);
+        wingman.refreshConstructAttributes();
         wingman.setHealth(wingman.getMaxHealth());
 
         level.addFreshEntity(wingman);

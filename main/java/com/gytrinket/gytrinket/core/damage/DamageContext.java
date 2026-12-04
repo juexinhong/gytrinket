@@ -126,4 +126,11 @@ public class DamageContext {
     public boolean isProtocolSelfDamage() {
         return isDamageType(ModDamageTypes.PROTOCOL_PLAYER_SELF_DAMAGE) || isDamageType(ModDamageTypes.PROTOCOL_SHIELD_SELF_DAMAGE);
     }
+
+    /**
+     * 判断是否为构造体自伤类型（CONSTRUCT_SELF_DAMAGE，如炮台持续流失、炉心融解）
+     */
+    public boolean isConstructSelfDamage() {
+        return isDamageType(ModDamageTypes.CONSTRUCT_SELF_DAMAGE);
+    }
 }

@@ -72,7 +72,29 @@ public class SwarmConstructEntity extends AbstractConstructEntity {
     private static final EntityDataAccessor<String> DATA_INSTANCE_KEY =
             SynchedEntityData.defineId(SwarmConstructEntity.class, EntityDataSerializers.STRING);
 
-    // ===== 行为参数 =====
+    /** 偏航角基础转向速度（每刻度数：原 10°/tick 提升 20% 至 12°/tick） */
+    private static final float SWARM_YAW_TURN_SPEED = 12.0f;
+    /** 俯仰角基础转向速度（每刻度数：平滑收敛，避免高频上下抖动） */
+    private static final float SWARM_PITCH_TURN_SPEED = 8.0f;
+
+    /** 客户端渲染专用平滑俯仰角（消除服务端 byte 量化同步与客户端预测拉扯造成的俯仰抖动） */
+    private float visualPitch = 0.0f;
+    private float visualPitchO = 0.0f;
+    private boolean visualPitchInitialized = false;
+
+    public float getVisualPitch() {
+        return visualPitchInitialized ? visualPitch : this.getXRot();
+    }
+
+    public float getVisualPitchO() {
+        return visualPitchInitialized ? visualPitchO : this.xRotO;
+    }
+
+    @Override
+    public void lerpTo(double x, double y, double z, float yRot, float xRot, int steps) {
+        // 仅同步平滑位置，避免原版 1.4° 量化字节旋转包覆盖客户端连续插值朝向引发俯仰角抖动
+        super.lerpTo(x, y, z, this.getYRot(), this.getXRot(), steps);
+    }
     /** 待机跟随高度（朝向玩家上方此高度处） */
     private static final float STANDBY_HEIGHT = 3.5f;
     /** 待机跟随触发距离 */
@@ -198,6 +220,20 @@ public class SwarmConstructEntity extends AbstractConstructEntity {
                 * resolveInstanceParam(SwarmInstanceParams.KEY_MOVE_SPEED, 1.0D);
     }
 
+    /** 蜂群基础最大生命：物品级参数 × 等阶倍率 × 母舰溢出倍率（在线改配置/溢出倍率变动即时生效） */
+    @Override
+    public double getBaseMaxHealth() {
+        double base = resolveInstanceParam(SwarmInstanceParams.KEY_BASE_HEALTH, super.getBaseMaxHealth());
+        return base * getTierMultiplier() * MothershipManager.getOverflowMultiplier(getOwnerUUID());
+    }
+
+    /** 蜂群基础攻击伤害：物品级参数 × 等阶倍率 × 母舰溢出倍率（在线改配置/溢出倍率变动即时生效） */
+    @Override
+    public double getBaseAttackDamage() {
+        double base = resolveInstanceParam(SwarmInstanceParams.KEY_BASE_DAMAGE, super.getBaseAttackDamage());
+        return base * getTierMultiplier() * MothershipManager.getOverflowMultiplier(getOwnerUUID());
+    }
+
     @Override
     protected void defineSynchedData(SynchedEntityData.Builder builder) {
         super.defineSynchedData(builder);
@@ -278,26 +314,37 @@ public class SwarmConstructEntity extends AbstractConstructEntity {
 
         if (repairMode) {
             repairMovement(this, owner);
-            // 修复模式：朝向玩家身高一半处（角速度限制为每刻10度）
+            // 修复模式：朝向玩家身高一半处（偏航角速度 12°/tick）
             Vec3 repairFacePos = owner.position().add(0, owner.getBbHeight() * 0.5, 0);
-            facePositionWithInterpolation(repairFacePos, 10.0f);
+            facePositionWithInterpolation(repairFacePos, SWARM_YAW_TURN_SPEED, SWARM_PITCH_TURN_SPEED);
             executeShieldRepair(this, owner);
         } else {
             LivingEntity target = findTarget(owner);
             if (target != null) {
                 pursuitMovement(this, owner, target, speedMult);
-                // 追击朝向目标（角速度限制为每刻10度）
-                facePositionWithInterpolation(target.position().add(0, target.getEyeHeight() * 0.5, 0), 10.0f);
+                // 追击朝向目标（偏航角速度提升 20% 至 12°/tick）
+                facePositionWithInterpolation(target.position().add(0, target.getEyeHeight() * 0.5, 0),
+                        SWARM_YAW_TURN_SPEED, SWARM_PITCH_TURN_SPEED);
                 executeArcAttack(this, owner, target, attackSpeedMult);
             } else {
-                // 无攻击目标：朝向玩家位置高 STANDBY_HEIGHT 格处，移动方向为朝向方向
+                // 无攻击目标：朝向玩家位置高 STANDBY_HEIGHT 格处；高度在 2 格容差内时平滑回正俯仰角到 0°，避免硬跳变抖动
                 Vec3 standbyFacePos = owner.position().add(0, STANDBY_HEIGHT, 0);
                 standbyMovement(this, owner, speedMult);
-                facePositionWithInterpolation(standbyFacePos, 10.0f);
-                // 高度达到跟随高度（2格容差）时，忽略俯仰角，避免朝向诡异
-                if (Math.abs(this.getY() - standbyFacePos.y) <= 2.0) {
-                    this.setXRot(0.0f);
-                }
+                Vec3 smoothAimPos = Math.abs(this.getY() - standbyFacePos.y) <= 2.0
+                        ? new Vec3(standbyFacePos.x, this.getY(), standbyFacePos.z)
+                        : standbyFacePos;
+                facePositionWithInterpolation(smoothAimPos, SWARM_YAW_TURN_SPEED, SWARM_PITCH_TURN_SPEED);
+            }
+        }
+
+        if (this.level().isClientSide) {
+            if (!visualPitchInitialized) {
+                visualPitch = this.getXRot();
+                visualPitchO = visualPitch;
+                visualPitchInitialized = true;
+            } else {
+                visualPitchO = visualPitch;
+                visualPitch += (this.getXRot() - visualPitch) * 0.45f;
             }
         }
     }
@@ -531,8 +578,12 @@ public class SwarmConstructEntity extends AbstractConstructEntity {
 
     // ===== 攻击逻辑 =====
 
+    /** 蜂群攻击朝向容差（度）：必须朝向目标 20° 以内才允许发动攻击 */
+    private static final double ATTACK_FACING_TOLERANCE_DEGREES = 20.0;
+    private static final double ATTACK_FACING_COS_THRESHOLD = Math.cos(Math.toRadians(ATTACK_FACING_TOLERANCE_DEGREES));
+
     /**
-     * 电弧攻击（范围）：对攻击范围内所有合法敌人造成单次伤害，并施加可叠加易伤。
+     * 电弧攻击（范围）：目标在攻击范围内且自身朝向目标（容差 20°）时，对范围内合法敌人造成单次伤害并施加可叠加易伤。
      */
     private void executeArcAttack(Entity swarm, LivingEntity owner, LivingEntity target, double attackSpeedMult) {
         if (this.level().isClientSide) return;
@@ -547,7 +598,12 @@ public class SwarmConstructEntity extends AbstractConstructEntity {
         double distance = swarm.position().distanceTo(targetCheckPos);
         if (distance > effectiveAttackRange) return;
 
-        float damage = (float) this.baseAttackDamage;
+        // 朝向校验：须朝向目标 20° 容差内；贴脸/接触碰撞箱或视线落入目标 3D 碰撞箱 20° 锥内均视为朝向目标
+        if (!isFacingTarget(swarm.position(), target)) {
+            return;
+        }
+
+        float damage = (float) this.getAttributeValue(Attributes.ATTACK_DAMAGE);
         float vulnValue = (float) (Config.getSwarmVulnerabilityValue() * MothershipManager.getOverflowMultiplier(owner.getUUID()));
 
         // 多体节：体节不注册进 level 实体列表，只查父实体会漏掉伸出的身体节段
@@ -615,6 +671,41 @@ public class SwarmConstructEntity extends AbstractConstructEntity {
     }
 
     /**
+     * 判断蜂群是否朝向目标（容差 20°）：
+     * <ul>
+     *   <li>若蜂群已贴近或处于目标膨胀碰撞箱内（贴脸接触），直接视为朝向目标，避免极近距离单点仰俯角剧烈偏折导致漏判；</li>
+     *   <li>否则同时检测视线与目标瞄准点、以及视线沿前向投影到目标 3D 碰撞箱最近点之间的夹角，任一满足 20° 即放行。</li>
+     * </ul>
+     */
+    private boolean isFacingTarget(Vec3 swarmPos, LivingEntity target) {
+        AABB box = target.getBoundingBox();
+        if (box.inflate(0.35).contains(swarmPos)) {
+            return true;
+        }
+
+        Vec3 lookDir = this.getLookAngle().normalize();
+
+        // 1) 标准瞄准点（与 facePositionWithInterpolation 一致）
+        Vec3 targetAimPos = target.position().add(0, target.getEyeHeight() * 0.5, 0);
+        Vec3 toAim = targetAimPos.subtract(swarmPos);
+        if (toAim.lengthSqr() <= 1.0E-6 || lookDir.dot(toAim.normalize()) >= ATTACK_FACING_COS_THRESHOLD) {
+            return true;
+        }
+
+        // 2) 目标 3D 碰撞箱体积容差：将视线在目标距离处的采样点钳制回 AABB，近距离只要指向目标身体任意部位即放行
+        Vec3 toCenter = box.getCenter().subtract(swarmPos);
+        double forwardDist = Math.max(0.0, toCenter.dot(lookDir));
+        Vec3 raySample = swarmPos.add(lookDir.scale(forwardDist));
+        Vec3 nearestOnBox = new Vec3(
+                net.minecraft.util.Mth.clamp(raySample.x, box.minX, box.maxX),
+                net.minecraft.util.Mth.clamp(raySample.y, box.minY, box.maxY),
+                net.minecraft.util.Mth.clamp(raySample.z, box.minZ, box.maxZ)
+        );
+        Vec3 toBox = nearestOnBox.subtract(swarmPos);
+        return toBox.lengthSqr() <= 1.0E-6 || lookDir.dot(toBox.normalize()) >= ATTACK_FACING_COS_THRESHOLD;
+    }
+
+    /**
      * 电弧范围命中过滤：与共享索敌缓存（{@code ConstructGroupCache.getTargetSnapshot}）
      * 的筛选条件保持一致——排除自身、己方构造体、铁傀儡与玩家保护目标，只保留敌对目标。
      */
@@ -657,7 +748,7 @@ public class SwarmConstructEntity extends AbstractConstructEntity {
         double distance = swarm.distanceTo(owner);
         if (distance > attackRange) return;
 
-        double damage = this.baseAttackDamage;
+        double damage = this.getAttributeValue(Attributes.ATTACK_DAMAGE);
         double restore = damage * Config.getSwarmShieldRepairMultiplier();
 
         ShieldManager.addShield(owner.getUUID(), restore);
@@ -678,13 +769,15 @@ public class SwarmConstructEntity extends AbstractConstructEntity {
     }
 
     /**
-     * 攻击能量波：从蜂群半身高处沿自身朝向发射。
+     * 攻击能量波：从蜂群前端沿发射瞬间的朝向发出并固定在原地，不再跟随蜂群转向或移动。
      */
     private void spawnAttackEnergyWave(Entity swarm) {
         if (!(this.level() instanceof ServerLevel serverLevel)) return;
-        Vec3 swarmMidPos = swarm.position().add(0, swarm.getBbHeight() * 0.5, 0);
         Vec3 lookDir = this.getLookAngle().normalize();
-        NetworkHandler.sendSwarmEnergyWaveToAll(serverLevel, swarm.getId(), swarmMidPos, lookDir, false);
+        Vec3 swarmLaunchPos = swarm.position()
+                .add(0, swarm.getBbHeight() * 0.4, 0)
+                .add(lookDir.scale(0.3));
+        NetworkHandler.sendSwarmEnergyWaveToAll(serverLevel, -1, swarmLaunchPos, lookDir, false);
     }
 
     // ===== 属性和动画 =====
@@ -718,33 +811,20 @@ public class SwarmConstructEntity extends AbstractConstructEntity {
         }
     }
 
-    // ===== 属性应用 =====
-
-    /**
-     * 蜂群重写：根据等阶重算基础生命/伤害，再调用基类应用 MAX_HEALTH + refreshConstructAttributes。
-     * 当蜂群数量超过极限值时，溢出倍率会放大基础属性以保持等效战力。
-     */
-    @Override
-    protected void applyAttributeModifiers() {
-        double tierMult = getTierMultiplier();
-        double overflowMult = MothershipManager.getOverflowMultiplier(getOwnerUUID());
-        // 物品级实例参数优先（实例键为空回退 Config 默认），再叠加等阶与溢出倍率
-        this.baseMaxHealth = resolveInstanceParam(SwarmInstanceParams.KEY_BASE_HEALTH,
-                        com.gytrinket.gytrinket.core.defs.MechanicValueDefs.defaultValueOf(
-                                "swarm_module_items", "base_health", 1.6))
-                * tierMult * overflowMult;
-        this.baseAttackDamage = resolveInstanceParam(SwarmInstanceParams.KEY_BASE_DAMAGE,
-                        com.gytrinket.gytrinket.core.defs.MechanicValueDefs.defaultValueOf(
-                                "swarm_module_items", "base_damage", 0.08))
-                * tierMult * overflowMult;
-        super.applyAttributeModifiers();
-    }
-
     // ===== 抽象方法实现 =====
 
     @Override
     public String getConstructTypeId() {
         return SwarmConstructTypes.SWARM;
+    }
+
+    @Override
+    public Set<String> getInstanceTags() {
+        Set<String> tags = super.getInstanceTags();
+        if (this.swarmConstruct != null) {
+            tags.addAll(this.swarmConstruct.getCurrentTags());
+        }
+        return tags;
     }
 
     @Override
@@ -758,10 +838,5 @@ public class SwarmConstructEntity extends AbstractConstructEntity {
         // 快照/注册数据必须携带实例键：实例化蜂群退出待机时 restore 依赖它重建，缺失会被拒绝恢复
         newData.setInstanceKey(this.getInstanceKey());
         return newData;
-    }
-
-    @Override
-    protected void applyConstructAttributes(UUID playerUUID, Map<String, Double> attributes) {
-        ConstructAttributeApplier.applyAttributesToSwarm(playerUUID, this, attributes);
     }
 }

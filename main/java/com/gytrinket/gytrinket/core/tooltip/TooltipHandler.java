@@ -7,6 +7,7 @@ import com.gytrinket.gytrinket.core.attribute.AttributeManager;
 import com.gytrinket.gytrinket.core.attribute.AttributeType;
 import com.gytrinket.gytrinket.core.attribute.ItemAttributeConfig;
 import com.gytrinket.gytrinket.core.defs.DefsManager;
+import com.gytrinket.gytrinket.core.defs.MechanicValueDefs;
 import com.gytrinket.gytrinket.core.defs.ShieldValueDefs;
 import com.gytrinket.gytrinket.core.entity.construct.ConstructManager;
 import com.gytrinket.gytrinket.gytrinket;
@@ -162,6 +163,10 @@ public class TooltipHandler {
         if (DefsManager.itemSetContains(access, "wingman_interceptor_module_items", itemId)) count++;
         if (DefsManager.itemSetContains(access, "wingman_nano_regen_module_items", itemId)) count++;
         if (DefsManager.itemSetContains(access, "swarm_module_items", itemId)) count++;
+        if (DefsManager.itemSetContains(access, "turret_module_items", itemId)) count++;
+        if (DefsManager.itemSetContains(access, "turret_point_defense_items", itemId)) count++;
+        if (DefsManager.itemSetContains(access, "turret_war_machine_items", itemId)) count++;
+        if (DefsManager.itemSetContains(access, "turret_counter_artillery_items", itemId)) count++;
         if (DefsManager.itemSetContains(access, "barrier_items", itemId)) count++;
         if (DefsManager.itemSetContains(access, "journey_module_items", itemId)) count++;
         if (itemId.equals("gytrinket:quick_reconstruction_module")) count++;
@@ -454,6 +459,26 @@ public class TooltipHandler {
             if (!collapse) addMothershipBodyDescTooltip(event, itemId);
         }
 
+        if (DefsManager.itemSetContains(getClientRegistryAccess(), "turret_module_items", itemId)) {
+            addTooltip(event, "turret_module", ChatFormatting.GRAY);
+            if (!collapse) addTurretModuleDescTooltip(event, itemId);
+        }
+
+        if (DefsManager.itemSetContains(getClientRegistryAccess(), "turret_point_defense_items", itemId)) {
+            addTooltip(event, "turret_point_defense_module", ChatFormatting.AQUA);
+            if (!collapse) addTurretPointDefenseDescTooltip(event, itemId);
+        }
+
+        if (DefsManager.itemSetContains(getClientRegistryAccess(), "turret_war_machine_items", itemId)) {
+            addTooltip(event, "turret_war_machine_module", ChatFormatting.GOLD);
+            if (!collapse) addTurretWarMachineDescTooltip(event, itemId);
+        }
+
+        if (DefsManager.itemSetContains(getClientRegistryAccess(), "turret_counter_artillery_items", itemId)) {
+            addTooltip(event, "turret_counter_artillery_module", ChatFormatting.LIGHT_PURPLE);
+            if (!collapse) addTurretCounterArtilleryDescTooltip(event, itemId);
+        }
+
         if (DefsManager.itemSetContains(getClientRegistryAccess(), "barrier_items", itemId)) {
             addTooltip(event, "barrier", ChatFormatting.DARK_PURPLE);
             if (!collapse) addFormattedTooltip(event, itemId, "barrier_effect", ChatFormatting.DARK_PURPLE,
@@ -510,6 +535,7 @@ public class TooltipHandler {
                 double fallbackHealth = 5.0;
                 double fallbackDamage = 0.3;
                 double fallbackInterval = 0.5;
+                double fallbackBuildTime = MechanicValueDefs.defaultValueOf("drone_module_items", "build_time", 100);
                 // 物品级覆盖值优先（item_definitions 数据包 + client 覆盖层），未覆盖回退上述默认（与运行时实例参数解析一致）
                 var access = getClientRegistryAccess();
                 double maxCount = DefsManager.clientResolveMechanicValueForItem(access,
@@ -520,10 +546,13 @@ public class TooltipHandler {
                         itemId, "drone_module_items", "base_damage", fallbackDamage);
                 double interval = DefsManager.clientResolveMechanicValueForItem(access,
                         itemId, "drone_module_items", "attack_interval", fallbackInterval);
+                double buildTicks = DefsManager.clientResolveMechanicValueForItem(access,
+                        itemId, "drone_module_items", "build_time", fallbackBuildTime);
                 if (interval <= 0.0D) interval = fallbackInterval;
                 double attackSpeed = 1.0 / interval;
                 formattedText = String.format(formattedText,
-                    (int) maxCount, (int) maxHealth, damage, formatDecimal(attackSpeed));
+                    (int) maxCount, (int) maxHealth, damage, formatDecimal(attackSpeed),
+                    formatDecimal(Math.max(1.0D, buildTicks) / 20.0D));
                 event.getToolTip().add(Component.literal(formattedText).withStyle(ChatFormatting.GRAY));
             } catch (Exception e) {
                 event.getToolTip().add(tooltip.withStyle(ChatFormatting.GRAY));
@@ -553,9 +582,13 @@ public class TooltipHandler {
                         "wingman_module_items", "base_damage", 0.5);
                 double attackSpeed = 1.0 / Math.max(0.01, DefsManager.clientResolveMechanicValueForItem(access,
                         itemId, "wingman_module_items", "attack_interval", 1.0));
+                double fallbackBuildTime = MechanicValueDefs.defaultValueOf("wingman_module_items", "build_time", 500);
+                double buildTicks = DefsManager.clientResolveMechanicValueForItem(access, itemId,
+                        "wingman_module_items", "build_time", fallbackBuildTime);
                 formattedText = String.format(formattedText,
                     maxCount, (int) maxHealth, explosiveCount, explosiveDamage,
-                    explosionDamage, explosionRadius, formatDecimal(attackSpeed));
+                    explosionDamage, explosionRadius, formatDecimal(attackSpeed),
+                    formatDecimal(Math.max(1.0D, buildTicks) / 20.0D));
                 event.getToolTip().add(Component.literal(formattedText).withStyle(ChatFormatting.GRAY));
             } catch (Exception e) {
                 event.getToolTip().add(tooltip.withStyle(ChatFormatting.GRAY));
@@ -600,13 +633,114 @@ public class TooltipHandler {
                         itemId, "swarm_module_items", "attack_interval", 1.5));
                 double attackRange = DefsManager.clientResolveMechanicValueForItem(access, itemId,
                         "swarm_module_items", "attack_range", 4.0);
+                double fallbackBuildTime = MechanicValueDefs.defaultValueOf("swarm_module_items", "build_time", 20);
+                double buildTicks = DefsManager.clientResolveMechanicValueForItem(access, itemId,
+                        "swarm_module_items", "build_time", fallbackBuildTime);
                 formattedText = String.format(formattedText,
-                    maxCount, maxHealth, damage, formatDecimal(attackSpeed), attackRange);
+                    maxCount, maxHealth, damage, formatDecimal(attackSpeed), attackRange,
+                    formatDecimal(Math.max(1.0D, buildTicks) / 20.0D));
                 event.getToolTip().add(Component.literal(formattedText).withStyle(ChatFormatting.GRAY));
             } catch (Exception e) {
                 event.getToolTip().add(tooltip.withStyle(ChatFormatting.GRAY));
             }
         }
+    }
+
+    /**
+     * 炮台模块描述工具提示（动态参数：上限、生命、伤害、射速、流失、构建时间）
+     */
+    private static void addTurretModuleDescTooltip(ItemTooltipEvent event, String itemId) {
+        var access = getClientRegistryAccess();
+        double fallbackInterval = MechanicValueDefs.defaultValueOf("turret_module_items", "attack_interval", 1.0 / 6.5);
+        double fallbackBuildTime = MechanicValueDefs.defaultValueOf("turret_module_items", "build_time", 600.0);
+        int maxCount = (int) DefsManager.clientResolveMechanicValueForItem(access, itemId,
+                "turret_module_items", "base_count", 1.0);
+        double maxHealth = DefsManager.clientResolveMechanicValueForItem(access, itemId,
+                "turret_module_items", "base_health", 30.0);
+        double damage = DefsManager.clientResolveMechanicValueForItem(access, itemId,
+                "turret_module_items", "base_damage", 0.35);
+        double interval = DefsManager.clientResolveMechanicValueForItem(access, itemId,
+                "turret_module_items", "attack_interval", fallbackInterval);
+        if (interval <= 0.0D) interval = fallbackInterval;
+        double attackSpeed = 1.0 / interval;
+        double degen = DefsManager.clientResolveMechanicValueForItem(access, itemId,
+                "turret_module_items", "degen_per_second", 1.0);
+        double buildTicks = DefsManager.clientResolveMechanicValueForItem(access, itemId,
+                "turret_module_items", "build_time", fallbackBuildTime);
+        int shotsPerBurst = Math.max(1, (int) Math.round(DefsManager.clientResolveMechanicValueForItem(access, itemId,
+                "turret_module_items", "shots_per_burst", 64.0)));
+        double reloadSec = Math.max(0.0D, DefsManager.clientResolveMechanicValueForItem(access, itemId,
+                "turret_module_items", "reload_duration_seconds", 1.5));
+        addTooltip(event, "turret_module_desc", ChatFormatting.GRAY,
+            maxCount, formatDecimal(maxHealth), formatDecimal(damage),
+            formatDecimal(attackSpeed), formatDecimal(degen),
+            formatDecimal(Math.max(1.0D, buildTicks) / 20.0D),
+            shotsPerBurst, formatDecimal(reloadSec));
+    }
+
+    /**
+     * 据点防守模块描述工具提示（动态参数：每级生命%、半径、回血/回盾、护盾效果强度%/半径%）
+     */
+    private static void addTurretPointDefenseDescTooltip(ItemTooltipEvent event, String itemId) {
+        var access = getClientRegistryAccess();
+        double hpPerLvl = DefsManager.clientResolveMechanicValueForItem(access, itemId,
+                "turret_point_defense_items", "health_per_level", 0.02) * 100.0;
+        double radius = DefsManager.clientResolveMechanicValueForItem(access, itemId,
+                "turret_point_defense_items", "heal_radius", 5.0);
+        double hpRegen = DefsManager.clientResolveMechanicValueForItem(access, itemId,
+                "turret_point_defense_items", "health_regen_per_second", 0.6);
+        double shieldRegen = DefsManager.clientResolveMechanicValueForItem(access, itemId,
+                "turret_point_defense_items", "shield_regen_per_second", 0.6);
+        double shieldPower = DefsManager.clientResolveMechanicValueForItem(access, itemId,
+                "turret_point_defense_items", "shield_power_bonus", 0.30) * 100.0;
+        double shieldRadius = DefsManager.clientResolveMechanicValueForItem(access, itemId,
+                "turret_point_defense_items", "shield_radius_bonus", 0.30) * 100.0;
+        addTooltip(event, "turret_point_defense_desc", ChatFormatting.GRAY,
+                formatDecimal(hpPerLvl), formatDecimal(radius),
+                formatDecimal(hpRegen), formatDecimal(shieldRegen),
+                formatDecimal(shieldPower), formatDecimal(shieldRadius));
+    }
+
+    /**
+     * 战争机器模块描述工具提示（动态参数：每级射速%、转向%、基础对数、导弹基础伤害、导弹伤害倍率%、爆炸半径、每N级+1对、上限对数）
+     */
+    private static void addTurretWarMachineDescTooltip(ItemTooltipEvent event, String itemId) {
+        var access = getClientRegistryAccess();
+        double firePerLvl = DefsManager.clientResolveMechanicValueForItem(access, itemId,
+                "turret_war_machine_items", "fire_rate_per_level", 0.02) * 100.0;
+        double rotPerLvl = DefsManager.clientResolveMechanicValueForItem(access, itemId,
+                "turret_war_machine_items", "rotation_speed_per_level", 0.02) * 100.0;
+        int basePairs = (int) Math.round(DefsManager.clientResolveMechanicValueForItem(access, itemId,
+                "turret_war_machine_items", "missile_base_pairs", 1.0));
+        double damageRatio = Math.max(0.0, DefsManager.clientResolveMechanicValueForItem(access, itemId,
+                "turret_war_machine_items", "missile_damage_ratio", 1.0));
+        double turretBaseDamage = DefsManager.clientResolveMechanicValueForItem(access,
+                "gytrinket:turret_module", "turret_module_items", "base_damage", 0.35);
+        double missileBaseDamage = turretBaseDamage * damageRatio;
+        double blastRadius = Math.max(0.5, DefsManager.clientResolveMechanicValueForItem(access, itemId,
+                "turret_war_machine_items", "missile_blast_radius", 2.2));
+        int levelsPerPair = Math.max(1, (int) Math.round(DefsManager.clientResolveMechanicValueForItem(access, itemId,
+                "turret_war_machine_items", "missile_levels_per_pair", 4.0)));
+        int maxPairs = Math.max(1, (int) Math.round(DefsManager.clientResolveMechanicValueForItem(access, itemId,
+                "turret_war_machine_items", "missile_max_pairs", 15.0)));
+        addTooltip(event, "turret_war_machine_desc", ChatFormatting.GRAY,
+                formatDecimal(firePerLvl), formatDecimal(rotPerLvl),
+                basePairs, formatDecimal(missileBaseDamage),
+                formatDecimal(damageRatio * 100.0), formatDecimal(blastRadius),
+                levelsPerPair, maxPairs);
+    }
+
+    /**
+     * 炮火反制模块描述工具提示（动态参数：拦截削减倍率、防空索敌半径）
+     */
+    private static void addTurretCounterArtilleryDescTooltip(ItemTooltipEvent event, String itemId) {
+        var access = getClientRegistryAccess();
+        double efficiency = DefsManager.clientResolveMechanicValueForItem(access, itemId,
+                "turret_counter_artillery_items", "intercept_efficiency", 3.0);
+        double priorityRange = DefsManager.clientResolveMechanicValueForItem(access, itemId,
+                "turret_counter_artillery_items", "intercept_priority_range", 16.0);
+        addTooltip(event, "turret_counter_artillery_desc", ChatFormatting.GRAY,
+                formatDecimal(efficiency), formatDecimal(priorityRange));
     }
 
     private static void addAdaptiveArmorTooltip(ItemTooltipEvent event, String itemId) {
@@ -645,9 +779,9 @@ public class TooltipHandler {
         }
     }
 
-    private static void addTooltip(ItemTooltipEvent event, String key, ChatFormatting color) {
+    private static void addTooltip(ItemTooltipEvent event, String key, ChatFormatting color, Object... args) {
         String translationKey = TOOLTIP_PREFIX + key;
-        MutableComponent tooltip = Component.translatable(translationKey);
+        MutableComponent tooltip = Component.translatable(translationKey, args);
 
         if (!isDefaultTranslation(tooltip, translationKey)) {
             event.getToolTip().add(tooltip.withStyle(color));

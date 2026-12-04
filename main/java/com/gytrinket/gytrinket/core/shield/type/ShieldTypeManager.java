@@ -110,13 +110,19 @@ public class ShieldTypeManager {
     }
 
     public static boolean isReflectedProjectile(int projectileId) {
-        List<IShieldType.ShieldTypeData> types = getAllShieldTypeData();
-        for (IShieldType.ShieldTypeData data : types) {
-            if ("reflect".equals(data.type().getName())) {
-                return data.type().isReflectedProjectile(projectileId);
-            }
-        }
-        return false;
+        // 直接查反射护盾的弹射物表：反射弹射物加入世界时就要能查到（此时玩家数据可能尚未/已失效），
+        // 不能依赖调用方当前装备的护盾类型列表（原先遍历玩家数据，实际恒为 false）
+        return ReflectShieldType.isProjectileReflected(projectileId);
+    }
+
+    /**
+     * 判断弹射物是否为反射护盾的反弹弹射物（内存表 + 永久标记双重判定）。
+     * <p>
+     * 供弹射物点射等系统在弹射物加入世界时排除被动反弹弹射物：
+     * 反射弹射物的 owner 是反射护盾的玩家，若不排除会被当成玩家主动射击而复制。
+     */
+    public static boolean isReflectedProjectile(Projectile projectile) {
+        return ReflectShieldType.isReflectedProjectileEntity(projectile);
     }
 
     public static void onReflectedProjectileHit(Player attacker, LivingEntity target, Projectile projectile) {

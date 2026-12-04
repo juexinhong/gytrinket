@@ -1,131 +1,227 @@
 package com.gytrinket.gytrinket.client.shield.type;
 
+import com.gytrinket.gytrinket.client.compat.ShaderModCompat;
+import com.gytrinket.gytrinket.client.shader.ModShaders;
 import com.gytrinket.gytrinket.client.shield.ShieldHudRenderer;
-import com.mojang.blaze3d.systems.RenderSystem;
-import com.mojang.blaze3d.vertex.*;
+import com.gytrinket.gytrinket.gytrinket;
+import com.gytrinket.gytrinket.network.packet.AmplifierLinksPayload;
+import com.gytrinket.gytrinket.network.packet.ShieldDecalsPayload;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.renderer.GameRenderer;
-import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
-import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.phys.Vec3;
-import org.joml.Matrix4f;
 import net.neoforged.api.distmarker.Dist;
-import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.client.event.ClientTickEvent;
+import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
+import net.neoforged.neoforge.event.entity.EntityLeaveLevelEvent;
+import net.neoforged.neoforge.event.level.LevelEvent;
+import org.joml.Matrix4f;
 
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.UUID;
 
-/**
- * 增幅护盾渲染器（与光环护盾 AuraRenderer 同款逻辑）
- * <p>
- * 在玩家（或被保护实体）脚下渲染 amplifier.png 地面贴图，
- * 透明度与尺寸由 AmplifierClientData 插值驱动。
- */
-@EventBusSubscriber(modid = com.gytrinket.gytrinket.gytrinket.MODID, value = Dist.CLIENT)
-public class AmplifierRenderer {
+@EventBusSubscriber(modid = gytrinket.MODID, value = Dist.CLIENT)
+public final class AmplifierRenderer {
+    private record Power(float charge, float radius, float opacity) {}
+    private static final Map<Integer, Map<Integer, Signal>> SIGNALS = new HashMap<>();
+    private static final Map<Integer, Map<UUID, Power>> REMOTE_POWER = new HashMap<>();
 
-    private static final ResourceLocation AMPLIFIER_TEXTURE = ResourceLocation.fromNamespaceAndPath(
-        com.gytrinket.gytrinket.gytrinket.MODID, "textures/particle/amplifier.png"
-    );
+    private static final class Signal {
+        int lines;
+        boolean active;
+        float opacity;
+        float previousOpacity;
+        Vec3 lastWorldPos;
+        float lastWidth = 0.6f;
+
+        boolean tickAndFinished() {
+            previousOpacity = opacity;
+            // 平滑渐出（约 8 tick）与渐隐（约 9 tick），杜绝敌人进出范围时能量线突变闪现/闪断
+            opacity = Mth.clamp(opacity + (active ? 0.125f : -0.11f), 0, 1);
+            return !active && previousOpacity <= 0.001f && opacity <= 0.001f;
+        }
+    }
 
     private AmplifierRenderer() {}
 
-    @SubscribeEvent
-    public static void onRenderLevelLast(RenderLevelStageEvent event) {
-        if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_PARTICLES) {
-            return;
+    public static void update(AmplifierLinksPayload payload) {
+        if (Minecraft.getInstance().level == null) return;
+        var existing = SIGNALS.get(payload.ownerId());
+        if (existing == null && payload.links().isEmpty()) return;
+        var signals = SIGNALS.computeIfAbsent(payload.ownerId(), ignored -> new HashMap<>());
+        signals.values().forEach(signal -> signal.active = false);
+        for (var link : payload.links()) {
+            Signal signal = signals.computeIfAbsent(link.targetId(), ignored -> new Signal());
+            signal.active = true;
+            signal.lines = link.lines();
         }
-
-        Minecraft mc = Minecraft.getInstance();
-        Player player = mc.player;
-        if (player == null) return;
-
-        double currentShield = ShieldHudRenderer.getInstance().getCurrentShield();
-        if (currentShield <= 0) return;
-
-        List<AmplifierClientData.State> states = AmplifierClientData.getRenderStates();
-        if (states.isEmpty()) return;
-
-        float pt = event.getPartialTick().getGameTimeDeltaPartialTick(false);
-        Vec3 camPos = event.getCamera().getPosition();
-
-        List<double[]> renderPositions = getRenderPositions(mc, player, pt, camPos);
-
-        RenderSystem.enableBlend();
-        RenderSystem.defaultBlendFunc();
-        RenderSystem.enableDepthTest();
-        RenderSystem.depthMask(false);
-        RenderSystem.setShader(GameRenderer::getPositionTexColorShader);
-        RenderSystem.setShaderTexture(0, AMPLIFIER_TEXTURE);
-
-        PoseStack poseStack = event.getPoseStack();
-        poseStack.pushPose();
-
-        if (renderPositions.isEmpty()) {
-            poseStack.popPose();
-            RenderSystem.depthMask(true);
-            RenderSystem.disableBlend();
-            return;
-        }
-
-        Matrix4f matrix = poseStack.last().pose();
-
-        BufferBuilder bufferBuilder = Tesselator.getInstance().begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_TEX_COLOR);
-
-        // 每个增幅实例各自独立绘制贴图（各用各的尺寸、透明度与亮度）
-        for (AmplifierClientData.State state : states) {
-            float alpha = (float) state.displayAlpha;
-            float halfSize = (float) state.displaySize / 2.0f;
-            // 亮度（8~15）映射为颜色缩放：基础8时较暗，达上限15时为全白
-            float colorScale = (float)(state.getDisplayBrightness() / 15.0);
-            int rgb = (int)(colorScale * 255);
-            int packedColor = ((int)(alpha * 255) << 24) | (rgb << 16) | (rgb << 8) | rgb;
-
-            for (double[] pos : renderPositions) {
-                float px = (float) pos[0];
-                float py = (float) pos[1];
-                float pz = (float) pos[2];
-
-                bufferBuilder.addVertex(matrix, px - halfSize, py, pz - halfSize).setUv(0.0f, 0.0f).setColor(packedColor);
-                bufferBuilder.addVertex(matrix, px - halfSize, py, pz + halfSize).setUv(0.0f, 1.0f).setColor(packedColor);
-                bufferBuilder.addVertex(matrix, px + halfSize, py, pz + halfSize).setUv(1.0f, 1.0f).setColor(packedColor);
-                bufferBuilder.addVertex(matrix, px + halfSize, py, pz - halfSize).setUv(1.0f, 0.0f).setColor(packedColor);
-            }
-        }
-
-        BufferUploader.drawWithShader(bufferBuilder.buildOrThrow());
-
-        poseStack.popPose();
-
-        RenderSystem.depthMask(true);
-        RenderSystem.disableBlend();
     }
 
-    private static List<double[]> getRenderPositions(Minecraft mc, Player player, float partialTick, Vec3 camPos) {
-        List<double[]> positions = new ArrayList<>();
+    static void updateCharge(ShieldDecalsPayload payload) {
+        Power power = null;
+        for (var visual : payload.visuals()) {
+            if (visual.progress() > 0 && (power == null || visual.progress() > power.charge())) {
+                power = new Power(visual.progress(), visual.amplifierRadius(), 1);
+            }
+        }
+        if (power != null) {
+            REMOTE_POWER.computeIfAbsent(payload.anchorId(), ignored -> new HashMap<>()).put(payload.owner(), power);
+        } else {
+            var anchor = REMOTE_POWER.get(payload.anchorId());
+            if (anchor != null && anchor.remove(payload.owner()) != null && anchor.isEmpty()) {
+                REMOTE_POWER.remove(payload.anchorId());
+            }
+        }
+    }
 
-        int[] protectedIds = SiphonClientData.getProtectedEntityIds();
-        if (protectedIds.length > 0) {
-            for (int entityId : protectedIds) {
-                Entity entity = mc.level.getEntity(entityId);
-                if (entity != null) {
-                    double x = Mth.lerp(partialTick, entity.xOld, entity.getX()) - camPos.x;
-                    double y = Mth.lerp(partialTick, entity.yOld, entity.getY()) + 0.05 - camPos.y;
-                    double z = Mth.lerp(partialTick, entity.zOld, entity.getZ()) - camPos.z;
-                    positions.add(new double[]{x, y, z});
+    @SubscribeEvent
+    public static void tick(ClientTickEvent.Post event) {
+        if (Minecraft.getInstance().isPaused()) return;
+        SIGNALS.values().removeIf(signals -> {
+            signals.values().removeIf(Signal::tickAndFinished);
+            return signals.isEmpty();
+        });
+    }
+
+    @SubscribeEvent
+    public static void leave(EntityLeaveLevelEvent event) {
+        if (!event.getLevel().isClientSide()) return;
+        SIGNALS.remove(event.getEntity().getId());
+        REMOTE_POWER.remove(event.getEntity().getId());
+        for (var anchor : REMOTE_POWER.values()) anchor.remove(event.getEntity().getUUID());
+        REMOTE_POWER.values().removeIf(Map::isEmpty);
+    }
+
+    @SubscribeEvent
+    public static void unload(LevelEvent.Unload event) {
+        if (event.getLevel().isClientSide()) {
+            SIGNALS.clear();
+            REMOTE_POWER.clear();
+        }
+    }
+
+    @SubscribeEvent
+    public static void onRenderLevelLast(RenderLevelStageEvent event) {
+        if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_PARTICLES) return;
+        // 光影模式下延迟至 AFTER_LEVEL（Iris composite 之后）由 ShieldGroundRenderer 统一使用保存矩阵与 SceneDepth 渲染
+        if (ShaderModCompat.isShaderPackInUse()) return;
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.level == null || mc.player == null || ShaderModCompat.isRenderingShadows()) return;
+
+        float partial = event.getPartialTick().getGameTimeDeltaPartialTick(false);
+        Vec3 camera = event.getCamera().getPosition();
+        float time = (mc.level.getGameTime() % 48000L) + partial;
+        Matrix4f pose = event.getPoseStack().last().pose();
+        ShieldGroundRenderer.runWorldPass(event, () -> drawBoards(mc, pose, camera, time, partial));
+    }
+
+    /** 解析本地玩家增幅护盾的锚点实体 ID：护盾移植时锚定被保护目标，否则锚定玩家自身 */
+    public static int[] resolveLocalAnchorIds(int localPlayerId, int[] protectedEntityIds) {
+        if (protectedEntityIds != null && protectedEntityIds.length > 0) {
+            return protectedEntityIds;
+        }
+        return new int[]{localPlayerId};
+    }
+
+    /** 绘制所有可见增幅护盾电路（无光影 AFTER_PARTICLES 与光影 AFTER_LEVEL 共用） */
+    static void drawBoards(Minecraft mc, Matrix4f pose, Vec3 camera, float time, float partial) {
+        if (mc.level == null || mc.player == null) return;
+        Map<Integer, Power> poweredByAnchor = new HashMap<>();
+        for (var entry : REMOTE_POWER.entrySet()) {
+            int anchorId = entry.getKey();
+            for (Power power : entry.getValue().values()) {
+                poweredByAnchor.merge(anchorId, power,
+                        (a, b) -> a.charge() >= b.charge() ? a : b);
+            }
+        }
+        if (ShieldHudRenderer.getInstance().getCurrentShield() > 0) {
+            Power localPower = null;
+            for (var state : AmplifierClientData.getRenderStates()) {
+                Power power = new Power((float) state.progress(partial), (float) state.size(partial) * 0.5f,
+                        (float) state.alpha(partial));
+                if (localPower == null || power.charge() > localPower.charge()) {
+                    localPower = power;
                 }
             }
-        } else {
-            double x = Mth.lerp(partialTick, player.xOld, player.getX()) - camPos.x;
-            double y = Mth.lerp(partialTick, player.yOld, player.getY()) + 0.05 - camPos.y;
-            double z = Mth.lerp(partialTick, player.zOld, player.getZ()) - camPos.z;
-            positions.add(new double[]{x, y, z});
+            if (localPower != null) {
+                for (int anchorId : resolveLocalAnchorIds(mc.player.getId(), SiphonClientData.getProtectedEntityIds())) {
+                    poweredByAnchor.merge(anchorId, localPower,
+                            (a, b) -> a.charge() >= b.charge() ? a : b);
+                }
+            }
         }
+        if (poweredByAnchor.isEmpty() && SIGNALS.isEmpty()) return;
 
-        return positions;
+        var anchors = new HashSet<>(SIGNALS.keySet());
+        anchors.addAll(poweredByAnchor.keySet());
+        List<AmplifierCircuitMesh> boards = new ArrayList<>();
+        for (int anchorId : anchors) {
+            Entity anchor = mc.level.getEntity(anchorId);
+            if (anchor == null || !anchor.isAlive()) continue;
+            Vec3 center = position(anchor, partial, camera).add(0, 0.046, 0);
+            if (center.lengthSqr() > 72 * 72) continue;
+            var signals = SIGNALS.getOrDefault(anchorId, Map.of());
+            Power power = poweredByAnchor.get(anchorId);
+            float opacity = power == null ? 0 : power.opacity();
+            int lineTotal = 0;
+            for (Signal signal : signals.values()) {
+                opacity = Math.max(opacity, Mth.lerp(partial, signal.previousOpacity, signal.opacity));
+                if (signal.active) lineTotal += signal.lines;
+            }
+            if (opacity <= 0.004f) continue;
+            float radius = power == null ? 3.82f : Math.max(0.50f, power.radius());
+            float charge = power == null ? Math.min(0.88f, 0.13f * lineTotal) : Mth.clamp(power.charge(), 0, 1);
+            var board = new AmplifierCircuitMesh(center, radius, opacity, charge, time + (anchorId & 63), anchorId);
+            for (var entry : signals.entrySet()) {
+                Signal signal = entry.getValue();
+                float rawAlpha = Mth.clamp(Mth.lerp(partial, signal.previousOpacity, signal.opacity), 0.0f, 1.0f);
+                float easedAlpha = rawAlpha * rawAlpha * (3.0f - 2.0f * rawAlpha);
+                if (easedAlpha <= 0.004f) continue;
+                Entity target = mc.level.getEntity(entry.getKey());
+                Vec3 targetRel = null;
+                if (target != null && target.isAlive()) {
+                    Vec3 worldPos = new Vec3(
+                            Mth.lerp(partial, target.xOld, target.getX()),
+                            Mth.lerp(partial, target.yOld, target.getY()),
+                            Mth.lerp(partial, target.zOld, target.getZ()));
+                    signal.lastWorldPos = worldPos;
+                    signal.lastWidth = target.getBbWidth();
+                    targetRel = worldPos.subtract(camera);
+                } else if (signal.lastWorldPos != null) {
+                    // 目标死亡或离场后仍沿用最后位置平滑渐隐
+                    signal.active = false;
+                    targetRel = signal.lastWorldPos.subtract(camera);
+                }
+                if (targetRel != null) {
+                    board.addTarget(targetRel, signal.lastWidth, signal.lines, entry.getKey(), easedAlpha);
+                }
+            }
+            boards.add(board);
+        }
+        if (boards.isEmpty()) return;
+
+        var shader = ModShaders.getShieldFieldShader();
+        if (shader == null) {
+            ShieldGroundRenderer.drawColors(AmplifierCircuitMesh.buildFallback(boards, pose), false);
+            return;
+        }
+        // Screen-blend crimson ground light & subtle vertical holographic collars
+        ShieldGroundRenderer.drawSurface(AmplifierCircuitMesh.buildScreenGlow(boards, pose), shader, time, 7, true);
+        // Precision anti-aliased circuit rails & routed threat traces
+        ShieldGroundRenderer.drawSurface(AmplifierCircuitMesh.buildCircuits(boards, pose), shader, time, 5, false);
+        // Player core socket, dynamic enemy-amplification gauge, enemy lock-on rings, and terminal pads
+        ShieldGroundRenderer.drawSurface(AmplifierCircuitMesh.buildNodes(boards, pose), shader, time, 6, false);
+    }
+
+    private static Vec3 position(Entity entity, float partial, Vec3 camera) {
+        return new Vec3(Mth.lerp(partial, entity.xOld, entity.getX()) - camera.x,
+                Mth.lerp(partial, entity.yOld, entity.getY()) - camera.y,
+                Mth.lerp(partial, entity.zOld, entity.getZ()) - camera.z);
     }
 }

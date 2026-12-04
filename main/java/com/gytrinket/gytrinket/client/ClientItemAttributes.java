@@ -1,11 +1,11 @@
 package com.gytrinket.gytrinket.client;
 
-import com.gytrinket.gytrinket.core.attribute.AttributeManager;
 import com.gytrinket.gytrinket.core.attribute.ItemAttributeConfig;
 import com.gytrinket.gytrinket.core.defs.DefsManager;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.RegistryAccess;
 
+import java.util.HashMap;
 import java.util.Map;
 
 /**
@@ -13,7 +13,7 @@ import java.util.Map;
  * <p>
  * 取值优先级：
  * <ol>
- *   <li>AttributeManager 静态属性表（服务端经 ConfigDefsSyncPayload 下发，权威：含运行时覆盖层）；</li>
+ *   <li>当前连接的物品属性快照（服务端经 ConfigDefsSyncPayload 下发，权威：含运行时覆盖层）；</li>
  *   <li>数据包 item_definitions 的 attributes 段——该注册表随数据包自动同步到客户端，
  *       不依赖自定义网络包；静态表未收到同步时兜底（重启进服后未打开过配置界面也能取到属性）。</li>
  * </ol>
@@ -21,16 +21,31 @@ import java.util.Map;
  */
 public final class ClientItemAttributes {
 
+    /** null until this connection has received a complete snapshot. */
+    private static Map<String, ItemAttributeConfig> snapshot;
+
     private ClientItemAttributes() {}
 
+    public static void replace(Map<String, Map<String, Double>> definitions) {
+        Map<String, ItemAttributeConfig> next = new HashMap<>();
+        definitions.forEach((id, attrs) -> {
+            var config = new ItemAttributeConfig(id);
+            attrs.forEach(config::addAttribute);
+            next.put(id, config);
+        });
+        snapshot = next;
+    }
+
+    public static void disconnect() {
+        snapshot = null;
+        DefsManager.clearClientView();
+    }
+
     public static ItemAttributeConfig getItemAttributes(String itemId) {
-        ItemAttributeConfig cached = AttributeManager.getItemAttributes(itemId);
-        if (cached != null && !cached.getAttributes().isEmpty()) {
-            return cached;
-        }
+        if (snapshot != null) return snapshot.get(itemId);
         Map<String, Double> attrs = DefsManager.clientEffectiveItemAttributes(clientRegistryAccess(), itemId);
         if (attrs.isEmpty()) {
-            return cached;
+            return null;
         }
         ItemAttributeConfig config = new ItemAttributeConfig(itemId);
         attrs.forEach(config::addAttribute);

@@ -7,9 +7,12 @@ modId="gytrinket_observer"
 version="${mod_version}"
 displayName="Gytrinket Observer"
 description='''
-Observation and control tooling: server HTTP API (/status /block /region /command /top /dump),
-/obs commands, client HTTP API + file console for camera/screenshot/FOV/HUD.
+Observation and control tooling: server HTTP API (/status /block /region /command /top /dump /damage /player /curios /recipe),
+/dmgchain damage-chain recorder, /obs commands, client HTTP API + file console for camera/screenshot/FOV/HUD.
 '''
+
+[[mixins]]
+config="gytrinket_observer.mixins.json"
 
 [[dependencies.gytrinket_observer]]
     modId="neoforge"

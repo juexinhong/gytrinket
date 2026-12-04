@@ -1,7 +1,6 @@
 package com.gytrinket.gytrinket.client.effect.particle;
 
 import com.gytrinket.gytrinket.client.compat.ShaderModCompat;
-import com.gytrinket.gytrinket.config.ClientConfig;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.PoseStack;
 import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
@@ -33,7 +32,9 @@ public class ShieldParticleRenderEvent {
     }
 
     public static void onRenderLevel(RenderLevelStageEvent event) {
-        if (ShaderModCompat.isRenderingShadows()) return;
+        if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_PARTICLES
+                && event.getStage() != RenderLevelStageEvent.Stage.AFTER_LEVEL) return;
+        if (ShieldParticleRenderManager.getInstance().getParticles().isEmpty() || ShaderModCompat.isRenderingShadows()) return;
 
         boolean shaderActive = ShaderModCompat.isShaderPackInUse();
 
@@ -75,6 +76,7 @@ public class ShieldParticleRenderEvent {
      * 所以那个维度里开了光影时，粒子要等天空画完再补一次。
      */
     public static void renderAfterSky() {
+        if (ShieldParticleRenderManager.getInstance().getParticles().isEmpty()) return;
         if (ShaderModCompat.isRenderingShadows()) return;
         if (!com.gytrinket.gytrinket.client.world.IslandSky.willPaintAfterLevel()) return;
         if (savedProjectionMatrix == null || savedModelViewMatrix == null || savedPoseStackMatrix == null) return;

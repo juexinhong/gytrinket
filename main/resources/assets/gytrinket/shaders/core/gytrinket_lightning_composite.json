@@ -1,0 +1,8 @@
+{
+    "vertex": "gytrinket:gytrinket_lightning_composite",
+    "fragment": "gytrinket:gytrinket_lightning_composite",
+    "samplers": [
+        { "name": "LightningField" }
+    ],
+    "uniforms": []
+}

@@ -1,5 +1,30 @@
 {
   "shield_hit": {
     "sounds": ["gytrinket:shield_hit"]
+  },
+  "turret_shoot": {
+    "sounds": [
+      { "name": "gytrinket:turret/turret_shoot_1", "volume": 0.45 },
+      { "name": "gytrinket:turret/turret_shoot_2", "volume": 0.45 },
+      { "name": "gytrinket:turret/turret_shoot_3", "volume": 0.45 },
+      { "name": "gytrinket:turret/turret_shoot_4", "volume": 0.45 }
+    ]
+  },
+  "turret_reload": {
+    "sounds": [
+      { "name": "gytrinket:turret/turret_reload", "volume": 0.48 }
+    ]
+  },
+  "turret_missile_volley": {
+    "sounds": [
+      { "name": "gytrinket:turret/turret_missiles", "volume": 0.70 }
+    ]
+  },
+  "turret_missile_launch": {
+    "sounds": [
+      { "name": "gytrinket:turret/missile_light_1", "volume": 0.50 },
+      { "name": "gytrinket:turret/missile_light_2", "volume": 0.50 },
+      { "name": "gytrinket:turret/missile_light_3", "volume": 0.50 }
+    ]
   }
 }

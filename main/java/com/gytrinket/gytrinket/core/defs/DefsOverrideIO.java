@@ -1,0 +1,352 @@
+package com.gytrinket.gytrinket.core.defs;
+
+import com.gytrinket.gytrinket.core.defs.DefsManager.ItemDefinition;
+import com.gytrinket.gytrinket.core.defs.DefsManager.ParamValue;
+import com.gytrinket.gytrinket.core.defs.DefsManager.ShieldTypeOverride;
+import com.gytrinket.gytrinket.core.defs.DefsManager.SpecialMechanicOverride;
+import com.gytrinket.gytrinket.gytrinket;
+import net.neoforged.fml.loading.FMLPaths;
+
+import java.nio.charset.StandardCharsets;
+import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
+
+/** Persistence for the legacy layers and the UI overrides. */
+final class DefsOverrideIO {
+    private static final String OVERRIDES_FILE_NAME = "gytrinket_ui_overrides.json";
+    private static final java.util.regex.Pattern OVERRIDE_LAYER_FILE_PATTERN =
+            java.util.regex.Pattern.compile("override_layer_(\\d+)\\.json", java.util.regex.Pattern.CASE_INSENSITIVE);
+
+    private DefsOverrideIO() {}
+
+    /** The server thread owns edits. Reloads build a fresh state before publication. */
+    static final class State {
+        final Map<String, SpecialMechanicOverride> mechanics = new HashMap<>();
+        final Map<String, ShieldTypeOverride> shields = new HashMap<>();
+        final Map<String, ItemDefinition> items = new HashMap<>();
+        final Set<String> mechanicsOwned = new HashSet<>();
+        final Set<String> shieldsOwned = new HashSet<>();
+        final Set<String> itemsOwned = new HashSet<>();
+    }
+
+    /** 覆写定义文件路径：config/gytrinket/gytrinket_ui_overrides.json（全局持久化，所有世界共享） */
+    static Path uiFile() {
+        return FMLPaths.CONFIGDIR.get().resolve("gytrinket").resolve(OVERRIDES_FILE_NAME);
+    }
+
+    /** 覆盖目录：config/gytrinket（分层覆盖文件 override_layer_数字.json 与 UI 覆盖文件同目录） */
+    private static Path getOverridesDir() {
+        return FMLPaths.CONFIGDIR.get().resolve("gytrinket");
+    }
+
+    /**
+     * 读取覆盖文件到服务端内存。
+     * 读取顺序：分层文件 override_layer_数字.json 按数字升序加载（同条目定义时数字大的覆盖数字小的），
+     * 最后读取 UI 覆盖文件（UI 编辑条目优先级最高，保证编辑保存后立即生效）。
+     * 文件不存在时忽略。
+     */
+    static State load() {
+        State state = new State();
+        Path dir = getOverridesDir();
+        if (!Files.isDirectory(dir)) {
+            return state;
+        }
+        // 扫描分层覆盖文件并按数字升序排序：后加载条目覆盖先加载条目 → 数字越大优先级越高
+        Map<Integer, Path> layeredFiles = new TreeMap<>();
+        try (var stream = Files.newDirectoryStream(dir)) {
+            for (Path p : stream) {
+                String name = p.getFileName().toString();
+                var m = OVERRIDE_LAYER_FILE_PATTERN.matcher(name);
+                if (m.matches()) {
+                    layeredFiles.put(Integer.parseInt(m.group(1)), p);
+                }
+            }
+        } catch (Exception e) {
+            gytrinket.LOGGER.error("扫描定义覆盖目录失败: {}", dir, e);
+        }
+        for (Path file : layeredFiles.values()) {
+            loadSingleOverridesFile(state, file, false);
+        }
+        // UI 覆盖文件最后加载（最高优先级）
+        loadSingleOverridesFile(state, uiFile(), true);
+        return state;
+    }
+
+    /** 解析单个覆盖文件并写入服务端覆盖内存（不存在时忽略，解析失败跳过该文件并继续后续层）；UI 文件条目额外登记为 UI 拥有 */
+    private static void loadSingleOverridesFile(State target, Path file, boolean isUiOverrideFile) {
+        if (!Files.exists(file)) {
+            return;
+        }
+        State state = new State();
+        try {
+            com.google.gson.JsonObject root = com.google.gson.JsonParser.parseString(Files.readString(file, StandardCharsets.UTF_8)).getAsJsonObject();
+            // 物品级条目暂存：UI 文件条目（旧段升级 + items 直读，回存 UI 文件）与分层文件 items 条目（仅生效不回存）分开登记
+            Map<String, ItemDefinition> upgraded = new LinkedHashMap<>();
+            Map<String, ItemDefinition> layeredUpgraded = new LinkedHashMap<>();
+            if (root.has("specialMechanics")) {
+                for (var e : root.getAsJsonObject("specialMechanics").entrySet()) {
+                    String itemId = e.getKey();
+                    com.google.gson.JsonObject def = e.getValue().getAsJsonObject();
+                    boolean removed = def.has("removed") && def.get("removed").getAsBoolean();
+                    List<String> sets = new ArrayList<>();
+                    if (def.has("sets") && def.get("sets").isJsonArray()) {
+                        def.getAsJsonArray("sets").forEach(el -> sets.add(el.getAsString()));
+                    }
+                    Map<String, Map<String, ParamValue>> values = parseMechanicValues(def);
+                    state.mechanics.put(itemId,
+                            removed ? SpecialMechanicOverride.removedState() : SpecialMechanicOverride.declared(sets, values));
+                    if (isUiOverrideFile) {
+                        state.mechanicsOwned.add(itemId);
+                        // 旧段升级：removed=true 仅精确撤销机制（mechanic=false 而非 removed，不误伤护盾定义）
+                        upgraded.merge(itemId,
+                                removed ? new ItemDefinition(false, false, null, null, null, values, null)
+                                        : new ItemDefinition(true, false, sets, null, null, values, null),
+                                ItemDefinition::merge);
+                    }
+                }
+            }
+            if (root.has("shieldTypes")) {
+                for (var e : root.getAsJsonObject("shieldTypes").entrySet()) {
+                    String itemId = e.getKey();
+                    ShieldTypeOverride ov = parseShieldTypeOverride(e.getValue());
+                    state.shields.put(itemId, ov);
+                    if (isUiOverrideFile) {
+                        state.shieldsOwned.add(itemId);
+                        // 旧段升级：types 整体覆盖 + 各类型 values 拍平为 shieldValues（护盾物品均单类型无歧义）；独占标记弃用（多实例语义取代）
+                        Map<String, ParamValue> shieldValues = new LinkedHashMap<>();
+                        for (var typeEntry : ov.values().entrySet()) {
+                            shieldValues.putAll(typeEntry.getValue());
+                        }
+                        upgraded.merge(itemId,
+                                new ItemDefinition(null, false, null, ov.types(), shieldValues, null, null),
+                                ItemDefinition::merge);
+                    }
+                }
+            }
+            // items 段（统一权威结构）
+            Map<String, ItemDefinition> itemsTarget = isUiOverrideFile ? upgraded : layeredUpgraded;
+            if (root.has("items")) {
+                for (var e : root.getAsJsonObject("items").entrySet()) {
+                    ItemDefinition def = parseItemDefinition(e.getValue());
+                    if (def != null) {
+                        itemsTarget.merge(DefsManager.normalizeItemId(e.getKey()), def, ItemDefinition::merge);
+                    }
+                }
+            }
+            for (var e : upgraded.entrySet()) {
+                state.items.put(e.getKey(), e.getValue());
+                state.itemsOwned.add(e.getKey());
+            }
+            for (var e : layeredUpgraded.entrySet()) {
+                state.items.put(e.getKey(), e.getValue());
+            }
+        } catch (Exception e) {
+            gytrinket.LOGGER.error("读取定义覆盖文件失败: {}", file, e);
+            return;
+        }
+        target.mechanics.putAll(state.mechanics);
+        target.shields.putAll(state.shields);
+        target.items.putAll(state.items);
+        target.mechanicsOwned.addAll(state.mechanicsOwned);
+        target.shieldsOwned.addAll(state.shieldsOwned);
+        target.itemsOwned.addAll(state.itemsOwned);
+    }
+
+    /** 解析 items 段物品定义为统一权威结构（全部字段可选；缺失 = 未覆盖，保留下层值） */
+    static ItemDefinition parseItemDefinition(com.google.gson.JsonElement el) {
+        if (!el.isJsonObject()) return null;
+        com.google.gson.JsonObject def = el.getAsJsonObject();
+        Boolean mechanic = def.has("mechanic") && def.get("mechanic").isJsonPrimitive() ? def.get("mechanic").getAsBoolean() : null;
+        boolean removed = def.has("removed") && def.get("removed").getAsBoolean();
+        Map<String, ParamValue> shieldValues = def.has("shieldValues") && def.get("shieldValues").isJsonObject()
+                ? parseParamMap(def.getAsJsonObject("shieldValues")) : null;
+        Map<String, Map<String, ParamValue>> values = null;
+        if (def.has("values") && def.get("values").isJsonObject()) {
+            values = new LinkedHashMap<>();
+            for (var setEntry : def.getAsJsonObject("values").entrySet()) {
+                if (setEntry.getValue().isJsonObject()) {
+                    Map<String, ParamValue> params = parseParamMap(setEntry.getValue().getAsJsonObject());
+                    if (!params.isEmpty()) {
+                        values.put(setEntry.getKey(), params);
+                    }
+                }
+            }
+        }
+        Map<String, ParamValue> attributes = def.has("attributes") && def.get("attributes").isJsonObject()
+                ? parseParamMap(def.getAsJsonObject("attributes")) : null;
+        return new ItemDefinition(mechanic, removed, parseStringList(def, "sets"), parseStringList(def, "shieldTypes"),
+                shieldValues, values, attributes);
+    }
+
+    /** 解析 ParamValue 映射：值可为简写数值或 {value, stackable} 对象 */
+    private static Map<String, ParamValue> parseParamMap(com.google.gson.JsonObject obj) {
+        Map<String, ParamValue> result = new LinkedHashMap<>();
+        for (var e : obj.entrySet()) {
+            try {
+                if (e.getValue().isJsonPrimitive()) {
+                    result.put(e.getKey(), ParamValue.of(e.getValue().getAsDouble()));
+                } else if (e.getValue().isJsonObject()) {
+                    com.google.gson.JsonObject pv = e.getValue().getAsJsonObject();
+                    double value = pv.has("value") ? pv.get("value").getAsDouble() : 0.0;
+                    boolean stackable = !pv.has("stackable") || pv.get("stackable").getAsBoolean();
+                    result.put(e.getKey(), new ParamValue(value, stackable));
+                }
+            } catch (Exception ignored) {
+                // 非法数值跳过
+            }
+        }
+        return result;
+    }
+
+    /** 解析字符串数组字段（缺失或类型不符返回 null，表达"未覆盖"） */
+    private static List<String> parseStringList(com.google.gson.JsonObject def, String name) {
+        if (def.has(name) && def.get(name).isJsonArray()) {
+            List<String> result = new ArrayList<>();
+            def.getAsJsonArray(name).forEach(el -> result.add(el.getAsString()));
+            return result;
+        }
+        return null;
+    }
+
+    /** 解析护盾类型覆盖条目：兼容旧格式（字符串数组），新格式含 values/stackables 数值段 */
+    private static ShieldTypeOverride parseShieldTypeOverride(com.google.gson.JsonElement el) {
+        if (el.isJsonArray()) {
+            List<String> types = new ArrayList<>();
+            el.getAsJsonArray().forEach(t -> types.add(t.getAsString()));
+            return new ShieldTypeOverride(types, Map.of());
+        }
+        com.google.gson.JsonObject def = el.getAsJsonObject();
+        List<String> types = new ArrayList<>();
+        if (def.has("types") && def.get("types").isJsonArray()) {
+            def.getAsJsonArray("types").forEach(t -> types.add(t.getAsString()));
+        }
+        // 数值段结构同机制数值：values={"<type>": {"<param>": value}} + stackables={"<type>": {"<param>": bool}}
+        Map<String, Map<String, ParamValue>> values = parseMechanicValues(def);
+        return new ShieldTypeOverride(types, values);
+    }
+
+    /** 解析机制数值覆盖段：values={"<set>": {"<param>": value}} + stackables={"<set>": {"<param>": bool}}，缺省叠加标记视为可叠加（兼容旧格式文件） */
+    private static Map<String, Map<String, ParamValue>> parseMechanicValues(com.google.gson.JsonObject def) {
+        Map<String, Map<String, ParamValue>> result = new LinkedHashMap<>();
+        if (!def.has("values") || !def.get("values").isJsonObject()) {
+            return result;
+        }
+        com.google.gson.JsonObject stackables = def.has("stackables") && def.get("stackables").isJsonObject()
+                ? def.getAsJsonObject("stackables") : new com.google.gson.JsonObject();
+        for (var setEntry : def.getAsJsonObject("values").entrySet()) {
+            if (!setEntry.getValue().isJsonObject()) continue;
+            Map<String, ParamValue> params = new LinkedHashMap<>();
+            com.google.gson.JsonObject setStackables = stackables.has(setEntry.getKey())
+                    && stackables.get(setEntry.getKey()).isJsonObject()
+                    ? stackables.getAsJsonObject(setEntry.getKey()) : new com.google.gson.JsonObject();
+            for (var paramEntry : setEntry.getValue().getAsJsonObject().entrySet()) {
+                try {
+                    boolean stackable = setStackables.has(paramEntry.getKey())
+                            && setStackables.get(paramEntry.getKey()).isJsonPrimitive()
+                            && setStackables.get(paramEntry.getKey()).getAsBoolean();
+                    params.put(paramEntry.getKey(), new ParamValue(paramEntry.getValue().getAsDouble(), stackable));
+                } catch (Exception ignored) {
+                    // 非法数值跳过（回退 config 默认）
+                }
+            }
+            if (!params.isEmpty()) {
+                result.put(setEntry.getKey(), params);
+            }
+        }
+        return result;
+    }
+
+    /** 将统一物品定义序列化到条目 JSON：仅写非 null 字段；ParamValue 全可叠加时省略 stackable */
+    private static void writeItemDefinitionToJson(com.google.gson.JsonObject def, ItemDefinition d) {
+        if (d.mechanic() != null) {
+            def.addProperty("mechanic", d.mechanic());
+        }
+        if (d.removed()) {
+            def.addProperty("removed", true);
+        }
+        if (d.sets() != null) {
+            com.google.gson.JsonArray sets = new com.google.gson.JsonArray();
+            d.sets().forEach(sets::add);
+            def.add("sets", sets);
+        }
+        if (d.shieldTypes() != null) {
+            com.google.gson.JsonArray types = new com.google.gson.JsonArray();
+            d.shieldTypes().forEach(types::add);
+            def.add("shieldTypes", types);
+        }
+        if (d.shieldValues() != null && !d.shieldValues().isEmpty()) {
+            def.add("shieldValues", writeParamMap(d.shieldValues()));
+        }
+        if (d.values() != null && !d.values().isEmpty()) {
+            com.google.gson.JsonObject valuesJson = new com.google.gson.JsonObject();
+            for (var setEntry : d.values().entrySet()) {
+                if (!setEntry.getValue().isEmpty()) {
+                    valuesJson.add(setEntry.getKey(), writeParamMap(setEntry.getValue()));
+                }
+            }
+            def.add("values", valuesJson);
+        }
+        if (d.attributes() != null && !d.attributes().isEmpty()) {
+            def.add("attributes", writeParamMap(d.attributes()));
+        }
+    }
+
+    /** 序列化 ParamValue 映射：可叠加写简写数值，不可叠加写 {value, stackable:false} */
+    private static com.google.gson.JsonObject writeParamMap(Map<String, ParamValue> params) {
+        com.google.gson.JsonObject result = new com.google.gson.JsonObject();
+        for (var e : params.entrySet()) {
+            if (e.getValue().stackable()) {
+                result.addProperty(e.getKey(), e.getValue().value());
+            } else {
+                com.google.gson.JsonObject pv = new com.google.gson.JsonObject();
+                pv.addProperty("value", e.getValue().value());
+                pv.addProperty("stackable", false);
+                result.add(e.getKey(), pv);
+            }
+        }
+        return result;
+    }
+
+    /** 将服务端内存中的覆盖数据写入覆盖文件（编辑操作持久化，不触发重载）；仅写 items 段（统一权威结构，仅 UI 拥有条目） */
+    static void save(State state) {
+        try {
+            com.google.gson.JsonObject root = new com.google.gson.JsonObject();
+            com.google.gson.JsonObject items = new com.google.gson.JsonObject();
+            for (var e : state.items.entrySet()) {
+                if (!state.itemsOwned.contains(e.getKey())) {
+                    continue;
+                }
+                com.google.gson.JsonObject def = new com.google.gson.JsonObject();
+                writeItemDefinitionToJson(def, e.getValue());
+                items.add(e.getKey(), def);
+            }
+            root.add("items", items);
+            Path file = uiFile();
+            Files.createDirectories(file.getParent());
+            Path pending = Files.createTempFile(file.getParent(), "gytrinket_ui_overrides-", ".tmp");
+            try {
+                Files.writeString(pending, new com.google.gson.GsonBuilder().setPrettyPrinting().create().toJson(root), StandardCharsets.UTF_8);
+                try {
+                    Files.move(pending, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+                } catch (AtomicMoveNotSupportedException unavailable) {
+                    Files.move(pending, file, StandardCopyOption.REPLACE_EXISTING);
+                }
+            } finally {
+                Files.deleteIfExists(pending);
+            }
+        } catch (Exception e) {
+            gytrinket.LOGGER.error("保存定义覆盖文件失败", e);
+        }
+    }
+
+}

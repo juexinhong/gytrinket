@@ -1,12 +1,15 @@
 package com.gytrinket.gytrinket.core.damage;
 
 import com.gytrinket.gytrinket.gytrinket;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.world.damagesource.DamageType;
 import net.minecraft.world.entity.LivingEntity;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
 import net.neoforged.neoforge.event.entity.living.LivingIncomingDamageEvent;
 import net.neoforged.bus.api.EventPriority;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.HashMap;
 import java.util.Map;
@@ -27,13 +30,23 @@ public class InvincibilityMarkerManager {
     private static final Map<UUID, Integer> MARKER_DATA = new HashMap<>();
 
     /**
+     * 判断伤害类型是否不受护盾受击无敌标记阻挡。
+     */
+    public static boolean bypassesInvincibilityMarker(@Nullable ResourceKey<DamageType> damageTypeKey) {
+        return damageTypeKey == ModDamageTypes.CONSTRUCT_SELF_DAMAGE;
+    }
+
+    /**
      * 监听攻击事件（最高优先级）
      * <p>
-     * 当被攻击实体拥有无敌标记时，取消攻击事件。
+     * 当被攻击实体拥有无敌标记时，取消攻击事件（构造体自伤等必须穿透护盾的伤害源除外）。
      * </p>
      */
     @SubscribeEvent(priority = EventPriority.HIGHEST)
     public static void onLivingAttack(LivingIncomingDamageEvent event) {
+        if (bypassesInvincibilityMarker(event.getSource().typeHolder().unwrapKey().orElse(null))) {
+            return;
+        }
         if (hasMarker(event.getEntity())) {
             event.setCanceled(true);
         }

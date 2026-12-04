@@ -47,10 +47,11 @@ public class LightPointCoreScreen extends AbstractContainerScreen<LightPointCore
     @Override
     protected void renderLabels(GuiGraphics g, int mouseX, int mouseY) {
         // 蓝青标题（无阴影）
-        g.drawString(this.font, this.title, this.titleLabelX, this.titleLabelY, 0xFF4AA8FF, false);
+        ScreenUtils.drawFittedLabel(g, this.font, this.title, this.titleLabelX, this.titleLabelY,
+                this.imageWidth - 16, 0xFF4AA8FF);
         // 玩家背包分割标签：位于背包槽区上方（容器槽底 76 下方 3px），颜色与标题一致的蓝色
-        g.drawString(this.font, Component.translatable("container.gytrinket.player_inventory"),
-                8, 79, 0xFF4AA8FF, false);
+        ScreenUtils.drawFittedLabel(g, this.font, Component.translatable("container.gytrinket.player_inventory"),
+                8, 79, this.imageWidth - 16, 0xFF4AA8FF);
     }
 
     @Override

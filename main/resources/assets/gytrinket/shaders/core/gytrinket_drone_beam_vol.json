@@ -1,0 +1,31 @@
+{
+    "vertex": "gytrinket:gytrinket_drone_beam_vol",
+    "fragment": "gytrinket:gytrinket_drone_beam_vol",
+    "attributes": [
+        "Position",
+        "UV0"
+    ],
+    "samplers": [
+        { "name": "SceneDepth" }
+    ],
+    "uniforms": [
+        { "name": "ModelViewMat", "type": "matrix4x4", "count": 16, "values": [ 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0 ] },
+        { "name": "ProjMat", "type": "matrix4x4", "count": 16, "values": [ 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0 ] },
+        { "name": "InvModelViewMat", "type": "matrix4x4", "count": 16, "values": [ 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0 ] },
+        { "name": "InvProjMat", "type": "matrix4x4", "count": 16, "values": [ 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0 ] },
+        { "name": "ViewportSize", "type": "float", "count": 2, "values": [ 1920.0, 1080.0 ] },
+        { "name": "UseSceneDepth", "type": "float", "count": 1, "values": [ 0.0 ] },
+        { "name": "DetailScale", "type": "float", "count": 1, "values": [ 1.0 ] },
+        { "name": "CamRight", "type": "float", "count": 3, "values": [ 1.0, 0.0, 0.0 ] },
+        { "name": "CamUp", "type": "float", "count": 3, "values": [ 0.0, 1.0, 0.0 ] },
+        { "name": "Forward", "type": "float", "count": 3, "values": [ 0.0, 0.0, 1.0 ] },
+        { "name": "BeamOrigin", "type": "float", "count": 3, "values": [ 0.0, 0.0, 0.0 ] },
+        { "name": "MaxSpan", "type": "float", "count": 1, "values": [ 0.8 ] },
+        { "name": "MaxBack", "type": "float", "count": 1, "values": [ 0.7 ] },
+        { "name": "MaxForward", "type": "float", "count": 1, "values": [ 16.0 ] },
+        { "name": "BeamLength", "type": "float", "count": 1, "values": [ 15.0 ] },
+        { "name": "Progress", "type": "float", "count": 1, "values": [ 0.0 ] },
+        { "name": "Seed", "type": "float", "count": 1, "values": [ 0.0 ] },
+        { "name": "IsCommander", "type": "float", "count": 1, "values": [ 0.0 ] }
+    ]
+}

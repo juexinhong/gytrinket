@@ -177,6 +177,7 @@ public class TooltipConfig {
             DefsManager.TooltipParam p = params.get(i);
             result[i] = switch (p.type()) {
                 case "value" -> rawValue(itemId, p.source());
+                case "int" -> (int) Math.round(rawValue(itemId, p.source()));
                 case "percentInt" -> (int) (rawValue(itemId, p.source()) * 100);
                 case "percent" -> rawValue(itemId, p.source()) * 100;
                 case "seconds" -> rawValue(itemId, p.source()) / 20.0;

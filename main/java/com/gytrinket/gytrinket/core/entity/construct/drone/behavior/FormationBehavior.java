@@ -2,10 +2,10 @@ package com.gytrinket.gytrinket.core.entity.construct.drone.behavior;
 
 import com.gytrinket.gytrinket.config.Config;
 import com.gytrinket.gytrinket.core.entity.construct.drone.DroneArrayParams;
+import com.gytrinket.gytrinket.core.entity.construct.drone.DroneBeamManager;
 import com.gytrinket.gytrinket.core.entity.construct.drone.DroneConstructEntity;
-import com.gytrinket.gytrinket.core.entity.construct.drone.DroneBeamProjectile;
 import com.gytrinket.gytrinket.core.entity.construct.drone.DroneConstructTypes;
-import com.gytrinket.gytrinket.core.entity.construct.drone.ModEntities;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.level.Level;
@@ -366,7 +366,7 @@ public class FormationBehavior implements IDroneBehavior {
         Vec3 pos = drone.position().add(0, drone.getBbHeight() * 0.5, 0);
         Level level = drone.level();
 
-        if (!level.isClientSide) {
+        if (level instanceof ServerLevel serverLevel) {
             UUID ownerUUID = drone.getOwnerUUID();
             Vec3 direction;
 
@@ -383,15 +383,7 @@ public class FormationBehavior implements IDroneBehavior {
                     drone.getServer(), drone.getOwnerUUID(), DroneArrayParams.SET_FORMATION);
             float beamDamage = droneDamage * (float) damageMult;
 
-            DroneBeamProjectile beam = new DroneBeamProjectile(
-                    ModEntities.DRONE_BEAM.get(),
-                    drone,
-                    pos,
-                    direction,
-                    beamDamage,
-                    ownerUUID
-            );
-            level.addFreshEntity(beam);
+            DroneBeamManager.fireBeam(serverLevel, drone, pos, direction, beamDamage, ownerUUID);
         }
     }
 

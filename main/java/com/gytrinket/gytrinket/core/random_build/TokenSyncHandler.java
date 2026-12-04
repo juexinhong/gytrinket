@@ -30,18 +30,18 @@ public class TokenSyncHandler {
     @SubscribeEvent
     public static void onPlayerTick(PlayerTickEvent.Post event) {
         if (!(event.getEntity() instanceof ServerPlayer player)) return;
+        if (player.tickCount % 20 != 0) return;
         if (!Config.isRandomBuildEnabled() || !Config.isRandomBuildTokenEnabled()) {
             LAST_TOKEN_COUNT.remove(player.getUUID());
             return;
         }
         // 每 20 tick（约 1 秒）检查一次背包代币数量，降低服务端负担；
         // 仅在数量变化（背包内容变动）时同步到客户端
-        if (player.tickCount % 20 != 0) return;
         int count = RandomBuildManager.countTokens(player);
         Integer last = LAST_TOKEN_COUNT.get(player.getUUID());
         if (last == null || last != count) {
             LAST_TOKEN_COUNT.put(player.getUUID(), count);
-            NetworkHandler.sendTokenCountToPlayer(player);
+            NetworkHandler.sendTokenCountToPlayer(player, count);
         }
     }
 

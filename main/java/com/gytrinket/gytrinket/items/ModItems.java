@@ -18,6 +18,7 @@ public class ModItems {
     public static final DeferredItem<Item> SWARM_MODULE = ITEMS.registerSimpleItem("mothership_body", new Item.Properties()); // 母舰机身
     public static final DeferredItem<Item> GHOST_FUSELAGE = ITEMS.registerSimpleItem("ghost_fuselage", new Item.Properties()); // 幽灵机身
     public static final DeferredItem<Item> ENGINEERING_FUSELAGE = ITEMS.registerSimpleItem("engineering_fuselage", new Item.Properties()); // 工程机身
+    public static final DeferredItem<Item> ARCHITECT_FUSELAGE = ITEMS.registerSimpleItem("architect_fuselage", new Item.Properties()); // 缔造机身
 
     // 基础护盾物品
     public static final DeferredItem<Item> SHIELD_GY = ITEMS.registerSimpleItem("shield_gy", new Item.Properties()); // 基础护盾
@@ -154,6 +155,16 @@ public class ModItems {
     public static final DeferredItem<Item> SUPPRESSION_MODULE = ITEMS.registerSimpleItem("suppression_module", new Item.Properties()); // 压制模块
     public static final DeferredItem<Item> SHOCKWAVE_MODULE = ITEMS.registerSimpleItem("shockwave_module", new Item.Properties()); // 震撼弹模块
 
+    // 炮台物品
+    public static final DeferredItem<Item> TURRET_MODULE = ITEMS.registerSimpleItem("turret_module", new Item.Properties()); // 炮台模块
+    public static final DeferredItem<Item> TURRET_POINT_DEFENSE_MODULE = ITEMS.registerSimpleItem("turret_point_defense_module", new Item.Properties()); // 据点防守模块
+    public static final DeferredItem<Item> TURRET_WAR_MACHINE_MODULE = ITEMS.registerSimpleItem("turret_war_machine_module", new Item.Properties()); // 战争机器模块
+    public static final DeferredItem<Item> TURRET_COUNTER_ARTILLERY_MODULE = ITEMS.registerSimpleItem("turret_counter_artillery_module", new Item.Properties()); // 炮火反制模块
+    public static final DeferredItem<Item> PORTABLE_TURRET_PACK = ITEMS.register("portable_turret_pack",
+            () -> new PortableTurretPackItem(new Item.Properties().stacksTo(1))); // 便携炮台包装
+    public static final DeferredItem<Item> EMPTY_PORTABLE_TURRET_PACK = ITEMS.register("empty_portable_turret_pack",
+            () -> new EmptyPortableTurretPackItem(new Item.Properties().stacksTo(16))); // 空便携炮台包装
+
     // 超越模块
     public static final DeferredItem<Item> CHARGED_SHIELD_MODULE = ITEMS.registerSimpleItem("charged_shield_module", new Item.Properties()); // 充能护盾模块
     public static final DeferredItem<Item> GRUDGE_MODULE = ITEMS.registerSimpleItem("grudge_module", new Item.Properties()); // 积怨模块
@@ -206,6 +217,10 @@ public class ModItems {
     public static final DeferredItem<Item> SHOCKWAVE_PART = ITEMS.registerSimpleItem("shockwave_part", new Item.Properties()); // 震撼弹零件
     public static final DeferredItem<Item> NANO_REGEN_PART = ITEMS.registerSimpleItem("nano_regen_part", new Item.Properties()); // 纳米再生零件
     public static final DeferredItem<Item> SUPPRESSION_PART = ITEMS.registerSimpleItem("suppression_part", new Item.Properties()); // 压制零件
+    public static final DeferredItem<Item> TURRET_PART = ITEMS.registerSimpleItem("turret_part", new Item.Properties()); // 炮台零件
+    public static final DeferredItem<Item> TURRET_POINT_DEFENSE_PART = ITEMS.registerSimpleItem("turret_point_defense_part", new Item.Properties()); // 据点防守零件
+    public static final DeferredItem<Item> TURRET_WAR_MACHINE_PART = ITEMS.registerSimpleItem("turret_war_machine_part", new Item.Properties()); // 战争机器零件
+    public static final DeferredItem<Item> TURRET_COUNTER_ARTILLERY_PART = ITEMS.registerSimpleItem("turret_counter_artillery_part", new Item.Properties()); // 炮火反制零件
     public static final DeferredItem<Item> WAR_SOUL = ITEMS.registerSimpleItem("war_soul", new Item.Properties()); // 战魂
 
     // 督战者零件

@@ -3,7 +3,9 @@ package com.gytrinket.gytrinket.client;
 import com.gytrinket.gytrinket.blocks.ModBlockEntities;
 import com.gytrinket.gytrinket.core.attack_mode.electric_discharge.client.LightningRenderManager;
 import com.gytrinket.gytrinket.core.entity.construct.drone.client.renderer.DroneBulletTrailManager;
+import com.gytrinket.gytrinket.client.effect.dronebeam.DroneBeamVisualManager;
 import com.gytrinket.gytrinket.client.effect.energywave.EnergyWaveVisualManager;
+import com.gytrinket.gytrinket.client.effect.reflectshield.ReflectShieldVisualManager;
 import com.gytrinket.gytrinket.client.effect.particle.ShieldParticleRenderEvent;
 import com.gytrinket.gytrinket.client.effect.particle.ShieldParticleTickEvent;
 import com.gytrinket.gytrinket.client.shader.ModShaders;
@@ -11,13 +13,11 @@ import com.gytrinket.gytrinket.core.entity.construct.drone.ModEntities;
 import com.gytrinket.gytrinket.core.entity.construct.drone.ArmorFragmentEntityModel;
 import com.gytrinket.gytrinket.core.entity.construct.drone.AssaultDroneEntityModel;
 import com.gytrinket.gytrinket.core.entity.construct.drone.DefenseDroneEntityModel;
-import com.gytrinket.gytrinket.core.entity.construct.drone.DroneBeamEntityModel;
 import com.gytrinket.gytrinket.core.entity.construct.drone.DroneEntityModel;
 import com.gytrinket.gytrinket.core.entity.construct.drone.DroneRenderer;
 import com.gytrinket.gytrinket.core.entity.meteor.MeteorEntities;
 import com.gytrinket.gytrinket.core.entity.meteor.client.MeteorRenderer;
 import com.gytrinket.gytrinket.core.entity.construct.drone.DroneBulletRenderer;
-import com.gytrinket.gytrinket.core.entity.construct.drone.client.renderer.DroneBeamRenderer;
 import com.gytrinket.gytrinket.core.entity.construct.drone.client.renderer.ArmorShardRenderer;
 import com.gytrinket.gytrinket.core.entity.construct.wingman.WingmanRenderer;
 import com.gytrinket.gytrinket.core.entity.construct.wingman.WingmanEntityModel;
@@ -27,6 +27,12 @@ import com.gytrinket.gytrinket.client.screen.InterceptorConfigContainerScreen;
 import com.gytrinket.gytrinket.client.model.LightPointCoreBlockModel;
 import com.gytrinket.gytrinket.core.entity.construct.swarm.SwarmEntityModel;
 import com.gytrinket.gytrinket.core.entity.construct.swarm.SwarmRenderer;
+import com.gytrinket.gytrinket.core.entity.construct.turret.TurretEntityModel;
+import com.gytrinket.gytrinket.core.entity.construct.turret.TurretMaxEntityModel;
+import com.gytrinket.gytrinket.core.entity.construct.turret.TurretMissileRenderer;
+import com.gytrinket.gytrinket.core.entity.construct.turret.TurretPointDefenseEntityModel;
+import com.gytrinket.gytrinket.core.entity.construct.turret.TurretRenderer;
+import com.gytrinket.gytrinket.core.entity.construct.turret.TurretWarMachineEntityModel;
 import com.gytrinket.gytrinket.items.ModItems;
 import com.gytrinket.gytrinket.key.KeyInputHandler;
 import com.gytrinket.gytrinket.core.entity.construct.drone.DroneInputHandler;
@@ -58,6 +64,8 @@ public class ModClient {
     public static void onClientSetup(FMLClientSetupEvent event) {
         NeoForge.EVENT_BUS.addListener(LightningRenderManager::onRenderLevelLast);
         NeoForge.EVENT_BUS.addListener(EnergyWaveVisualManager::onRenderLevelLast);
+        NeoForge.EVENT_BUS.addListener(ReflectShieldVisualManager::onRenderLevelLast);
+        NeoForge.EVENT_BUS.addListener(DroneBeamVisualManager::onRenderLevelLast);
         NeoForge.EVENT_BUS.addListener(DroneBulletTrailManager::onRenderLevelLast);
         ShieldParticleRenderEvent.init();
         ShieldParticleTickEvent.init();
@@ -96,6 +104,12 @@ public class ModClient {
      */
     @SubscribeEvent
     public static void onRegisterShaders(RegisterShadersEvent event) throws java.io.IOException {
+        event.registerShader(new ShaderInstance(event.getResourceProvider(),
+                ResourceLocation.fromNamespaceAndPath(com.gytrinket.gytrinket.gytrinket.MODID, "shield_field"),
+                DefaultVertexFormat.POSITION_TEX_COLOR), ModShaders::setShieldFieldShader);
+        event.registerShader(new ShaderInstance(event.getResourceProvider(),
+                ResourceLocation.fromNamespaceAndPath(com.gytrinket.gytrinket.gytrinket.MODID, "shield_heat"),
+                DefaultVertexFormat.POSITION_TEX_COLOR), ModShaders::setShieldHeatShader);
         event.registerShader(
             new ShaderInstance(
                 event.getResourceProvider(),
@@ -124,10 +138,50 @@ public class ModClient {
         event.registerShader(
             new ShaderInstance(
                 event.getResourceProvider(),
+                ResourceLocation.fromNamespaceAndPath(com.gytrinket.gytrinket.gytrinket.MODID, "gytrinket_reflect_shield_vol"),
+                DefaultVertexFormat.POSITION_TEX
+            ),
+            ModShaders::setReflectShieldVolShader
+        );
+        event.registerShader(
+            new ShaderInstance(
+                event.getResourceProvider(),
+                ResourceLocation.fromNamespaceAndPath(com.gytrinket.gytrinket.gytrinket.MODID, "gytrinket_explosion_vol"),
+                DefaultVertexFormat.POSITION_TEX
+            ),
+            ModShaders::setExplosionVolShader
+        );
+        event.registerShader(
+            new ShaderInstance(
+                event.getResourceProvider(),
+                ResourceLocation.fromNamespaceAndPath(com.gytrinket.gytrinket.gytrinket.MODID, "gytrinket_drone_beam_vol"),
+                DefaultVertexFormat.POSITION_TEX
+            ),
+            ModShaders::setDroneBeamVolShader
+        );
+        event.registerShader(
+            new ShaderInstance(
+                event.getResourceProvider(),
+                ResourceLocation.fromNamespaceAndPath(com.gytrinket.gytrinket.gytrinket.MODID, "gytrinket_bullet_trail"),
+                DefaultVertexFormat.POSITION_TEX_COLOR
+            ),
+            ModShaders::setBulletTrailShader
+        );
+        event.registerShader(
+            new ShaderInstance(
+                event.getResourceProvider(),
                 ResourceLocation.fromNamespaceAndPath(com.gytrinket.gytrinket.gytrinket.MODID, "gytrinket_lightning_vol"),
                 DefaultVertexFormat.POSITION_TEX
             ),
             ModShaders::setLightningVolShader
+        );
+        event.registerShader(
+            new ShaderInstance(
+                event.getResourceProvider(),
+                ResourceLocation.fromNamespaceAndPath(com.gytrinket.gytrinket.gytrinket.MODID, "gytrinket_lightning_composite"),
+                DefaultVertexFormat.POSITION_TEX
+            ),
+            ModShaders::setLightningCompositeShader
         );
         event.registerShader(
             new ShaderInstance(
@@ -152,8 +206,6 @@ public class ModClient {
         event.registerEntityRenderer(ModEntities.DRONE_CONSTRUCT.get(), DroneRenderer::new);
         // 注册无人机子弹渲染器
         event.registerEntityRenderer(ModEntities.DRONE_BULLET.get(), DroneBulletRenderer::new);
-        // 注册无人机光束炮渲染器
-        event.registerEntityRenderer(ModEntities.DRONE_BEAM.get(), DroneBeamRenderer::new);
         event.registerEntityRenderer(ModEntities.ARMOR_SHARD.get(), ArmorShardRenderer::new);
         // 注册僚机渲染器
         event.registerEntityRenderer(ModEntities.WINGMAN_CONSTRUCT.get(), WingmanRenderer::new);
@@ -161,6 +213,9 @@ public class ModClient {
         event.registerEntityRenderer(ModEntities.EXPLOSIVE_PROJECTILE.get(), ExplosiveProjectileRenderer::new);
         // 注册蜂群渲染器
         event.registerEntityRenderer(ModEntities.SWARM_CONSTRUCT.get(), SwarmRenderer::new);
+        // 注册炮台渲染器与战争机器导弹渲染器
+        event.registerEntityRenderer(ModEntities.TURRET_CONSTRUCT.get(), TurretRenderer::new);
+        event.registerEntityRenderer(ModEntities.TURRET_MISSILE.get(), TurretMissileRenderer::new);
         // 注册陨石渲染器（四种变体共用同一个渲染器）
         event.registerEntityRenderer(MeteorEntities.METEOR_SMALL.get(), MeteorRenderer::new);
         event.registerEntityRenderer(MeteorEntities.METEOR_MEDIUM.get(), MeteorRenderer::new);
@@ -179,8 +234,11 @@ public class ModClient {
         event.registerLayerDefinition(AssaultDroneEntityModel.LAYER_LOCATION, AssaultDroneEntityModel::createBodyLayer);
         event.registerLayerDefinition(DefenseDroneEntityModel.LAYER_LOCATION, DefenseDroneEntityModel::createBodyLayer);
         event.registerLayerDefinition(ArmorFragmentEntityModel.LAYER_LOCATION, ArmorFragmentEntityModel::createBodyLayer);
-        event.registerLayerDefinition(DroneBeamEntityModel.LAYER_LOCATION, DroneBeamEntityModel::createBodyLayer);
         event.registerLayerDefinition(SwarmEntityModel.LAYER_LOCATION, SwarmEntityModel::createBodyLayer);
+        event.registerLayerDefinition(TurretEntityModel.LAYER_LOCATION, TurretEntityModel::createBodyLayer);
+        event.registerLayerDefinition(TurretPointDefenseEntityModel.LAYER_LOCATION, TurretPointDefenseEntityModel::createBodyLayer);
+        event.registerLayerDefinition(TurretWarMachineEntityModel.LAYER_LOCATION, TurretWarMachineEntityModel::createBodyLayer);
+        event.registerLayerDefinition(TurretMaxEntityModel.LAYER_LOCATION, TurretMaxEntityModel::createBodyLayer);
         event.registerLayerDefinition(LightPointCoreBlockModel.LAYER_LOCATION, LightPointCoreBlockModel::createBodyLayer);
     }
 }

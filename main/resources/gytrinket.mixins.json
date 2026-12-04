@@ -13,6 +13,9 @@
     "ClientLevelMixin"
   ],
   "mixins": [
+    "AbstractFurnaceBlockEntityMixin",
+    "AbstractFurnaceMenuMixin",
+    "FoodDataMixin",
     "HolderReferenceAccessor",
     "LivingEntityMixin",
     "MovementSpeedSwimMixin",

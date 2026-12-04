@@ -519,8 +519,21 @@ public class DroneConstructEntity extends AbstractConstructEntity {
     }
 
     @Override
-    protected void applyConstructAttributes(UUID playerUUID, Map<String, Double> attributes) {
-        ConstructAttributeApplier.applyAttributesToDrone(playerUUID, this, attributes);
+    public Set<String> getInstanceTags() {
+        Set<String> tags = super.getInstanceTags();
+        if (this.droneConstruct != null) {
+            tags.addAll(this.droneConstruct.getCurrentTags());
+        }
+        if (isAssaultDrone()) {
+            tags.add("assault");
+        }
+        if (isDefenseDrone()) {
+            tags.add("defense");
+        }
+        if (this.isCommander || isCommanderDrone()) {
+            tags.add("commander");
+        }
+        return tags;
     }
 
     // ===== 类型特定 NBT 钩子 =====
@@ -672,7 +685,7 @@ public class DroneConstructEntity extends AbstractConstructEntity {
     public void tick() {
         super.tick();
 
-        if (!this.level().isClientSide && this.tickCount > 100 && this.tickCount % 20 == 0) {
+        if (!this.level().isClientSide && !this.isExploding() && this.tickCount > 100 && this.tickCount % 20 == 0) {
             checkManagerRegistration();
         }
 

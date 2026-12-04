@@ -11,6 +11,9 @@ import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.core.registries.BuiltInRegistries;
 
+import java.util.List;
+import java.util.Optional;
+
 public class UpgradeTargetScreen extends AbstractPanelScreen {
 
     private final ListTag upgradeTargets;
@@ -26,7 +29,7 @@ public class UpgradeTargetScreen extends AbstractPanelScreen {
     @Override
     protected void init() {
         super.init();
-        initPanelSize(220, 200, 20, 40);
+        initPanelSize(220, 200, 20, 46);
 
         int btnX = panelX + panelWidth / 2 - 40;
         int btnY = panelY + panelHeight + 5;
@@ -46,13 +49,15 @@ public class UpgradeTargetScreen extends AbstractPanelScreen {
         this.renderBackground(guiGraphics, mouseX, mouseY, partialTick);
         renderPanelBackground(guiGraphics, mouseX, mouseY, partialTick);
 
-        guiGraphics.drawString(font, Component.translatable("screen.gytrinket.upgrade_target_title").getString(),
-                panelX + 8, panelY + 6, renderer.getAccentColor());
+        drawFittedText(guiGraphics, Component.translatable("screen.gytrinket.upgrade_target_title").getString(),
+                panelX + 8, panelY + 6, panelWidth - 16, renderer.getAccentColor());
 
-        guiGraphics.drawString(font, Component.translatable("screen.gytrinket.upgrade_target_hint").getString(),
-                panelX + 8, panelY + 18, renderer.getHintColor());
+        var hintLines = font.split(Component.translatable("screen.gytrinket.upgrade_target_hint"), panelWidth - 16);
+        for (int i = 0; i < hintLines.size(); i++) {
+            guiGraphics.drawString(font, hintLines.get(i), panelX + 8, panelY + 18 + 10 * i, renderer.getHintColor(), false);
+        }
 
-        int contentTopY = panelY + 32;
+        int contentTopY = contentTop();
         int contentBottomY = panelY + panelHeight - 5;
         int rowHeight = 28;
         int totalContentHeight = upgradeTargets.size() * rowHeight;
@@ -61,6 +66,7 @@ public class UpgradeTargetScreen extends AbstractPanelScreen {
         int scrollOffset = scrollBar.getScrollOffset();
 
         hoveredTargetIndex = -1;
+        List<Component> hoveredDetails = List.of();
 
         guiGraphics.enableScissor(panelX + 1, contentTopY, panelX + panelWidth - 1, contentBottomY);
 
@@ -87,7 +93,7 @@ public class UpgradeTargetScreen extends AbstractPanelScreen {
 
             String baseName = new ItemStack(baseItem).getHoverName().getString();
             String upgradedName = new ItemStack(upgradedItem).getHoverName().getString();
-            guiGraphics.drawString(font, baseName + " -> " + upgradedName, panelX + 28, rowY + 4, renderer.getTextColor());
+            String name = baseName + " -> " + upgradedName;
 
             ListTag ingredients = targetTag.getList("ingredients", 10);
             int totalRequired = 0;
@@ -99,7 +105,12 @@ public class UpgradeTargetScreen extends AbstractPanelScreen {
             }
             String progress = totalCollected + "/" + totalRequired;
             int progressColor = totalCollected >= totalRequired ? renderer.getValueColor() : renderer.getHintColor();
-            guiGraphics.drawString(font, progress, panelX + panelWidth - 15 - font.width(progress), rowY + 4, progressColor);
+            int rowRight = panelX + panelWidth - 15;
+            String shownProgress = ScreenUtils.fitText(font, progress, (panelWidth - 48) / 2);
+            int progressX = rowRight - font.width(shownProgress);
+            String shownName = ScreenUtils.fitText(font, name, progressX - panelX - 32);
+            drawText(guiGraphics, shownName, panelX + 28, rowY + 4, renderer.getTextColor());
+            drawText(guiGraphics, shownProgress, progressX, rowY + 4, progressColor);
 
             StringBuilder ingSummary = new StringBuilder();
             for (int j = 0; j < ingredients.size(); j++) {
@@ -113,17 +124,18 @@ public class UpgradeTargetScreen extends AbstractPanelScreen {
                 ingSummary.append(ingName).append(":").append(collected).append("/").append(required);
             }
             String summaryText = ingSummary.toString();
-            if (font.width(summaryText) > panelWidth - 40) {
-                summaryText = font.plainSubstrByWidth(summaryText, panelWidth - 45) + "...";
+            String shownSummary = ScreenUtils.fitText(font, summaryText, rowRight - panelX - 28);
+            drawText(guiGraphics, shownSummary, panelX + 28, rowY + 16, renderer.getHintColor());
+            if (hovered && (!shownName.equals(name) || !shownProgress.equals(progress) || !shownSummary.equals(summaryText))) {
+                hoveredDetails = List.of(Component.literal(name + "  " + progress), Component.literal(summaryText));
             }
-            guiGraphics.drawString(font, summaryText, panelX + 28, rowY + 16, renderer.getHintColor());
         }
 
         guiGraphics.disableScissor();
 
         if (upgradeTargets.isEmpty()) {
-            guiGraphics.drawString(font, Component.translatable("screen.gytrinket.no_upgrade_targets").getString(),
-                    panelX + 15, contentTopY, renderer.getHintColor());
+            drawFittedText(guiGraphics, Component.translatable("screen.gytrinket.no_upgrade_targets").getString(),
+                    panelX + 15, contentTopY, panelWidth - 30, renderer.getHintColor());
         }
 
         int scrollBarX = panelX + panelWidth - 4;
@@ -132,11 +144,16 @@ public class UpgradeTargetScreen extends AbstractPanelScreen {
         for (var renderable : this.renderables) {
             renderable.render(guiGraphics, mouseX, mouseY, partialTick);
         }
+        if (!hoveredDetails.isEmpty()) guiGraphics.renderTooltip(font, hoveredDetails, Optional.empty(), mouseX, mouseY);
+    }
+
+    private int contentTop() {
+        return panelY + 22 + 10 * font.split(Component.translatable("screen.gytrinket.upgrade_target_hint"), panelWidth - 16).size();
     }
 
     @Override
     public boolean mouseClicked(double mouseX, double mouseY, int button) {
-        int contentTopY = panelY + 32;
+        int contentTopY = contentTop();
         int contentBottomY = panelY + panelHeight - 5;
         int rowHeight = 28;
         int totalContentHeight = upgradeTargets.size() * rowHeight;
@@ -160,7 +177,7 @@ public class UpgradeTargetScreen extends AbstractPanelScreen {
 
     @Override
     public boolean mouseDragged(double mouseX, double mouseY, int button, double dragX, double dragY) {
-        int contentTopY = panelY + 32;
+        int contentTopY = contentTop();
         int contentBottomY = panelY + panelHeight - 5;
         int rowHeight = 28;
         int totalContentHeight = upgradeTargets.size() * rowHeight;

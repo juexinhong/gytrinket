@@ -20,6 +20,7 @@ import net.minecraft.client.renderer.ShaderInstance;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.phys.Vec3;
+import org.jetbrains.annotations.Nullable;
 import org.joml.Matrix4f;
 import org.joml.Matrix4fStack;
 import org.joml.Quaternionf;
@@ -63,6 +64,11 @@ public class ShieldParticleRenderer {
     /** 旧版每刻 alpha *= 0.8，没有出现动画 */
     private static final float LEGACY_ALPHA_DECAY = 0.8F;
 
+    /** 复用的坐标暂存（渲染线程单线程，按线程各一份，免得每颗粒子都 new 一个数组） */
+    static final ThreadLocal<float[]> CENTER = ThreadLocal.withInitial(() -> new float[3]);
+    /** 翻滚方向暂存 */
+    private static final ThreadLocal<Vector3f> TUMBLE = ThreadLocal.withInitial(Vector3f::new);
+
     // ===== 形象编号（与 ClientConfig 的 style 一致） =====
     /** 三渲二水晶（14 面网格 + 自定义着色器） */
     public static final int STYLE_CRYSTAL = 1;
@@ -76,12 +82,6 @@ public class ShieldParticleRenderer {
     private static final float SHARD_MAX_SIZE = 0.16F;
     /** 出现时的过冲量 */
     private static final float POP_OVERSHOOT = 1.15F;
-
-    /**
-     * 极点带阈值：sinTheta 小于它（≈ 离极点 8.6° 以内）就直接用固定朝向。
-     * 原版是 0.01（≈0.6°），几乎等于没处理；这里放宽到能真正盖住极点附近。
-     */
-    private static final float POLE_SIN_THETA = 0.15F;
 
     public static void render(PoseStack poseStack,
                               net.minecraft.client.renderer.MultiBufferSource bufferSource,
@@ -112,9 +112,18 @@ public class ShieldParticleRenderer {
      * 再在 {@link ShieldParticleRenderManager#FADE_TICKS} 刻内压到 0。
      * <p>
      * 平面形象不用这份：它走旧版的指数衰减 {@link #legacyAlpha}。
+     * <p>
+     * 破裂碎片也不用这份：它有自己的时间轴（顿住 → 炸开 → 坠落消散），
+     * 见 {@link ShieldBreakAnim#alpha}。
      */
     static float particleAlpha(ShieldParticleData particle, float partialTicks) {
         float age = particle.age + partialTicks;
+        if (age < 0.0F) {
+            return 0.0F;
+        }
+        if (particle.isBreak()) {
+            return globalOpacity() * ShieldBreakAnim.alpha(particle, age);
+        }
         float lifeT = age / particle.lifetime;
         if (lifeT < 0.0F) {
             lifeT = 0.0F;
@@ -133,6 +142,166 @@ public class ShieldParticleRenderer {
         }
         return globalOpacity() * 0.95F * fadeIn * fadeOut * leaving;
     }
+
+    /**
+     * 粒子中心的世界坐标（三套形象共用）。
+     * <p>
+     * 常规粒子跟着主体走（实体插值位置 + 球心偏移 + 粒子偏移）；
+     * 破裂碎片则锚在"碎掉的那一刻"的世界坐标上，自己沿球面法线飞出去 ——
+     * 人被打飞了碎片也应该留在原地。
+     */
+    static void particleCenter(ShieldParticleData particle, @Nullable Entity entity,
+                               float partialTicks, float[] out) {
+        float age = particle.age + partialTicks;
+
+        if (particle.anchored) {
+            float dx = (float) particle.offsetX;
+            float dy = (float) particle.offsetY;
+            float dz = (float) particle.offsetZ;
+            float radius = (float) Math.sqrt(dx * dx + dy * dy + dz * dz);
+            if (radius > 1.0E-4F) {
+                dx /= radius;
+                dy /= radius;
+                dz /= radius;
+            } else {
+                dx = 0.0F;
+                dy = 1.0F;
+                dz = 0.0F;
+                radius = 0.0F;
+            }
+
+            // 受击轴（球心 → 攻击者）：碎片沿它的反方向被击退
+            float ax = (float) particle.axisX;
+            float ay = (float) particle.axisY;
+            float az = (float) particle.axisZ;
+            float axisLen = (float) Math.sqrt(ax * ax + ay * ay + az * az);
+            if (axisLen > 1.0E-4F) {
+                ax /= axisLen;
+                ay /= axisLen;
+                az /= axisLen;
+            } else {
+                ax = dx;
+                ay = dy;
+                az = dz;
+            }
+
+            // 切向 = 径向去掉受击轴分量：一圈粒子沿它"向四周扩散"
+            float dot = dx * ax + dy * ay + dz * az;
+            float tx = dx - ax * dot;
+            float ty = dy - ay * dot;
+            float tz = dz - az * dot;
+            float tLen = (float) Math.sqrt(tx * tx + ty * ty + tz * tz);
+            if (tLen > 1.0E-3F) {
+                tx /= tLen;
+                ty /= tLen;
+                tz /= tLen;
+            } else {
+                // 正对冲击轴的那颗：没有切向可散，就交给随机散开
+                tx = (float) particle.scatterX;
+                ty = (float) particle.scatterY;
+                tz = (float) particle.scatterZ;
+                float sLen = (float) Math.sqrt(tx * tx + ty * ty + tz * tz);
+                if (sLen > 1.0E-3F) {
+                    tx /= sLen;
+                    ty /= sLen;
+                    tz /= sLen;
+                } else {
+                    tx = 0.0F;
+                    ty = 1.0F;
+                    tz = 0.0F;
+                }
+            }
+
+            float puff = ShieldBreakAnim.puff(particle, age);
+            float spread = ShieldBreakAnim.spread(particle, age);
+            float scatter = ShieldBreakAnim.scatter(particle, age);
+            float recoil = ShieldBreakAnim.recoil(particle, age);
+
+            float radial = radius + puff;
+            out[0] = (float) particle.anchorX + dx * radial + tx * spread
+                    + particle.scatterX * scatter - ax * recoil;
+            out[1] = (float) particle.anchorY + dy * radial + ty * spread
+                    + particle.scatterY * scatter - ay * recoil
+                    - ShieldBreakAnim.droop(particle, age);
+            out[2] = (float) particle.anchorZ + dz * radial + tz * spread
+                    + particle.scatterZ * scatter - az * recoil;
+            return;
+        }
+
+        if (entity == null) {
+            out[0] = out[1] = out[2] = 0.0F;
+            return;
+        }
+        double entityX = entity.xOld + (entity.getX() - entity.xOld) * partialTicks;
+        double entityY = entity.yOld + (entity.getY() - entity.yOld) * partialTicks;
+        double entityZ = entity.zOld + (entity.getZ() - entity.zOld) * partialTicks;
+        out[0] = (float) (entityX + particle.originOffsetX + particle.offsetX);
+        out[1] = (float) (entityY + particle.originOffsetY + particle.offsetY);
+        out[2] = (float) (entityZ + particle.originOffsetZ + particle.offsetZ);
+    }
+
+    /**
+     * 破裂碎片的尺寸倍率（三套形象共用）：常规粒子返回 1（各形象自己算自己的大小）。
+     */
+    static float breakSizeMul(ShieldParticleData particle, float partialTicks) {
+        if (!particle.isBreak()) {
+            return 1.0F;
+        }
+        return ShieldBreakAnim.sizeMul(particle, particle.age + partialTicks);
+    }
+
+    /** 破裂碎片的白热程度（0..1）；常规粒子恒为 0 */
+    static float breakHeat(ShieldParticleData particle, float partialTicks) {
+        if (!particle.isBreak()) {
+            return 0.0F;
+        }
+        return ShieldBreakAnim.heat(particle, particle.age + partialTicks);
+    }
+
+    /**
+     * 破裂碎片的翻滚姿态：把自身法线绕一条<b>垂直于它</b>的轴转一个角度。
+     * <p>
+     * 只做面内自旋的话，六边形始终正对同一个方向，侧面看就是一张薄片在原地转；
+     * 再叠上这条翻面旋转，碎片才会真正翻过来翻过去，像被打飞的碎块。
+     * 常规粒子原样返回。
+     */
+    static void tumbleDirection(ShieldParticleData particle, float age,
+                                float x, float y, float z, Vector3f out) {
+        out.set(x, y, z);
+        rotateShard(particle, age, x, y, z, out);
+    }
+
+    static Vector3f cellRight(ShieldParticleData particle, float age, Vector3f out) {
+        var right = particle.cellRight;
+        out.set((float) right.x, (float) right.y, (float) right.z);
+        if (particle.isBreak()) {
+            rotateShard(particle, age, (float) particle.offsetX, (float) particle.offsetY, (float) particle.offsetZ, out);
+        }
+        return out;
+    }
+
+    private static void rotateShard(ShieldParticleData particle, float age,
+                                    float x, float y, float z, Vector3f out) {
+        if (!particle.isBreak()) {
+            return;
+        }
+        float angle = ShieldBreakAnim.tumble(particle, age);
+        if (angle == 0.0F) {
+            return;
+        }
+        // 翻滚轴 = 法线 × 一个跟种子有关的固定方向（保证与法线垂直，且每颗方向不同）
+        float h = particle.breakPhase * 6.2831855F;
+        float hx = (float) Math.cos(h);
+        float hy = 0.35F + 0.45F * particle.seedB;
+        float hz = (float) Math.sin(h);
+        Vector3f axis = new Vector3f(x, y, z).cross(hx, hy, hz);
+        if (axis.lengthSquared() < 1.0E-6F) {
+            return;
+        }
+        axis.normalize();
+        out.rotateAxis(angle, axis.x, axis.y, axis.z);
+    }
+
 
     /** 全局透明度系数（0..1）：客户端配置里的百分比，叠在三套形象各自的透明度上 */
     static float globalOpacity() {
@@ -201,23 +370,32 @@ public class ShieldParticleRenderer {
 
         for (ShieldParticleData particle : manager.getParticles()) {
             Entity entity = mc.level.getEntity(particle.entityId);
-            if (entity == null) continue;
+            if (entity == null && !particle.anchored) continue;
 
             float alpha = legacyAlpha(particle, partialTicks);
             if (alpha <= 0.004F) continue;
 
-            // 材质帧：随机机制 = 整颗随机一帧（旧版做法）；否则随年龄每 2 刻换一帧 1→5
-            int frame = ClientConfig.SHIELD_PARTICLE_FLAT_RANDOM_TEXTURE.get()
-                    ? legacyFrame(particle.seedA)
-                    : legacyFrameByAge(particle.age);
+            boolean breaking = particle.isBreak();
+            float age = particle.age + partialTicks;
 
-            double entityX = entity.xOld + (entity.getX() - entity.xOld) * partialTicks;
-            double entityY = entity.yOld + (entity.getY() - entity.yOld) * partialTicks;
-            double entityZ = entity.zOld + (entity.getZ() - entity.zOld) * partialTicks;
+            // 材质帧：随机机制 = 整颗随机一帧（旧版做法）；否则随年龄每 2 刻换一帧 1→5。
+            // 破裂碎片切帧快一倍（1 刻一帧）：碎片翻滚时贴图跟着闪，才像裂开的白亮断面。
+            int frame;
+            if (breaking) {
+                frame = ClientConfig.SHIELD_PARTICLE_FLAT_RANDOM_TEXTURE.get()
+                        ? legacyFrame(particle.seedA)
+                        : legacyFrameByAge((int) (age * 2.0F));
+            } else {
+                frame = ClientConfig.SHIELD_PARTICLE_FLAT_RANDOM_TEXTURE.get()
+                        ? legacyFrame(particle.seedA)
+                        : legacyFrameByAge(particle.age);
+            }
 
-            float px = (float) (entityX + particle.originOffsetX + particle.offsetX);
-            float py = (float) (entityY + particle.originOffsetY + particle.offsetY);
-            float pz = (float) (entityZ + particle.originOffsetZ + particle.offsetZ);
+            float[] center = CENTER.get();
+            particleCenter(particle, entity, partialTicks, center);
+            float px = center[0];
+            float py = center[1];
+            float pz = center[2];
 
             // 球心指向粒子的单位方向（= 旧版 this.dirX/dirY/dirZ）
             float dx = (float) particle.offsetX;
@@ -230,24 +408,42 @@ public class ShieldParticleRenderer {
                 ny = dy / r;
                 nz = dz / r;
             }
+            if (breaking) {
+                // 破裂碎片：先按破裂时间轴整体翻滚，再把朝向落到四边形上
+                tumbleDirection(particle, age, nx, ny, nz, TUMBLE.get());
+                nx = TUMBLE.get().x;
+                ny = TUMBLE.get().y;
+                nz = TUMBLE.get().z;
+            }
 
-            // 旧版朝向：FacingCameraMode 里 yaw = atan2(nx, nz)、pitch = asin(ny)，
-            // 而它给的四元数是 (dirX, -dirY, dirZ) —— y 分量取过反，所以这里 pitch 也要取反。
-            float yaw = (float) Math.atan2(nx, nz);
-            float pitch = (float) Math.asin(Math.max(-1.0F, Math.min(1.0F, -ny)));
-            float cy = (float) Math.cos(yaw);
-            float sy = (float) Math.sin(yaw);
-            float cp = (float) Math.cos(pitch);
-            float sp = (float) Math.sin(pitch);
+            Vector3f right = cellRight(particle, age, TUMBLE.get());
+            // Flat quads use the opposite winding from the inward-facing prism.
+            float rightX = -right.x, rightY = -right.y, rightZ = -right.z;
+            float upX = right.y * nz - right.z * ny;
+            float upY = right.z * nx - right.x * nz;
+            float upZ = right.x * ny - right.y * nx;
 
-            // right = RotY(yaw) · (1,0,0)；up = RotY(yaw) · RotX(pitch) · (0,1,0)
-            float rightX = cy, rightY = 0.0F, rightZ = -sy;
-            float upX = sy * sp, upY = cp, upZ = cy * sp;
+            float half = LEGACY_HALF_SIZE;
+            if (breaking) {
+                // 破裂碎片：同一套节奏里翻滚 —— 在面内转一个角度，尺寸跟着缩放曲线走
+                half = LEGACY_HALF_SIZE * breakSizeMul(particle, partialTicks);
+                float ang = ShieldBreakAnim.spin(particle, age);
+                float ca = (float) Math.cos(ang);
+                float sa = (float) Math.sin(ang);
+                float rx = rightX * ca + upX * sa;
+                float ry = rightY * ca + upY * sa;
+                float rz = rightZ * ca + upZ * sa;
+                float ux = upX * ca - rightX * sa;
+                float uy = upY * ca - rightY * sa;
+                float uz = upZ * ca - rightZ * sa;
+                rightX = rx; rightY = ry; rightZ = rz;
+                upX = ux; upY = uy; upZ = uz;
+            }
 
             int color = ShieldShardMesh.packColor(1.0F, 1.0F, 1.0F, alpha);
 
             // 每处只画一颗（旧版的「每处连发两颗」双倍规则已取消）
-            drawLegacyQuad(matrix, px, py, pz, rightX, rightY, rightZ, upX, upY, upZ, color, frame);
+            drawLegacyQuad(matrix, px, py, pz, rightX, rightY, rightZ, upX, upY, upZ, half, color, frame);
         }
 
         RenderSystem.depthMask(true);
@@ -273,39 +469,39 @@ public class ShieldParticleRenderer {
         return Math.min(age / 2, LEGACY_TEXTURES.length - 1);
     }
 
-    /** 旧版一颗四边形：{@code quadSize} 就是半边长，顶点在 ±quadSize 上 */
+    /** 旧版一颗四边形：{@code halfSize} 就是半边长，顶点在 ±halfSize 上 */
     private static void drawLegacyQuad(Matrix4f matrix,
                                        float px, float py, float pz,
                                        float rightX, float rightY, float rightZ,
                                        float upX, float upY, float upZ,
-                                       int color, int frame) {
+                                       float halfSize, int color, int frame) {
         RenderSystem.setShaderTexture(0, LEGACY_TEXTURES[frame]);
         BufferBuilder buffer = Tesselator.getInstance().begin(VertexFormat.Mode.QUADS,
                 DefaultVertexFormat.POSITION_TEX_COLOR);
 
         // 右下
         buffer.addVertex(matrix,
-                        px + LEGACY_HALF_SIZE * (rightX - upX),
-                        py + LEGACY_HALF_SIZE * (rightY - upY),
-                        pz + LEGACY_HALF_SIZE * (rightZ - upZ))
+                        px + halfSize * (rightX - upX),
+                        py + halfSize * (rightY - upY),
+                        pz + halfSize * (rightZ - upZ))
               .setUv(1.0F, 1.0F).setColor(color);
         // 右上
         buffer.addVertex(matrix,
-                        px + LEGACY_HALF_SIZE * (rightX + upX),
-                        py + LEGACY_HALF_SIZE * (rightY + upY),
-                        pz + LEGACY_HALF_SIZE * (rightZ + upZ))
+                        px + halfSize * (rightX + upX),
+                        py + halfSize * (rightY + upY),
+                        pz + halfSize * (rightZ + upZ))
               .setUv(1.0F, 0.0F).setColor(color);
         // 左上
         buffer.addVertex(matrix,
-                        px + LEGACY_HALF_SIZE * (-rightX + upX),
-                        py + LEGACY_HALF_SIZE * (-rightY + upY),
-                        pz + LEGACY_HALF_SIZE * (-rightZ + upZ))
+                        px + halfSize * (-rightX + upX),
+                        py + halfSize * (-rightY + upY),
+                        pz + halfSize * (-rightZ + upZ))
               .setUv(0.0F, 0.0F).setColor(color);
         // 左下
         buffer.addVertex(matrix,
-                        px + LEGACY_HALF_SIZE * (-rightX - upX),
-                        py + LEGACY_HALF_SIZE * (-rightY - upY),
-                        pz + LEGACY_HALF_SIZE * (-rightZ - upZ))
+                        px + halfSize * (-rightX - upX),
+                        py + halfSize * (-rightY - upY),
+                        pz + halfSize * (-rightZ - upZ))
               .setUv(0.0F, 1.0F).setColor(color);
 
         BufferUploader.drawWithShader(buffer.buildOrThrow());
@@ -316,8 +512,24 @@ public class ShieldParticleRenderer {
      * <p>
      * 让位是后来才有的机制（旧版没有），这里作为额外系数叠上去：
      * 被标记后按 {@link ShieldParticleRenderManager#FADE_TICKS} 刻线性压到 0。
+     * <p>
+     * 破裂碎片不走指数衰减：它要跟着破裂时间轴走（前段几乎全不透明、后段才散掉），
+     * 否则刚炸开就只剩一点点亮度，看不出"碎"。
      */
     static float legacyAlpha(ShieldParticleData particle, float partialTicks) {
+        if (particle.isBreak()) {
+            float age = particle.age + partialTicks;
+            if (age < 0.0F) {
+                return 0.0F;
+            }
+            float alpha = ShieldBreakAnim.alpha(particle, age) * globalOpacity();
+            if (particle.yielding) {
+                float t = (age - particle.yieldMarkAge) / (float) ShieldParticleRenderManager.FADE_TICKS;
+                t = t < 0.0F ? 0.0F : (t > 1.0F ? 1.0F : t);
+                alpha *= 1.0F - t;
+            }
+            return alpha;
+        }
         float alpha = (float) Math.pow(LEGACY_ALPHA_DECAY, particle.age);
         if (alpha <= 0.004F) {
             return 0.0F;
@@ -423,6 +635,8 @@ public class ShieldParticleRenderer {
         if (uStyle != null) {
             uStyle.set(0.0F);
         }
+        // 破裂白热：0 = 常规水晶，1 = 刚碎开的白热瞬间（着色器里化作白光与炸裂纹）
+        Uniform uHeat = shader.getUniform("BreakHeat");
 
         Quaternionf camRotation = new Quaternionf(camera.rotation());
         Vector3f camRight = new Vector3f(1.0F, 0.0F, 0.0F).rotate(camRotation);
@@ -436,65 +650,110 @@ public class ShieldParticleRenderer {
         RenderSystem.disableCull();
         RenderSystem.setShader(() -> shader);
 
-        // ---- 收集本帧所有粒子姿态，并按到摄像机的距离由远到近排序 ----
+        // ---- 收集本帧所有粒子姿态，按"常规 / 破裂"分组，并按到摄像机的距离由远到近排序 ----
         // 半透明叠加必须"远的先画、近的后画"，否则背面的晶体会盖住正面的。
-        java.util.List<Pose> poses = new java.util.ArrayList<>();
+        java.util.List<Pose> normalPoses = new java.util.ArrayList<>();
+        java.util.List<Pose> breakPoses = new java.util.ArrayList<>();
         for (ShieldParticleData particle : manager.getParticles()) {
+            // 破裂碎片锚在世界坐标上，主体实体掉出客户端视野（跑远 / 卸载）也照样画完
             Entity entity = mc.level.getEntity(particle.entityId);
-            if (entity == null) continue;
+            if (entity == null && !particle.anchored) continue;
             Pose pose = new Pose();
             if (!computePose(particle, entity, partialTicks, cameraPos, camUp, camForward, pose)) continue;
             float ddx = (float) (cameraPos.x - pose.x);
             float ddy = (float) (cameraPos.y - pose.y);
             float ddz = (float) (cameraPos.z - pose.z);
             pose.distSq = ddx * ddx + ddy * ddy + ddz * ddz;
-            poses.add(pose);
+            if (particle.isBreak()) {
+                breakPoses.add(pose);
+            } else {
+                normalPoses.add(pose);
+            }
         }
-        if (poses.isEmpty()) return;
-        poses.sort((a, b) -> Float.compare(b.distSq, a.distSq));
+        if (normalPoses.isEmpty() && breakPoses.isEmpty()) return;
+        normalPoses.sort((a, b) -> Float.compare(b.distSq, a.distSq));
+        breakPoses.sort((a, b) -> Float.compare(b.distSq, a.distSq));
+
+        // 破裂那一簇共用一个"白热"值：炸开的一瞬整层壳发白，半秒内退干净。
+        // 一块壳里的碎片年龄差不超过 3 刻，用一个值足够；这样水晶形象仍然只有
+        // 每个分组 3 次 draw call。
+        float breakHeat = 0.0F;
+        for (Pose pose : breakPoses) {
+            breakHeat = Math.max(breakHeat, pose.heat);
+        }
 
         // ---- Pass 1: 加色光晕 ----
         RenderSystem.blendFunc(GlStateManager.SourceFactor.SRC_ALPHA, GlStateManager.DestFactor.ONE);
         if (uMode != null) {
             uMode.set(1.0F);
         }
-        BufferBuilder haloBuffer = Tesselator.getInstance().begin(VertexFormat.Mode.TRIANGLES,
-                DefaultVertexFormat.POSITION_TEX_COLOR_NORMAL);
-        for (Pose pose : poses) {
-            ShieldShardMesh.buildHalo(haloBuffer, matrix, pose.x, pose.y, pose.z,
-                    camRight, camUp, pose.dir,
-                    pose.size, pose.alpha, pose.seedA, pose.seedB, pose.heightT);
+        drawHaloPass(normalPoses, matrix, camRight, camUp, uHeat, 0.0F);
+        if (!breakPoses.isEmpty()) {
+            drawHaloPass(breakPoses, matrix, camRight, camUp, uHeat, breakHeat);
         }
-        BufferUploader.drawWithShader(haloBuffer.buildOrThrow());
 
         // ---- Pass 2: 晶体本体（半透明，由远到近叠加）----
         RenderSystem.blendFunc(GlStateManager.SourceFactor.SRC_ALPHA, GlStateManager.DestFactor.ONE_MINUS_SRC_ALPHA);
         if (uMode != null) {
             uMode.set(0.0F);
         }
-        BufferBuilder bodyBuffer = Tesselator.getInstance().begin(VertexFormat.Mode.TRIANGLES,
-                DefaultVertexFormat.POSITION_TEX_COLOR_NORMAL);
-        for (Pose pose : poses) {
-            emitShard(bodyBuffer, matrix, pose);
+        drawBodyPass(normalPoses, matrix, uHeat, 0.0F);
+        if (!breakPoses.isEmpty()) {
+            drawBodyPass(breakPoses, matrix, uHeat, breakHeat);
         }
-        BufferUploader.drawWithShader(bodyBuffer.buildOrThrow());
 
         // ---- Pass 3: 加色高光（切面反射 / 倒角棱线 / 虹彩）----
         RenderSystem.blendFunc(GlStateManager.SourceFactor.SRC_ALPHA, GlStateManager.DestFactor.ONE);
         if (uMode != null) {
             uMode.set(2.0F);
         }
-        BufferBuilder highlightBuffer = Tesselator.getInstance().begin(VertexFormat.Mode.TRIANGLES,
-                DefaultVertexFormat.POSITION_TEX_COLOR_NORMAL);
-        for (Pose pose : poses) {
-            emitShard(highlightBuffer, matrix, pose);
+        drawBodyPass(normalPoses, matrix, uHeat, 0.0F);
+        if (!breakPoses.isEmpty()) {
+            drawBodyPass(breakPoses, matrix, uHeat, breakHeat);
         }
-        BufferUploader.drawWithShader(highlightBuffer.buildOrThrow());
 
         RenderSystem.depthMask(true);
         RenderSystem.enableCull();
         RenderSystem.disableBlend();
         RenderSystem.defaultBlendFunc();
+    }
+
+    /** 光晕 Pass：破裂碎片的加色光晕会随白热一起放大 */
+    private static void drawHaloPass(java.util.List<Pose> poses, Matrix4f matrix,
+                                     Vector3f camRight, Vector3f camUp,
+                                     @Nullable Uniform uHeat, float heat) {
+        if (poses.isEmpty()) {
+            return;
+        }
+        if (uHeat != null) {
+            uHeat.set(heat);
+        }
+        BufferBuilder haloBuffer = Tesselator.getInstance().begin(VertexFormat.Mode.TRIANGLES,
+                DefaultVertexFormat.POSITION_TEX_COLOR_NORMAL);
+        for (Pose pose : poses) {
+            ShieldShardMesh.buildHalo(haloBuffer, matrix, pose.x, pose.y, pose.z,
+                    camRight, camUp, pose.dir,
+                    pose.size * (1.0F + 0.30F * pose.heat), pose.alpha,
+                    pose.seedA, pose.seedB, pose.heightT);
+        }
+        BufferUploader.drawWithShader(haloBuffer.buildOrThrow());
+    }
+
+    /** 本体 / 高光 Pass：网格相同，只靠 PassMode 在着色器里分叉 */
+    private static void drawBodyPass(java.util.List<Pose> poses, Matrix4f matrix,
+                                     @Nullable Uniform uHeat, float heat) {
+        if (poses.isEmpty()) {
+            return;
+        }
+        if (uHeat != null) {
+            uHeat.set(heat);
+        }
+        BufferBuilder buffer = Tesselator.getInstance().begin(VertexFormat.Mode.TRIANGLES,
+                DefaultVertexFormat.POSITION_TEX_COLOR_NORMAL);
+        for (Pose pose : poses) {
+            emitShard(buffer, matrix, pose);
+        }
+        BufferUploader.drawWithShader(buffer.buildOrThrow());
     }
 
     /** 三渲二水晶的 14 面网格（立体宝石走 {@link ShieldParticleTexturedRenderer}，不在这里） */
@@ -518,6 +777,8 @@ public class ShieldParticleRenderer {
         final Vector3f up = new Vector3f();
         final Vector3f dir = new Vector3f();
         float size, alpha, heightT, seedA, seedB;
+        /** 破裂白热程度（0..1）；常规粒子恒为 0 */
+        float heat;
         /** 到摄像机的距离平方，用于由远到近排序 */
         float distSq;
     }
@@ -525,10 +786,17 @@ public class ShieldParticleRenderer {
     /**
      * 计算粒子当前的姿态：位置、六边形平面基向量、尺寸与透明度。
      * 平面基向量与旧版完全一致（由球面法线推导），保证外形不变。
+     * <p>
+     * 破裂碎片只改"往哪飞、多大、多亮、转过多少"，基向量的构造方式完全不变 ——
+     * 这样它和水晶 / 立体宝石两套网格仍然是同一颗宝石，只是碎了出去。
      */
-    private static boolean computePose(ShieldParticleData particle, Entity entity, float partialTicks,
+    private static boolean computePose(ShieldParticleData particle, @Nullable Entity entity, float partialTicks,
                                        Vec3 cameraPos, Vector3f camUp, Vector3f camForward, Pose out) {
+        boolean breaking = particle.isBreak();
         float age = particle.age + partialTicks;
+        if (age < 0.0F) {
+            return false;
+        }
         float lifeT = age / particle.lifetime;
         if (lifeT >= 1.0F) {
             return false;
@@ -537,38 +805,42 @@ public class ShieldParticleRenderer {
             lifeT = 0.0F;
         }
 
-        // 弹出曲线：easeOutBack
-        float appear = Math.min(1.0F, lifeT / 0.14F);
-        float a1 = appear - 1.0F;
-        float c1 = POP_OVERSHOOT;
-        float c3 = c1 + 1.0F;
-        float pop = 1.0F + c3 * a1 * a1 * a1 + c1 * a1 * a1;
-        if (pop < 0.0F) {
-            pop = 0.0F;
-        }
-
-        // 透明度：出现 / 消散 / 让位，统一走 particleAlpha（三套形象共用）
+        // 透明度：出现 / 消散 / 让位 / 破裂，统一走 particleAlpha（三套形象共用）
         out.alpha = particleAlpha(particle, partialTicks);
         if (out.alpha <= 0.004F) {
             return false;
         }
 
         float sizeJitter = 0.92F + particle.seedB * 0.16F;
-        out.size = SHARD_MAX_SIZE * pop * sizeJitter;
+        if (breaking) {
+            // 破裂碎片：尺寸不吃"弹出曲线"，走自己的顿住 → 炸开 → 缩小收尾
+            out.size = SHARD_MAX_SIZE * breakSizeMul(particle, partialTicks) * sizeJitter;
+        } else {
+            // 弹出曲线：easeOutBack
+            float appear = Math.min(1.0F, lifeT / 0.14F);
+            float a1 = appear - 1.0F;
+            float c1 = POP_OVERSHOOT;
+            float c3 = c1 + 1.0F;
+            float pop = 1.0F + c3 * a1 * a1 * a1 + c1 * a1 * a1;
+            if (pop < 0.0F) {
+                pop = 0.0F;
+            }
+            out.size = SHARD_MAX_SIZE * pop;
+        }
         out.seedA = particle.seedA;
         out.seedB = particle.seedB;
+        out.heat = breakHeat(particle, partialTicks);
         // 三渲二水晶的垂直色带：粒子生成在半径 1 的球面上，offsetY 就是它的"海拔"。
         // 整层壳共享同一条色带（壳顶近白、壳底深蓝），而不是每片各画各的。
         float altitude = 0.5F + 0.5F * (float) particle.offsetY;
         out.heightT = altitude < 0.0F ? 0.0F : (altitude > 1.0F ? 1.0F : altitude);
 
-        double entityX = entity.xOld + (entity.getX() - entity.xOld) * partialTicks;
-        double entityY = entity.yOld + (entity.getY() - entity.yOld) * partialTicks;
-        double entityZ = entity.zOld + (entity.getZ() - entity.zOld) * partialTicks;
-
-        out.x = (float) (entityX + particle.originOffsetX + particle.offsetX);
-        out.y = (float) (entityY + particle.originOffsetY + particle.offsetY);
-        out.z = (float) (entityZ + particle.originOffsetZ + particle.offsetZ);
+        // 位置：常规粒子跟随主体，破裂碎片锚在碎掉的位置上（见 particleCenter）
+        float[] center = CENTER.get();
+        particleCenter(particle, entity, partialTicks, center);
+        out.x = center[0];
+        out.y = center[1];
+        out.z = center[2];
 
         // 指向摄像机的方向（用于正反面/侧面剔除）
         float vx = (float) (cameraPos.x - out.x);
@@ -585,70 +857,39 @@ public class ShieldParticleRenderer {
             out.viewZ = 1.0F;
         }
 
-        // 球面法线（粒子指向球心方向的反向），与旧版一致
+        // 球面法线（粒子相对球心的方向），与旧版一致；破裂碎片再叠加整体翻滚
         float dx = (float) (particle.offsetX);
         float dy = (float) (particle.offsetY);
         float dz = (float) (particle.offsetZ);
         float r = (float) Math.sqrt(dx * dx + dy * dy + dz * dz);
-        float dirX, dirY, dirZ;
+        Vector3f dir;
         if (r > 1.0E-4F) {
-            dirX = dx / r;
-            dirY = dy / r;
-            dirZ = dz / r;
+            dir = new Vector3f(dx / r, dy / r, dz / r);
         } else {
-            dirX = 0.0F;
-            dirY = 1.0F;
-            dirZ = 0.0F;
+            dir = new Vector3f(0.0F, 1.0F, 0.0F);
         }
+        if (breaking) {
+            tumbleDirection(particle, age, dir.x, dir.y, dir.z, dir);
+        }
+        float dirX = dir.x;
+        float dirY = dir.y;
+        float dirZ = dir.z;
         // 球面排列：法线 = 粒子相对球心的方向
         out.dir.set(dirX, dirY, dirZ);
 
-        // ---- 面内基向量：恢复 git 原版的球面公式 ----
-        // 原版就是标准经纬框架：up 由球面角 (theta, phi) 直接算出，
-        // 赤道附近非常正，越靠近两极越不稳（sinTheta → 0）。
-        Vector3f dir = new Vector3f(dirX, dirY, dirZ);
-        out.dir.set(dirX, dirY, dirZ);
-        float upX, upY, upZ;
-
-        if (r > 1.0E-4F) {
-            float theta = (float) Math.acos(Math.max(-1.0, Math.min(1.0, dirY)));
-            float phi = (float) Math.atan2(dirZ, dirX);
-            float sinTheta = (float) Math.sin(theta);
-            float cosTheta = (float) Math.cos(theta);
-            float sinPhi = (float) Math.sin(phi);
-            float cosPhi = (float) Math.cos(phi);
-
-            upX = -cosTheta * cosPhi;
-            upY = sinTheta;
-            upZ = -cosTheta * sinPhi;
-
-            // ---- 极点：整段用同一个常量朝向，什么都不依赖 ----
-            // 之前用"方位角的极限方向"，虽然不含相机，但会随粒子自身的 φ 变，
-            // 极点那几颗之间仍会互相错开。这里直接钉死成世界 +Z（再正交化一下），
-            // 不带任何方位角/相机信息：落进极点带的粒子朝向完全一致、完全固定。
-            if (sinTheta < POLE_SIN_THETA) {
-                upX = 0.0F;
-                upY = 0.0F;
-                upZ = 1.0F;
-            }
-        } else {
-            // dir 退化：固定朝向
-            upX = 0.0F;
-            upY = 0.0F;
-            upZ = 1.0F;
-        }
-
-        Vector3f up = new Vector3f(upX, upY, upZ);
-        up.fma(-dir.dot(up), dir);                          // 严格垂直于法线
-        if (up.lengthSquared() < 1.0E-6F) {
-            up.set(0.0F, 0.0F, 1.0F);
-            up.fma(-dir.dot(up), dir);
-        }
-        up.normalize();
-
+        cellRight(particle, age, out.right);
+        Vector3f up = out.right.cross(dir, new Vector3f());
         out.up.set(up);
-        dir.cross(up, out.right);
-        out.right.normalize();
+
+        if (breaking) {
+            // 碎片翻滚：绕自身法线自旋，right/up 在这个平面内转一个角度。
+            // 两套立体网格都拿这组基向量建面，所以转的是同一件事。
+            float ang = ShieldBreakAnim.spin(particle, age);
+            float ca = (float) Math.cos(ang);
+            float sa = (float) Math.sin(ang);
+            out.up.set(up).mul(ca).fma(sa, out.right);
+            out.right.mul(ca).fma(-sa, up);
+        }
         return true;
     }
 

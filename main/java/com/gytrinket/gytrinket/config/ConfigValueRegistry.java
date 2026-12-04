@@ -140,6 +140,9 @@ public final class ConfigValueRegistry {
         // 合成禁用
         i("crafting_disable.disableCraftingMode", GROUP_MECHANICS,
                 () -> Config.DISABLE_CRAFTING_MODE.get(), v -> Config.DISABLE_CRAFTING_MODE.set((int) Math.round(v)), 0, 2);
+        b("equipment.curiosShieldSlotOnly", GROUP_MECHANICS,
+                () -> Config.CURIOS_SHIELD_SLOT_ONLY.get() ? 1.0 : 0.0,
+                v -> Config.CURIOS_SHIELD_SLOT_ONLY.set(v != 0.0));
 
         // 随机构建系统（构建池）
         b("random_build.enabled", GROUP_MECHANICS, () -> Config.RANDOM_BUILD_ENABLED.get() ? 1.0 : 0.0, v -> Config.RANDOM_BUILD_ENABLED.set(v != 0.0));

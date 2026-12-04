@@ -1,25 +1,50 @@
 package com.gytrinket.gytrinket.core.entity.construct.drone.client.renderer;
 
+import com.gytrinket.gytrinket.client.compat.ShaderModCompat;
+import com.gytrinket.gytrinket.client.shader.ModShaders;
+import com.mojang.blaze3d.pipeline.RenderTarget;
+import com.mojang.blaze3d.platform.GlStateManager;
+import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.blaze3d.vertex.BufferBuilder;
+import com.mojang.blaze3d.vertex.BufferUploader;
+import com.mojang.blaze3d.vertex.DefaultVertexFormat;
+import com.mojang.blaze3d.vertex.MeshData;
+import com.mojang.blaze3d.vertex.Tesselator;
+import com.mojang.blaze3d.vertex.VertexFormat;
+import com.mojang.blaze3d.vertex.VertexSorting;
+import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.ShaderInstance;
 import net.minecraft.world.entity.projectile.ThrowableItemProjectile;
+import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
+import org.joml.Matrix4f;
+import org.joml.Matrix4fStack;
+import org.joml.Vector3f;
 
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.Map;
 
 /**
- * 无人机子弹拖尾管理器。
+ * 无人机子弹 / 爆破弹拖尾管理器。
  * <p>
- * 维护每颗活跃子弹对应的 {@link DroneBulletTrail}。
- * 使用全局渲染事件驱动，即使子弹实体被移除，拖尾仍能继续渲染到最终位置。
+ * 维护所有活跃子弹的 {@link DroneBulletTrail}，单次合批渲染全部全视角光带，
+ * 同时兼容原生管线与 Iris 光影（AFTER_PARTICLES 保存矩阵 → AFTER_LEVEL 采样场景深度合成）。
  */
 public class DroneBulletTrailManager {
     private static final Map<ThrowableItemProjectile, DroneBulletTrail> trailMap = new HashMap<>();
 
+    // Iris 光影双阶段缓存
+    private static Matrix4f savedProjectionMatrix = null;
+    private static Matrix4f savedModelViewMatrix = null;
+    private static Vec3 savedCameraPos = null;
+    private static Vec3 savedCamRight = null;
+    private static Vec3 savedCamUp = null;
+    private static float savedPartialTicks = 0.0F;
+
     /**
-     * 注册子弹的拖尾（由DroneBulletRenderer调用）。
-     * 若该子弹尚未有拖尾对象则创建一个。
+     * 注册子弹的拖尾（由 DroneBulletRenderer 调用）。
      */
     public static void registerTrail(ThrowableItemProjectile bullet) {
         registerTrail(bullet, TrailType.DRONE_BULLET);
@@ -30,37 +55,186 @@ public class DroneBulletTrailManager {
         trailMap.computeIfAbsent(bullet, b -> new DroneBulletTrail(b, trailType));
     }
 
+    public static void clear() {
+        trailMap.clear();
+        savedProjectionMatrix = null;
+        savedModelViewMatrix = null;
+        savedCameraPos = null;
+        savedCamRight = null;
+        savedCamUp = null;
+    }
+
     /**
-     * 全局渲染事件：渲染所有活跃的拖尾，并处理分离逻辑。
+     * 全局渲染事件：合批渲染所有活跃拖尾，并处理分离与 Iris 兼容。
      */
     public static void onRenderLevelLast(RenderLevelStageEvent event) {
-        if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_PARTICLES) return;
-        if (trailMap.isEmpty()) return;
+        RenderLevelStageEvent.Stage stage = event.getStage();
+        if (stage != RenderLevelStageEvent.Stage.AFTER_PARTICLES
+                && stage != RenderLevelStageEvent.Stage.AFTER_WEATHER
+                && stage != RenderLevelStageEvent.Stage.AFTER_LEVEL) {
+            return;
+        }
+        if (trailMap.isEmpty() || ShaderModCompat.isRenderingShadows()) return;
 
         Minecraft mc = Minecraft.getInstance();
         if (mc.level == null) return;
 
-        float partialTicks = event.getPartialTick().getGameTimeDeltaPartialTick(false);
+        boolean shaderActive = ShaderModCompat.isShaderPackInUse();
 
-        // 遍历所有拖尾，检测子弹是否已移除并触发分离
+        if (shaderActive) {
+            if (stage == RenderLevelStageEvent.Stage.AFTER_PARTICLES) {
+                float partialTicks = event.getPartialTick().getGameTimeDeltaPartialTick(false);
+                updateTrails(partialTicks);
+                if (trailMap.isEmpty()) return;
+
+                Camera camera = event.getCamera();
+                Vector3f left = camera.getLeftVector();
+                Vector3f up = camera.getUpVector();
+                savedProjectionMatrix = new Matrix4f(RenderSystem.getProjectionMatrix());
+                savedModelViewMatrix = new Matrix4f(RenderSystem.getModelViewStack());
+                savedCameraPos = camera.getPosition();
+                savedCamRight = new Vec3(-left.x(), -left.y(), -left.z()).normalize();
+                savedCamUp = new Vec3(up.x(), up.y(), up.z()).normalize();
+                savedPartialTicks = partialTicks;
+            } else if (stage == RenderLevelStageEvent.Stage.AFTER_LEVEL) {
+                renderBatchedIris(mc);
+            }
+        } else if (stage == RenderLevelStageEvent.Stage.AFTER_WEATHER) {
+            float partialTicks = event.getPartialTick().getGameTimeDeltaPartialTick(false);
+            updateTrails(partialTicks);
+            if (trailMap.isEmpty()) return;
+
+            Camera camera = event.getCamera();
+            Vector3f left = camera.getLeftVector();
+            Vector3f up = camera.getUpVector();
+            Vec3 cameraPos = camera.getPosition();
+            Vec3 camRight = new Vec3(-left.x(), -left.y(), -left.z()).normalize();
+            Vec3 camUp = new Vec3(up.x(), up.y(), up.z()).normalize();
+            renderBatchedVanilla(mc, cameraPos, camRight, camUp, partialTicks);
+        }
+    }
+
+    private static void updateTrails(float partialTicks) {
         Iterator<Map.Entry<ThrowableItemProjectile, DroneBulletTrail>> it = trailMap.entrySet().iterator();
         while (it.hasNext()) {
             Map.Entry<ThrowableItemProjectile, DroneBulletTrail> entry = it.next();
             DroneBulletTrail trail = entry.getValue();
 
-            if (entry.getKey().isRemoved()) {
-                if (!trail.isDetached()) {
-                    trail.detach();
-                }
+            if (entry.getKey().isRemoved() && !trail.isDetached()) {
+                trail.detach();
             }
 
-            // 渲染拖尾
-            trail.render(partialTicks);
+            trail.updateFrame(partialTicks);
 
-            // 移除已完成的拖尾
             if (trail.shouldBeRemoved()) {
                 it.remove();
             }
+        }
+    }
+
+    private static void renderBatchedVanilla(Minecraft mc, Vec3 cameraPos, Vec3 camRight, Vec3 camUp, float partialTicks) {
+        ShaderInstance shader = ModShaders.getBulletTrailShader();
+        if (shader == null) return;
+
+        BufferBuilder buffer = Tesselator.getInstance().begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_TEX_COLOR);
+        for (DroneBulletTrail trail : trailMap.values()) {
+            trail.appendVertices(buffer, cameraPos, camRight, camUp, partialTicks);
+        }
+        MeshData mesh = buffer.build();
+        if (mesh == null) return;
+
+        RenderTarget main = mc.getMainRenderTarget();
+        setUniformSafe(shader, "ViewportSize", (float) main.width, (float) main.height);
+        setUniformSafe(shader, "UseSceneDepth", 0.0F);
+
+        RenderSystem.enableBlend();
+        RenderSystem.blendFuncSeparate(
+                GlStateManager.SourceFactor.ONE, GlStateManager.DestFactor.ONE_MINUS_SRC_ALPHA,
+                GlStateManager.SourceFactor.ZERO, GlStateManager.DestFactor.ONE);
+        RenderSystem.enableDepthTest();
+        RenderSystem.depthMask(false);
+        RenderSystem.disableCull();
+
+        try {
+            RenderSystem.setShader(() -> shader);
+            BufferUploader.drawWithShader(mesh);
+        } finally {
+            RenderSystem.depthMask(true);
+            RenderSystem.enableCull();
+            RenderSystem.defaultBlendFunc();
+            RenderSystem.disableBlend();
+        }
+    }
+
+    private static void renderBatchedIris(Minecraft mc) {
+        if (savedProjectionMatrix == null || savedModelViewMatrix == null
+                || savedCameraPos == null || savedCamRight == null || savedCamUp == null) {
+            return;
+        }
+        ShaderInstance shader = ModShaders.getBulletTrailShader();
+        if (shader == null) return;
+
+        BufferBuilder buffer = Tesselator.getInstance().begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_TEX_COLOR);
+        for (DroneBulletTrail trail : trailMap.values()) {
+            trail.appendVertices(buffer, savedCameraPos, savedCamRight, savedCamUp, savedPartialTicks);
+        }
+        MeshData mesh = buffer.build();
+        if (mesh == null) return;
+
+        RenderTarget main = mc.getMainRenderTarget();
+        int irisDepth = ShaderModCompat.getIrisNoHandDepthTexture();
+        if (irisDepth <= 0) irisDepth = ShaderModCompat.getIrisDepthTexture();
+
+        Matrix4f prevProj = new Matrix4f(RenderSystem.getProjectionMatrix());
+        Matrix4fStack mvStack = RenderSystem.getModelViewStack();
+        mvStack.pushMatrix();
+
+        try {
+            RenderSystem.setProjectionMatrix(savedProjectionMatrix, VertexSorting.DISTANCE_TO_ORIGIN);
+            mvStack.identity();
+            mvStack.mul(savedModelViewMatrix);
+            RenderSystem.applyModelViewMatrix();
+
+            setUniformSafe(shader, "ViewportSize", (float) main.width, (float) main.height);
+            if (irisDepth > 0) {
+                shader.setSampler("SceneDepth", irisDepth);
+                setUniformSafe(shader, "UseSceneDepth", 1.0F);
+                RenderSystem.disableDepthTest();
+            } else {
+                setUniformSafe(shader, "UseSceneDepth", 0.0F);
+                RenderSystem.enableDepthTest();
+            }
+
+            RenderSystem.enableBlend();
+            RenderSystem.blendFuncSeparate(
+                    GlStateManager.SourceFactor.ONE, GlStateManager.DestFactor.ONE_MINUS_SRC_ALPHA,
+                    GlStateManager.SourceFactor.ZERO, GlStateManager.DestFactor.ONE);
+            RenderSystem.depthMask(false);
+            RenderSystem.disableCull();
+
+            RenderSystem.setShader(() -> shader);
+            BufferUploader.drawWithShader(mesh);
+        } finally {
+            RenderSystem.enableDepthTest();
+            RenderSystem.depthMask(true);
+            RenderSystem.enableCull();
+            RenderSystem.defaultBlendFunc();
+            RenderSystem.disableBlend();
+            mvStack.popMatrix();
+            RenderSystem.applyModelViewMatrix();
+            RenderSystem.setProjectionMatrix(prevProj, VertexSorting.DISTANCE_TO_ORIGIN);
+        }
+    }
+
+    private static void setUniformSafe(ShaderInstance shader, String name, float value) {
+        if (shader.getUniform(name) != null) {
+            shader.getUniform(name).set(value);
+        }
+    }
+
+    private static void setUniformSafe(ShaderInstance shader, String name, float v0, float v1) {
+        if (shader.getUniform(name) != null) {
+            shader.getUniform(name).set(v0, v1);
         }
     }
 }

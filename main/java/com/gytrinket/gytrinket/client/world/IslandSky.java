@@ -252,9 +252,7 @@ public final class IslandSky {
         setUniform(shader, "SkyHorizonElev", (float) horizonElev);
         setUniform(shader, "SkyFogColor", (float) FOG_COLOR.x,
                 (float) FOG_COLOR.y, (float) FOG_COLOR.z);
-        if (depthTexture > 0) {
-            RenderSystem.setShaderTexture(0, depthTexture);
-        }
+        shader.setSampler("SkyDepth", Math.max(depthTexture, 0));
 
         // Depth buffer now contains all solid/cutout terrain.  The sky quad is
         // emitted at NDC z = 1, so LEQUAL passes only where the depth buffer

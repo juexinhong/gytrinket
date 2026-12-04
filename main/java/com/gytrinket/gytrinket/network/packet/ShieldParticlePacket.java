@@ -1,5 +1,6 @@
 package com.gytrinket.gytrinket.network.packet;
 
+import net.minecraft.world.phys.Vec3;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.network.codec.StreamCodec;
@@ -53,17 +54,26 @@ public record ShieldParticlePacket(
 
     public static void handle(ShieldParticlePacket payload, IPayloadContext context) {
         context.enqueueWork(() -> {
-            if (payload.delayTicks > 0) {
-                com.gytrinket.gytrinket.client.effect.particle.ShieldParticleTimerManager.getInstance()
-                    .addPendingParticle(payload.entityId, payload.originOffsetX, payload.originOffsetY, payload.originOffsetZ,
-                        payload.offsetX, payload.offsetY, payload.offsetZ,
-                        payload.dirX, payload.dirY, payload.dirZ, payload.delayTicks, payload.burstId);
-            } else {
-                com.gytrinket.gytrinket.client.effect.particle.ShieldParticleRenderManager.getInstance()
-                    .addParticle(payload.entityId, payload.originOffsetX, payload.originOffsetY, payload.originOffsetZ,
-                        payload.offsetX, payload.offsetY, payload.offsetZ,
-                        payload.dirX, payload.dirY, payload.dirZ, payload.burstId);
+            if (payload.burstId != 0 || (com.gytrinket.gytrinket.config.ClientConfig.isLoaded()
+                    && com.gytrinket.gytrinket.config.ClientConfig.SHIELD_IDLE_PARTICLE_ENABLED.get())) {
+                spawn(payload);
             }
         });
+    }
+
+    static void spawn(ShieldParticlePacket payload) {
+        spawn(payload, null);
+    }
+
+    static void spawn(ShieldParticlePacket payload, Vec3 ringAxis) {
+        if (payload.delayTicks > 0) {
+            com.gytrinket.gytrinket.client.effect.particle.ShieldParticleTimerManager.getInstance()
+                .addPendingParticle(payload, ringAxis);
+        } else {
+            com.gytrinket.gytrinket.client.effect.particle.ShieldParticleRenderManager.getInstance()
+                .addParticle(payload.entityId, payload.originOffsetX, payload.originOffsetY, payload.originOffsetZ,
+                    payload.offsetX, payload.offsetY, payload.offsetZ,
+                    payload.dirX, payload.dirY, payload.dirZ, payload.burstId, 0, ringAxis);
+        }
     }
 }

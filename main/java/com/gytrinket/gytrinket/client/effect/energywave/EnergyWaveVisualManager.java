@@ -29,12 +29,12 @@ public class EnergyWaveVisualManager {
     public static final int TOTAL_DURATION_TICKS = GROWTH_TICKS + EXPAND_TICKS;
     public static final float END_SCALE = 3.5f;
 
-    /** 默认颜色方案：黄→橙→红 */
+    /** 默认颜色方案：通透金阳炽焰色系（白炽日金 → 亮琥珀金 → 炽橘橙 → 熔岩赤橙，杜绝发粉/发脏） */
     private static final float[] DEFAULT_COLORS = {
-        0.9f, 0.9f, 0.0f, 1.0f,   // center: bright yellow
-        0.9f, 0.6f, 0.0f, 0.8f,   // color: orange
-        0.9f, 0.35f, 0.0f, 0.7f,  // outer: red-orange
-        0.9f, 0.35f, 0.0f, 0.7f   // bloom: red-orange
+        1.00f, 0.95f, 0.34f, 1.00f,  // center: radiant sunlight gold-yellow (blazing solar white at root)
+        1.00f, 0.66f, 0.08f, 0.94f,  // color: luminous golden amber-orange
+        0.98f, 0.28f, 0.03f, 0.84f,  // outer: rich molten crimson-orange tip (zero salmon-pink)
+        1.00f, 0.46f, 0.05f, 0.70f   // bloom: warm golden-tangerine outer aura
     };
 
     /** 蓝色颜色方案：亮蓝→深蓝→蓝紫 */
@@ -192,12 +192,13 @@ public class EnergyWaveVisualManager {
         float targetOuterHW = SWARM_WIDTH_COEFF * scale * 0.1f * SWARM_OUTER_WIDTH_MULT;
         float targetOuterLen = SWARM_LENGTH_COEFF * scale * 0.1f * SWARM_OUTER_LENGTH_MULT;
 
-        waves.add(new WaveVisualData(entityId, -1, x, y, z, dirX, dirY, dirZ, isRepair, currentTime,
+        // 蜂群能量波一旦发出即固定在发射点与初始朝向，不再跟随蜂群转向或移动
+        waves.add(new WaveVisualData(-1, -1, x, y, z, dirX, dirY, dirZ, isRepair, currentTime,
             targetCenterHW, targetCenterLen, targetColorHW, targetColorLen, targetOuterHW, targetOuterLen,
-            0.9f, 0.9f, 0.0f, 1.0f,   // center color
-            0.9f, 0.6f, 0.0f, 0.8f,   // color layer
-            0.9f, 0.35f, 0.0f, 0.7f,  // outer layer
-            0.9f, 0.35f, 0.0f, 0.7f,  // bloom color
+            DEFAULT_COLORS[0], DEFAULT_COLORS[1], DEFAULT_COLORS[2], DEFAULT_COLORS[3],
+            DEFAULT_COLORS[4], DEFAULT_COLORS[5], DEFAULT_COLORS[6], DEFAULT_COLORS[7],
+            DEFAULT_COLORS[8], DEFAULT_COLORS[9], DEFAULT_COLORS[10], DEFAULT_COLORS[11],
+            DEFAULT_COLORS[12], DEFAULT_COLORS[13], DEFAULT_COLORS[14], DEFAULT_COLORS[15],
             END_SCALE, TOTAL_DURATION_TICKS, 0.0f  // 蜂群波尺寸小，使用基础持续时间，无偏移
         ));
     }
@@ -241,25 +242,28 @@ public class EnergyWaveVisualManager {
     public static void addExplosionWave(double x, double y, double z,
                                          double dirX, double dirY, double dirZ,
                                          double splashLength, int positionSyncEntityId, int colorType, double offsetDistance) {
+        if (colorType == 1) {
+            com.gytrinket.gytrinket.client.effect.reflectshield.ReflectShieldVisualManager.addReflectWave(
+                    x, y, z, dirX, dirY, dirZ, splashLength, positionSyncEntityId, offsetDistance);
+            return;
+        }
         long currentTime = Minecraft.getInstance().level != null ? Minecraft.getInstance().level.getGameTime() : 0;
 
-        // 能量波长度 = 溅射长度（与伤害范围一致），长度极限20格
-        double cappedLen = Math.min(splashLength, WAVE_LENGTH_CAP);
-        // 宽度 = 长度/16（宽度极限 = 长度/12）
-        double hw = waveWidth(cappedLen);
+        // 解除能量波爆炸长度与宽度硬上限，按有效溅射长度自由缩放
+        double uncappedLen = Math.max(0.1, splashLength);
+        double hw = waveWidth(uncappedLen);
 
-        float targetCenterHW = (float) (hw * 0.6);
-        float targetCenterLen = (float) (cappedLen * 0.6);
-        float targetColorHW = (float) (hw * 0.8);
-        float targetColorLen = (float) (cappedLen * 0.8);
+        float targetCenterHW = (float) (hw * 0.60);
+        float targetCenterLen = (float) (uncappedLen * 0.64);
+        float targetColorHW = (float) (hw * 0.80);
+        float targetColorLen = (float) (uncappedLen * 0.78);
         float targetOuterHW = (float) hw;
-        float targetOuterLen = (float) cappedLen;
+        float targetOuterLen = (float) uncappedLen;
 
         float[] colors = getColors(colorType);
 
-        // 根据波大小动态计算持续时间：越大存在越久
-        // 基础11 ticks + 中心层长度 × 2.0，使大波有足够时间展示
-        int durationTicks = TOTAL_DURATION_TICKS + Math.round(targetCenterLen * 0.5f);
+        // 根据波大小动态计算持续时间（过大时平滑封顶持续时间，避免超长波滞留过久）
+        int durationTicks = TOTAL_DURATION_TICKS + Math.min(12, Math.round(targetCenterLen * 0.5f));
 
         waves.add(new WaveVisualData(-1, positionSyncEntityId, x, y, z, dirX, dirY, dirZ, false, currentTime,
             targetCenterHW, targetCenterLen, targetColorHW, targetColorLen, targetOuterHW, targetOuterLen,
@@ -269,6 +273,14 @@ public class EnergyWaveVisualManager {
             colors[12], colors[13], colors[14], colors[15], // bloom color
             EXPLOSION_END_SCALE, durationTicks, (float) offsetDistance
         ));
+    }
+
+    public static void clear() {
+        waves.clear();
+        DYNAMIC_WAVES.clear();
+        savedProjectionMatrix = null;
+        savedModelViewMatrix = null;
+        savedPoseStackMatrix = null;
     }
 
     /**
@@ -282,6 +294,10 @@ public class EnergyWaveVisualManager {
      * 导致颜色无法写入。AFTER_LEVEL 阶段 shouldOverrideShaders()=false，colorMask 不受影响。
      */
     public static void onRenderLevelLast(RenderLevelStageEvent event) {
+        RenderLevelStageEvent.Stage stage = event.getStage();
+        if (stage != RenderLevelStageEvent.Stage.AFTER_PARTICLES
+                && stage != RenderLevelStageEvent.Stage.AFTER_WEATHER
+                && stage != RenderLevelStageEvent.Stage.AFTER_LEVEL) return;
         Minecraft mc = Minecraft.getInstance();
         if (mc.level == null) return;
 
@@ -296,22 +312,18 @@ public class EnergyWaveVisualManager {
 
         if (shaderActive) {
             // 光影模式：两阶段矩阵保存/恢复（与1.20.1对齐）
-            if (event.getStage() == RenderLevelStageEvent.Stage.AFTER_PARTICLES) {
-                // Iris composite之前：保存正确的矩阵状态
+            if (stage == RenderLevelStageEvent.Stage.AFTER_PARTICLES) {
                 savedProjectionMatrix = new Matrix4f(RenderSystem.getProjectionMatrix());
                 savedModelViewMatrix = new Matrix4f(RenderSystem.getModelViewStack());
                 savedPoseStackMatrix = new Matrix4f(event.getPoseStack().last().pose());
-            } else if (event.getStage() == RenderLevelStageEvent.Stage.AFTER_LEVEL) {
-                // Iris composite之后：使用保存的矩阵渲染
+            } else if (stage == RenderLevelStageEvent.Stage.AFTER_LEVEL) {
                 EnergyWaveVolumetricRenderer.renderWavesWithSavedMatrices(
                         event, waves,
                         savedProjectionMatrix, savedModelViewMatrix, savedPoseStackMatrix);
             }
-        } else {
-            // 非光影模式：直接在AFTER_PARTICLES渲染
-            if (event.getStage() == RenderLevelStageEvent.Stage.AFTER_PARTICLES) {
-                EnergyWaveVolumetricRenderer.renderWaves(event, waves);
-            }
+        } else if (stage == RenderLevelStageEvent.Stage.AFTER_WEATHER) {
+            // 非光影模式：在 AFTER_WEATHER（云层之后）配合 SceneDepth 深度遮挡渲染，杜绝远方云层切割能量波
+            EnergyWaveVolumetricRenderer.renderWaves(event, waves);
         }
     }
 

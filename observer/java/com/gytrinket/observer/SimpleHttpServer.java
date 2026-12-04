@@ -1,11 +1,10 @@
 package com.gytrinket.observer;
 
-import java.io.BufferedReader;
+import java.io.BufferedInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.Closeable;
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
@@ -16,6 +15,7 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 
 /**
  * 极简 HTTP/1.1 服务（无第三方依赖，避开 jdk.httpserver 模块解析问题）。
@@ -23,13 +23,22 @@ import java.util.concurrent.Executors;
  */
 public final class SimpleHttpServer implements Closeable {
 
-    public record Response(int status, String contentType, byte[] body) {
+    public record Response(int status, String contentType, byte[] body, Runnable afterSend) {
+        public Response(int status, String contentType, byte[] body) {
+            this(status, contentType, body, null);
+        }
+
         public static Response text(String text) {
             return new Response(200, "text/plain; charset=utf-8", text.getBytes(StandardCharsets.UTF_8));
         }
 
         public static Response json(String json) {
             return new Response(200, "application/json; charset=utf-8", json.getBytes(StandardCharsets.UTF_8));
+        }
+
+        /** Runs only after the complete HTTP response has been successfully written and flushed. */
+        public static Response jsonAfterSend(String json, Runnable afterSend) {
+            return new Response(200, "application/json; charset=utf-8", json.getBytes(StandardCharsets.UTF_8), afterSend);
         }
 
         public static Response error(int status, String message) {
@@ -49,8 +58,13 @@ public final class SimpleHttpServer implements Closeable {
     public SimpleHttpServer(int port, Map<String, Handler> routes) throws IOException {
         this.routes = new HashMap<>(routes);
         this.socket = new ServerSocket();
-        this.socket.setReuseAddress(true);
-        this.socket.bind(new InetSocketAddress("127.0.0.1", port));
+        try {
+            socket.setReuseAddress(true);
+            socket.bind(new InetSocketAddress("127.0.0.1", port));
+        } catch (IOException exception) {
+            socket.close();
+            throw exception;
+        }
         Thread thread = new Thread(this::acceptLoop, "observer-http-" + port);
         thread.setDaemon(true);
         thread.start();
@@ -61,7 +75,11 @@ public final class SimpleHttpServer implements Closeable {
         while (running) {
             try {
                 Socket client = socket.accept();
-                executor.submit(() -> serve(client));
+                try {
+                    executor.execute(() -> serve(client));
+                } catch (RejectedExecutionException stopped) {
+                    client.close();
+                }
             } catch (IOException exception) {
                 if (running) {
                     ObserverMod.LOGGER.warn("[observer] accept failed: {}", exception.toString());
@@ -72,36 +90,25 @@ public final class SimpleHttpServer implements Closeable {
 
     private void serve(Socket client) {
         try (Socket socket = client) {
-            InputStream in = socket.getInputStream();
+            InputStream in = new BufferedInputStream(socket.getInputStream());
             OutputStream out = socket.getOutputStream();
-            BufferedReader reader = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8));
-            String requestLine = reader.readLine();
+            String requestLine = readLine(in);
             if (requestLine == null || requestLine.isEmpty()) {
                 return;
             }
             String[] parts = requestLine.split(" ");
-            String method = parts[0];
             String target = parts.length > 1 ? parts[1] : "/";
             int contentLength = 0;
             String header;
-            while ((header = reader.readLine()) != null && !header.isEmpty()) {
-                if (header.toLowerCase().startsWith("content-length:")) {
+            while ((header = readLine(in)) != null && !header.isEmpty()) {
+                if (header.regionMatches(true, 0, "Content-Length:", 0, 15)) {
                     contentLength = Integer.parseInt(header.substring(15).trim());
                 }
             }
-            String body = "";
-            if (contentLength > 0) {
-                char[] buffer = new char[contentLength];
-                int read = 0;
-                while (read < contentLength) {
-                    int n = reader.read(buffer, read, contentLength - read);
-                    if (n < 0) {
-                        break;
-                    }
-                    read += n;
-                }
-                body = new String(buffer, 0, read);
-            }
+            if (contentLength < 0) throw new IOException("Negative Content-Length");
+            byte[] bytes = in.readNBytes(contentLength);
+            if (bytes.length != contentLength) throw new IOException("Incomplete request body");
+            String body = new String(bytes, StandardCharsets.UTF_8);
             String path = target;
             String queryString = "";
             int question = target.indexOf('?');
@@ -130,8 +137,20 @@ public final class SimpleHttpServer implements Closeable {
             out.write(head.getBytes(StandardCharsets.US_ASCII));
             out.write(payload);
             out.flush();
+            if (response.afterSend() != null) {
+                response.afterSend().run();
+            }
         } catch (Exception ignored) {
         }
+    }
+
+    private static String readLine(InputStream in) throws IOException {
+        ByteArrayOutputStream line = new ByteArrayOutputStream();
+        int b;
+        while ((b = in.read()) != -1 && b != '\n') {
+            if (b != '\r') line.write(b);
+        }
+        return b == -1 && line.size() == 0 ? null : line.toString(StandardCharsets.ISO_8859_1);
     }
 
     private static Map<String, String> parseQuery(String queryString) {

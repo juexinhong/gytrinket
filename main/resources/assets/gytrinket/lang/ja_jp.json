@@ -389,6 +389,18 @@
   "message.gytrinket.upgrade.materials_returned": "アップグレード素材を返却しました",
 
   "screen.gytrinket.player_panel": "プレイヤーパネル",
+  "screen.gytrinket.no_active_attributes": "有効な属性なし",
+  "screen.gytrinket.item_disabled": "[無効]",
+  "screen.gytrinket.interceptor_weapon_short": "武器",
+  "config.gytrinket.entry.equipment.curiosShieldSlotOnly": "Curiosの盾スロットのみ",
+  "screen.gytrinket.random_pool": "ランダム候補",
+  "screen.gytrinket.upgrade_points": "強化ポイント",
+  "screen.gytrinket.random_points": "更新ポイント",
+  "screen.gytrinket.token": "トークン",
+  "screen.gytrinket.refresh_pool": "更新",
+  "screen.gytrinket.upgrade_points_real": "実際の強化ポイント：%s",
+  "screen.gytrinket.upgrade_points_cost": "候補からの取得には強化ポイントが%s必要",
+  "screen.gytrinket.token_shift_hint": "Shiftを押しながら強化ポイントを確認",
   "screen.gytrinket.equipped_items": "装備アイテム",
   "screen.gytrinket.attributes": "属性",
   "screen.gytrinket.upgrade_info": "アップグレード情報",
@@ -420,7 +432,6 @@
   "entity.gytrinket.wingman_construct": "ウィングマン",
   "entity.gytrinket.swarm_construct": "スウォーム",
   "entity.gytrinket.drone_bullet": "ドローンの弾丸",
-  "entity.gytrinket.drone_beam": "ドローンビーム",
   "entity.gytrinket.explosive_projectile": "爆発弾",
   "entity.gytrinket.armor_shard": "装甲の破片"
 }

@@ -35,6 +35,7 @@ import java.nio.file.Path;
  * shieldfreeze 0|1          冻结/解冻粒子年龄（固定姿态截图用）
  * shieldage n               把所有粒子年龄固定到第 n 刻
  * shieldburst               立刻生成一次受击粒子
+ * shieldbreak               立刻生成一次护盾破裂粒子（整层壳炸开）
  * shieldstyle n             切换护盾粒子形象（1 水晶 / 2 立体宝石 / 3 平面）
  * shieldrandom 0|1          平面粒子是否随机材质
  * shieldopacity n           粒子全局透明度（0..100）
@@ -233,6 +234,10 @@ public final class ClientConsole {
                 case "shieldburst" -> {
                     ShieldDemoHarness.burst(mc);
                     gytrinket.LOGGER.info("[cmd] shieldburst");
+                }
+                case "shieldbreak" -> {
+                    ShieldDemoHarness.breakBurst(mc);
+                    gytrinket.LOGGER.info("[cmd] shieldbreak");
                 }
                 case "shieldorbit" -> {
                     ShieldDemoHarness.orbit(mc,

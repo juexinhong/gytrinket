@@ -18,6 +18,9 @@ import com.gytrinket.gytrinket.storage.PlayerStoreManager;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.network.PacketDistributor;
@@ -74,7 +77,13 @@ public class NetworkHandler {
         registrar.playToClient(SyncComboCooldownPayload.TYPE, SyncComboCooldownPayload.STREAM_CODEC, SyncComboCooldownPayload::handle);
         registrar.playToClient(SyncAttackStrengthPayload.TYPE, SyncAttackStrengthPayload.STREAM_CODEC, SyncAttackStrengthPayload::handle);
         registrar.playToClient(ShieldParticlePacket.TYPE, ShieldParticlePacket.STREAM_CODEC, ShieldParticlePacket::handle);
+        registrar.optional().playToClient(ShieldDecalsPayload.TYPE, ShieldDecalsPayload.STREAM_CODEC, ShieldDecalsPayload::handle);
+        registrar.optional().playToClient(AmplifierLinksPayload.TYPE, AmplifierLinksPayload.STREAM_CODEC, AmplifierLinksPayload::handle);
+        registrar.optional().playToClient(ShieldRingPayload.TYPE, ShieldRingPayload.STREAM_CODEC, ShieldRingPayload::handle);
+        // 护盾破裂：整层壳一次性炸开（碎片由客户端本地铺）
+        registrar.playToClient(ShieldBreakBurstPacket.TYPE, ShieldBreakBurstPacket.STREAM_CODEC, ShieldBreakBurstPacket::handle);
         registrar.playToClient(SiphonParticlePayload.TYPE, SiphonParticlePayload.STREAM_CODEC, SiphonParticlePayload::handle);
+        registrar.optional().playToClient(SiphonInfallPayload.TYPE, SiphonInfallPayload.STREAM_CODEC, SiphonInfallPayload::handle);
         registrar.playToClient(SyncPlayerDataSnapshotPayload.TYPE, SyncPlayerDataSnapshotPayload.STREAM_CODEC, SyncPlayerDataSnapshotPayload::handle);
         registrar.playToClient(ResponsePanelDataPayload.TYPE, ResponsePanelDataPayload.STREAM_CODEC, ResponsePanelDataPayload::handle);
         registrar.playToClient(ResponseConfigDataPayload.TYPE, ResponseConfigDataPayload.STREAM_CODEC, ResponseConfigDataPayload::handle);
@@ -83,6 +92,8 @@ public class NetworkHandler {
         registrar.playToClient(ChargedSweepParticlePacket.TYPE, ChargedSweepParticlePacket.STREAM_CODEC, ChargedSweepParticlePacket::handle);
         registrar.playToClient(SwarmEnergyWavePayload.TYPE, SwarmEnergyWavePayload.STREAM_CODEC, SwarmEnergyWavePayload::handle);
         registrar.playToClient(EnergyWaveExplosionPayload.TYPE, EnergyWaveExplosionPayload.STREAM_CODEC, EnergyWaveExplosionPayload::handle);
+        registrar.playToClient(ReflectShieldWavePayload.TYPE, ReflectShieldWavePayload.STREAM_CODEC, ReflectShieldWavePayload::handle);
+        registrar.playToClient(DroneBeamPayload.TYPE, DroneBeamPayload.STREAM_CODEC, DroneBeamPayload::handle);
         // 模拟爆炸贴图特效
         registrar.playToClient(SimulatedExplosionFXPayload.TYPE, SimulatedExplosionFXPayload.STREAM_CODEC, SimulatedExplosionFXPayload::handle);
 
@@ -104,6 +115,7 @@ public class NetworkHandler {
         registrar.playToServer(ClientSyncRequestPayload.TYPE, ClientSyncRequestPayload.STREAM_CODEC, ClientSyncRequestPayload::handle);
         registrar.playToServer(SetInterceptorAmmoPayload.TYPE, SetInterceptorAmmoPayload.STREAM_CODEC, SetInterceptorAmmoPayload::handle);
         registrar.playToServer(GhostFuselageAttackPayload.TYPE, GhostFuselageAttackPayload.STREAM_CODEC, GhostFuselageAttackPayload::handle);
+        registrar.playToServer(ArchitectSelfDestructPayload.TYPE, ArchitectSelfDestructPayload.STREAM_CODEC, ArchitectSelfDestructPayload::handle);
         registrar.playToServer(RequestRandomBuildPayload.TYPE, RequestRandomBuildPayload.STREAM_CODEC, RequestRandomBuildPayload::handle);
         registrar.playToServer(RandomBuildEquipPayload.TYPE, RandomBuildEquipPayload.STREAM_CODEC, RandomBuildEquipPayload::handle);
         registrar.playToServer(RequestRefreshRandomPoolPayload.TYPE, RequestRefreshRandomPoolPayload.STREAM_CODEC, RequestRefreshRandomPoolPayload::handle);
@@ -127,6 +139,26 @@ public class NetworkHandler {
         return ++shieldBurstCounter;
     }
 
+    public static void sendShieldRing(Entity anchor, double originHeight, Vec3 direction, int burstId, boolean inward) {
+        if (!(anchor.level() instanceof ServerLevel level)) return;
+        ShieldRingPayload ring = new ShieldRingPayload(anchor.getId(), originHeight, direction,
+                burstId, inward, Config.SHIELD_RING_STAGGER.get());
+        List<ServerPlayer> viewers = level.getChunkSource().chunkMap.getPlayersWatching(anchor);
+        List<ShieldParticlePacket> legacy = new ArrayList<>();
+        for (ServerPlayer viewer : viewers) sendRingToViewer(viewer, ring, legacy);
+        if (anchor instanceof ServerPlayer self) sendRingToViewer(self, ring, legacy);
+    }
+
+    private static void sendRingToViewer(ServerPlayer viewer, ShieldRingPayload ring, List<ShieldParticlePacket> legacy) {
+        if (viewer.connection.hasChannel(ShieldRingPayload.TYPE)) {
+            PacketDistributor.sendToPlayer(viewer, ring);
+            return;
+        }
+        // Peers without the optional ring channel understand the original point packets.
+        if (legacy.isEmpty()) ring.forEachParticle(legacy::add);
+        for (ShieldParticlePacket point : legacy) PacketDistributor.sendToPlayer(viewer, point);
+    }
+
     public static void sendShieldParticleToPlayer(ServerPlayer player, net.minecraft.world.entity.Entity trackedEntity,
                                                    double x, double y, double z,
                                                    double dirX, double dirY, double dirZ,
@@ -139,12 +171,29 @@ public class NetworkHandler {
         double offsetY = y - originY;
         double offsetZ = z - originZ;
 
-        PacketDistributor.sendToPlayersTrackingEntityAndSelf(player,
+        PacketDistributor.sendToPlayersTrackingEntityAndSelf(trackedEntity,
             new ShieldParticlePacket(trackedEntity.getId(), originOffsetX, originOffsetY, originOffsetZ, offsetX, offsetY, offsetZ, dirX, dirY, dirZ, delayTicks, burstId));
     }
 
+    /**
+     * 护盾破裂：把"整层壳炸开"这件事发给能看到该实体的所有人（含玩家自己）。
+     *
+     * @param shieldOwner   护盾持有者
+     * @param trackedEntity 碎片锚定的主体（护盾球心所在实体）
+     * @param dirX          冲击方向（球心 → 受击点），无方向传 0
+     */
+    public static void sendShieldBreakBurst(ServerPlayer shieldOwner,
+                                            net.minecraft.world.entity.Entity trackedEntity,
+                                            double centerX, double centerY, double centerZ,
+                                            double dirX, double dirY, double dirZ,
+                                            int burstId, int seed) {
+        PacketDistributor.sendToPlayersTrackingEntityAndSelf(trackedEntity,
+            new ShieldBreakBurstPacket(trackedEntity.getId(), centerX, centerY, centerZ,
+                dirX, dirY, dirZ, burstId, seed));
+    }
+
     public static void sendShieldSyncToPlayer(ServerPlayer player, double currentShield, double maxShield) {
-        PacketDistributor.sendToPlayer(player, buildShieldSyncMessage(player, currentShield, maxShield));
+        ShieldVisualSync.markDirty(player, currentShield, maxShield);
     }
 
     /** 构建护盾同步消息：按物品实例聚合护盾类型状态（同 itemId 多件：aura 取或、siphon 求和、amplification 取最大） */
@@ -167,10 +216,12 @@ public class NetworkHandler {
                 if (com.gytrinket.gytrinket.core.shield.type.AuraShieldType.isAuraDamagingForItem(uuid, itemId)) state.auraDamaging = true;
                 state.auraRadius = DefsManager.resolveShieldTypeValueForItem(player.getServer(), itemId,
                         "aura", "radius", com.gytrinket.gytrinket.core.defs.ShieldValueDefs.defaultValueOf("aura", "radius", 3.5)) * shieldEffectRadius;
-            } else if ("siphon".equals(typeName)) {
+            } else if ("siphon".equals(typeName) && !ShieldManager.isInstancePoolEmpty(uuid, itemId, typeName)) {
                 state.siphonStacks += com.gytrinket.gytrinket.core.shield.type.SiphonShieldType.getSiphonStacksForItem(uuid, itemId);
-                state.siphonRadius = DefsManager.resolveShieldTypeValueForItem(player.getServer(), itemId,
-                        "siphon", "radius", com.gytrinket.gytrinket.core.defs.ShieldValueDefs.defaultValueOf("siphon", "radius", 4.0)) * shieldEffectRadius;
+                if (com.gytrinket.gytrinket.core.shield.type.SiphonShieldType.isSiphoningForItem(uuid, itemId)) {
+                    state.siphonRadius = DefsManager.resolveShieldTypeValueForItem(player.getServer(), itemId,
+                            "siphon", "radius", com.gytrinket.gytrinket.core.defs.ShieldValueDefs.defaultValueOf("siphon", "radius", 4.0)) * shieldEffectRadius;
+                }
             } else if ("amplification".equals(typeName)) {
                 state.amplificationProgress = Math.max(state.amplificationProgress,
                     com.gytrinket.gytrinket.core.shield.type.AmplificationShieldType.getProgressForItem(uuid, itemId));
@@ -184,10 +235,11 @@ public class NetworkHandler {
         for (com.gytrinket.gytrinket.core.shield.ShieldInstance inst : com.gytrinket.gytrinket.core.shield.ShieldManager.getInstances(uuid)) {
             instances.add(new SyncShieldPayload.InstanceShieldData(
                     inst.getItemId(), inst.getShieldTypeName() == null ? "" : inst.getShieldTypeName(),
-                    inst.getCurrentShield(), inst.getMaxShield(), inst.isBroken(),
+                    inst.getCurrentShield(), inst.getMaxShield(), inst.getLockedShield(), inst.isBroken(),
                     inst.getCooldownProgress(), inst.getMaxCooldown()));
         }
-        return new SyncShieldPayload(currentShield, maxShield, currentCooldown, maxCooldown, adaptiveArmorReduction,
+        double lockedShield = com.gytrinket.gytrinket.core.shield.ShieldManager.getLockedShield(uuid);
+        return new SyncShieldPayload(currentShield, maxShield, lockedShield, currentCooldown, maxCooldown, adaptiveArmorReduction,
             protectedEntityIds, new ArrayList<>(byItem.values()), instances);
     }
 
@@ -201,31 +253,44 @@ public class NetworkHandler {
     }
 
     public static void sendAuraParticlesToPlayer(ServerPlayer player, double x, double y, double z, double radius) {
-        PacketDistributor.sendToPlayersTrackingEntityAndSelf(player, new AuraParticlePayload(x, y, z, radius));
+        PacketDistributor.sendToPlayersNear(player.serverLevel(), null, x, y, z, 64 + Math.abs(radius), new AuraParticlePayload(x, y, z, radius));
     }
 
-    /** 向该维度所有玩家广播模拟爆炸贴图特效 */
+    /** 向爆炸附近的观察者发送贴图特效 */
     public static void sendSimulatedExplosionFX(net.minecraft.server.level.ServerLevel level, Vec3 center, double radius) {
-        PacketDistributor.sendToPlayersInDimension(level,
+        PacketDistributor.sendToPlayersNear(level, null, center.x, center.y, center.z, 96 + Math.abs(radius),
             new SimulatedExplosionFXPayload(center.x, center.y, center.z, radius));
     }
 
     public static void sendReflectParticlesToPlayer(ServerPlayer player, double x, double y, double z,
                                                      double dirX, double dirY, double dirZ,
                                                      int particleCount, double maxAngleDegrees, double speedMultiplier) {
-        PacketDistributor.sendToPlayer(player, new ReflectParticlePayload(x, y, z, dirX, dirY, dirZ, particleCount, maxAngleDegrees, speedMultiplier));
+        PacketDistributor.sendToPlayersNear(player.serverLevel(), null, x, y, z, 64, new ReflectParticlePayload(x, y, z, dirX, dirY, dirZ, particleCount, maxAngleDegrees, speedMultiplier));
     }
 
     public static void sendLightningToAll(net.minecraft.server.level.ServerLevel level, List<com.gytrinket.gytrinket.core.attack_mode.electric_discharge.ElectricDischargeManager.LightningSegment> segments) {
-        PacketDistributor.sendToAllPlayers(LightningRenderPayload.fromSegments(segments));
+        sendLightningToAll(level, segments, 6, -1.0f);
     }
 
     public static void sendLightningToAll(net.minecraft.server.level.ServerLevel level, List<com.gytrinket.gytrinket.core.attack_mode.electric_discharge.ElectricDischargeManager.LightningSegment> segments, int duration, float maxWidth) {
-        PacketDistributor.sendToAllPlayers(LightningRenderPayload.fromSegments(segments, duration, maxWidth));
+        if (segments.isEmpty()) return;
+        // Include distant endpoints and branches even if their origin is outside the viewer's range.
+        var first = segments.getFirst();
+        net.minecraft.world.phys.AABB bounds = new net.minecraft.world.phys.AABB(first.start(), first.end());
+        for (var segment : segments) {
+            bounds = bounds.minmax(new net.minecraft.world.phys.AABB(segment.start(), segment.end()));
+        }
+        bounds = bounds.inflate(Math.max(96, 16 * level.getServer().getPlayerList().getViewDistance()));
+        LightningRenderPayload payload = null;
+        for (ServerPlayer viewer : level.players()) {
+            if (!bounds.contains(viewer.position())) continue;
+            if (payload == null) payload = LightningRenderPayload.fromSegments(segments, duration, maxWidth);
+            PacketDistributor.sendToPlayer(viewer, payload);
+        }
     }
 
     public static void sendSwarmEnergyWaveToAll(net.minecraft.server.level.ServerLevel level, int entityId, Vec3 position, Vec3 direction, boolean isRepair) {
-        PacketDistributor.sendToAllPlayers(new SwarmEnergyWavePayload(entityId, position.x, position.y, position.z, direction.x, direction.y, direction.z, isRepair));
+        PacketDistributor.sendToPlayersNear(level, null, position.x, position.y, position.z, 96, new SwarmEnergyWavePayload(entityId, position.x, position.y, position.z, direction.x, direction.y, direction.z, isRepair));
     }
 
     public static void sendEnergyWaveExplosionToAll(net.minecraft.server.level.ServerLevel level, Vec3 center, Vec3 direction, double splashLength) {
@@ -241,15 +306,30 @@ public class NetworkHandler {
     }
 
     public static void sendEnergyWaveExplosionToAll(net.minecraft.server.level.ServerLevel level, Vec3 center, Vec3 direction, double splashLength, int positionSyncEntityId, int colorType, double offsetDistance) {
-        PacketDistributor.sendToAllPlayers(new EnergyWaveExplosionPayload(center.x, center.y, center.z, direction.x, direction.y, direction.z, splashLength, positionSyncEntityId, colorType, offsetDistance));
+        PacketDistributor.sendToPlayersNear(level, null, center.x, center.y, center.z, 96 + Math.abs(splashLength) + Math.abs(offsetDistance), new EnergyWaveExplosionPayload(center.x, center.y, center.z, direction.x, direction.y, direction.z, splashLength, positionSyncEntityId, colorType, offsetDistance));
+    }
+
+    public static void sendReflectShieldWaveToAll(net.minecraft.server.level.ServerLevel level, Vec3 center, Vec3 direction, double length, int positionSyncEntityId, double offsetDistance) {
+        sendReflectShieldWaveToAll(level, center, direction, length, -1.0, positionSyncEntityId, offsetDistance);
+    }
+
+    public static void sendReflectShieldWaveToAll(net.minecraft.server.level.ServerLevel level, Vec3 center, Vec3 direction, double length, double sizeScale, int positionSyncEntityId, double offsetDistance) {
+        PacketDistributor.sendToPlayersNear(level, null, center.x, center.y, center.z, 96 + Math.abs(length) + Math.abs(offsetDistance),
+                new ReflectShieldWavePayload(center.x, center.y, center.z, direction.x, direction.y, direction.z, length, sizeScale, positionSyncEntityId, offsetDistance));
+    }
+
+    public static void sendDroneBeamToAll(net.minecraft.server.level.ServerLevel level, Vec3 startPos, Vec3 direction, float length, int durationTicks, boolean isCommander) {
+        Vec3 mid = startPos.add(direction.scale(length * 0.5));
+        PacketDistributor.sendToPlayersNear(level, null, mid.x, mid.y, mid.z, 96 + Math.abs(length),
+                new DroneBeamPayload(startPos.x, startPos.y, startPos.z, direction.x, direction.y, direction.z, length, durationTicks, isCommander));
     }
 
     public static void sendExplosiveShieldFlashToAll(net.minecraft.server.level.ServerLevel level, net.minecraft.world.entity.Entity entity) {
-        PacketDistributor.sendToAllPlayers(new ExplosiveShieldFlashPayload(entity.getX(), entity.getY() + entity.getBbHeight() / 2.0, entity.getZ()));
+        sendExplosiveShieldFlashToAll(level, entity.getX(), entity.getY() + entity.getBbHeight() / 2.0, entity.getZ());
     }
 
     public static void sendExplosiveShieldFlashToAll(net.minecraft.server.level.ServerLevel level, double x, double y, double z) {
-        PacketDistributor.sendToAllPlayers(new ExplosiveShieldFlashPayload(x, y, z));
+        PacketDistributor.sendToPlayersNear(level, null, x, y, z, 64, new ExplosiveShieldFlashPayload(x, y, z));
     }
 
     public static void sendLightPointCoreSyncToClient(ServerPlayer player, ListTag itemList, int slotCount) {
@@ -264,10 +344,17 @@ public class NetworkHandler {
         PacketDistributor.sendToPlayer(player, new SyncAttackStrengthPayload(reflectToFull));
     }
 
-    public static void sendSiphonParticlesToPlayer(ServerPlayer player, double targetX, double targetY, double targetZ, double targetHeight,
-                                                    double playerHeadX, double playerHeadY, double playerHeadZ) {
-        PacketDistributor.sendToPlayersTrackingEntityAndSelf(player,
-            new SiphonParticlePayload(targetX, targetY, targetZ, targetHeight, playerHeadX, playerHeadY, playerHeadZ));
+    public static void sendSiphonParticlesToPlayer(ServerPlayer player, LivingEntity anchor, LivingEntity target, Vec3 contact) {
+        Vec3 feet = anchor.position().add(0, 0.05, 0);
+        double range = 64 + contact.distanceTo(feet);
+        var infall = new SiphonInfallPayload(anchor.getId(), target.getId(), contact, feet, target.getBbHeight());
+        Vec3 legacyOrigin = target.position().add(0, target.getBbHeight() * 0.49, 0);
+        var legacy = new SiphonParticlePayload(legacyOrigin.x, legacyOrigin.y, legacyOrigin.z, target.getBbHeight(),
+                feet.x, anchor.getY() + anchor.getBbHeight() * 0.5, feet.z);
+        for (ServerPlayer viewer : player.serverLevel().players()) {
+            if (viewer.distanceToSqr(contact) > range * range) continue;
+            PacketDistributor.sendToPlayer(viewer, viewer.connection.hasChannel(SiphonInfallPayload.TYPE) ? infall : legacy);
+        }
     }
 
     public static void sendPlayerDataSnapshotToClient(ServerPlayer player, CompoundTag snapshotData) {
@@ -326,8 +413,11 @@ public class NetworkHandler {
 
     /** 同步玩家背包代币数量到客户端（随机构建代币机制） */
     public static void sendTokenCountToPlayer(ServerPlayer player) {
-        PacketDistributor.sendToPlayer(player,
-            new SyncTokenCountPayload(RandomBuildManager.countTokens(player)));
+        sendTokenCountToPlayer(player, RandomBuildManager.countTokens(player));
+    }
+
+    public static void sendTokenCountToPlayer(ServerPlayer player, int count) {
+        PacketDistributor.sendToPlayer(player, new SyncTokenCountPayload(count));
     }
 
     /**
@@ -373,7 +463,7 @@ public class NetworkHandler {
     }
 
     public static void sendPanelUpdate(ServerPlayer player) {
-        var attributes = AttributeManager.getPlayerAttributes(player);
+        var attributes = AttributeManager.getActivePlayerAttributes(player.getUUID());
         PlayerStore store = PlayerStoreManager.getPlayerStore(player);
         ListTag items = new ListTag();
         int slotCount = 0;

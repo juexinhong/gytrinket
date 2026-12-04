@@ -5,6 +5,7 @@ import com.gytrinket.gytrinket.core.attribute.AttributeManager;
 import com.gytrinket.gytrinket.core.shield.DisableSystem;
 import com.gytrinket.gytrinket.core.explosion.SimulatedExplosion;
 import com.gytrinket.gytrinket.core.entity.construct.HostileTargetManager;
+import com.gytrinket.gytrinket.core.entity.construct.turret.TurretVariantManager;
 import com.gytrinket.gytrinket.core.defs.DefsManager;
 import com.gytrinket.gytrinket.core.shield_transfer.ShieldTransferManager;
 import com.gytrinket.gytrinket.event.ShieldBreakEvent;
@@ -64,11 +65,14 @@ public class ExplosiveShieldEffect {
 
             DamageSource damageSource = effectCenter.damageSources().explosion(effectCenter, player);
 
+            double centerRadius = radius * TurretVariantManager.getPointDefenseShieldRadiusMultiplier(effectCenter);
+            float centerDamage = (float) (damage * TurretVariantManager.getPointDefenseShieldPowerMultiplier(effectCenter));
+
             SimulatedExplosion.execute(
                     effectCenter.level(),
                     effectCenter.position(),
-                    radius,
-                    damage,
+                    centerRadius,
+                    centerDamage,
                     damageSource,
                     entity -> entity instanceof Mob mob && !mob.isDeadOrDying()
                             && HostileTargetManager.shouldAttackPlayer(mob, player),

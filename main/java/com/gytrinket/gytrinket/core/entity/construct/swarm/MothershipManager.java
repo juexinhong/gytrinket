@@ -104,6 +104,9 @@ public class MothershipManager {
      * @return 溢出倍率，1.0 表示无溢出
      */
     public static double getOverflowMultiplier(UUID playerUUID) {
+        if (playerUUID == null) {
+            return 1.0;
+        }
         return OVERFLOW_MULTIPLIERS.getOrDefault(playerUUID, 1.0);
     }
 

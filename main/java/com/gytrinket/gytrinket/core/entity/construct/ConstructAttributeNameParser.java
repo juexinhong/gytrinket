@@ -47,7 +47,7 @@ public class ConstructAttributeNameParser {
 
     /** 已知的构造体类型 token */
     private static final Set<String> TYPE_TOKENS = Set.of(
-            "wingman", "drone", "swarm"
+            "wingman", "drone", "swarm", "turret"
     );
 
     /** 已知的类别 token */
@@ -64,7 +64,7 @@ public class ConstructAttributeNameParser {
 
     /** 来源标识 token：仅表示属性来源，不参与匹配 */
     private static final Set<String> SOURCE_TOKENS = Set.of(
-            "evolution", "mothership", "overflow"
+            "evolution", "mothership", "overflow", "point_defense", "war_machine"
     );
 
     private ConstructAttributeNameParser() {}
@@ -135,6 +135,7 @@ public class ConstructAttributeNameParser {
                 }
                 if (combined.equals("attack_speed") || combined.equals("build_speed") || combined.equals("explosive_count")
                         || combined.equals("move_speed") || combined.equals("orbit_speed") || combined.equals("rotation_speed")
+                        || combined.equals("point_defense") || combined.equals("war_machine")
                         || EXCLUSION_TOKENS.containsKey(combined)) {
                     tokens.add(combined);
                     i++; // 跳过下一个 part
@@ -222,12 +223,9 @@ public class ConstructAttributeNameParser {
 
             // 标签匹配：属性要求的标签必须在构造体的标签集合中
             if (!tags.isEmpty()) {
-                Set<String> allTags = new HashSet<>(type.getTags());
-                if (instanceTags != null) {
-                    allTags.addAll(instanceTags);
-                }
-                if (!allTags.containsAll(tags)) {
-                    return false;
+                Set<String> typeTags = type.getTags();
+                for (String tag : tags) {
+                    if (!typeTags.contains(tag) && (instanceTags == null || !instanceTags.contains(tag))) return false;
                 }
             }
 

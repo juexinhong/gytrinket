@@ -1,16 +1,8 @@
 package com.gytrinket.gytrinket.core.entity.construct.drone.client.renderer;
 
 import com.gytrinket.gytrinket.core.projectile.MultipartHitScan;
-import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.BufferBuilder;
-import com.mojang.blaze3d.vertex.BufferUploader;
-import com.mojang.blaze3d.vertex.DefaultVertexFormat;
-import com.mojang.blaze3d.vertex.MeshData;
-import com.mojang.blaze3d.vertex.Tesselator;
-import com.mojang.blaze3d.vertex.VertexFormat;
-import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.renderer.GameRenderer;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.projectile.ThrowableItemProjectile;
@@ -18,41 +10,46 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
 
 /**
- * 无人机子弹拖尾。
+ * 无人机子弹 / 爆破弹拖尾。
  * <p>
- * 记录子弹历史位置并渲染为丝带状轨迹。
- * 灵感来自 MoBends 的 ArrowTrail：
- * - 用固定长度的 TrailNode 数组保存历史位置
- * - 每帧按累积时间滚动节点
- * - 相邻节点之间画两片正交 QUAD 形成十字丝带
- * - 头宽尾窄，alpha 从头到尾渐变
- * <p>
- * 支持分离模式：子弹命中目标后，拖尾继续渲染到命中位置并渐隐消失。
+ * 全视角朝向相机（View-Aligned Billboard）的单条高能光带：
+ * <ul>
+ *   <li>任意视角下都保持饱满顺滑的飘带形态，彻底消除十字双面在斜角塌陷与交线重影；</li>
+ *   <li>直接采样插值世界坐标并对内节点做一次中点平滑，消除客户端插值与服务端刻步进错位导致的微小弯折；</li>
+ *   <li>配合 {@code gytrinket_bullet_trail} 着色器实现圆润白炽弹头、亮黄核心到暖金橙尾部的平滑色温渐变与外层辉光；</li>
+ *   <li>正面/背面沿弹道方向直视时由相机朝向弹头辉光珠平滑补全，任意 360° 视角均可清晰辨识。</li>
+ * </ul>
  */
 public class DroneBulletTrail {
-    /** 节点数 */
-    public static final int MAX_LENGTH = 8;
-    public static final float SPAWN_INTERVAL = 0.5F;
+    /** 历史采样节点数（含实时弹头节点 0） */
+    public static final int MAX_LENGTH = 10;
+    public static final float SPAWN_INTERVAL = 0.45F;
     public static final float MAX_IDLE_TICKS = 40.0F;
     public static final float MAX_DELTA_TICKS_PER_FRAME = 4.0F;
-    /** 分离后持续渲染的最大tick数 */
-    private static final float DETACHED_FADE_TICKS = 5.0F;
+    /** 分离后持续渲染的最大 tick 数 */
+    private static final float DETACHED_FADE_TICKS = 5.5F;
+    /** 外光晕飘带半宽相对核心参考半宽的倍率（收紧泛光范围以突出清晰主体边缘） */
+    private static final float GLOW_WIDTH_MULT = 1.70F;
 
     private final ThrowableItemProjectile bullet;
     private final TrailType trailType;
-    private final TrailNode[] nodes;
-    private float spawnCooldown = SPAWN_INTERVAL;
+    private final int trailLength;
+    private final Vec3[] history;
+    /** 复用每帧顶点构建临时缓冲，消除弹幕场景下每帧大量数组分配与 GC 压力 */
+    private final Vec3[] rawPtsBuf;
+    private final Vec3[] ptsBuf;
+    private final Vec3[] tangentsBuf;
+    private final Vec3[] sidesBuf;
+    private final float[] cumLenBuf;
+    private Vec3 lastLivePos;
+    private float spawnCooldown = 0.0F;
     private long lastUpdateMs = 0;
 
-    /** 分离模式：子弹已销毁，拖尾继续渲染 */
+    /** 分离模式：子弹已销毁，拖尾继续渲染到命中点并淡出 */
     private boolean detached = false;
-    /** 分离后的tick累积 */
     private float detachedTicks = 0;
-    /** 最终位置（与目标模型的相交点） */
     private Vec3 finalPosition;
-    /** 最终方向 */
     private Vec3 finalForward;
-    /** 分离时子弹的deltaMovement */
     private Vec3 detachedVelocity;
 
     public DroneBulletTrail(ThrowableItemProjectile bullet) {
@@ -62,8 +59,16 @@ public class DroneBulletTrail {
     public DroneBulletTrail(ThrowableItemProjectile bullet, TrailType trailType) {
         this.bullet = bullet;
         this.trailType = trailType;
-        this.nodes = new TrailNode[MAX_LENGTH];
-        resetNodes();
+        this.trailLength = Math.max(2, trailType.trailLength);
+        this.history = new Vec3[this.trailLength];
+        this.rawPtsBuf = new Vec3[this.trailLength];
+        this.ptsBuf = new Vec3[this.trailLength];
+        this.tangentsBuf = new Vec3[this.trailLength];
+        this.sidesBuf = new Vec3[this.trailLength];
+        this.cumLenBuf = new float[this.trailLength];
+        Vec3 initPos = bullet.position();
+        this.lastLivePos = initPos;
+        resetNodes(initPos);
     }
 
     /**
@@ -75,7 +80,6 @@ public class DroneBulletTrail {
         this.detachedTicks = 0;
         this.detachedVelocity = bullet.getDeltaMovement();
 
-        // 计算最终位置：沿子弹速度方向射线检测第一个实体
         Vec3 currentPos = bullet.position();
         Vec3 velocity = bullet.getDeltaMovement();
         Vec3 nextPos = currentPos.add(velocity);
@@ -85,11 +89,7 @@ public class DroneBulletTrail {
     }
 
     /**
-     * 沿射线查找第一个与碰撞箱相交的位置
-     * <p>
-     * 与服务端 {@code DroneBullet} 共用 {@link MultipartHitScan}：多体节生物
-     * （末影龙/娜迦/九头蛇等）逐个测体节，拖尾终点才会落在体节上而不是父实体
-     * 的粗略包络上。
+     * 沿射线查找第一个与碰撞箱相交的位置（与服务端共用 {@link MultipartHitScan}）。
      */
     private Vec3 findHitPosition(Vec3 currentPos, Vec3 nextPos) {
         Level level = Minecraft.getInstance().level;
@@ -105,21 +105,22 @@ public class DroneBulletTrail {
     }
 
     /**
-     * 每帧调用，更新节点并渲染拖尾。
+     * 按帧推进拖尾历史节点（直接记录平滑插值位置，杜绝二次插值弯折）。
      */
-    public void render(float partialTicks) {
-        // 计算自上一帧以来的 tick 增量
+    public void updateFrame(float partialTicks) {
         long now = System.nanoTime() / 1_000_000L;
         float deltaTicks;
         if (lastUpdateMs == 0) {
-            deltaTicks = 1.0F;
+            deltaTicks = 0.5F;
         } else {
             long deltaMs = now - lastUpdateMs;
             deltaTicks = deltaMs / 50.0F;
             if (deltaTicks > MAX_IDLE_TICKS) {
                 spawnCooldown = 0;
-                resetNodes();
-                deltaTicks = 1.0F;
+                Vec3 resetPos = liveBulletPos(partialTicks);
+                this.lastLivePos = resetPos;
+                resetNodes(resetPos);
+                deltaTicks = 0.5F;
             } else if (deltaTicks > MAX_DELTA_TICKS_PER_FRAME) {
                 deltaTicks = MAX_DELTA_TICKS_PER_FRAME;
             }
@@ -127,202 +128,254 @@ public class DroneBulletTrail {
         lastUpdateMs = now;
 
         if (detached) {
-            // 分离模式：拖尾节点向最终位置移动
             detachedTicks += deltaTicks;
             updateDetachedNodes(deltaTicks);
         } else {
-            // 正常模式：从子弹更新节点
+            Vec3 livePos = liveBulletPos(partialTicks);
+            Vec3 prevLive = (this.lastLivePos != null) ? this.lastLivePos : livePos;
+            float prevCooldown = spawnCooldown;
             spawnCooldown += deltaTicks;
             while (spawnCooldown >= SPAWN_INTERVAL) {
-                for (int i = MAX_LENGTH - 1; i > 0; i--) {
-                    nodes[i].copyFrom(nodes[i - 1]);
+                float stepTime = SPAWN_INTERVAL - prevCooldown;
+                float frac = deltaTicks > 1.0E-4F ? Mth.clamp(stepTime / deltaTicks, 0.0F, 1.0F) : 1.0F;
+                Vec3 samplePos = prevLive.lerp(livePos, frac);
+                for (int i = this.trailLength - 1; i > 1; i--) {
+                    history[i] = history[i - 1];
                 }
-                nodes[0].updateFrom(bullet);
+                history[1] = samplePos;
+                prevCooldown -= SPAWN_INTERVAL;
                 spawnCooldown -= SPAWN_INTERVAL;
             }
+            history[0] = livePos;
+            this.lastLivePos = livePos;
         }
+    }
 
-        renderNodes(partialTicks);
+    private Vec3 liveBulletPos(float partialTicks) {
+        return new Vec3(
+                Mth.lerp(partialTicks, bullet.xo, bullet.getX()),
+                Mth.lerp(partialTicks, bullet.yo, bullet.getY()),
+                Mth.lerp(partialTicks, bullet.zo, bullet.getZ())
+        );
     }
 
     /**
-     * 分离模式下更新节点：头部向最终位置移动，到达后停止滚动
+     * 分离模式下更新节点：头部向最终位置平滑推进，到达后冻结仅做透明度淡出。
      */
     private void updateDetachedNodes(float deltaTicks) {
-        Vec3 headPos = new Vec3(nodes[0].x, nodes[0].y, nodes[0].z);
+        Vec3 headPos = history[0];
         boolean reachedFinal = finalPosition == null || headPos.distanceTo(finalPosition) <= 0.05;
-
         if (reachedFinal) {
-            // 已到达最终位置，冻结所有节点（xo=x, yo=y, zo=z），仅靠透明度衰减消失
-            for (TrailNode node : nodes) {
-                node.xo = node.x;
-                node.yo = node.y;
-                node.zo = node.z;
-            }
             return;
         }
 
-        // 尚未到达最终位置，继续滚动节点
         spawnCooldown += deltaTicks;
         while (spawnCooldown >= SPAWN_INTERVAL) {
-            for (int i = MAX_LENGTH - 1; i > 0; i--) {
-                nodes[i].copyFrom(nodes[i - 1]);
+            for (int i = this.trailLength - 1; i > 0; i--) {
+                history[i] = history[i - 1];
             }
 
-            // 头部节点向最终位置移动
             Vec3 toFinal = finalPosition.subtract(headPos).normalize();
             double speed = Math.max(detachedVelocity.length() * 0.5, 0.3);
-            // 不超过最终位置
             double dist = headPos.distanceTo(finalPosition);
             Vec3 newPos = dist < speed ? finalPosition : headPos.add(toFinal.scale(speed));
-
-            nodes[0].xo = nodes[0].x;
-            nodes[0].yo = nodes[0].y;
-            nodes[0].zo = nodes[0].z;
-            nodes[0].x = newPos.x;
-            nodes[0].y = newPos.y;
-            nodes[0].z = newPos.z;
-
-            // 更新方向
-            Vec3 worldUp = new Vec3(0, 1, 0);
-            Vec3 right = toFinal.cross(worldUp);
-            if (right.lengthSqr() < 1.0E-6) {
-                right = new Vec3(1, 0, 0);
-            }
-            right = right.normalize();
-            Vec3 up = right.cross(toFinal).normalize();
-            nodes[0].ux = (float) up.x;
-            nodes[0].uy = (float) up.y;
-            nodes[0].uz = (float) up.z;
-            nodes[0].rx = (float) right.x;
-            nodes[0].ry = (float) right.y;
-            nodes[0].rz = (float) right.z;
-
+            history[0] = newPos;
             spawnCooldown -= SPAWN_INTERVAL;
 
-            // 到达后立即冻结
-            headPos = new Vec3(nodes[0].x, nodes[0].y, nodes[0].z);
+            headPos = newPos;
             if (headPos.distanceTo(finalPosition) <= 0.05) {
                 break;
             }
         }
     }
 
-    private void resetNodes() {
-        for (int i = 0; i < MAX_LENGTH; i++) {
-            this.nodes[i] = new TrailNode();
-            this.nodes[i].updateFrom(bullet);
+    private void resetNodes(Vec3 pos) {
+        for (int i = 0; i < this.trailLength; i++) {
+            this.history[i] = pos;
         }
     }
 
-    private void renderNodes(float partialTicks) {
-        Camera camera = Minecraft.getInstance().gameRenderer.getMainCamera();
-        Vec3 cameraPos = camera.getPosition();
+    /**
+     * 将本条拖尾的相机朝向飘带与弹头辉光写入共享顶点缓冲。
+     */
+    public void appendVertices(BufferBuilder buffer, Vec3 cameraPos, Vec3 camRight, Vec3 camUp, float partialTicks) {
+        float detachedFade = detached
+                ? (float) Math.pow(Math.max(0.0F, 1.0F - detachedTicks / DETACHED_FADE_TICKS), 1.35)
+                : 1.0F;
+        float effectiveAlpha = trailType.alphaMult * detachedFade;
+        if (effectiveAlpha <= 0.004F) {
+            return;
+        }
 
-        RenderSystem.enableBlend();
-        RenderSystem.defaultBlendFunc();
-        RenderSystem.enableDepthTest();
-        RenderSystem.depthMask(false);
-        RenderSystem.disableCull();
-        RenderSystem.setShader(GameRenderer::getPositionColorShader);
+        final int len = this.trailLength;
+        // 收集相机相对脊线点，并对非端点做一次轻度平滑消除采样微抖动（复用实例数组，零每帧堆分配）
+        Vec3[] rawPts = this.rawPtsBuf;
+        Vec3 headWorld = detached ? history[0] : liveBulletPos(partialTicks);
+        rawPts[0] = headWorld.subtract(cameraPos);
+        for (int i = 1; i < len; i++) {
+            rawPts[i] = history[i].subtract(cameraPos);
+        }
 
-        Tesselator tessellator = Tesselator.getInstance();
-        BufferBuilder buffer = tessellator.begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_COLOR);
+        Vec3[] pts = this.ptsBuf;
+        pts[0] = rawPts[0];
+        pts[len - 1] = rawPts[len - 1];
+        for (int i = 1; i < len - 1; i++) {
+            pts[i] = rawPts[i - 1].scale(0.20)
+                    .add(rawPts[i].scale(0.60))
+                    .add(rawPts[i + 1].scale(0.20));
+        }
+
+        Vec3 fallbackDir = getFallbackForward();
+
+        float[] cumLen = this.cumLenBuf;
+        cumLen[0] = 0.0F;
+        float totalLen = 0.0F;
+        for (int i = 1; i < len; i++) {
+            totalLen += (float) pts[i - 1].distanceTo(pts[i]);
+            cumLen[i] = totalLen;
+        }
 
         final float r = trailType.r;
         final float g = trailType.g;
         final float b = trailType.b;
-        final float maxWidth = trailType.maxWidth;
-        final float alphaMult = trailType.alphaMult;
+        final float outerMaxWidth = trailType.maxWidth * GLOW_WIDTH_MULT;
 
-        // 分离模式的整体透明度衰减
-        float detachedFade = detached ? Math.max(0, 1.0F - detachedTicks / DETACHED_FADE_TICKS) : 1.0F;
-        float effectiveAlphaMult = alphaMult * detachedFade;
+        Vec3[] tangents = this.tangentsBuf;
+        Vec3[] sides = this.sidesBuf;
+        Vec3 headTangent = fallbackDir;
 
-        for (int i = 1; i < MAX_LENGTH; i++) {
-            TrailNode n0 = nodes[i - 1];
-            TrailNode n1 = nodes[i];
+        if (totalLen > 1.0E-4F) {
+            for (int i = 0; i < len; i++) {
+                Vec3 t;
+                if (i == 0) {
+                    t = pts[0].subtract(pts[1]);
+                } else if (i == len - 1) {
+                    t = pts[i - 1].subtract(pts[i]);
+                } else {
+                    t = pts[i - 1].subtract(pts[i + 1]);
+                }
+                if (t.lengthSqr() < 1.0E-8) {
+                    t = (i > 0) ? tangents[i - 1] : fallbackDir;
+                } else {
+                    t = t.normalize();
+                }
+                tangents[i] = t;
 
-            double x0 = Mth.lerp(partialTicks, n0.xo, n0.x);
-            double y0 = Mth.lerp(partialTicks, n0.yo, n0.y);
-            double z0 = Mth.lerp(partialTicks, n0.zo, n0.z);
-            double x1 = Mth.lerp(partialTicks, n1.xo, n1.x);
-            double y1 = Mth.lerp(partialTicks, n1.yo, n1.y);
-            double z1 = Mth.lerp(partialTicks, n1.zo, n1.z);
+                Vec3 viewDir = pts[i].lengthSqr() > 1.0E-8 ? pts[i].scale(-1.0).normalize() : camUp;
+                Vec3 side = t.cross(viewDir);
+                double sideLenSq = side.lengthSqr();
+                if (sideLenSq < 1.0E-4) {
+                    Vec3 fallbackSide = camRight.subtract(viewDir.scale(camRight.dot(viewDir)));
+                    if (fallbackSide.lengthSqr() < 1.0E-6) {
+                        fallbackSide = camUp;
+                    }
+                    side = fallbackSide.normalize();
+                } else {
+                    side = side.scale(1.0 / Math.sqrt(sideLenSq));
+                }
 
-            float t0 = (i - 1) / (float) (MAX_LENGTH - 1);
-            float t1 = i / (float) (MAX_LENGTH - 1);
-            // 亮度从头到尾依次降低：头部最亮(1.0)，尾部最暗(0.5)
-            float brightness0 = 1.0F - t0 * 0.5F;
-            float brightness1 = 1.0F - t1 * 0.5F;
-            float alpha0 = brightness0 * effectiveAlphaMult;
-            float alpha1 = brightness1 * effectiveAlphaMult;
-            float scale0 = maxWidth * (1.0F - t0);
-            float scale1 = maxWidth * (1.0F - t1);
+                if (i > 0 && side.dot(sides[i - 1]) < 0.0) {
+                    side = side.scale(-1.0);
+                }
+                sides[i] = side;
+            }
+            headTangent = tangents[0];
 
-            Vec3 pos0 = new Vec3(x0 - cameraPos.x, y0 - cameraPos.y, z0 - cameraPos.z);
-            Vec3 pos1 = new Vec3(x1 - cameraPos.x, y1 - cameraPos.y, z1 - cameraPos.z);
+            // 1) 圆润弹头延伸帽
+            float capAdvance = outerMaxWidth * 0.65F;
+            Vec3 capPos = pts[0].add(headTangent.scale(capAdvance));
+            addRibbonQuad(buffer,
+                    capPos, pts[0],
+                    sides[0], sides[0],
+                    outerMaxWidth, outerMaxWidth,
+                    -0.14F, 0.0F,
+                    r, g, b, effectiveAlpha);
 
-            int c0 = packColor(r * brightness0, g * brightness0, b * brightness0, alpha0);
-            int c1 = packColor(r * brightness1, g * brightness1, b * brightness1, alpha1);
+            // 2) 连续全视角飘带主体（由头至尾平滑收细）
+            for (int i = 1; i < len; i++) {
+                if (pts[i - 1].distanceToSqr(pts[i]) < 1.0E-9) {
+                    continue;
+                }
+                float u0 = cumLen[i - 1] / totalLen;
+                float u1 = cumLen[i] / totalLen;
+                float w0 = outerMaxWidth * (0.14F + 0.86F * (float) Math.pow(1.0F - u0, 0.72));
+                float w1 = outerMaxWidth * (0.14F + 0.86F * (float) Math.pow(1.0F - u1, 0.72));
 
-            addQuad(buffer, pos0, pos1,
-                    n0.rx, n0.ry, n0.rz,
-                    n1.rx, n1.ry, n1.rz,
-                    scale0, scale1, c0, c1);
-            addQuad(buffer, pos0, pos1,
-                    n0.ux, n0.uy, n0.uz,
-                    n1.ux, n1.uy, n1.uz,
-                    scale0, scale1, c0, c1);
+                addRibbonQuad(buffer,
+                        pts[i - 1], pts[i],
+                        sides[i - 1], sides[i],
+                        w0, w1,
+                        u0, u1,
+                        r, g, b, effectiveAlpha);
+            }
         }
 
-        MeshData mesh = buffer.build();
-        if (mesh != null) {
-            BufferUploader.drawWithShader(mesh);
+        // 3) 仅在正面/背面近轴向直视（或拖尾极短）时平滑淡入相机朝向弹头辉光珠，侧视完全由主光带圆润弹头帽呈现，避免叠层接缝
+        Vec3 headView = pts[0].lengthSqr() > 1.0E-8 ? pts[0].scale(-1.0).normalize() : camUp;
+        float axialAlignment = (float) Math.abs(headTangent.dot(headView));
+        float axialWeight = Mth.clamp((axialAlignment - 0.42F) / 0.48F, 0.0F, 1.0F);
+        axialWeight = axialWeight * axialWeight * (3.0F - 2.0F * axialWeight);
+        float shortWeight = Mth.clamp(1.0F - totalLen / Math.max(outerMaxWidth * 1.2F, 0.05F), 0.0F, 1.0F);
+        float flareWeight = Math.max(axialWeight, shortWeight);
+        if (flareWeight > 0.01F) {
+            float flareRadius = outerMaxWidth * (0.88F + 0.30F * axialAlignment * axialAlignment);
+            float flareAlpha = effectiveAlpha * flareWeight;
+            addHeadFlareQuad(buffer, pts[0], camRight, camUp, flareRadius, r, g, b, flareAlpha);
         }
-
-        RenderSystem.depthMask(true);
-        RenderSystem.disableBlend();
-        RenderSystem.enableCull();
     }
 
-    private void addQuad(BufferBuilder buffer, Vec3 pos0, Vec3 pos1,
-                         float ax0, float ay0, float az0,
-                         float ax1, float ay1, float az1,
-                         float scale0, float scale1, int c0, int c1) {
-        buffer.addVertex(
-                (float) (pos0.x - ax0 * scale0),
-                (float) (pos0.y - ay0 * scale0),
-                (float) (pos0.z - az0 * scale0)
-        ).setColor(c0);
-        buffer.addVertex(
-                (float) (pos0.x + ax0 * scale0),
-                (float) (pos0.y + ay0 * scale0),
-                (float) (pos0.z + az0 * scale0)
-        ).setColor(c0);
-        buffer.addVertex(
-                (float) (pos1.x + ax1 * scale1),
-                (float) (pos1.y + ay1 * scale1),
-                (float) (pos1.z + az1 * scale1)
-        ).setColor(c1);
-        buffer.addVertex(
-                (float) (pos1.x - ax1 * scale1),
-                (float) (pos1.y - ay1 * scale1),
-                (float) (pos1.z - az1 * scale1)
-        ).setColor(c1);
+    private Vec3 getFallbackForward() {
+        if (detached && finalForward != null && finalForward.lengthSqr() > 1.0E-6) {
+            return finalForward;
+        }
+        Vec3 vel = bullet.getDeltaMovement();
+        if (vel.lengthSqr() > 1.0E-6) {
+            return vel.normalize();
+        }
+        Vec3 fwd = bullet.getForward();
+        return fwd.lengthSqr() > 1.0E-6 ? fwd.normalize() : new Vec3(0, 0, 1);
     }
 
-    private static int packColor(float r, float g, float b, float a) {
-        return ((int) (a * 255.0F) << 24) |
-                ((int) (r * 255.0F) << 16) |
-                ((int) (g * 255.0F) << 8) |
-                (int) (b * 255.0F);
+    private static void addRibbonQuad(BufferBuilder buffer,
+                                      Vec3 p0, Vec3 p1,
+                                      Vec3 s0, Vec3 s1,
+                                      float w0, float w1,
+                                      float u0, float u1,
+                                      float r, float g, float b, float a) {
+        buffer.addVertex((float) (p0.x - s0.x * w0), (float) (p0.y - s0.y * w0), (float) (p0.z - s0.z * w0))
+                .setUv(u0, -1.0F)
+                .setColor(r, g, b, a);
+        buffer.addVertex((float) (p0.x + s0.x * w0), (float) (p0.y + s0.y * w0), (float) (p0.z + s0.z * w0))
+                .setUv(u0, 1.0F)
+                .setColor(r, g, b, a);
+        buffer.addVertex((float) (p1.x + s1.x * w1), (float) (p1.y + s1.y * w1), (float) (p1.z + s1.z * w1))
+                .setUv(u1, 1.0F)
+                .setColor(r, g, b, a);
+        buffer.addVertex((float) (p1.x - s1.x * w1), (float) (p1.y - s1.y * w1), (float) (p1.z - s1.z * w1))
+                .setUv(u1, -1.0F)
+                .setColor(r, g, b, a);
+    }
+
+    private static void addHeadFlareQuad(BufferBuilder buffer, Vec3 center,
+                                         Vec3 camRight, Vec3 camUp, float radius,
+                                         float r, float g, float b, float a) {
+        Vec3 rx = camRight.scale(radius);
+        Vec3 uy = camUp.scale(radius);
+
+        Vec3 bl = center.subtract(rx).subtract(uy);
+        Vec3 br = center.add(rx).subtract(uy);
+        Vec3 tr = center.add(rx).add(uy);
+        Vec3 tl = center.subtract(rx).add(uy);
+
+        buffer.addVertex((float) bl.x, (float) bl.y, (float) bl.z).setUv(-3.0F, -1.0F).setColor(r, g, b, a);
+        buffer.addVertex((float) br.x, (float) br.y, (float) br.z).setUv(-1.0F, -1.0F).setColor(r, g, b, a);
+        buffer.addVertex((float) tr.x, (float) tr.y, (float) tr.z).setUv(-1.0F,  1.0F).setColor(r, g, b, a);
+        buffer.addVertex((float) tl.x, (float) tl.y, (float) tl.z).setUv(-3.0F,  1.0F).setColor(r, g, b, a);
     }
 
     public boolean shouldBeRemoved() {
         if (Minecraft.getInstance().level == null) return true;
         if (detached) {
-            // 分离模式：等拖尾完全透明后才移除
             return detachedTicks >= DETACHED_FADE_TICKS;
         }
         return bullet.isRemoved();
@@ -330,60 +383,5 @@ public class DroneBulletTrail {
 
     public boolean isDetached() {
         return detached;
-    }
-
-    /**
-     * 拖尾节点，记录一个时刻子弹的位置（含上一 tick 位置用于插值）与该时刻的局部坐标系。
-     */
-    static class TrailNode {
-        public double x, y, z;
-        public double xo, yo, zo;
-        public float ux, uy, uz;
-        public float rx, ry, rz;
-
-        public void updateFrom(ThrowableItemProjectile bullet) {
-            this.x = bullet.getX();
-            this.y = bullet.getY();
-            this.z = bullet.getZ();
-            this.xo = bullet.xo;
-            this.yo = bullet.yo;
-            this.zo = bullet.zo;
-
-            Vec3 forward = bullet.getForward();
-            Vec3 vel = bullet.getDeltaMovement();
-            if (vel.lengthSqr() > 1.0E-6) {
-                forward = vel.normalize();
-            }
-
-            Vec3 worldUp = new Vec3(0, 1, 0);
-            Vec3 right = forward.cross(worldUp);
-            if (right.lengthSqr() < 1.0E-6) {
-                right = new Vec3(1, 0, 0);
-            }
-            right = right.normalize();
-            Vec3 up = right.cross(forward).normalize();
-
-            this.ux = (float) up.x;
-            this.uy = (float) up.y;
-            this.uz = (float) up.z;
-            this.rx = (float) right.x;
-            this.ry = (float) right.y;
-            this.rz = (float) right.z;
-        }
-
-        public void copyFrom(TrailNode other) {
-            this.x = other.x;
-            this.y = other.y;
-            this.z = other.z;
-            this.xo = other.xo;
-            this.yo = other.yo;
-            this.zo = other.zo;
-            this.ux = other.ux;
-            this.uy = other.uy;
-            this.uz = other.uz;
-            this.rx = other.rx;
-            this.ry = other.ry;
-            this.rz = other.rz;
-        }
     }
 }

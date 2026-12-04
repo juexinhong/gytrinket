@@ -1,6 +1,8 @@
 package com.gytrinket.gytrinket.storage;
 
 import com.gytrinket.gytrinket.event.PlayerLightPointStoreChangedEvent;
+import com.gytrinket.gytrinket.compat.ShieldEquipmentPolicy;
+import net.minecraft.world.item.ItemStack;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.items.ItemStackHandler;
 
@@ -32,6 +34,11 @@ public class PlayerStore {
      */
     private ItemStackHandler createItemHandler() {
         return new ItemStackHandler(27) {
+            @Override
+            public boolean isItemValid(int slot, ItemStack stack) {
+                return ShieldEquipmentPolicy.canPlaceInCore(stack) && super.isItemValid(slot, stack);
+            }
+
             @Override
             protected void onContentsChanged(int slot) {
                 super.onContentsChanged(slot);

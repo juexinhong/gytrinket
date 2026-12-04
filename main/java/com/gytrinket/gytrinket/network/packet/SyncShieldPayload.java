@@ -9,7 +9,8 @@ import net.neoforged.neoforge.network.handling.IPayloadContext;
 import java.util.ArrayList;
 import java.util.List;
 
-public record SyncShieldPayload(double currentShield, double maxShield, int currentCooldown, int maxCooldown,
+public record SyncShieldPayload(double currentShield, double maxShield, double lockedShield,
+                                 int currentCooldown, int maxCooldown,
                                  double adaptiveArmorReduction,
                                  int[] protectedEntityIds, List<ItemShieldState> shieldStates,
                                  List<InstanceShieldData> instances) implements CustomPacketPayload {
@@ -45,24 +46,27 @@ public record SyncShieldPayload(double currentShield, double maxShield, int curr
         public final String shieldTypeName;
         public final double currentShield;
         public final double maxShield;
+        public final double lockedShield;
         public final boolean broken;
         public final double cooldownProgress;
         public final int maxCooldown;
 
         public InstanceShieldData(String itemId, String shieldTypeName, double currentShield, double maxShield,
-                                  boolean broken, double cooldownProgress, int maxCooldown) {
+                                  double lockedShield, boolean broken, double cooldownProgress, int maxCooldown) {
             this.itemId = itemId;
             this.shieldTypeName = shieldTypeName;
             this.currentShield = currentShield;
             this.maxShield = maxShield;
+            this.lockedShield = lockedShield;
             this.broken = broken;
             this.cooldownProgress = cooldownProgress;
             this.maxCooldown = maxCooldown;
         }
 
-        /** 冷却充能中：护盾未满（受损或破盾）且冷却未完成 */
+        /** 冷却充能中：护盾未满（受损或破盾，按扣除锁定后的有效上限判断）且冷却未完成 */
         public boolean isCoolingDown() {
-            return maxCooldown > 0 && cooldownProgress < maxCooldown && currentShield < maxShield;
+            return maxCooldown > 0 && cooldownProgress < maxCooldown
+                    && currentShield < Math.max(0, maxShield - lockedShield);
         }
     }
 
@@ -71,6 +75,7 @@ public record SyncShieldPayload(double currentShield, double maxShield, int curr
         public SyncShieldPayload decode(RegistryFriendlyByteBuf buf) {
             double currentShield = buf.readDouble();
             double maxShield = buf.readDouble();
+            double lockedShield = buf.readDouble();
             int currentCooldown = buf.readInt();
             int maxCooldown = buf.readInt();
             double adaptiveArmorReduction = buf.readDouble();
@@ -88,10 +93,10 @@ public record SyncShieldPayload(double currentShield, double maxShield, int curr
             List<InstanceShieldData> instances = new ArrayList<>(instCount);
             for (int i = 0; i < instCount; i++) {
                 instances.add(new InstanceShieldData(buf.readUtf(), buf.readUtf(),
-                        buf.readDouble(), buf.readDouble(), buf.readBoolean(),
+                        buf.readDouble(), buf.readDouble(), buf.readDouble(), buf.readBoolean(),
                         buf.readDouble(), buf.readVarInt()));
             }
-            return new SyncShieldPayload(currentShield, maxShield, currentCooldown, maxCooldown,
+            return new SyncShieldPayload(currentShield, maxShield, lockedShield, currentCooldown, maxCooldown,
                 adaptiveArmorReduction, protectedEntityIds, states, instances);
         }
 
@@ -99,6 +104,7 @@ public record SyncShieldPayload(double currentShield, double maxShield, int curr
         public void encode(RegistryFriendlyByteBuf buf, SyncShieldPayload msg) {
             buf.writeDouble(msg.currentShield);
             buf.writeDouble(msg.maxShield);
+            buf.writeDouble(msg.lockedShield);
             buf.writeInt(msg.currentCooldown);
             buf.writeInt(msg.maxCooldown);
             buf.writeDouble(msg.adaptiveArmorReduction);
@@ -119,6 +125,7 @@ public record SyncShieldPayload(double currentShield, double maxShield, int curr
                 buf.writeUtf(inst.shieldTypeName);
                 buf.writeDouble(inst.currentShield);
                 buf.writeDouble(inst.maxShield);
+                buf.writeDouble(inst.lockedShield);
                 buf.writeBoolean(inst.broken);
                 buf.writeDouble(inst.cooldownProgress);
                 buf.writeVarInt(inst.maxCooldown);
@@ -132,7 +139,7 @@ public record SyncShieldPayload(double currentShield, double maxShield, int curr
     public static void handle(SyncShieldPayload payload, IPayloadContext context) {
         context.enqueueWork(() -> {
             com.gytrinket.gytrinket.client.network.ClientNetworkHandler.handleSyncShieldMessage(
-                payload.currentShield, payload.maxShield,
+                payload.currentShield, payload.maxShield, payload.lockedShield,
                 payload.adaptiveArmorReduction,
                 payload.protectedEntityIds, payload.shieldStates, payload.instances);
         });

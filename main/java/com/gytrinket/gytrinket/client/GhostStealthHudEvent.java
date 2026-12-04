@@ -18,11 +18,9 @@ public class GhostStealthHudEvent {
 
     @SubscribeEvent
     public static void onRenderGameOverlay(RenderGuiLayerEvent.Post event) {
-        if (Minecraft.getInstance().screen != null) return;
-
-        // 在准星渲染后绘制隐身进度
-        if (event.getName().equals(VanillaGuiLayers.CROSSHAIR)) {
-            GhostStealthHudRenderer.getInstance().render(event.getGuiGraphics());
-        }
+        if (!event.getName().equals(VanillaGuiLayers.CROSSHAIR)) return;
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.options.hideGui || mc.screen != null || mc.player == null || mc.player.isSpectator()) return;
+        GhostStealthHudRenderer.getInstance().render(event.getGuiGraphics());
     }
 }

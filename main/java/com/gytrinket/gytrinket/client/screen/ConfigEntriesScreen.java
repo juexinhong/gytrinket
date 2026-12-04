@@ -92,7 +92,7 @@ public class ConfigEntriesScreen extends AbstractPanelScreen {
     @Override
     protected void init() {
         super.init();
-        initPanelSize(400, 300, 20, 40);
+        initPanelSize(400, 300, 20, 46);
 
         int btnY = panelY + panelHeight + 5;
         this.addRenderableWidget(SciFiButton.create(
@@ -107,7 +107,7 @@ public class ConfigEntriesScreen extends AbstractPanelScreen {
     public void render(GuiGraphics guiGraphics, int mouseX, int mouseY, float partialTick) {
         this.renderBackground(guiGraphics, mouseX, mouseY, partialTick);
         renderPanelBackground(guiGraphics, mouseX, mouseY, partialTick);
-        drawText(guiGraphics, this.title.getString(), panelX + 8, panelY + 6, renderer.getAccentColor());
+        drawFittedText(guiGraphics, title.getString(), panelX + 8, panelY + 6, panelWidth - 16, renderer.getAccentColor());
 
         renderTabs(guiGraphics, mouseX, mouseY);
 
@@ -144,7 +144,7 @@ public class ConfigEntriesScreen extends AbstractPanelScreen {
             } else {
                 renderer.drawSlot(guiGraphics, tx, tabY, tabW, tabH, hovered);
             }
-            String text = Component.translatable(keys[k]).getString();
+            String text = ScreenUtils.fitText(font, Component.translatable(keys[k]).getString(), tabW - 8);
             guiGraphics.drawString(font, text,
                     tx + (tabW - font.width(text)) / 2, tabY + (tabH - 8) / 2,
                     active ? renderer.getAccentColor()
@@ -166,6 +166,7 @@ public class ConfigEntriesScreen extends AbstractPanelScreen {
         int scrollOffset = scrollBar.getScrollOffset();
 
         hoveredRowIndex = -1;
+        String hoveredValue = null;
         boolean mouseInClip = mouseX >= rowX && mouseX < rowX + rowW
                 && mouseY >= top && mouseY < bottom;
 
@@ -183,12 +184,6 @@ public class ConfigEntriesScreen extends AbstractPanelScreen {
                 renderer.drawSlot(guiGraphics, rowX, y, rowW, ROW_HEIGHT, true);
             }
 
-            // 名称（左，超宽截断）
-            String name = Component.translatable("config.gytrinket.entry." + entry.id).getString();
-            name = font.plainSubstrByWidth(name, panelWidth - 130);
-            guiGraphics.drawString(font, name, rowX + 4, y + 3,
-                    hovered ? renderer.getAccentColor() : renderer.getTextColor(), false);
-
             // 值（右对齐；客户端专属项带 * 标记）
             String valueText;
             if (entry.bool) {
@@ -204,8 +199,13 @@ public class ConfigEntriesScreen extends AbstractPanelScreen {
             if (entry.clientOnly) {
                 valueText = valueText + " *";
             }
-            guiGraphics.drawString(font, valueText, rowX + rowW - 4 - font.width(valueText), y + 3,
-                    renderer.getValueColor(), false);
+            String shownValue = ScreenUtils.fitText(font, valueText, (rowW - 12) / 2);
+            int valueX = rowX + rowW - 4 - font.width(shownValue);
+            String name = Component.translatable("config.gytrinket.entry." + entry.id).getString();
+            drawFittedText(guiGraphics, name, rowX + 4, y + 3, valueX - rowX - 8,
+                    hovered ? renderer.getAccentColor() : renderer.getTextColor());
+            drawText(guiGraphics, shownValue, valueX, y + 3, renderer.getValueColor());
+            if (hovered && !shownValue.equals(valueText)) hoveredValue = valueText;
         }
         guiGraphics.disableScissor();
 
@@ -214,6 +214,7 @@ public class ConfigEntriesScreen extends AbstractPanelScreen {
             ConfigValueRegistry.Entry hovered = rows.get(hoveredRowIndex);
             List<Component> tooltip = new ArrayList<>();
             tooltip.add(Component.translatable("config.gytrinket.entry." + hovered.id));
+            if (hoveredValue != null) tooltip.add(Component.literal(hoveredValue));
             String descKey = "config.gytrinket.entry." + hovered.id + ".desc";
             if (I18n.exists(descKey)) {
                 tooltip.add(Component.translatable(descKey).withStyle(ChatFormatting.GRAY));
@@ -267,6 +268,7 @@ public class ConfigEntriesScreen extends AbstractPanelScreen {
         guiGraphics.fill(x, y, x + w, y + h,
                 hovered ? ThemeColors.BUTTON_HOVER_COLOR : ThemeColors.BUTTON_COLOR);
         ScreenUtils.drawChamferRect(guiGraphics, x, y, w, h, 4, renderer.getAccentColor());
+        text = ScreenUtils.fitText(font, text, w - 8);
         guiGraphics.drawString(font, text, x + (w - font.width(text)) / 2, y + (h - 8) / 2,
                 ThemeColors.BUTTON_TEXT_COLOR, false);
     }

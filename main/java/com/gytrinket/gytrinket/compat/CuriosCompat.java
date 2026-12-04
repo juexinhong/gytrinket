@@ -1,8 +1,8 @@
 package com.gytrinket.gytrinket.compat;
 
 import com.gytrinket.gytrinket.event.PlayerUpdateManager;
-import com.gytrinket.gytrinket.storage.PlayerStoreUtils;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.player.Player;
@@ -10,19 +10,20 @@ import net.minecraft.world.item.ItemStack;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.ModList;
 import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.common.util.TriState;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.items.IItemHandlerModifiable;
 import net.neoforged.neoforge.server.ServerLifecycleHooks;
 import top.theillusivec4.curios.api.CuriosApi;
 import top.theillusivec4.curios.api.event.CurioChangeEvent;
+import top.theillusivec4.curios.api.event.CurioCanEquipEvent;
 import top.theillusivec4.curios.api.type.capability.ICuriosItemHandler;
 
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
+import java.util.function.Predicate;
 import java.util.Set;
 import java.util.UUID;
 
@@ -44,15 +45,6 @@ public class CuriosCompat {
 
     public static final String CURIOS_MODID = "curios";
 
-    /**
-     * 每个玩家最近一次全量重算时的已装备物品 ID 集合快照（光点核心 + Curios 饰品栏）。
-     * <p>
-     * 用于过滤「仅 NBT 变化」的 {@link CurioChangeEvent}：部分饰品（如极限维生装置）
-     * 每刻改写自身 NBT（Forge Energy 扣电），Curios 按完整 NBT 对比会每刻 post 事件，
-     * 若不过滤将导致每刻全量属性重算，进而使护盾类型的逐刻累积状态被反复清空。
-     */
-    private static final Map<UUID, Set<String>> LAST_EQUIPPED_IDS = new HashMap<>();
-
     private CuriosCompat() {}
 
     /**
@@ -61,6 +53,8 @@ public class CuriosCompat {
      */
     public static void init() {
         if (isCuriosLoaded()) {
+            CuriosApi.registerCurioPredicate(ResourceLocation.fromNamespaceAndPath("gytrinket", "shield"),
+                    result -> ShieldEquipmentPolicy.isValidShieldStack(result.stack()));
             NeoForge.EVENT_BUS.register(CuriosCompat.class);
         }
     }
@@ -77,22 +71,60 @@ public class CuriosCompat {
      * 未安装 Curios 时返回空列表。
      */
     public static List<ItemStack> getEquippedCurios(Player player) {
+        List<ItemStack> stacks = new ArrayList<>();
+        anyEquippedCurio(player, stack -> {
+            stacks.add(stack);
+            return false;
+        });
+        return stacks;
+    }
+
+    public static boolean anyEquippedCurio(Player player, Predicate<ItemStack> test) {
         if (!isCuriosLoaded() || player == null) {
-            return List.of();
+            return false;
         }
         Optional<ICuriosItemHandler> inventory = CuriosApi.getCuriosInventory(player);
         if (inventory.isEmpty()) {
-            return List.of();
+            return false;
         }
-        IItemHandlerModifiable equipped = inventory.get().getEquippedCurios();
-        List<ItemStack> stacks = new ArrayList<>();
-        for (int i = 0; i < equipped.getSlots(); i++) {
-            ItemStack stack = equipped.getStackInSlot(i);
-            if (!stack.isEmpty()) {
-                stacks.add(stack);
+        for (var entry : inventory.get().getCurios().entrySet()) {
+            IItemHandlerModifiable equipped = entry.getValue().getStacks();
+            for (int i = 0; i < equipped.getSlots(); i++) {
+                ItemStack stack = equipped.getStackInSlot(i);
+                if (!stack.isEmpty() && ShieldEquipmentPolicy.isEffectiveCurio(stack, entry.getKey(), i) && test.test(stack)) {
+                    return true;
+                }
             }
         }
-        return stacks;
+        return false;
+    }
+
+    @SubscribeEvent
+    public static void onCurioCanEquip(CurioCanEquipEvent event) {
+        if (!ShieldEquipmentPolicy.isShieldSlotOnly()) {
+            return;
+        }
+        var context = event.getSlotContext();
+        boolean shieldSlot = ShieldEquipmentPolicy.SHIELD_SLOT.equals(context.identifier());
+        boolean shieldItem = ShieldEquipmentPolicy.isShieldItem(event.getStack());
+        // The first shield slot accepts data-defined shields. Other slots cannot bypass this rule.
+        if ((shieldSlot && (!shieldItem || context.index() != 0 || event.getStack().getCount() != 1))
+                || (!shieldSlot && shieldItem)) {
+            event.setEquipResult(TriState.FALSE);
+            return;
+        }
+        if (shieldSlot) {
+            ItemStack equipped = CuriosApi.getCuriosInventory(event.getEntity())
+                    .flatMap(inventory -> inventory.getStacksHandler(ShieldEquipmentPolicy.SHIELD_SLOT))
+                    .map(handler -> handler.getStacks().getStackInSlot(0))
+                    .orElse(ItemStack.EMPTY);
+            // Also block a second one-item insertion into an occupied slot. Curios validates
+            // the incoming stack before ItemStackHandler merges it with the equipped stack.
+            if (equipped != event.getStack() && !equipped.isEmpty()
+                    && ItemStack.isSameItemSameComponents(equipped, event.getStack())) {
+                event.setEquipResult(TriState.FALSE);
+            }
+        }
     }
 
     /**
@@ -121,46 +153,28 @@ public class CuriosCompat {
     }
 
     /**
-     * 饰品栏物品变化（装备/卸下）时，触发本模组属性/护盾/禁用系统的全量重算。
-     * <p>
-     * 过滤规则：仅当已装备物品 ID 集合相对上次重算发生变化时才重算。
-     * 纯 NBT 变化（每刻更新类饰品）物品集合不变，直接跳过。
-     * 服务端事件，仅由 {@link #init()} 在 Curios 加载时注册。
+     * Curios reports a change for energy/NBT updates as well as equipment changes.
+     * Compare the affected slot so equipping a second copy still updates the player's stats.
      */
     @SubscribeEvent
     public static void onCurioChange(CurioChangeEvent event) {
-        if (!(event.getEntity() instanceof ServerPlayer player)) {
-            return;
+        if (!(event.getEntity() instanceof ServerPlayer player)) return;
+        ItemStack from = event.getFrom();
+        ItemStack to = event.getTo();
+        if (from.getItem() == to.getItem() && from.getCount() == to.getCount()) return;
+        String slot = event.getIdentifier();
+        int index = event.getSlotIndex();
+        if ((!from.isEmpty() && ShieldEquipmentPolicy.isEffectiveCurio(from, slot, index))
+                || (!to.isEmpty() && ShieldEquipmentPolicy.isEffectiveCurio(to, slot, index))) {
+            PlayerUpdateManager.triggerPlayerUpdate(player);
         }
-        Set<String> currentIds = PlayerStoreUtils.getAllEquippedItemIds(player);
-        Set<String> lastIds = LAST_EQUIPPED_IDS.get(player.getUUID());
-        if (currentIds.equals(lastIds)) {
-            return;
-        }
-        LAST_EQUIPPED_IDS.put(player.getUUID(), currentIds);
-        PlayerUpdateManager.triggerPlayerUpdate(player);
     }
 
-    /**
-     * 玩家登录时补一次重算，确保持久化在饰品栏中的物品在重进世界后生效，
-     * 并初始化物品集合快照作为后续 CurioChangeEvent 过滤基线。
-     */
     @SubscribeEvent
     public static void onPlayerLogin(PlayerEvent.PlayerLoggedInEvent event) {
         if (!(event.getEntity() instanceof ServerPlayer player)) {
             return;
         }
         PlayerUpdateManager.triggerPlayerUpdate(player);
-        LAST_EQUIPPED_IDS.put(player.getUUID(), PlayerStoreUtils.getAllEquippedItemIds(player));
-    }
-
-    /**
-     * 玩家登出时清理物品集合快照，防止内存泄漏。
-     */
-    @SubscribeEvent
-    public static void onPlayerLoggedOut(PlayerEvent.PlayerLoggedOutEvent event) {
-        if (event.getEntity() instanceof ServerPlayer player) {
-            LAST_EQUIPPED_IDS.remove(player.getUUID());
-        }
     }
 }

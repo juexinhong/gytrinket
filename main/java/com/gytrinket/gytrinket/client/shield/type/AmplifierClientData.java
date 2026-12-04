@@ -38,7 +38,13 @@ public class AmplifierClientData {
     private static final double PROGRESS_LERP_SPEED = 0.15;
 
     /** 单个物品实例的显示状态 */
-    public static class State {
+    public static class State implements ShieldGroundRenderer.Layer {
+        double previousAlpha, previousSize, previousProgress;
+        public double alpha(float pt) { return net.minecraft.util.Mth.lerp(pt, previousAlpha, displayAlpha); }
+        public double size(float pt) { return net.minecraft.util.Mth.lerp(pt, previousSize, displaySize); }
+        public double progress(float pt) { return net.minecraft.util.Mth.lerp(pt, previousProgress, displayProgress); }
+        public int shade() { return (int) (getDisplayBrightness() * 17); }
+
         public final String itemId;
         /** 最近一次同步中该实例是否存在（不存在时进度归零并回收） */
         public boolean active = false;
@@ -47,7 +53,7 @@ public class AmplifierClientData {
         public double displayProgress = 0;
         public double displayAlpha = 0;
         public double displaySize = 0;
-        public int fadeOutTicks = 0;
+        public int fadeOutTicks = FADE_OUT_DURATION;
         public int progressConfirmTicks = 0;
 
         State(String itemId) {
@@ -60,17 +66,27 @@ public class AmplifierClientData {
         }
     }
 
-    private static final Map<String, State> STATES = new HashMap<>();
+    static final AmplifierClientData LOCAL = new AmplifierClientData();
+    private boolean needsHeartbeat;
+    final Map<String, State> statesByItem = new HashMap<>();
 
-    private AmplifierClientData() {}
+    AmplifierClientData() {}
 
     /** 同步：护盾类型状态按物品实例分桶更新（有效半径由服务端按实例下发） */
     public static void syncStates(List<SyncShieldPayload.ItemShieldState> states) {
-        for (State s : STATES.values()) {
+        var connection = net.minecraft.client.Minecraft.getInstance().getConnection();
+        LOCAL.needsHeartbeat = connection == null || !connection.hasChannel(
+                com.gytrinket.gytrinket.network.packet.ShieldDecalsPayload.TYPE);
+        LOCAL.update(states);
+    }
+
+    void update(List<SyncShieldPayload.ItemShieldState> states) {
+        for (State s : statesByItem.values()) {
             s.active = false;
         }
         for (SyncShieldPayload.ItemShieldState item : states) {
-            State s = STATES.computeIfAbsent(item.itemId, AmplifierClientData.State::new);
+            if (item.amplificationRadius <= 0) continue;
+            State s = statesByItem.computeIfAbsent(item.itemId, AmplifierClientData.State::new);
             s.active = true;
             s.targetProgress = Math.max(0.0, Math.min(1.0, item.amplificationProgress));
             s.effectiveRadius = item.amplificationRadius;
@@ -84,7 +100,7 @@ public class AmplifierClientData {
     /** 当前可渲染的实例列表（透明度大于阈值） */
     public static List<State> getRenderStates() {
         List<State> result = new ArrayList<>();
-        for (State s : STATES.values()) {
+        for (State s : LOCAL.statesByItem.values()) {
             if (s.displayAlpha > 0.001) {
                 result.add(s);
             }
@@ -94,16 +110,23 @@ public class AmplifierClientData {
 
     @SubscribeEvent
     public static void onClientTick(ClientTickEvent.Post event) {
-        // 回收：同步列表中已消失且淡出完毕的实例
-        STATES.values().removeIf(s -> !s.active && s.displayAlpha <= 0.001);
+        if (!net.minecraft.client.Minecraft.getInstance().isPaused()) LOCAL.tick();
+    }
 
-        for (State s : STATES.values()) {
+    void tick() {
+        // 回收：同步列表中已消失且淡出完毕的实例
+        statesByItem.values().removeIf(s -> !s.active && s.displayAlpha <= 0.001);
+
+        for (State s : statesByItem.values()) {
+            s.previousAlpha = s.displayAlpha;
+            s.previousSize = s.displaySize;
+            s.previousProgress = s.displayProgress;
             if (!s.active) {
                 s.targetProgress = 0;
             }
 
             // 超时检测：progress>0但长时间未收到确认包，自动设为0（视为无危险物）
-            if (s.targetProgress > 0) {
+            if (needsHeartbeat && s.targetProgress > 0) {
                 s.progressConfirmTicks++;
                 if (s.progressConfirmTicks >= PROGRESS_CONFIRM_TIMEOUT) {
                     s.targetProgress = 0;
@@ -127,7 +150,7 @@ public class AmplifierClientData {
                 s.fadeOutTicks = 0;
                 targetAlpha = 1.0;
             } else {
-                s.fadeOutTicks++;
+                if (s.fadeOutTicks < FADE_OUT_DURATION) s.fadeOutTicks++;
                 if (s.fadeOutTicks >= FADE_OUT_DURATION) {
                     targetAlpha = 0.0;
                 } else {
@@ -145,7 +168,7 @@ public class AmplifierClientData {
                 s.displayAlpha = targetAlpha;
             }
 
-            double targetSize = s.effectiveRadius * 2.0 * (4.0 / 2.8); // 补偿材质内容缩小至3/4
+            double targetSize = s.effectiveRadius * 2.0;
 
             double sizeDiff = targetSize - s.displaySize;
             if (Math.abs(sizeDiff) > 0.01) {
@@ -160,6 +183,6 @@ public class AmplifierClientData {
     }
 
     public static void reset() {
-        STATES.clear();
+        LOCAL.statesByItem.clear();
     }
 }

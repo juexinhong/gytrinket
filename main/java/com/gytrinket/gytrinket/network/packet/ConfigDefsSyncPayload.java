@@ -1,6 +1,5 @@
 package com.gytrinket.gytrinket.network.packet;
 
-import com.gytrinket.gytrinket.core.attribute.AttributeManager;
 import com.gytrinket.gytrinket.core.defs.DefsManager;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
@@ -23,17 +22,23 @@ import java.util.Map;
  * 配置面板/提示框实时显示生效后的特殊机制与护盾类型状态。
  * <p>
  * 同时携带物品属性表（登录时由 {@link #sendDefinitionsToPlayer} 推送），使客户端静态属性表
- * （AttributeManager）无需玩家手动打开配置界面即可填充——否则重启进服后物品属性 tooltip
+ * 无需玩家手动打开配置界面即可填充——否则重启进服后物品属性 tooltip
  * 及依赖物品属性的客户端逻辑会失效，直到打开一次配置界面。
  */
 public record ConfigDefsSyncPayload(Map<String, DefsManager.SpecialMechanicOverride> specialMechanics,
                                     Map<String, DefsManager.ShieldTypeOverride> shieldTypes,
-                                    Map<String, Map<String, Double>> attributes) implements CustomPacketPayload {
+                                    Map<String, Map<String, Double>> attributes, boolean hasAttributes) implements CustomPacketPayload {
 
     /** 兼容旧调用点：不带物品属性表的构造（attributes 为空表，客户端不清空静态属性表） */
     public ConfigDefsSyncPayload(Map<String, DefsManager.SpecialMechanicOverride> specialMechanics,
                                  Map<String, DefsManager.ShieldTypeOverride> shieldTypes) {
-        this(specialMechanics, shieldTypes, Map.of());
+        this(specialMechanics, shieldTypes, Map.of(), false);
+    }
+
+    public ConfigDefsSyncPayload(Map<String, DefsManager.SpecialMechanicOverride> specialMechanics,
+                                 Map<String, DefsManager.ShieldTypeOverride> shieldTypes,
+                                 Map<String, Map<String, Double>> attributes) {
+        this(specialMechanics, shieldTypes, attributes, true);
     }
     public static final Type<ConfigDefsSyncPayload> TYPE = new Type<>(
         ResourceLocation.fromNamespaceAndPath("gytrinket", "config_defs_sync"));
@@ -113,7 +118,7 @@ public record ConfigDefsSyncPayload(Map<String, DefsManager.SpecialMechanicOverr
                     }
                 }
             }
-            return new ConfigDefsSyncPayload(sm, st, attrsMap);
+            return new ConfigDefsSyncPayload(sm, st, attrsMap, !attrsMap.isEmpty() || (root != null && root.getBoolean("fullAttributes")));
         }
 
         @Override
@@ -180,6 +185,7 @@ public record ConfigDefsSyncPayload(Map<String, DefsManager.SpecialMechanicOverr
                 attrsTag.put(e.getKey(), itemTag);
             }
             root.put("attributes", attrsTag);
+            if (msg.hasAttributes) root.putBoolean("fullAttributes", true);
             buf.writeNbt(root);
         }
     };
@@ -190,12 +196,8 @@ public record ConfigDefsSyncPayload(Map<String, DefsManager.SpecialMechanicOverr
     public static void handle(ConfigDefsSyncPayload payload, IPayloadContext context) {
         context.enqueueWork(() -> {
             DefsManager.setClientOverrides(payload.specialMechanics(), payload.shieldTypes());
-            // 仅当携带物品属性表时重建客户端静态属性表——「应用」后的覆盖推送走两参构造
-            // （attributes 为空表），无条件清空会破坏已填充的静态表
-            if (!payload.attributes().isEmpty()) {
-                AttributeManager.clearAllItemAttributes();
-                payload.attributes().forEach((itemId, attrs) ->
-                        AttributeManager.registerItemAttributes(itemId, attrs));
+            if (payload.hasAttributes) {
+                com.gytrinket.gytrinket.client.ClientItemAttributes.replace(payload.attributes);
             }
         });
     }
@@ -206,22 +208,19 @@ public record ConfigDefsSyncPayload(Map<String, DefsManager.SpecialMechanicOverr
      */
     public static Map<String, Map<String, Double>> collectEffectiveItemAttributes() {
         Map<String, Map<String, Double>> result = new LinkedHashMap<>();
-        DefsManager.getItemDefinitions().forEach((itemId, def) -> {
-            if (def == null || def.removed() || def.attributes() == null || def.attributes().isEmpty()) {
-                return;
-            }
+        for (String itemId : DefsManager.getEffectiveItemAttributeItemIds()) {
+            var effective = DefsManager.getEffectiveItemAttributes(itemId);
+            if (effective == null || effective.isEmpty()) continue;
             Map<String, Double> attrs = new LinkedHashMap<>();
-            def.attributes().forEach((name, pv) -> attrs.put(name, pv.value()));
-            if (!attrs.isEmpty()) {
-                result.put(itemId, attrs);
-            }
-        });
+            effective.forEach((name, value) -> attrs.put(name, value.value()));
+            result.put(itemId, attrs);
+        }
         return result;
     }
 
     /**
      * 把定义覆盖层与物品属性表推送给指定玩家（玩家登录进服时调用）。客户端收到后填充
-     * AttributeManager 静态属性表，保证物品属性 tooltip 与依赖物品属性的客户端逻辑
+     * 当前连接的物品属性快照，保证物品属性 tooltip 与依赖物品属性的客户端逻辑
      * 无需玩家手动打开一次配置界面即可生效。
      */
     public static void sendDefinitionsToPlayer(ServerPlayer player) {

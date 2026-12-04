@@ -9,6 +9,7 @@ import net.minecraft.network.syncher.EntityDataAccessor;
 import net.minecraft.network.syncher.EntityDataSerializers;
 import net.minecraft.network.syncher.SynchedEntityData;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.sounds.SoundEvent;
 import net.minecraft.util.Mth;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.Entity;
@@ -54,7 +55,6 @@ import java.util.function.Predicate;
  * <ul>
  *   <li>{@link #getConstructTypeId()} - 返回构造体类型 ID</li>
  *   <li>{@link #createConstructDataForRegistration(ServerPlayer)} - 创建注册用的构造体数据</li>
- *   <li>{@link #applyConstructAttributes(UUID, Map)} - 调用类型特定的属性应用方法</li>
  * </ul>
  */
 public abstract class AbstractConstructEntity extends PathfinderMob implements IConstructEntity, net.minecraft.world.entity.OwnableEntity {
@@ -313,6 +313,13 @@ public abstract class AbstractConstructEntity extends PathfinderMob implements I
      * 使用插值朝向指定位置（偏航角和俯仰角每刻最多转动 rotationSpeed 度）
      */
     public void facePositionWithInterpolation(Vec3 targetPos, float rotationSpeed) {
+        facePositionWithInterpolation(targetPos, rotationSpeed, rotationSpeed);
+    }
+
+    /**
+     * 使用插值朝向指定位置（可分别限制偏航角与俯仰角每刻最大转动角度）
+     */
+    public void facePositionWithInterpolation(Vec3 targetPos, float yawSpeed, float pitchSpeed) {
         Vec3 pos = this.position();
 
         double dx = targetPos.x - pos.x;
@@ -320,25 +327,29 @@ public abstract class AbstractConstructEntity extends PathfinderMob implements I
         double dz = targetPos.z - pos.z;
 
         double horizontalDistance = Math.sqrt(dx * dx + dz * dz);
-        float targetYaw = (float) (Math.atan2(dz, dx) * (180.0 / Math.PI)) - 90.0f;
-        float targetPitch = -(float) (Math.atan2(dy, horizontalDistance) * (180.0 / Math.PI));
+        float rotMult = (float) getRotationSpeedMultiplier();
 
         float currentYaw = this.getYRot();
+        float newYaw = currentYaw;
+        if (horizontalDistance > 1.0E-4) {
+            float targetYaw = (float) (Math.atan2(dz, dx) * (180.0 / Math.PI)) - 90.0f;
+            float deltaYaw = targetYaw - currentYaw;
+            while (deltaYaw > 180.0f) deltaYaw -= 360.0f;
+            while (deltaYaw < -180.0f) deltaYaw += 360.0f;
 
-        float deltaYaw = targetYaw - currentYaw;
-        while (deltaYaw > 180.0f) deltaYaw -= 360.0f;
-        while (deltaYaw < -180.0f) deltaYaw += 360.0f;
+            float effectiveYawSpeed = yawSpeed * rotMult;
+            float yawStep = Math.min(Math.abs(deltaYaw), effectiveYawSpeed);
+            if (deltaYaw < 0) yawStep = -yawStep;
+            newYaw = currentYaw + yawStep;
+        }
 
-        // 自转速度受 rotationSpeedMultiplier 影响（炉心融解等模块）
-        float effectiveSpeed = rotationSpeed * (float) getRotationSpeedMultiplier();
-        float yawStep = Math.min(Math.abs(deltaYaw), effectiveSpeed);
-        if (deltaYaw < 0) yawStep = -yawStep;
-        float newYaw = currentYaw + yawStep;
-
-        // 俯仰角同样按 effectiveSpeed 插值限制（避免瞬间跳变，与偏航角速度一致）
+        // 水平距离极近时限制俯仰分母下界，避免微小水平位移引起俯仰角剧烈抖动
+        double stableHoriz = Math.max(horizontalDistance, 0.35);
+        float targetPitch = Mth.clamp(-(float) (Math.atan2(dy, stableHoriz) * (180.0 / Math.PI)), -75.0f, 75.0f);
         float currentPitch = this.getXRot();
         float deltaPitch = targetPitch - currentPitch;
-        float pitchStep = Math.min(Math.abs(deltaPitch), effectiveSpeed);
+        float effectivePitchSpeed = pitchSpeed * rotMult;
+        float pitchStep = Math.min(Math.abs(deltaPitch), effectivePitchSpeed);
         if (deltaPitch < 0) pitchStep = -pitchStep;
         float newPitch = currentPitch + pitchStep;
 
@@ -691,19 +702,15 @@ public abstract class AbstractConstructEntity extends PathfinderMob implements I
     }
 
     /**
-     * 应用属性修饰器：设置基础生命值并刷新构造体属性。
-     * 子类可重写以添加额外逻辑（如蜂群的等阶倍率）。
+     * 应用属性修饰器：统一委托给 {@link #refreshConstructAttributes()}。
+     * <p>
+     * {@link ConstructAttributeApplier} 会在单次属性应用中统一同步
+     * {@code MAX_HEALTH} / {@code ATTACK_DAMAGE} 基础值及全部修饰器，
+     * 确保新建、恢复、读档与在线重算行为完全一致。
      */
     protected void applyAttributeModifiers() {
-        if (this.getAttribute(Attributes.MAX_HEALTH) != null) {
-            // 调用 getter 而非直接读字段，使子类覆写（如无人机实例化参数）能即时生效
-            this.getAttribute(Attributes.MAX_HEALTH).setBaseValue(getBaseMaxHealth());
-        }
         refreshConstructAttributes();
     }
-
-    /** 调用类型特定的属性应用方法（applyAttributesToDrone/Wingman/Swarm） */
-    protected abstract void applyConstructAttributes(UUID playerUUID, Map<String, Double> attributes);
 
     // ===== 抽象方法 =====
 
@@ -781,6 +788,28 @@ public abstract class AbstractConstructEntity extends PathfinderMob implements I
     @Override
     public boolean hasCustomName() {
         return false;
+    }
+
+    // ===== 音效屏蔽 =====
+
+    /**
+     * 所有构造体（无人机、蜂群、炮台、僚机）一律取消受击与死亡音效。
+     */
+    @Nullable
+    @Override
+    protected SoundEvent getHurtSound(DamageSource damageSource) {
+        return null;
+    }
+
+    @Nullable
+    @Override
+    protected SoundEvent getDeathSound() {
+        return null;
+    }
+
+    @Override
+    protected void playHurtSound(DamageSource source) {
+        // 取消受击音效
     }
 
 }

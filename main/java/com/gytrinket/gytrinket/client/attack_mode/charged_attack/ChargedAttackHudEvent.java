@@ -13,11 +13,9 @@ public class ChargedAttackHudEvent {
 
     @SubscribeEvent
     public static void onRenderGameOverlay(RenderGuiLayerEvent.Post event) {
-        if (Minecraft.getInstance().screen != null) return;
-
-        // 在准星渲染后绘制充能值
-        if (event.getName().equals(VanillaGuiLayers.CROSSHAIR)) {
-            ChargedAttackHudRenderer.getInstance().render(event.getGuiGraphics());
-        }
+        if (!event.getName().equals(VanillaGuiLayers.CROSSHAIR)) return;
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.options.hideGui || mc.screen != null || mc.player == null || mc.player.isSpectator()) return;
+        ChargedAttackHudRenderer.getInstance().render(event.getGuiGraphics());
     }
 }

@@ -88,19 +88,26 @@ public final class MultipartHitScan {
     @Nullable
     public static Hit findFirstOnPath(Level level, Vec3 from, Vec3 to, double hitboxInflate,
                                       Predicate<Entity> canHit) {
-        if (from.distanceToSqr(to) < 1.0E-9D) {
-            return null;
-        }
-
+        AABB segmentBox = new AABB(from, to).inflate(hitboxInflate);
         AABB searchBox = new AABB(from, to).inflate(PART_SEARCH_MARGIN);
         Best best = new Best(from);
 
         for (Entity candidate : level.getEntities((Entity) null, searchBox, e -> e instanceof LivingEntity)) {
-            if (!(candidate instanceof LivingEntity target) || !canHit.test(candidate)) {
+            if (!(candidate instanceof LivingEntity target)) {
                 continue;
             }
 
-            Entity[] parts = target.getParts();
+            // 性能快路径：绝大多数普通单体生物无多体节，先用廉价 AABB 相交预筛，
+            // 避免对 34×34×34 搜索盒内无关生物反复调用 canHit（如敌对判定）与线段裁剪
+            boolean multipart = target.isMultipartEntity();
+            if (!multipart && !segmentBox.intersects(target.getBoundingBox())) {
+                continue;
+            }
+            if (!canHit.test(candidate)) {
+                continue;
+            }
+
+            Entity[] parts = multipart ? target.getParts() : null;
             if (parts == null || parts.length == 0) {
                 // 普通单体生物：维持原判定（仅父实体 AABB）
                 best.offer(target, target, target.getBoundingBox(), to, hitboxInflate);
@@ -208,7 +215,15 @@ public final class MultipartHitScan {
         }
 
         private void offer(Entity hitbox, LivingEntity target, AABB box, Vec3 to, double inflate) {
-            Vec3 position = box.inflate(inflate).clip(from, to).orElse(null);
+            AABB expanded = box.inflate(inflate);
+            Vec3 position;
+            if (expanded.contains(from)) {
+                position = from;
+            } else if (from.distanceToSqr(to) < 1.0E-9D) {
+                return;
+            } else {
+                position = expanded.clip(from, to).orElse(null);
+            }
             if (position == null) {
                 return;
             }

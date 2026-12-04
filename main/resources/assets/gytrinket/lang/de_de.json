@@ -389,6 +389,18 @@
   "message.gytrinket.upgrade.materials_returned": "Upgrade-Materialien zurückgegeben",
 
   "screen.gytrinket.player_panel": "Spieler-Panel",
+  "screen.gytrinket.no_active_attributes": "Keine aktiven Attribute",
+  "screen.gytrinket.item_disabled": "[Deaktiviert]",
+  "screen.gytrinket.interceptor_weapon_short": "Waffe",
+  "config.gytrinket.entry.equipment.curiosShieldSlotOnly": "Nur Curios-Schildplätze",
+  "screen.gytrinket.random_pool": "Zufallspool",
+  "screen.gytrinket.upgrade_points": "Upgradepunkte",
+  "screen.gytrinket.random_points": "Neuwürfe",
+  "screen.gytrinket.token": "Marken",
+  "screen.gytrinket.refresh_pool": "Neu würfeln",
+  "screen.gytrinket.upgrade_points_real": "Tatsächliche Upgradepunkte: %s",
+  "screen.gytrinket.upgrade_points_cost": "Jeder Gegenstand kostet %s Upgradepunkte",
+  "screen.gytrinket.token_shift_hint": "Umschalt gedrückt halten, um Upgradepunkte anzuzeigen",
   "screen.gytrinket.equipped_items": "Ausgerüstete Items",
   "screen.gytrinket.attributes": "Attribute",
   "screen.gytrinket.upgrade_info": "Upgrade-Info",
@@ -420,7 +432,6 @@
   "entity.gytrinket.wingman_construct": "Flügelmann",
   "entity.gytrinket.swarm_construct": "Schwarm",
   "entity.gytrinket.drone_bullet": "Drohnen-Geschoss",
-  "entity.gytrinket.drone_beam": "Drohnen-Strahl",
   "entity.gytrinket.explosive_projectile": "Explosives Geschoss",
   "entity.gytrinket.armor_shard": "Panzerungssplitter"
 }

@@ -38,7 +38,7 @@ public class SwarmRenderer extends LivingEntityRenderer<SwarmConstructEntity, Sw
                                   float rotationYaw, float partialTicks, float scale) {
         poseStack.translate(0.0D, 0.1D, 0.0D);
         poseStack.mulPose(Axis.YP.rotationDegrees(180.0F - rotationYaw));
-        float pitch = entity.xRotO + (entity.getXRot() - entity.xRotO) * partialTicks;
+        float pitch = net.minecraft.util.Mth.lerp(partialTicks, entity.getVisualPitchO(), entity.getVisualPitch());
         poseStack.mulPose(Axis.XP.rotationDegrees(-pitch));
     }
 

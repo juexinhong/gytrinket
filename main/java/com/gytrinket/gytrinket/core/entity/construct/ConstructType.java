@@ -43,6 +43,11 @@ public class ConstructType {
         return categories;
     }
 
+    /** 是否为高阶构造体（含 {@link ConstructCategory#ADVANCED} 类别） */
+    public boolean isAdvanced() {
+        return categories != null && categories.contains(ConstructCategory.ADVANCED);
+    }
+
     public Set<String> getTags() {
         return tags;
     }

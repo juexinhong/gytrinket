@@ -24,19 +24,14 @@ import java.util.function.Predicate;
  * 能量波爆炸
  * <p>
  * 以爆心为基点，沿溅射方向形成长方形伤害区域（与能量波视觉几何一致）。
- * 长方形参数：长度 = 有效溅射长度（极限 {@link #SPLASH_LENGTH_CAP} 格），
- * 宽度 = 长度/16（宽度极限 = 长度/12），恒定半宽，含身后判定。
- * <p>
- * 长度极限机制：攻击范围极限 20 格，同时也是能量波长度极限。
+ * 长方形参数：长度 = 有效溅射长度（无硬上限，随伤害/属性自由缩放），
+ * 宽度 = 长度/20（恒定半宽，无硬上限），含身后判定。
  * <p>
  * 爆炸属性增幅（如果提供了owner）：
  * - explosion_damage 属性组 → 爆炸伤害乘区
  * - explosion_radius 属性组 → 溅射长度乘区
  */
 public class EnergyWaveExplosion {
-
-    /** 攻击范围/能量波长度极限（格） */
-    private static final double SPLASH_LENGTH_CAP = 20.0;
 
     /**
      * 执行能量波爆炸（无玩家owner，不应用爆炸属性增幅，显示视觉特效）
@@ -110,6 +105,22 @@ public class EnergyWaveExplosion {
                                boolean resetInvulnerable, Player owner,
                                Consumer<LivingEntity> postHitCallback,
                                boolean showVisual, double behindLength, String mergeType) {
+        return execute(level, center, splashDirection, splashLength, damage, damageSource,
+                entityFilter, resetInvulnerable, owner, postHitCallback, showVisual, behindLength, mergeType, 1.0);
+    }
+
+    /**
+     * 执行能量波爆炸（支持自定义半宽倍率，用于反射护盾等按伤害高伤更细长的亚线性宽度缩放）
+     *
+     * @param widthMultiplier 半宽倍率（默认 1.0；反射护盾按 Nova Drift 宽长增长比传入 (1 + 5g/9) / (1 + g)）
+     */
+    public static boolean execute(Level level, Vec3 center, Vec3 splashDirection, double splashLength,
+                               float damage, DamageSource damageSource,
+                               Predicate<LivingEntity> entityFilter,
+                               boolean resetInvulnerable, Player owner,
+                               Consumer<LivingEntity> postHitCallback,
+                               boolean showVisual, double behindLength, String mergeType,
+                               double widthMultiplier) {
         if (level.isClientSide) return false;
 
         // 应用玩家爆炸属性增幅
@@ -122,13 +133,13 @@ public class EnergyWaveExplosion {
 
         Vec3 direction = splashDirection.normalize();
 
-        // 长度极限机制：攻击范围/能量波长度上限20格
-        double effectiveLength = Math.min(splashLength, SPLASH_LENGTH_CAP);
+        // 已解除能量波爆炸的长度与宽度硬上限，完全按有效溅射长度自由缩放
+        double effectiveLength = Math.max(0.0, splashLength);
 
         Vec3 rayEnd = center.add(direction.scale(effectiveLength));
 
-        // 长方形半宽：宽度 = 长度/16（宽度极限 = 长度/12，与能量波机制一致）
-        double baseHalfWidth = EnergyWaveVisualManager.waveWidth(effectiveLength);
+        // 长方形半宽随有效长度与宽度倍率自由缩放
+        double baseHalfWidth = EnergyWaveVisualManager.waveWidth(effectiveLength) * Math.max(0.0, widthMultiplier);
 
         // 身后起点（沿溅射反方向延伸behindLength格）
         Vec3 behindStart = center.subtract(direction.scale(behindLength));
@@ -198,19 +209,24 @@ public class EnergyWaveExplosion {
             entity.invulnerableTime = 0;
         }
 
-        // 伤害源恒不带玩家（避免非致死时对玩家触发仇恨）：
-        // 预估致死时由 ExecuteDamageHandler 取消原伤害并改用归属玩家的
-        // 斩杀伤害源（execute_damage）完成最后一击
+        // 归属：施加源可以携带归属者（供下面的归属窗口判定），但真正 hurt 的伤害源
+        // 恒不带玩家——本模组体系约定玩家归属只在斩杀（ExecuteDamageHandler 以
+        // execute_damage 重施加致死伤害）时才成立。若带玩家，LivingEntity#hurt 会写入
+        // lastHurtByMob / lastHurtByPlayer：非致死时对玩家触发仇恨（爆炸不在 no_anger
+        // 标签内），致死时即便没走斩杀也会被计为玩家击杀。
         boolean windowed = owner != null && damageSource.getEntity() != null;
+        DamageSource appliedSource = damageSource.getEntity() instanceof Player
+                ? entity.damageSources().explosion(null)
+                : damageSource;
         if (windowed) {
-            DamageAttributionWindow.mark(entity, owner);
+            DamageAttributionWindow.mark(entity, owner, appliedSource);
         }
 
         // 能量波爆炸不产生击退（参照灼烧系统实现）
         KnockbackManager.markNoKnockback(entity.getUUID());
 
         try {
-            hitbox.hurt(damageSource, damage);
+            hitbox.hurt(appliedSource, damage);
         } finally {
             if (windowed) {
                 DamageAttributionWindow.unmark(entity);

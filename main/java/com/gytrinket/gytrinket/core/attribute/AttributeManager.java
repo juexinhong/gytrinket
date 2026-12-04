@@ -45,13 +45,30 @@ public class AttributeManager {
 
     private AttributeManager() {}
 
+    private static volatile Set<String> registeredNames;
+
+    /** Immutable snapshot shared until a new attribute name is registered. */
+    public static Set<String> registeredNames() {
+        Set<String> names = registeredNames;
+        if (names != null) return names;
+        synchronized (AttributeManager.class) {
+            if (registeredNames == null) registeredNames = Collections.unmodifiableSet(new TreeSet<>(ATTRIBUTE_DEFINITIONS.keySet()));
+            return registeredNames;
+        }
+    }
+
     public static void registerAttribute(String name, AttributeType type) {
         registerAttribute(name, type, null);
     }
 
-    public static void registerAttribute(String name, AttributeType type, String group) {
+    public static synchronized void registerAttribute(String name, AttributeType type, String group) {
         AttributeDefinition definition = new AttributeDefinition(name, type, group);
-        ATTRIBUTE_DEFINITIONS.put(name, definition);
+        AttributeDefinition previous = ATTRIBUTE_DEFINITIONS.put(name, definition);
+        if (previous == null) registeredNames = null;
+        if (previous != null && previous.getGroup() != null && !Objects.equals(previous.getGroup(), group)) {
+            List<String> oldGroup = ATTRIBUTE_GROUPS.get(previous.getGroup());
+            if (oldGroup != null) oldGroup.remove(name);
+        }
 
         if (group != null) {
             // 组列表查重：数据包 registry 每次重进世界都会重新加载并重新注册，
@@ -87,6 +104,15 @@ public class AttributeManager {
     }
 
     public static Map<String, Double> getPlayerAttributes(UUID playerUUID) {
+        return collectPlayerAttributes(playerUUID, true);
+    }
+
+    /** Attributes to display, using the same baselines as the server's attribute calculation. */
+    public static Map<String, Double> getActivePlayerAttributes(UUID playerUUID) {
+        return collectPlayerAttributes(playerUUID, false);
+    }
+
+    private static Map<String, Double> collectPlayerAttributes(UUID playerUUID, boolean includeDefaults) {
         Map<String, Double> result = new HashMap<>();
 
         Map<String, AttributeValueSet> staticAttrs = PLAYER_STATIC_ATTRIBUTES.get(playerUUID);
@@ -99,7 +125,10 @@ public class AttributeManager {
             double staticValue = getStaticAttributeValue(staticAttrs, attrName, type);
             double dynamicValue = getDynamicAttributeValue(dynamicAttrs, attrName, type);
 
-            result.put(attrName, calculateFinalAttributeValue(staticValue, dynamicValue, type));
+            double value = calculateFinalAttributeValue(staticValue, dynamicValue, type);
+            if (includeDefaults || value != getDefaultValue(type)) {
+                result.put(attrName, value);
+            }
         }
 
         return result;
@@ -159,8 +188,12 @@ public class AttributeManager {
     }
 
     public static double getPlayerAttribute(UUID playerUUID, String attributeName) {
-        Map<String, Double> playerAttrs = getPlayerAttributes(playerUUID);
-        return playerAttrs.getOrDefault(attributeName, 0.0);
+        AttributeDefinition definition = ATTRIBUTE_DEFINITIONS.get(attributeName);
+        if (definition == null) return 0.0;
+        AttributeType type = definition.getType();
+        return calculateFinalAttributeValue(
+                getStaticAttributeValue(PLAYER_STATIC_ATTRIBUTES.get(playerUUID), attributeName, type),
+                getDynamicAttributeValue(PLAYER_DYNAMIC_ATTRIBUTES.get(playerUUID), attributeName, type), type);
     }
 
     /**
@@ -202,23 +235,12 @@ public class AttributeManager {
 
     public static AttributeResult calculatePlayerAttributes(UUID playerUUID) {
         Map<String, AttributeValueSet> staticAttrs = new HashMap<>();
-        Set<String> processedItems = new HashSet<>();
-
-        for (String attrName : ATTRIBUTE_DEFINITIONS.keySet()) {
-            staticAttrs.put(attrName, new AttributeValueSet());
-        }
-
         // 已装备物品 = 光点核心存储 + Curios 饰品栏（光点核心内容扩展）
         // 属性数据源 = 统一物品定义（覆写层优先 → 权威 item_definitions），同 id 装备多件只生效一份
         for (String itemId : PlayerStoreUtils.getAllEquippedItemIds(playerUUID)) {
             Map<String, DefsManager.ParamValue> itemAttrs = DefsManager.getEffectiveItemAttributes(itemId);
-            if (itemAttrs != null && !itemAttrs.isEmpty()) {
-                if (DisableSystem.isItemDisabled(playerUUID, itemId)) {
-                } else if (processedItems.contains(itemId)) {
-                } else {
-                    processedItems.add(itemId);
-                    applyItemAttributes(itemAttrs, staticAttrs);
-                }
+            if (itemAttrs != null && !itemAttrs.isEmpty() && !DisableSystem.isItemDisabled(playerUUID, itemId)) {
+                applyItemAttributes(itemAttrs, staticAttrs);
             }
         }
 
@@ -406,62 +428,7 @@ public class AttributeManager {
     }
 
     public static double getGroupAttribute(UUID playerUUID, String groupName) {
-        List<String> groupAttributes = ATTRIBUTE_GROUPS.get(groupName);
-        if (groupAttributes == null || groupAttributes.isEmpty()) {
-            return 0.0;
-        }
-
-        double baseSum = 0;
-        double percentSum = 0;
-        double independentProduct = 1.0;
-
-        double dynamicPercentSum = 0;
-        double dynamicIndependentProduct = 1.0;
-
-        double postAddSum = 0;
-
-        boolean hasBase = false;
-
-        Map<String, AttributeValueSet> staticAttrs = PLAYER_STATIC_ATTRIBUTES.get(playerUUID);
-        Map<String, AttributeValueSet> dynamicAttrs = PLAYER_DYNAMIC_ATTRIBUTES.get(playerUUID);
-
-        for (String attrName : groupAttributes) {
-            AttributeDefinition def = ATTRIBUTE_DEFINITIONS.get(attrName);
-            if (def == null) continue;
-
-            AttributeType type = def.getType();
-            double staticValue = getStaticAttributeValue(staticAttrs, attrName, type);
-            double dynamicValue = getDynamicAttributeValue(dynamicAttrs, attrName, type);
-
-            switch (type) {
-                case BASE:
-                    baseSum += staticValue;
-                    hasBase = true;
-                    break;
-                case PERCENT:
-                    percentSum = staticValue;
-                    dynamicPercentSum = dynamicValue;
-                    break;
-                case INDEPENDENT_MULTIPLY:
-                    independentProduct = staticValue;
-                    dynamicIndependentProduct = dynamicValue;
-                    break;
-                case POST_ADD:
-                    postAddSum += staticValue + dynamicValue;
-                    break;
-            }
-        }
-
-        double percentTotal = percentSum + dynamicPercentSum;
-        double independentTotal = independentProduct * dynamicIndependentProduct;
-
-        if (hasBase) {
-            return baseSum * percentTotal * independentTotal + postAddSum;
-        } else if (percentSum != 0 || dynamicPercentSum != 0) {
-            return percentTotal * independentTotal + postAddSum;
-        } else {
-            return independentTotal + postAddSum;
-        }
+        return calculateGroup(playerUUID, groupName, null, false);
     }
 
     /**
@@ -472,16 +439,41 @@ public class AttributeManager {
      * （如护盾实例 shield_base × shield 组乘数）。
      */
     public static double getGroupMultiplier(UUID playerUUID, String groupName) {
+        return calculateGroup(playerUUID, groupName, null, true);
+    }
+
+    /**
+     * 计算属性组表示的“锁定值”（当前值软上限）。
+     * <p>
+     * 锁定值 = 目标值 × [(1 + Σ百分比) × Π(1 + 独立乘区) - 1] + 底数 + 末尾固定加法，
+     * 最终钳制在 [0, 目标值]。
+     * <ul>
+     *   <li>BASE：固定锁定值，在百分比/独立乘区计算完成之后额外加上，不参与乘区缩放；</li>
+     *   <li>PERCENT：百分比相加；PERCENT 类型的静态终值包含 +1 基数，这里减去 1 得到原始百分比
+     *       （条目值 0.3 = 30%）；</li>
+     *   <li>INDEPENDENT_MULTIPLY：独立乘区之间相乘，再与百分比乘区相乘；
+     *       单独施加独立乘区时也会从 100% 基数得到锁定比例
+     *       （条目值 0.3 = ×1.3 = 锁定 30%）；</li>
+     *   <li>POST_ADD：末尾固定值，和底数一样在乘区之后加上。</li>
+     * </ul>
+     * 锁定只限制“当前值”，不会修改目标值上限本身（例如最大生命/最大护盾值），
+     * 因此按最大生命/最大护盾计数的效果不受影响。
+     *
+     * @param playerUUID  玩家 UUID
+     * @param groupName   锁定属性组名（如 player_health_lock / shield_lock）
+     * @param targetValue 目标值（最大生命、最大护盾值等）
+     * @return 应锁定的数值，范围 [0, targetValue]
+     */
+    public static double getGroupLockAmount(UUID playerUUID, String groupName, double targetValue) {
         List<String> groupAttributes = ATTRIBUTE_GROUPS.get(groupName);
-        if (groupAttributes == null || groupAttributes.isEmpty()) {
-            return 1.0;
+        if (groupAttributes == null || groupAttributes.isEmpty() || !(targetValue > 0)) {
+            return 0.0;
         }
 
-        double percentSum = 0;
-        double independentProduct = 1.0;
-
-        double dynamicPercentSum = 0;
-        double dynamicIndependentProduct = 1.0;
+        double base = 0.0;
+        double percent = 0.0;
+        double independent = 1.0;
+        double postAdd = 0.0;
 
         Map<String, AttributeValueSet> staticAttrs = PLAYER_STATIC_ATTRIBUTES.get(playerUUID);
         Map<String, AttributeValueSet> dynamicAttrs = PLAYER_DYNAMIC_ATTRIBUTES.get(playerUUID);
@@ -495,62 +487,57 @@ public class AttributeManager {
             double dynamicValue = getDynamicAttributeValue(dynamicAttrs, attrName, type);
 
             switch (type) {
-                case PERCENT:
-                    percentSum = staticValue;
-                    dynamicPercentSum = dynamicValue;
-                    break;
-                case INDEPENDENT_MULTIPLY:
-                    independentProduct = staticValue;
-                    dynamicIndependentProduct = dynamicValue;
-                    break;
-                default:
-                    break;
+                case BASE -> base += staticValue + dynamicValue;
+                // PERCENT 静态终值 = 1 + Σ贡献，减去基数后才是真正的百分比贡献
+                case PERCENT -> percent += (staticValue - 1.0) + dynamicValue;
+                case INDEPENDENT_MULTIPLY -> independent *= staticValue * dynamicValue;
+                case POST_ADD -> postAdd += staticValue + dynamicValue;
             }
         }
 
-        return (percentSum + dynamicPercentSum) * (independentProduct * dynamicIndependentProduct);
+        // 百分比乘区与独立乘区先相乘，再减 100% 基数得到“锁定比例”。
+        // 这样单独施加独立乘区（例如 0.3 -> ×1.3）也会锁定 30%，不会因为没有百分比属性而失效。
+        double lockFraction = Math.max(0.0, (1.0 + percent) * independent - 1.0);
+        double locked = targetValue * lockFraction + base + postAdd;
+        return Math.max(0.0, Math.min(locked, targetValue));
     }
 
     /**
      * 获取属性组最终值，排除指定命名空间的动态属性贡献
      */
     public static double getGroupAttributeExcludingNamespace(UUID playerUUID, String groupName, String excludeNamespace) {
-        List<String> groupAttributes = ATTRIBUTE_GROUPS.get(groupName);
-        if (groupAttributes == null || groupAttributes.isEmpty()) return 0.0;
+        return calculateGroup(playerUUID, groupName, excludeNamespace, false);
+    }
 
-        double baseSum = 0;
-        double percentSum = 0;
-        double independentProduct = 1.0;
-        double dynamicPercentSum = 0;
-        double dynamicIndependentProduct = 1.0;
-        double postAddSum = 0;
-        boolean hasBase = false;
+    private static double calculateGroup(UUID playerUUID, String groupName, String excludeNamespace,
+                                         boolean multiplierOnly) {
+        List<String> members = ATTRIBUTE_GROUPS.get(groupName);
+        if (members == null || members.isEmpty()) return multiplierOnly ? 1.0 : 0.0;
 
         Map<String, AttributeValueSet> staticAttrs = PLAYER_STATIC_ATTRIBUTES.get(playerUUID);
         Map<String, AttributeValueSet> dynamicAttrs = PLAYER_DYNAMIC_ATTRIBUTES.get(playerUUID);
-
-        for (String attrName : groupAttributes) {
-            AttributeDefinition def = ATTRIBUTE_DEFINITIONS.get(attrName);
-            if (def == null) continue;
-
-            AttributeType type = def.getType();
-            double staticValue = getStaticAttributeValue(staticAttrs, attrName, type);
-            double dynamicValue = getDynamicAttributeValueExcluding(dynamicAttrs, attrName, type, excludeNamespace);
-
+        double base = 0.0, percent = 0.0, independent = 1.0, postAdd = 0.0;
+        boolean hasBase = false;
+        for (String name : members) {
+            AttributeDefinition definition = ATTRIBUTE_DEFINITIONS.get(name);
+            if (definition == null) continue;
+            AttributeType type = definition.getType();
+            if (multiplierOnly && (type == AttributeType.BASE || type == AttributeType.POST_ADD)) continue;
+            double fixed = getStaticAttributeValue(staticAttrs, name, type);
+            double dynamic = excludeNamespace == null ? getDynamicAttributeValue(dynamicAttrs, name, type)
+                    : getDynamicAttributeValueExcluding(dynamicAttrs, name, type, excludeNamespace);
             switch (type) {
-                case BASE: baseSum += staticValue; hasBase = true; break;
-                case PERCENT: percentSum = staticValue; dynamicPercentSum = dynamicValue; break;
-                case INDEPENDENT_MULTIPLY: independentProduct = staticValue; dynamicIndependentProduct = dynamicValue; break;
-                case POST_ADD: postAddSum += staticValue + dynamicValue; break;
+                case BASE -> {
+                    hasBase = true;
+                    base += fixed + dynamic;
+                }
+                // Each static PERCENT includes its own neutral 1. Count that baseline once per group.
+                case PERCENT -> percent += (fixed - 1.0) + dynamic;
+                case INDEPENDENT_MULTIPLY -> independent *= fixed * dynamic;
+                case POST_ADD -> postAdd += fixed + dynamic;
             }
         }
-
-        double percentTotal = percentSum + dynamicPercentSum;
-        double independentTotal = independentProduct * dynamicIndependentProduct;
-
-        if (hasBase) return baseSum * percentTotal * independentTotal + postAddSum;
-        else if (percentSum != 0 || dynamicPercentSum != 0) return percentTotal * independentTotal + postAddSum;
-        else return independentTotal + postAddSum;
+        return (hasBase ? base : 1.0) * (1.0 + percent) * independent + postAdd;
     }
 
     public static void clearPlayerDynamicAttributes(UUID playerUUID) {
@@ -662,77 +649,48 @@ public class AttributeManager {
     public static class AttributeValueSet {
         private final Map<AttributeType, Map<String, Double>> values = new EnumMap<>(AttributeType.class);
 
-        public AttributeValueSet() {
-            for (AttributeType type : AttributeType.values()) {
-                values.put(type, new HashMap<>());
-            }
-        }
+        private final Map<AttributeType, Double> totals = new EnumMap<>(AttributeType.class);
 
         public void addValue(AttributeType type, double value) {
-            Map<String, Double> typeValues = values.get(type);
-            String key = "static_" + typeValues.size();
-            typeValues.put(key, value);
+            Map<String, Double> providers = values.computeIfAbsent(type, ignored -> new HashMap<>());
+            providers.put("static_" + providers.size(), value);
+            totals.remove(type);
         }
 
         public void setProviderValue(AttributeType type, String providerKey, double value) {
-            Map<String, Double> typeValues = values.get(type);
-            typeValues.put(providerKey, value);
+            values.computeIfAbsent(type, ignored -> new HashMap<>()).put(providerKey, value);
+            totals.remove(type);
         }
 
         public double getProviderValue(AttributeType type, String providerKey) {
-            Map<String, Double> typeValues = values.get(type);
-            return typeValues.getOrDefault(providerKey, Double.NaN);
+            var providers = values.get(type);
+            return providers == null ? Double.NaN : providers.getOrDefault(providerKey, Double.NaN);
         }
 
         public void removeProviderValue(String providerKey) {
-            for (Map<String, Double> typeValues : values.values()) {
-                typeValues.remove(providerKey);
+            for (var it = values.entrySet().iterator(); it.hasNext();) {
+                var entry = it.next();
+                if (entry.getValue().remove(providerKey) == null) continue;
+                totals.remove(entry.getKey());
+                if (entry.getValue().isEmpty()) it.remove();
             }
         }
 
         public double getFinalValue(AttributeType type) {
-            Map<String, Double> typeValues = values.get(type);
-
-            return switch (type) {
-                case BASE -> {
-                    yield typeValues.values().stream().mapToDouble(Double::doubleValue).sum();
-                }
-                case PERCENT -> {
-                    double sum = typeValues.values().stream().mapToDouble(Double::doubleValue).sum();
-                    yield sum + 1;
-                }
-                case INDEPENDENT_MULTIPLY -> {
-                    double product = typeValues.values().stream()
-                            .mapToDouble(v -> 1 + v)
-                            .reduce(1, (a, b) -> a * b);
-                    yield product;
-                }
-                case POST_ADD -> {
-                    yield typeValues.values().stream().mapToDouble(Double::doubleValue).sum();
-                }
-            };
+            double total = getDynamicFinalValue(type);
+            return type == AttributeType.PERCENT ? total + 1 : total;
         }
 
         public double getDynamicFinalValue(AttributeType type) {
-            Map<String, Double> typeValues = values.get(type);
-
-            return switch (type) {
-                case BASE -> {
-                    yield typeValues.values().stream().mapToDouble(Double::doubleValue).sum();
-                }
-                case PERCENT -> {
-                    yield typeValues.values().stream().mapToDouble(Double::doubleValue).sum();
-                }
-                case INDEPENDENT_MULTIPLY -> {
-                    double product = typeValues.values().stream()
-                            .mapToDouble(v -> 1 + v)
-                            .reduce(1, (a, b) -> a * b);
-                    yield product;
-                }
-                case POST_ADD -> {
-                    yield typeValues.values().stream().mapToDouble(Double::doubleValue).sum();
-                }
-            };
+            Double cached = totals.get(type);
+            if (cached != null) return cached;
+            var providers = values.get(type);
+            if (providers == null) return getDynamicDefaultValue(type);
+            double total = type == AttributeType.INDEPENDENT_MULTIPLY
+                    ? providers.values().stream().mapToDouble(v -> 1 + v).reduce(1, (a, b) -> a * b)
+                    : providers.values().stream().mapToDouble(Double::doubleValue).sum();
+            totals.put(type, total);
+            return total;
         }
 
         /**
@@ -740,6 +698,7 @@ public class AttributeManager {
          */
         public double getDynamicFinalValueExcluding(AttributeType type, String excludePrefix) {
             Map<String, Double> typeValues = values.get(type);
+            if (typeValues == null) return getDynamicDefaultValue(type);
 
             return switch (type) {
                 case BASE -> typeValues.entrySet().stream()
@@ -758,7 +717,7 @@ public class AttributeManager {
         }
 
         public boolean isEmpty() {
-            return values.values().stream().allMatch(Map::isEmpty);
+            return values.isEmpty();
         }
     }
 }

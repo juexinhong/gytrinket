@@ -90,5 +90,8 @@ public class ClientDataCenter {
 
     public static void reset() {
         snapshot.reset();
+        modLevel = upgradeExp = upgradePoints = randomPoints = tokenCount = 0;
+        disabledReasons = new String[0];
+        coreContainerSynced = false;
     }
 }

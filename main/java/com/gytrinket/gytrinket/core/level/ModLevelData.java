@@ -58,6 +58,21 @@ public class ModLevelData {
     }
 
     /**
+     * 把连续 {@code levels} 个原版经验等级折算成经验点数（与 {@code /xp add ... levels} 同口径）。
+     * <p>
+     * 直接复用总经验公式做差，避免逐级循环；最多累计 1000 级，防止奖励数值异常时卡顿。
+     *
+     * @param startLevel 起始等级（一般是玩家当前等级）
+     * @param levels     要折算的等级数
+     */
+    public static int getXpForLevels(int startLevel, int levels) {
+        if (levels <= 0) return 0;
+        int start = Math.max(0, startLevel);
+        int count = Math.min(levels, 1000);
+        return getTotalXpForLevel(start + count) - getTotalXpForLevel(start);
+    }
+
+    /**
      * 添加光点经验，自动处理升级逻辑
      * @param amount 经验量
      * @return 等级变动量（正数表示升级）

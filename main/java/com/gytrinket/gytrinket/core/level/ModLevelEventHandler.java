@@ -10,28 +10,49 @@ import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.arguments.EntityArgument;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.level.GameRules;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
+import net.neoforged.bus.api.EventPriority;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.event.CommandEvent;
+import net.neoforged.neoforge.event.entity.living.LivingDeathEvent;
 import net.neoforged.neoforge.event.entity.living.LivingExperienceDropEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.server.ServerStartedEvent;
+import org.jetbrains.annotations.Nullable;
 
+import java.util.ArrayList;
 import java.util.List;
 
 /**
  * 光点等级事件处理器
- * 光点经验来源：实体死亡掉落的经验。
- * 实体死亡时（LivingExperienceDropEvent，含抢夺等修正后的最终掉落量），
- * 将掉落经验直接平分给死亡位置 20 格内的所有存活玩家（作为光点经验），
- * 不再监听玩家的实际拾取/原版经验值变化。
- * 因此其他模组"储存经验再取出回流"的经验球、附魔瓶、熔炉/钓鱼/繁殖等
- * 非实体死亡来源的经验均不会计入光点经验，杜绝此类刷取途径。
+ * <p>
+ * 光点经验来源：实体死亡。死亡点 20 格内的存活玩家平分光点经验；若死亡有玩家击杀归属，
+ * 击杀者无视距离必定参与平分（与范围玩家是同一人时只结算一次）。
+ * <ul>
+ *   <li>玩家参与击杀（含弹射物、被驯服生物代杀等以玩家为归属来源的伤害）时，
+ *       {@link LivingExperienceDropEvent} 携带最终掉落量（含抢夺等修正），在此结算。</li>
+ *   <li>没有玩家击杀归属的死亡（摔死、烧死、生物互殴等）原版不掉落经验、也不会触发
+ *       经验事件，改在 {@link LivingDeathEvent} 按生物自身经验奖励补一次范围判定。</li>
+ * </ul>
+ * 同一次死亡只结算一次；整除余数舍弃，但玩家击杀时保证击杀者至少获得 1 点光点经验。
+ * <p>
+ * 不计入光点经验的来源（防止刷取）：拾取经验球、附魔瓶、熔炉/钓鱼/繁殖等非实体死亡来源。
  * 例外后门：指令给予的经验（/experience add 或 /xp add）也计入光点经验。
+ * 联动来源：FTB 任务（FTB Quests）的「经验 / 经验等级」奖励也计入光点经验，
+ * 由 {@link com.gytrinket.gytrinket.compat.FtbQuestsCompat} 在安装 FTB Quests 时接管。
  */
 @EventBusSubscriber(modid = gytrinket.MODID)
 public class ModLevelEventHandler {
+
+    /** 光点经验分享半径（格）：死亡点该半径内的存活玩家参与平分 */
+    public static final double LIGHT_EXP_SHARE_RADIUS = 20.0;
 
     private ModLevelEventHandler() {}
 
@@ -60,12 +81,16 @@ public class ModLevelEventHandler {
     }
 
     /**
-     * 实体死亡掉落经验：直接将掉落经验平分给死亡位置 20 格内的所有存活玩家（作为光点经验）。
-     * 经验值为最终掉落量（含抢夺附魔修正），平分向下取整，余数舍弃。
+     * 玩家参与击杀的死亡掉落经验：按最终掉落量（已含抢夺等修正）结算光点经验。
+     * <p>
+     * 击杀者（经验事件给出的玩家击杀归属，可能是弹射物射手或被驯服生物的 owner）
+     * 无视距离限制必定入账；同时死亡点 20 格内的存活玩家也参与平分。
+     * 两者是同一人时只结算一次，不会重复领取。
      */
-    @SubscribeEvent
+    @SubscribeEvent(priority = EventPriority.LOWEST)
     public static void onExperienceDrop(LivingExperienceDropEvent event) {
-        if (event.getEntity().level().isClientSide()) {
+        LivingEntity entity = event.getEntity();
+        if (entity.level().isClientSide() || event.isCanceled()) {
             return;
         }
 
@@ -73,23 +98,91 @@ public class ModLevelEventHandler {
         if (total <= 0) {
             return;
         }
+        if (!(entity.level() instanceof ServerLevel level)) {
+            return;
+        }
 
-        // 收集死亡位置 20 格内的存活玩家
-        List<ServerPlayer> nearby = event.getEntity().level().getEntitiesOfClass(
+        // 玩家击杀归属：由经验事件给出（与原版经验归属同一口径）
+        ServerPlayer killer = event.getAttackingPlayer() instanceof ServerPlayer player ? player : null;
+        shareLightPointExp(level, entity.position(), total, killer);
+    }
+
+    /**
+     * 没有玩家击杀归属的死亡（摔死、烧死、生物互殴等）。
+     * <p>
+     * 原版 {@code LivingEntity#dropExperience} 只在「有玩家击杀归属」或「始终掉落经验的实体」
+     * 时才触发 {@link LivingExperienceDropEvent}，这类死亡原本不会产生任何光点经验。
+     * 为了满足「生物死亡就判定 20 格内是否有玩家」，这里按生物自身的经验奖励补一次范围判定。
+     * <p>
+     * 有玩家击杀归属的死亡不在此处理（交给上面的经验事件用最终掉落量结算），避免同一次死亡发两次；
+     * 幼年体、已被标记跳过经验、关闭生物战利品等原版本就不掉经验的情况也保持一致。
+     */
+    @SubscribeEvent(priority = EventPriority.LOWEST)
+    public static void onLivingDeath(LivingDeathEvent event) {
+        LivingEntity entity = event.getEntity();
+        // 玩家死亡由经验事件按原版掉落经验结算，不在这里处理
+        if (entity instanceof Player || entity.level().isClientSide() || event.isCanceled()) {
+            return;
+        }
+        if (!(entity.level() instanceof ServerLevel level)) {
+            return;
+        }
+        // 有玩家击杀归属：经验事件会用最终掉落量结算，此处跳过以免重复
+        if (entity.getKillCredit() instanceof Player) {
+            return;
+        }
+        if (!entity.shouldDropExperience() || entity.wasExperienceConsumed()) {
+            return;
+        }
+        if (!level.getGameRules().getBoolean(GameRules.RULE_DOMOBLOOT)) {
+            return;
+        }
+
+        // 与 dropExperience 同参：击杀者实体用于装备/魔咒的经验修正
+        int total = entity.getExperienceReward(level, event.getSource().getEntity());
+        shareLightPointExp(level, entity.position(), total, null);
+    }
+
+    /**
+     * 平分光点经验。
+     * <p>
+     * 参与者 = 死亡点 {@value #LIGHT_EXP_SHARE_RADIUS} 格内的存活玩家 ∪ 击杀者（无视距离）。
+     * 经验在参与者之间平均分配（整除、余数舍弃），同一玩家只结算一次。
+     * 经验总量少于人数导致人均为 0 时，击杀者仍至少入账 1 点，保证「玩家击杀必定获得光点经验」。
+     *
+     * @param killer 玩家击杀归属，没有则为 null
+     */
+    private static void shareLightPointExp(ServerLevel level, Vec3 center, int total, @Nullable ServerPlayer killer) {
+        if (total <= 0) {
+            return;
+        }
+
+        double radiusSq = LIGHT_EXP_SHARE_RADIUS * LIGHT_EXP_SHARE_RADIUS;
+        List<ServerPlayer> recipients = new ArrayList<>(level.getEntitiesOfClass(
                 ServerPlayer.class,
-                event.getEntity().getBoundingBox().inflate(20.0),
-                p -> p.isAlive() && p.distanceToSqr(event.getEntity()) <= 20.0 * 20.0
-        );
-        if (nearby.isEmpty()) {
+                new AABB(center, center).inflate(LIGHT_EXP_SHARE_RADIUS),
+                p -> p.isAlive() && !p.isSpectator() && p.distanceToSqr(center) <= radiusSq
+        ));
+
+        // 击杀者无视距离限制：即使不在 20 格内也参与平分，且已在范围内时不会重复领取
+        // （不要求存活：同归于尽的击杀也要给击杀者入账，只排除旁观者）
+        boolean eligibleKiller = killer != null && killer.level() == level && !killer.isSpectator();
+        if (eligibleKiller && !recipients.contains(killer)) {
+            recipients.add(killer);
+        }
+        if (recipients.isEmpty()) {
             return;
         }
 
-        int share = total / nearby.size();
+        int share = total / recipients.size();
         if (share <= 0) {
+            if (eligibleKiller) {
+                ModLevelManager.addUpgradeExp(killer.getUUID(), 1);
+            }
             return;
         }
 
-        for (ServerPlayer player : nearby) {
+        for (ServerPlayer player : recipients) {
             ModLevelManager.addUpgradeExp(player.getUUID(), share);
         }
     }
@@ -97,7 +190,7 @@ public class ModLevelEventHandler {
     /**
      * 后门：指令给予的经验也计入光点经验。
      * 匹配 /experience add 与 /xp add 指令（含数据包函数内调用）：
-     * points 给予按点数直接入账；levels 给予按每级升级所需经验逐级换算后入账。
+     * points 给予按点数直接入账；levels 给予按每级所需经验逐级换算后入账。
      * <p>
      * 注意：1.19.2/1.20.1/1.21.1 的 `/xp` 都是 Brigadier 的 {@code redirect} 到
      * `experience`，原始 ParseResults 只会记录 redirect 节点（nodes=[xp]），
@@ -160,22 +253,10 @@ public class ModLevelEventHandler {
             return;
         }
         for (ServerPlayer player : EntityArgument.getPlayers(ctx, "targets")) {
-            int points = levels ? levelsToPoints(player, amount) : amount;
+            int points = levels ? ModLevelData.getXpForLevels(player.experienceLevel, amount) : amount;
             if (points > 0) {
                 ModLevelManager.addUpgradeExp(player.getUUID(), points);
             }
         }
-    }
-
-    /** 将指令给予的等级按原版每级升级所需经验逐级换算为点数（最多累计 1000 级，防极端数值卡顿） */
-    private static int levelsToPoints(ServerPlayer player, int levels) {
-        int total = 0;
-        int start = Math.max(0, player.experienceLevel);
-        int count = Math.min(levels, 1000);
-        for (int i = 0; i < count; i++) {
-            int lvl = start + i;
-            total += lvl >= 30 ? 112 + (lvl - 30) * 9 : (lvl >= 15 ? 37 + (lvl - 15) * 5 : 7 + lvl * 2);
-        }
-        return total;
     }
 }

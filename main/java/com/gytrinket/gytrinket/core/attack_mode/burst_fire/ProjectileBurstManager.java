@@ -140,8 +140,8 @@ public class ProjectileBurstManager {
             return;
         }
 
-        // 反射护盾弹出的弹射物不参与点射复制（被动反弹行为，非玩家主动射击）
-        if (ShieldTypeManager.isReflectedProjectile(projectile.getId())) {
+        // 反射护盾弹出的弹射物不参与点射复制（被动反弹行为，非玩家主动射击；内存表 + 永久标记判定）
+        if (ShieldTypeManager.isReflectedProjectile(projectile)) {
             return;
         }
 

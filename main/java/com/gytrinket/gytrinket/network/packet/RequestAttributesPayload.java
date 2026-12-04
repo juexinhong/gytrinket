@@ -25,7 +25,7 @@ public record RequestAttributesPayload() implements CustomPacketPayload {
         context.enqueueWork(() -> {
             var player = context.player();
             if (player instanceof ServerPlayer serverPlayer) {
-                var attributes = AttributeManager.getPlayerAttributes(serverPlayer);
+                var attributes = AttributeManager.getActivePlayerAttributes(serverPlayer.getUUID());
                 PacketDistributor.sendToPlayer(serverPlayer, new ResponseAttributesPayload(attributes));
             }
         });

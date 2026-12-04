@@ -1,0 +1,13 @@
+{
+  "items": {
+    "gytrinket:divergent_shield_module": {
+      "mechanic": false,
+      "sets": [],
+      "attributes": {
+        "shield_hit_cooldown_extend_final_multiplier": -0.5,
+        "shield_cooldown_reduction_percent": -0.1,
+        "shield_independent": -0.2
+      }
+    }
+  }
+}

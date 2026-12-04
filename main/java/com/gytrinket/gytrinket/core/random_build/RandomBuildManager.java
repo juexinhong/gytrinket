@@ -463,20 +463,15 @@ public class RandomBuildManager {
      */
     public static void triggerItemAdvancements(ServerPlayer player, ItemStack stack) {
         if (stack.isEmpty()) return;
-        int matched = 0;
         for (AdvancementHolder holder : player.server.getAdvancements().getAllAdvancements()) {
             for (var criterionEntry : holder.value().criteria().entrySet()) {
                 net.minecraft.advancements.Criterion<?> criterion = criterionEntry.getValue();
                 if (criterion.trigger() instanceof InventoryChangeTrigger
                         && criterion.triggerInstance() instanceof InventoryChangeTrigger.TriggerInstance t
                         && matchesInventoryTrigger(t, stack)) {
-                    matched++;
-                    boolean awarded = player.getAdvancements().award(holder, criterionEntry.getKey());
+                    player.getAdvancements().award(holder, criterionEntry.getKey());
                 }
             }
-        }
-        if (matched > 0) {
-        } else {
         }
     }
 

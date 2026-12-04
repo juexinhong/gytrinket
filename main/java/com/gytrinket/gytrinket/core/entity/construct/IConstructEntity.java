@@ -73,6 +73,9 @@ public interface IConstructEntity {
     /** 刷新构造体属性（重算并应用 construct_* 属性） */
     void refreshConstructAttributes();
 
+    /** 属性刷新完成回调（子类可用于失效局部参数缓存等） */
+    default void onConstructAttributesRefreshed() {}
+
     /** 获取构造体类型 ID（用于属性目标匹配） */
     String getConstructTypeId();
 

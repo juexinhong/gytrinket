@@ -39,6 +39,10 @@ public class ShieldHandler implements DamageHandler {
         UUID shieldOwnerUUID = shieldOwner.getUUID();
         LivingEntity attackedEntity = context.getAttackedEntity();
 
+        if (context.isConstructSelfDamage()) {
+            return;
+        }
+
         if (InvincibilityMarkerManager.hasMarker(attackedEntity)) {
             context.setCanceled(true);
             return;

@@ -3,6 +3,7 @@ package com.gytrinket.gytrinket.client.screen;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.network.chat.Component;
 
 /**
@@ -13,6 +14,7 @@ import net.minecraft.network.chat.Component;
 public class SciFiButton extends Button {
 
     private final UIRenderer renderer;
+    private Component tooltipLabel;
 
     private SciFiButton(int x, int y, int width, int height, Component message, OnPress onPress, UIRenderer renderer) {
         super(x, y, width, height, message, onPress, DEFAULT_NARRATION);
@@ -42,11 +44,19 @@ public class SciFiButton extends Button {
 
         Component message = this.getMessage();
         Minecraft mc = Minecraft.getInstance();
-        int textWidth = mc.font.width(message);
+        int textSpace = Math.max(0, w - 8);
+        boolean clipped = mc.font.width(message) > textSpace;
+        Component fullLabel = clipped ? message : null;
+        if (fullLabel != tooltipLabel) {
+            tooltipLabel = fullLabel;
+            this.setTooltip(clipped ? Tooltip.create(message) : null);
+        }
+        Component display = clipped ? Component.literal(ScreenUtils.fitText(mc.font, message.getString(), textSpace)) : message;
+        int textWidth = mc.font.width(display);
         int textX = x + (w - textWidth) / 2;
         int textY = y + (h - 8) / 2;
         int textColor = this.active ? ThemeColors.BUTTON_TEXT_COLOR : ScreenUtils.withAlpha(ThemeColors.BUTTON_TEXT_COLOR, 120);
-        g.drawString(mc.font, message, textX, textY, textColor, false);
+        g.drawString(mc.font, display, textX, textY, textColor, false);
     }
 
     public static Builder create(Component message, OnPress onPress) {

@@ -34,8 +34,8 @@ public final class MechanicValueDefs {
     private static final double EXPLOSIVE_DAMAGE = 10.0;
     private static final double WEAPONIZED_RADIUS = 4.0;
     private static final double WEAPONIZED_VULNERABILITY = 0.2;
-    private static final double ELECTRIC_BURN_DURATION = 10.0;
-    private static final double ELECTRIC_BURN_CHARGE = 0.5;
+    private static final double ELECTRIC_BURN_DURATION = 5.0;
+    private static final double ELECTRIC_BURN_CHARGE = 1.0;
 
     /** 以下机制的行为参数已迁移到 item_definitions 的 values 段（Config 全局项已移除） */
     private static final double NEAR_DEATH_INVINCIBLE_DURATION = 20.0;
@@ -113,6 +113,16 @@ public final class MechanicValueDefs {
     private static final double WINGMAN_BASE_COUNT = 1.0;
     private static final double WINGMAN_ATTACK_INTERVAL = 1.0;
     private static final double WINGMAN_ATTACK_RANGE = 20.0;
+
+    private static final double TURRET_BUILD_TIME = 600.0;
+    private static final double TURRET_BASE_HEALTH = 30.0;
+    private static final double TURRET_BASE_DAMAGE = 0.35;
+    private static final double TURRET_BASE_COUNT = 1.0;
+    private static final double TURRET_ATTACK_INTERVAL = 1.0 / 6.5;
+    private static final double TURRET_ATTACK_RANGE = 25.0;
+    private static final double TURRET_DEGEN_PER_SECOND = 1.0;
+    private static final double TURRET_SHOTS_PER_BURST = 64.0;
+    private static final double TURRET_RELOAD_DURATION_SECONDS = 1.5;
 
     private static void register(String mechanicSet, ParamDef... defs) {
         PARAMS.put(mechanicSet, List.of(defs));
@@ -401,6 +411,76 @@ public final class MechanicValueDefs {
                         () -> WINGMAN_ATTACK_RANGE)
         );
 
+        // ===== 炮台构建模块 (turret_module，实例化机制：每个来源物品一个炮台实例) =====
+        register("turret_module_items",
+                new ParamDef("build_time", nameKey("turret_module_items", "build_time"),
+                        () -> TURRET_BUILD_TIME),
+                new ParamDef("base_health", nameKey("turret_module_items", "base_health"),
+                        () -> TURRET_BASE_HEALTH),
+                new ParamDef("base_damage", nameKey("turret_module_items", "base_damage"),
+                        () -> TURRET_BASE_DAMAGE),
+                new ParamDef("base_count", nameKey("turret_module_items", "base_count"),
+                        () -> TURRET_BASE_COUNT),
+                new ParamDef("attack_interval", nameKey("turret_module_items", "attack_interval"),
+                        () -> TURRET_ATTACK_INTERVAL),
+                new ParamDef("attack_range", nameKey("turret_module_items", "attack_range"),
+                        () -> TURRET_ATTACK_RANGE),
+                new ParamDef("degen_per_second", nameKey("turret_module_items", "degen_per_second"),
+                        () -> TURRET_DEGEN_PER_SECOND),
+                new ParamDef("shots_per_burst", nameKey("turret_module_items", "shots_per_burst"),
+                        () -> TURRET_SHOTS_PER_BURST),
+                new ParamDef("reload_duration_seconds", nameKey("turret_module_items", "reload_duration_seconds"),
+                        () -> TURRET_RELOAD_DURATION_SECONDS)
+        );
+
+        // ===== 炮台据点防守模块 (turret_point_defense_items) =====
+        register("turret_point_defense_items",
+                new ParamDef("health_per_level", nameKey("turret_point_defense_items", "health_per_level"),
+                        () -> 0.02),
+                new ParamDef("heal_radius", nameKey("turret_point_defense_items", "heal_radius"),
+                        () -> 5.0),
+                new ParamDef("health_regen_per_second", nameKey("turret_point_defense_items", "health_regen_per_second"),
+                        () -> 0.6),
+                new ParamDef("shield_regen_per_second", nameKey("turret_point_defense_items", "shield_regen_per_second"),
+                        () -> 0.6),
+                new ParamDef("shield_power_bonus", nameKey("turret_point_defense_items", "shield_power_bonus"),
+                        () -> 0.30),
+                new ParamDef("shield_radius_bonus", nameKey("turret_point_defense_items", "shield_radius_bonus"),
+                        () -> 0.30)
+        );
+
+        // ===== 炮台战争机器模块 (turret_war_machine_items) =====
+        register("turret_war_machine_items",
+                new ParamDef("fire_rate_per_level", nameKey("turret_war_machine_items", "fire_rate_per_level"),
+                        () -> 0.02),
+                new ParamDef("rotation_speed_per_level", nameKey("turret_war_machine_items", "rotation_speed_per_level"),
+                        () -> 0.02),
+                new ParamDef("missile_interval_ticks", nameKey("turret_war_machine_items", "missile_interval_ticks"),
+                        () -> 80.0),
+                new ParamDef("missile_base_pairs", nameKey("turret_war_machine_items", "missile_base_pairs"),
+                        () -> 1.0),
+                new ParamDef("missile_levels_per_pair", nameKey("turret_war_machine_items", "missile_levels_per_pair"),
+                        () -> 4.0),
+                new ParamDef("missile_max_pairs", nameKey("turret_war_machine_items", "missile_max_pairs"),
+                        () -> 15.0),
+                new ParamDef("missile_damage_ratio", nameKey("turret_war_machine_items", "missile_damage_ratio"),
+                        () -> 1.0),
+                new ParamDef("missile_blast_radius", nameKey("turret_war_machine_items", "missile_blast_radius"),
+                        () -> 2.2)
+        );
+
+        // ===== 炮台炮火反制模块 (turret_counter_artillery_items) =====
+        register("turret_counter_artillery_items",
+                new ParamDef("intercept_efficiency", nameKey("turret_counter_artillery_items", "intercept_efficiency"),
+                        () -> 3.0),
+                new ParamDef("fallback_projectile_damage", nameKey("turret_counter_artillery_items", "fallback_projectile_damage"),
+                        () -> 2.0),
+                new ParamDef("intercept_hitbox_inflate", nameKey("turret_counter_artillery_items", "intercept_hitbox_inflate"),
+                        () -> 0.45),
+                new ParamDef("intercept_priority_range", nameKey("turret_counter_artillery_items", "intercept_priority_range"),
+                        () -> 16.0)
+        );
+
         // ===== 环绕阵列 (orbit_array_required，非实例化：攻速 + 环绕速度 + 范围基准，独立乘区作用于所有无人机；
         // 无前置物品，可在配置面板为任意物品添加) =====
         register("orbit_array_required_items",
@@ -470,7 +550,7 @@ public final class MechanicValueDefs {
     /** 实例化机制集合：每个来源物品一个实例，参数按物品独立解析（无叠/单合并语义） */
     private static final List<String> INSTANCE_SETS = List.of(
             "reflect_damage_items", "drone_module_items", "swarm_module_items", "wingman_module_items",
-            "conversion_items");
+            "turret_module_items", "conversion_items");
 
     /** 是否为实例化机制集合（参数按物品独立解析，编辑器不显示叠/单切换） */
     public static boolean isInstanceSet(String mechanicSet) {

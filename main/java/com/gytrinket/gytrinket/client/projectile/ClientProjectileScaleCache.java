@@ -44,11 +44,12 @@ public class ClientProjectileScaleCache {
     private static float localScaleCache = 1.0F;
 
     public static void put(int entityId, float scale) {
-        if (scale == 1.0F) {
-            SCALES.remove(entityId);
-        } else {
-            SCALES.put(entityId, scale);
-        }
+        SCALES.put(entityId, scale);
+    }
+
+    public static void clear() {
+        SCALES.clear();
+        localScaleTick = Long.MIN_VALUE;
     }
 
     public static void remove(int entityId) {
@@ -70,7 +71,7 @@ public class ClientProjectileScaleCache {
     }
 
     /**
-     * 本地推导（按 tick 缓存）：无属性玩家的弹射物服务端不发包（缓存永不命中），
+     * 本地推导（按 tick 缓存）：服务端确认包到达前或连接旧服务端时，
      * 若每次渲染都全量扫描装备栏，弹幕场景下每帧会产生大量临时对象；
      * 同游戏刻内只推导一次，之后复用。
      */

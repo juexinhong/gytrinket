@@ -1,5 +1,6 @@
 package com.gytrinket.gytrinket.registry;
 
+import com.gytrinket.gytrinket.core.entity.construct.turret.PortableTurretRepairRecipe;
 import com.gytrinket.gytrinket.core.random_build.PoolRefundRecipe;
 import com.gytrinket.gytrinket.gytrinket;
 import net.minecraft.core.registries.Registries;
@@ -17,6 +18,10 @@ public class ModRecipes {
     /** 构建池反悔配方（构建池物品 → 点点光辉） */
     public static final Supplier<PoolRefundRecipe.Serializer> POOL_REFUND =
             SERIALIZERS.register("pool_refund", PoolRefundRecipe.Serializer::new);
+
+    /** 便携炮台包装工作台修复配方（受损便携炮台包装 + 炮台零件 → 恢复生命） */
+    public static final Supplier<PortableTurretRepairRecipe.Serializer> PORTABLE_TURRET_REPAIR =
+            SERIALIZERS.register("portable_turret_repair", PortableTurretRepairRecipe.Serializer::new);
 
     private ModRecipes() {}
 }

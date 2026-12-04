@@ -7,6 +7,7 @@ import com.gytrinket.gytrinket.core.entity.construct.AbstractConstructEntity;
 import com.gytrinket.gytrinket.core.defs.DefsManager;
 import com.gytrinket.gytrinket.core.level.ModLevelManager;
 import com.gytrinket.gytrinket.core.shield.DisableSystem;
+import com.gytrinket.gytrinket.core.shield.type.ShieldTypeManager;
 import com.gytrinket.gytrinket.gytrinket;
 import com.gytrinket.gytrinket.storage.PlayerStoreUtils;
 import net.minecraft.server.MinecraftServer;
@@ -108,13 +109,13 @@ public class GhostFuselageManager {
         if (has) {
             PLAYER_HAS_GHOST.add(playerUUID);
         } else {
-            PLAYER_HAS_GHOST.remove(playerUUID);
-            PLAYER_GHOST_DATA.remove(playerUUID);
+            if (!PLAYER_HAS_GHOST.remove(playerUUID)) return;
+            GhostData previous = PLAYER_GHOST_DATA.remove(playerUUID);
             AttributeManager.removeDynamicAttribute(playerUUID, NAMESPACE, ATTR_DAMAGE_INDEPENDENT);
             // 同步进度=0 到客户端，清除客户端透明度缓存
             GhostFuselageSyncHelper.sendStealthProgress(player, 0);
             // 恢复服务端 invisible 状态（排除药水隐身）
-            if (!player.hasEffect(net.minecraft.world.effect.MobEffects.INVISIBILITY)) {
+            if (previous != null && previous.ownsInvisibility && !player.hasEffect(net.minecraft.world.effect.MobEffects.INVISIBILITY)) {
                 player.setInvisible(false);
             }
         }
@@ -230,7 +231,10 @@ public class GhostFuselageManager {
         // 目标选取排除由 TargetingConditionsMixin 处理
         // 进入阈值95%，退出阈值90%（滞回容差，避免边界抖动）
         if (data.progress >= STEALTH_ENTER_THRESHOLD) {
-            player.setInvisible(true);
+            if (!player.isInvisible()) {
+                player.setInvisible(true);
+                data.ownsInvisibility = true;
+            }
             // 首次进入完全隐身时清理一次仇恨
             if (!data.wasFullyStealthed) {
                 clearMobAggro(player);
@@ -238,15 +242,23 @@ public class GhostFuselageManager {
             }
         } else if (data.progress < STEALTH_EXIT_THRESHOLD) {
             // 恢复时避免覆盖药水隐身
-            if (!player.hasEffect(net.minecraft.world.effect.MobEffects.INVISIBILITY)) {
+            if (data.ownsInvisibility && !player.hasEffect(net.minecraft.world.effect.MobEffects.INVISIBILITY)) {
                 player.setInvisible(false);
             }
+            data.ownsInvisibility = false;
             data.wasFullyStealthed = false;
         }
         // 滞回带（90%~95%）内保持当前完全隐身状态不变
 
         // 同步隐身进度到客户端
-        setPlayerVisibility(player, data.progress);
+        float progress = (float) data.progress;
+        if (progress != data.lastSentProgress || data.lastSentEntityId != player.getId()
+                || data.lastSentLevel != player.level()) {
+            setPlayerVisibility(player, progress);
+            data.lastSentProgress = progress;
+            data.lastSentEntityId = player.getId();
+            data.lastSentLevel = player.level();
+        }
     }
 
     /**
@@ -318,6 +330,9 @@ public class GhostFuselageManager {
     /**
      * 实体加入世界时触发玩家破隐：
      * 归属玩家的弹射物发射扣除（覆盖枪械等以弹射物结算的攻击）；构造体部署扣除
+     * <p>
+     * 反射护盾反弹生成的弹射物 owner 也是护盾玩家，但那是护盾的被动防御行为，
+     * 不是玩家主动射击，不触发破隐。
      */
     @SubscribeEvent
     public static void onEntityJoinLevel(EntityJoinLevelEvent event) {
@@ -329,6 +344,11 @@ public class GhostFuselageManager {
         // 归属玩家的弹射物加入世界触发破隐
         // 区块加载恢复的弹射物不代表玩家当次动作，不触发破隐
         if (entity instanceof Projectile projectile && !event.loadedFromDisk()) {
+            // 反射护盾生成的反弹弹射物：被动防御，不触发破隐
+            // （内存表 + 永久标记双重判定，反射登记与标记均早于 addFreshEntity）
+            if (ShieldTypeManager.isReflectedProjectile(projectile)) {
+                return;
+            }
             if (projectile.getOwner() instanceof ServerPlayer player
                 && PLAYER_HAS_GHOST.contains(player.getUUID())) {
                 breakStealth(player.getUUID());
@@ -384,6 +404,17 @@ public class GhostFuselageManager {
      */
     private static void setPlayerVisibility(ServerPlayer player, double progress) {
         GhostFuselageSyncHelper.sendStealthProgress(player, progress);
+    }
+
+    @SubscribeEvent
+    public static void onStartTracking(PlayerEvent.StartTracking event) {
+        if (event.getEntity() instanceof ServerPlayer viewer && event.getTarget() instanceof ServerPlayer target) {
+            float progress = (float) getStealthProgress(target.getUUID());
+            if (progress > 0) {
+                net.neoforged.neoforge.network.PacketDistributor.sendToPlayer(viewer,
+                        new com.gytrinket.gytrinket.network.packet.SyncGhostStealthPayload(target.getId(), progress));
+            }
+        }
     }
 
     @SubscribeEvent
@@ -448,10 +479,14 @@ public class GhostFuselageManager {
     private static class GhostData {
         /** 隐身进度 0.0 ~ 1.0（1.0 = 完全隐身） */
         double progress;
+        float lastSentProgress;
+        int lastSentEntityId;
+        net.minecraft.world.level.Level lastSentLevel;
         /** 破隐状态：为true时隐身进度每刻按当前值比例极速消退，直至归零后重新累加 */
         boolean breaking;
         /** 完全隐身持久状态（滞回后）：进入=进度>=95%，退出=进度<90%；同时用于首次进入时清理仇恨 */
         boolean wasFullyStealthed;
+        boolean ownsInvisibility;
 
         GhostData() {
             this.progress = 0;

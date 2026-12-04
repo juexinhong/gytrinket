@@ -1,7 +1,7 @@
 package com.gytrinket.gytrinket.core.entity.construct.drone;
 
 import com.gytrinket.gytrinket.gytrinket;
-import com.gytrinket.gytrinket.network.NetworkHandler;
+import com.gytrinket.gytrinket.network.packet.ArchitectSelfDestructPayload;
 import com.gytrinket.gytrinket.network.packet.SwitchDroneArrayPayload;
 import com.gytrinket.gytrinket.network.packet.ToggleExecutePayload;
 import com.mojang.blaze3d.platform.InputConstants;
@@ -27,6 +27,7 @@ import net.neoforged.neoforge.network.PacketDistributor;
 public class DroneInputHandler {
     private static KeyMapping arraySwitchKey;
     private static KeyMapping executeToggleKey;
+    private static KeyMapping architectSelfDestructKey;
 
     static {
         arraySwitchKey = new KeyMapping(
@@ -42,11 +43,19 @@ public class DroneInputHandler {
             InputConstants.KEY_I,
             "category.gytrinket.gameplay"
         );
+
+        architectSelfDestructKey = new KeyMapping(
+            "key.gytrinket.architect_self_destruct",
+            InputConstants.Type.KEYSYM,
+            InputConstants.KEY_G,
+            "category.gytrinket.gameplay"
+        );
     }
 
     public static void onRegisterKeyMappings(RegisterKeyMappingsEvent event) {
         event.register(arraySwitchKey);
         event.register(executeToggleKey);
+        event.register(architectSelfDestructKey);
     }
 
     @SubscribeEvent
@@ -63,6 +72,10 @@ public class DroneInputHandler {
 
         if (executeToggleKey.consumeClick()) {
             PacketDistributor.sendToServer(new ToggleExecutePayload());
+        }
+
+        if (architectSelfDestructKey.consumeClick()) {
+            PacketDistributor.sendToServer(new ArchitectSelfDestructPayload());
         }
     }
 }

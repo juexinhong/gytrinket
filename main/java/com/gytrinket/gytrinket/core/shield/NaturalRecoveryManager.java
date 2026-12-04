@@ -129,8 +129,10 @@ public class NaturalRecoveryManager {
         data.lastPlayerHealthRecovery = playerHealthRecovery;
         data.lastShieldRecovery = shieldRecovery;
 
-        if (player.isAlive() && player.getHealth() > 0 && player.getHealth() < player.getMaxHealth()) {
+        if (player.isAlive() && player.getHealth() > 0
+                && player.getHealth() < PlayerHealthManager.getPlayerHealthCap(player)) {
             // 有限资源制：恢复基数 = 原版最大生命（限20）叠加本模组生命修改属性，其他模组修饰符不计入
+            // 当前生命已到生命锁定软上限时不再空转治疗（锁定不改变恢复基数本身）
             double recoveryBaseMaxHealth = PlayerHealthManager.getNaturalRecoveryMaxHealth(playerUUID, player);
             float healAmount = (float) (recoveryBaseMaxHealth * playerHealthRecovery);
             player.heal(healAmount);

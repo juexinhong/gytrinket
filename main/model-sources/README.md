@@ -1,6 +1,6 @@
 # model-sources —— 模型源文件（不参与打包）
 
-这里的 `geo/*.geo.json` 是 7 个构造体/方块模型**转换前的原始几何数据**
+这里的 `geo/*.geo.json` 是 6 个构造体/方块模型**转换前的原始几何数据**
 （Bedrock / GeckoLib 几何格式，Blockbench 可用 GeckoLib 插件打开编辑）。
 
 - 它们**不是** mod 资源：`build.gradle` 的 resources 只包含 `src/main/resources`，
@@ -20,7 +20,6 @@
 | `defense_drone.geo.json` | `DefenseDroneEntityModel` | 同上（按变体切换） |
 | `swarm.geo.json` | `SwarmEntityModel` | `SwarmRenderer` |
 | `armor_fragment.geo.json` | `ArmorFragmentEntityModel` | `ArmorShardRenderer` |
-| `drone_beam.geo.json` | `DroneBeamEntityModel` | `DroneBeamRenderer` |
 | `light_point_core_block_gy.geo.json` | `LightPointCoreBlockModel` | `LightPointCoreBlockRenderer` / `LightPointCoreItemRenderer` |
 
 如果真的不再需要回改模型，这一整个目录可以直接删（模型类本身已提交在源码里）。

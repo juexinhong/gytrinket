@@ -18,9 +18,48 @@ package com.gytrinket.gytrinket.core.world.terrain;
 public final class RuinedTowerBlueprint {
 
     public enum Material {
-        WHITE_BRICK, WHITE_BLOCK, WHITE_SMOOTH, WHITE_POLISHED, WHITE_STONE,
-        WHITE_TRIM, PILLAR, STONE_BRICK, SMOOTH_STONE, GILDED, GLOW, CRYSTAL,
-        RUNE, GLASS, BARS, RUBBLE, DARK, DARK_STAIR, ROOF, ROOF_STAIR, WOOD, LEAVES, PANE, STAIR, FENCE, TRAPDOOR, SLAB, CARPET, LANTERN, AIR
+        WHITE_BRICK("quartz_bricks"),
+        WHITE_BLOCK("quartz_block"),
+        WHITE_SMOOTH("smooth_quartz"),
+        WHITE_POLISHED("polished_diorite"),
+        WHITE_STONE("calcite"),
+        WHITE_TRIM("chiseled_quartz_block"),
+        PILLAR("quartz_pillar"),
+        STONE_BRICK("stone_bricks"),
+        SMOOTH_STONE("smooth_stone"),
+        GILDED("gold_block"),
+        GLOW("sea_lantern"),
+        CRYSTAL("amethyst_block"),
+        RUNE("crying_obsidian"),
+        GLASS("light_blue_stained_glass"),
+        BARS("iron_bars"),
+        RUBBLE("cobblestone"),
+        DARK("deepslate_tiles"),
+        DARK_STAIR("deepslate_tile_stairs"),
+        ROOF("deepslate_tiles"),
+        ROOF_STAIR("deepslate_tile_stairs"),
+        WOOD("birch_planks"),
+        LEAVES("oak_leaves"),
+        PANE("glass_pane"),
+        STAIR("quartz_stairs"),
+        FENCE("oak_fence"),
+        TRAPDOOR("oak_trapdoor"),
+        SLAB("quartz_slab"),
+        CARPET("red_carpet"),
+        LANTERN("lantern"),
+        AIR("air");
+
+        private final String blockId;
+
+        Material(String path) {
+            this.blockId = "minecraft:" + path;
+        }
+
+        /** Shared palette for the world generator and standalone structure exporters. */
+        public String blockId() {
+            return blockId;
+        }
+
     }
 
     public interface Sink {

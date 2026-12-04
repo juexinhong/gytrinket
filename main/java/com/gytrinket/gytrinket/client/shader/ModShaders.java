@@ -16,8 +16,31 @@ public class ModShaders {
     /** 旧版「贴图转立体」专用着色器（历史 glass） */
     private static ShaderInstance shieldGlassLegacyShader;
     private static ShaderInstance energyWaveVolShader;
+    private static ShaderInstance reflectShieldVolShader;
+    private static ShaderInstance explosionVolShader;
+    private static ShaderInstance droneBeamVolShader;
+    private static ShaderInstance bulletTrailShader;
     private static ShaderInstance lightningVolShader;
+    private static ShaderInstance lightningCompositeShader;
     private static ShaderInstance islandSkyShader;
+    private static ShaderInstance shieldFieldShader;
+    private static ShaderInstance shieldHeatShader;
+
+    public static void setShieldFieldShader(ShaderInstance shader) {
+        shieldFieldShader = shader;
+    }
+
+    public static ShaderInstance getShieldFieldShader() {
+        return shieldFieldShader;
+    }
+
+    public static void setShieldHeatShader(ShaderInstance shader) {
+        shieldHeatShader = shader;
+    }
+
+    public static ShaderInstance getShieldHeatShader() {
+        return shieldHeatShader;
+    }
 
     private static boolean initialized = false;
 
@@ -70,12 +93,54 @@ public class ModShaders {
 
     @Nullable
     public static ShaderInstance getEnergyWaveVolShader() {
-        if (energyWaveVolShader == null) {
-        }
         return energyWaveVolShader;
     }
 
-    // ===== LightningVol 着色器（闪电3D圆柱体积渲染） =====
+    // ===== ReflectShield 体积着色器（反射护盾模块 3D raymarching） =====
+
+    public static void setReflectShieldVolShader(ShaderInstance shader) {
+        reflectShieldVolShader = shader;
+    }
+
+    @Nullable
+    public static ShaderInstance getReflectShieldVolShader() {
+        return reflectShieldVolShader;
+    }
+
+    // ===== ExplosionVol 着色器（模拟爆炸新星漂移风 3D 体积渲染） =====
+
+    public static void setExplosionVolShader(ShaderInstance shader) {
+        explosionVolShader = shader;
+    }
+
+    @Nullable
+    public static ShaderInstance getExplosionVolShader() {
+        return explosionVolShader;
+    }
+
+    // ===== DroneBeam 体积着色器（无人机光束炮 3D 解析体积渲染） =====
+
+    public static void setDroneBeamVolShader(ShaderInstance shader) {
+        droneBeamVolShader = shader;
+    }
+
+    @Nullable
+    public static ShaderInstance getDroneBeamVolShader() {
+        return droneBeamVolShader;
+    }
+
+    // ===== BulletTrail 着色器（无人机子弹 / 爆破弹全视角光带） =====
+
+    public static void setBulletTrailShader(ShaderInstance shader) {
+        bulletTrailShader = shader;
+    }
+
+    @Nullable
+    public static ShaderInstance getBulletTrailShader() {
+        return bulletTrailShader;
+    }
+
+    // ===== LightningVol 着色器（闪电无重叠场累积 + 屏幕合成） =====
 
     public static void setLightningVolShader(ShaderInstance shader) {
         lightningVolShader = shader;
@@ -84,6 +149,15 @@ public class ModShaders {
     @Nullable
     public static ShaderInstance getLightningVolShader() {
         return lightningVolShader;
+    }
+
+    public static void setLightningCompositeShader(ShaderInstance shader) {
+        lightningCompositeShader = shader;
+    }
+
+    @Nullable
+    public static ShaderInstance getLightningCompositeShader() {
+        return lightningCompositeShader;
     }
 
     // ===== IslandSky 着色器（孤岛维度全程序化星云天空） =====

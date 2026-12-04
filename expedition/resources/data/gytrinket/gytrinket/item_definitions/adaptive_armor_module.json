@@ -1,0 +1,13 @@
+{
+  "items": {
+    "gytrinket:adaptive_armor_module": {
+      "mechanic": false,
+      "sets": [],
+      "attributes": {
+        "shield_cooldown_reduction_independent": -0.15,
+        "player_damage_reduction": -0.15,
+        "player_health_independent": -0.1
+      }
+    }
+  }
+}

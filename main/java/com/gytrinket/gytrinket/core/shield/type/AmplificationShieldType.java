@@ -4,9 +4,11 @@ import com.gytrinket.gytrinket.core.attribute.AttributeManager;
 import com.gytrinket.gytrinket.core.defs.DefsManager;
 import com.gytrinket.gytrinket.core.defs.ShieldValueDefs;
 import com.gytrinket.gytrinket.core.entity.construct.HostileTargetManager;
+import com.gytrinket.gytrinket.core.entity.construct.turret.TurretVariantManager;
 import com.gytrinket.gytrinket.core.shield.ShieldManager;
 import com.gytrinket.gytrinket.core.shield_transfer.ShieldTransferManager;
 import com.gytrinket.gytrinket.network.NetworkHandler;
+import com.gytrinket.gytrinket.network.packet.AmplifierLinksPayload;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
@@ -60,6 +62,9 @@ public class AmplificationShieldType implements IShieldType {
     /** 追踪的威胁实体：实例键 -> 威胁实体集合（每物品实例独立） */
     private static final Map<String, Set<Entity>> TRACKED_THREAT_ENTITIES = new HashMap<>();
 
+    /** 按锚点实体分桶的威胁实体：实例键 -> (锚点实体ID -> 该锚点周围威胁实体集合)，用于护盾移植后正确锚定视觉连线 */
+    private static final Map<String, Map<Integer, Set<Entity>>> TRACKED_ANCHOR_THREATS = new HashMap<>();
+
     /** 计时器：实例键 -> 刻数 */
     private static final Map<String, Integer> TICK_COUNTER = new HashMap<>();
 
@@ -95,6 +100,7 @@ public class AmplificationShieldType implements IShieldType {
     private static void clearInstanceSlots(UUID playerUUID) {
         String prefix = playerUUID + "|";
         TRACKED_THREAT_ENTITIES.keySet().removeIf(key -> key.startsWith(prefix));
+        TRACKED_ANCHOR_THREATS.keySet().removeIf(key -> key.startsWith(prefix));
         TICK_COUNTER.keySet().removeIf(key -> key.startsWith(prefix));
         INSTANCE_PROGRESS.keySet().removeIf(key -> key.startsWith(prefix));
         INSTANCE_DAMAGE_BONUS.keySet().removeIf(key -> key.startsWith(prefix));
@@ -104,6 +110,7 @@ public class AmplificationShieldType implements IShieldType {
     /** 按实例键清理单实例槽位（实例破裂失活：进度归零 → 客户端贴图随确认超时淡出） */
     private static void clearInstanceSlot(UUID playerUUID, String instanceKey) {
         TRACKED_THREAT_ENTITIES.remove(instanceKey);
+        TRACKED_ANCHOR_THREATS.remove(instanceKey);
         TICK_COUNTER.remove(instanceKey);
         INSTANCE_PROGRESS.remove(instanceKey);
         INSTANCE_DAMAGE_BONUS.remove(instanceKey);
@@ -228,7 +235,11 @@ public class AmplificationShieldType implements IShieldType {
         // [实例级闸门] 本实例护盾池量归零或实例不存在时：清空本实例槽位与进度并按剩余实例重算聚合加成。
         // 旧实现只检查玩家全局护盾值，其他实例有盾时破裂实例的效果（增伤/贴图）无法关闭
         if (isInstancePoolEmpty(playerUUID, itemId)) {
+            boolean wasVisible = INSTANCE_PROGRESS.getOrDefault(instanceKey, 0.0) > 0;
             clearInstanceSlot(playerUUID, instanceKey);
+            if (wasVisible && player instanceof ServerPlayer serverPlayer) {
+                NetworkHandler.sendShieldSyncToPlayer(serverPlayer, currentShield, ShieldManager.getMaxShield(playerUUID));
+            }
             applyAggregatedBonuses(player);
             return;
         }
@@ -289,6 +300,7 @@ public class AmplificationShieldType implements IShieldType {
         double radius = getBaseRadius(itemId) * shieldEffectRadius;
 
         Set<Entity> newThreats = new HashSet<>();
+        Map<Integer, Set<Entity>> anchorThreats = new HashMap<>();
 
         // 获取需要检测威胁的实体（玩家或被保护实体）
         List<LivingEntity> targetEntities = new ArrayList<>();
@@ -299,22 +311,28 @@ public class AmplificationShieldType implements IShieldType {
             targetEntities.add(player);
         }
 
-        // 在每个目标实体周围检测威胁
+        // 在每个目标实体周围按圆柱范围检测威胁（半径 = radius，高度 = 身高 × 1.5，以脚底为中心正负各一半）
         for (LivingEntity targetEntity : targetEntities) {
             if (targetEntity == null || !targetEntity.isAlive()) {
                 continue;
             }
 
-            AABB boundingBox = targetEntity.getBoundingBox().inflate(radius);
+            double entityRadius = radius * TurretVariantManager.getPointDefenseShieldRadiusMultiplier(targetEntity);
+            AABB broadBox = ShieldRangeUtil.cylinderBroadBox(targetEntity, entityRadius);
 
-            List<Entity> entities = level.getEntities(targetEntity, boundingBox,
+            List<Entity> entities = level.getEntities(targetEntity, broadBox,
                 entity -> HostileTargetManager.shouldAttackPlayer(entity, player)
+                    && ShieldRangeUtil.intersectsCylinder(targetEntity, entityRadius, entity.getBoundingBox())
             );
 
             newThreats.addAll(entities);
+            if (!entities.isEmpty()) {
+                anchorThreats.put(targetEntity.getId(), new HashSet<>(entities));
+            }
         }
 
         TRACKED_THREAT_ENTITIES.put(instanceKey, newThreats);
+        TRACKED_ANCHOR_THREATS.put(instanceKey, anchorThreats);
     }
 
     /**
@@ -333,13 +351,11 @@ public class AmplificationShieldType implements IShieldType {
 
         // 计算威胁加成：每个敌人固定5% + 按最大生命每点1%，总量不能超出上限
         Set<Entity> threats = TRACKED_THREAT_ENTITIES.getOrDefault(instanceKey, Collections.emptySet());
+        double fixedThreat = getThreatAmplification(itemId);
+        double healthThreat = getHealthAmplificationPerPoint(itemId);
         double threatBonus = 0;
         for (Entity threat : threats) {
-            double perThreat = getThreatAmplification(itemId);
-            if (threat instanceof LivingEntity living) {
-                perThreat += living.getMaxHealth() * getHealthAmplificationPerPoint(itemId);
-            }
-            threatBonus += perThreat;
+            threatBonus += threatWeight(threat, fixedThreat, healthThreat);
         }
 
         // 计算总加成，不超过上限
@@ -358,6 +374,45 @@ public class AmplificationShieldType implements IShieldType {
         // 计算移动速度加成（受护盾效果影响，不受威胁数量影响）
         INSTANCE_DAMAGE_BONUS.put(instanceKey, totalBonus);
         INSTANCE_MOVE_SPEED_BONUS.put(instanceKey, getMovementSpeedBonus(itemId) * shieldEffect);
+    }
+
+    private static double threatWeight(Entity threat, double fixedThreat, double healthThreat) {
+        return fixedThreat + (threat instanceof LivingEntity living ? living.getMaxHealth() * healthThreat : 0);
+    }
+
+    /** A link's weight is the fraction of the amplification range that the target supplies by itself. */
+    public static List<AmplifierLinksPayload.Link> getVisualLinks(ServerPlayer owner, List<String> activeItems) {
+        return getVisualLinks(owner, owner.getId(), activeItems);
+    }
+
+    public static List<AmplifierLinksPayload.Link> getVisualLinks(ServerPlayer owner, int anchorId, List<String> activeItems) {
+        Map<Entity, Double> strongest = new HashMap<>();
+        for (String itemId : activeItems) {
+            double base = getBaseAmplification(itemId);
+            double range = getMaxAmplification(itemId) - base;
+            if (base <= 0 || range <= 0) continue;
+
+            double fixedThreat = getThreatAmplification(itemId);
+            double healthThreat = getHealthAmplificationPerPoint(itemId);
+            Map<Integer, Set<Entity>> byAnchor = TRACKED_ANCHOR_THREATS.get(owner.getUUID() + "|" + itemId);
+            var threats = byAnchor != null ? byAnchor.getOrDefault(anchorId, Set.of()) : Set.<Entity>of();
+            for (Entity threat : threats) {
+                if (!threat.isAlive() || threat.level() != owner.level()) continue;
+                double weight = base * threatWeight(threat, fixedThreat, healthThreat) / range;
+                if (weight > 0 && Double.isFinite(weight)) strongest.merge(threat, weight, Math::max);
+            }
+        }
+        return strongest.entrySet().stream()
+                .sorted(Map.Entry.<Entity, Double>comparingByValue(Comparator.reverseOrder())
+                        .thenComparingInt(entry -> entry.getKey().getId()))
+                .limit(AmplifierLinksPayload.MAX_TARGETS)
+                .map(entry -> new AmplifierLinksPayload.Link(entry.getKey().getId(), lineCount(entry.getValue())))
+                .toList();
+    }
+
+    private static int lineCount(double weight) {
+        int levels = AmplifierLinksPayload.MAX_LINES;
+        return 1 + Math.min(levels - 1, (int) (Math.min(1, weight) * levels));
     }
 
     /** 汇总该玩家全部实例的加成（按实例键前缀匹配） */
@@ -405,8 +460,9 @@ public class AmplificationShieldType implements IShieldType {
                 removeMovementSpeedModifier(targetPlayer);
                 AttributeManager.setDynamicAttribute(targetPlayer.getUUID(), NAMESPACE, ATTR_MOVEMENT_SPEED_INDEPENDENT, movementSpeedBonus);
             } else {
-                addAttackDamageModifier(targetEntity, totalBonus);
-                addMovementSpeedModifier(targetEntity, movementSpeedBonus);
+                double powerMult = TurretVariantManager.getPointDefenseShieldPowerMultiplier(targetEntity);
+                addAttackDamageModifier(targetEntity, totalBonus * powerMult);
+                addMovementSpeedModifier(targetEntity, movementSpeedBonus * powerMult);
             }
         }
     }
@@ -522,6 +578,7 @@ public class AmplificationShieldType implements IShieldType {
      */
     public static void clearAllData() {
         TRACKED_THREAT_ENTITIES.clear();
+        TRACKED_ANCHOR_THREATS.clear();
         TICK_COUNTER.clear();
         INSTANCE_PROGRESS.clear();
         INSTANCE_DAMAGE_BONUS.clear();

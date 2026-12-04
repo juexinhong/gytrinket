@@ -1,0 +1,16 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "ingredients": [
+    {
+      "item": "minecraft:barrier"
+    }
+  ],
+  "result": {
+    "item": "gytrinket:shockwave_module"
+  },
+  "conditions": [
+    {
+      "type": "forge:false"
+    }
+  ]
+}

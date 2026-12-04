@@ -201,19 +201,24 @@ public class EnergyWaveExplosion {
             entity.invulnerableTime = 0;
         }
 
-        // 伤害源恒不带玩家（避免非致死时对玩家触发仇恨）：
-        // 预估致死时由 ExecuteDamageHandler 取消原伤害并改用归属玩家的
-        // 斩杀伤害源（execute_damage）完成最后一击
+        // 归属：施加源可以携带归属者（供下面的归属窗口判定），但真正 hurt 的伤害源
+        // 恒不带玩家——本模组体系约定玩家归属只在斩杀（ExecuteDamageHandler 以
+        // execute_damage 重施加致死伤害）时才成立。若带玩家，LivingEntity#hurt 会写入
+        // lastHurtByMob / lastHurtByPlayer：非致死时对玩家触发仇恨（爆炸不在 no_anger
+        // 标签内），致死时即便没走斩杀也会被计为玩家击杀。
         boolean windowed = owner != null && damageSource.getEntity() != null;
+        DamageSource appliedSource = damageSource.getEntity() instanceof Player
+                ? entity.damageSources().explosion(null)
+                : damageSource;
         if (windowed) {
-            DamageAttributionWindow.mark(entity, owner);
+            DamageAttributionWindow.mark(entity, owner, appliedSource);
         }
 
         // 能量波爆炸不产生击退（参照灼烧系统实现）
         KnockbackManager.markNoKnockback(entity.getUUID());
 
         try {
-            hitbox.hurt(damageSource, damage);
+            hitbox.hurt(appliedSource, damage);
         } finally {
             if (windowed) {
                 DamageAttributionWindow.unmark(entity);

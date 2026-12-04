@@ -12,7 +12,7 @@
             "stackable": false
           },
           "self_damage_per_stack": {
-            "value": 0.05,
+            "value": 0.02,
             "stackable": false
           },
           "overflow_damage_efficiency": {

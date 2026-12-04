@@ -1,0 +1,31 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "pattern": [
+    "FTF",
+    "PSP",
+    " C "
+  ],
+  "key": {
+    "C": {
+      "item": "expedition:conductive_core"
+    },
+    "T": {
+      "item": "expedition:tidal_capacitor"
+    },
+    "S": {
+      "item": "gytrinket:shield_gy1"
+    },
+    "P": {
+      "item": "minecraft:prismarine_shard"
+    },
+    "F": {
+      "item": "expedition:tempered_frame"
+    }
+  },
+  "result": {
+    "item": "gytrinket:shield_gy2",
+    "count": 1,
+    "nbt": "{ExpeditionSingle:1b}"
+  }
+}

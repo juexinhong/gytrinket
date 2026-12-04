@@ -196,7 +196,7 @@ public class SimulatedExplosion {
         boolean windowed = owner != null && damageSource.getEntity() != null;
         DamageSource actualSource = windowed ? entity.damageSources().explosion(null) : damageSource;
         if (windowed) {
-            DamageAttributionWindow.mark(entity, owner);
+            DamageAttributionWindow.mark(entity, owner, actualSource);
         }
         try {
             hitbox.hurt(actualSource, damage);

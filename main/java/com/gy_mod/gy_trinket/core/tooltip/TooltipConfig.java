@@ -2,6 +2,7 @@ package com.gy_mod.gy_trinket.core.tooltip;
 
 import com.gy_mod.gy_trinket.config.Config;
 import com.gy_mod.gy_trinket.core.defs.DefsManager;
+import com.gy_mod.gy_trinket.core.defs.MechanicValueDefs;
 import net.minecraft.ChatFormatting;
 
 import java.util.ArrayList;
@@ -14,7 +15,8 @@ import java.util.Map;
  *
  * 定义类数据（物品集合、工具提示规则）现由 datapack 提供：
  * - 物品集合匹配：持有系统名，从客户端同步后的 registryAccess 实时查询
- * - 规则定义：从 {@link DefsManager.TooltipRuleDef} 构建，格式化参数按类型解析（引用 Config 配置值）
+ * - 规则定义：从 {@link DefsManager.TooltipRuleDef} 构建，格式化参数按类型解析
+ *   （物品 item_definitions 的 values 段/UI 覆写 → 机制参数静态默认值 → Config 值）
  */
 public class TooltipConfig {
 
@@ -175,6 +177,7 @@ public class TooltipConfig {
             DefsManager.TooltipParam p = params.get(i);
             result[i] = switch (p.type()) {
                 case "value" -> rawValue(itemId, p.source());
+                case "int" -> (int) Math.round(rawValue(itemId, p.source()));
                 case "percentInt" -> (int) (rawValue(itemId, p.source()) * 100);
                 case "percent" -> rawValue(itemId, p.source()) * 100;
                 case "seconds" -> rawValue(itemId, p.source()) / 20.0;
@@ -189,33 +192,34 @@ public class TooltipConfig {
     }
 
     /**
-     * 解析数值参数：优先物品级机制覆盖值，未覆盖时回退 Config 默认值
+     * 参数原始数值：物品定义值（item_definitions 的 values 段 + UI 覆写）优先；
+     * 未定义时优先取机制注册表的静态默认，再回退 Config 值（尚未迁移的机制）。
+     * 避免已迁移机制在 Config 项删除后显示 0。
      */
     private static double rawValue(String itemId, String source) {
+        String[] mapping = MECHANIC_VALUE_SOURCES.get(source);
         Object configValue = Config.getValue(source);
         double fallback = configValue instanceof Number number ? number.doubleValue() : 0.0D;
+        if (mapping != null) {
+            Double registered = MechanicValueDefs.getDefaultValue(mapping[0], mapping[1]);
+            if (registered != null) {
+                fallback = registered;
+            }
+        }
         return mechanicValue(itemId, source, fallback);
     }
 
     /**
-     * 读取物品定义的机制数值覆盖
-     * @return 覆盖值；无映射或未定义覆盖时返回 fallback
+     * 机制参数取值（tooltip 显示"当前定义的值"）：映射表命中时按物品解析
+     * item_definitions 数据包 {@code values} 段 + 客户端 UI 覆写，未声明回退传入默认值。
+     * 供数据驱动参数解析与硬编码模块 tooltip 共用。
      */
     public static double mechanicValue(String itemId, String source, double fallback) {
         String[] mapping = MECHANIC_VALUE_SOURCES.get(source);
         if (mapping == null) {
             return fallback;
         }
-        DefsManager.SpecialMechanicOverride override = DefsManager.getClientSpecialMechanicOverride(itemId);
-        if (override == null || override.removed() || override.values() == null) {
-            return fallback;
-        }
-        Map<String, DefsManager.ParamValue> params = override.values().get(mapping[0]);
-        if (params == null) {
-            return fallback;
-        }
-        DefsManager.ParamValue pv = params.get(mapping[1]);
-        return pv != null ? pv.value() : fallback;
+        return DefsManager.clientResolveMechanicValueForItem(itemId, mapping[0], mapping[1], fallback);
     }
 }
 

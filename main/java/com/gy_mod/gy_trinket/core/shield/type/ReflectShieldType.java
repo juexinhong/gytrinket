@@ -1,5 +1,6 @@
 package com.gy_mod.gy_trinket.core.shield.type;
 
+import com.gy_mod.gy_trinket.compat.TaczCompat;
 import com.gy_mod.gy_trinket.config.Config;
 import com.gy_mod.gy_trinket.core.defs.ShieldValueDefs;
 import com.gy_mod.gy_trinket.core.attribute.AttributeManager;
@@ -27,11 +28,16 @@ import java.util.*;
  * 1. 反射弹射物（箭矢、雪球等）
  * 2. 防止弹射物直接爆炸（如烈焰弹）
  * 3. 反射速度受护盾效果属性影响
+ * 4. TACZ 动能子弹：按内存字段完整克隆后反弹（noSave 子弹不能按类型新建，见
+ *    {@link TaczCompat#copyBullet}）
  * <p>
  * 兼容性：不兼容（isCompatible() 返回 false）
  */
 @Mod.EventBusSubscriber(modid = com.gy_mod.gy_trinket.gytrinket.MODID)
 public class ReflectShieldType implements IShieldType {
+
+    /** 反射护盾生成的弹射物永久标记：供点射等系统在反射记录过期后仍能识别 */
+    public static final String TAG_REFLECTED_PROJECTILE = "GytrinketReflectedProjectile";
 
     /**
      * 弹射物伤害信息类
@@ -96,6 +102,33 @@ public class ReflectShieldType implements IShieldType {
     @Override
     public boolean isCompatible() {
         return false;
+    }
+
+    /**
+     * 静态查询：该弹射物是否是反射护盾弹出的（与玩家当前装备状态无关）。
+     * <p>
+     * 反射弹射物加入世界时（EntityJoinLevelEvent）需要能立即查到，供弹射物点射等
+     * 系统排除被动反弹弹射物；注册发生在本表登记之后，见 {@link #reflectProjectile}。
+     */
+    public static boolean isProjectileReflected(int projectileId) {
+        return REFLECTED_PROJECTILES.containsKey(projectileId);
+    }
+
+    /**
+     * 判断该弹射物是否为反射护盾生成的反弹弹射物。
+     * <p>
+     * 内存表用于「刚生成、正在加入世界」的即时判定；永久标记用于表项过期后的兜底，
+     * 两者任一命中即为反射弹射物（点射等系统不得复制这类弹射物）。
+     */
+    public static boolean isReflectedProjectileEntity(Projectile projectile) {
+        return projectile != null
+                && (REFLECTED_PROJECTILES.containsKey(projectile.getId())
+                    || projectile.getPersistentData().getBoolean(TAG_REFLECTED_PROJECTILE));
+    }
+
+    @Override
+    public boolean isReflectedProjectile(int projectileId) {
+        return isProjectileReflected(projectileId);
     }
 
     /**
@@ -185,9 +218,10 @@ public class ReflectShieldType implements IShieldType {
      * 流程：
      * 1. 获取玩家的护盾效果半径属性，计算反射速度修正
      * 2. 计算弹射物的反射方向（朝向原主人或被攻击实体朝向）
-     * 3. 删除原始弹射物，创建新的反射弹射物
+     * 3. 快照克隆原始弹射物（TACZ 动能子弹等 noSave 实体走反射字段回填，其余按类型新建），
+     *    再删除原始弹射物
      * 4. 设置反射弹射物的位置为被攻击实体的位置、速度、所有者等属性
-     * 5. 特殊处理：箭矢设为暴击，药水保留原物品数据
+     * 5. 特殊处理：箭矢设为暴击，药水保留原物品数据，TACZ 子弹重设距离衰减起点
      * 6. 将反射弹射物添加到世界
      *
      * @param projectile 原始弹射物
@@ -208,18 +242,34 @@ public class ReflectShieldType implements IShieldType {
         Vec3 direction = calculateReflectDirection(projectile, attackedEntity, originalOwner);
         double finalSpeed = info.getOriginalSpeed() * speedModifier;
 
-        projectile.remove(Entity.RemovalReason.DISCARDED);
-
-        Projectile reflected = (Projectile) projectile.getType().create(player.level());
+        // 模组弹射物（TACZ 动能子弹等 noSave 实体）的伤害/弹道参数只存在于内存字段：
+        // 必须趁原弹射物还在世界时快照克隆。TACZ 子弹按类型新建得到的是一颗空子弹
+        // （伤害 0、枪械 ID 为 null，生成客户端同步包时 NPE），因此不能走下面的原版路径
+        Projectile reflected;
+        if (TaczCompat.isTaczBullet(projectile)) {
+            reflected = TaczCompat.copyBullet(projectile, player.level());
+        } else {
+            reflected = (Projectile) projectile.getType().create(player.level());
+        }
         if (reflected == null) {
+            // TACZ 子弹克隆失败时放弃本次反弹：绝不能退化成按类型新建（会生成空子弹并崩溃）
             return;
         }
+
+        projectile.remove(Entity.RemovalReason.DISCARDED);
 
         reflected.setPos(attackedEntity.getX(), attackedEntity.getY() + attackedEntity.getEyeHeight(), attackedEntity.getZ());
         reflected.setDeltaMovement(direction.scale(finalSpeed));
         reflected.setOwner(player);
         reflected.tickCount = 0;
         reflected.setInvulnerable(false);
+
+        // TACZ 子弹的距离伤害衰减起点改为反弹生成位置：沿用原枪口会让近距离命中
+        // 也按「离枪口的距离」衰减，反弹弹可能直接 0 伤害
+        TaczCompat.resetBulletOrigin(reflected);
+
+        // 永久标记：反射内存表过期后，点射等系统仍能识别这是反弹弹射物
+        reflected.getPersistentData().putBoolean(TAG_REFLECTED_PROJECTILE, true);
 
         if (reflected instanceof Arrow arrow) {
             arrow.setCritArrow(true);

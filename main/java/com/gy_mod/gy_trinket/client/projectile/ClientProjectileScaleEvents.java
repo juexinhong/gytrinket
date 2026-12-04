@@ -21,4 +21,10 @@ public class ClientProjectileScaleEvents {
             ClientProjectileScaleCache.remove(event.getEntity().getId());
         }
     }
+
+    @SubscribeEvent
+    public static void onUnload(net.minecraftforge.event.level.LevelEvent.Unload event) {
+        if (!event.getLevel().isClientSide()) return;
+        ClientProjectileScaleCache.clear();
+    }
 }

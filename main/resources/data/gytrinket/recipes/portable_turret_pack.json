@@ -1,0 +1,27 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "pattern": [
+    "CFC",
+    "IPI",
+    "CIC"
+  ],
+  "key": {
+    "C": {
+      "item": "minecraft:copper_block"
+    },
+    "F": {
+      "item": "gytrinket:construct_frame"
+    },
+    "I": {
+      "item": "minecraft:iron_ingot"
+    },
+    "P": {
+      "item": "gytrinket:turret_part"
+    }
+  },
+  "result": {
+    "count": 1,
+    "item": "gytrinket:portable_turret_pack"
+  }
+}

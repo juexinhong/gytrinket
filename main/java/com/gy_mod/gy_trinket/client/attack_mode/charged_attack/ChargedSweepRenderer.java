@@ -39,6 +39,8 @@ public class ChargedSweepRenderer {
 
     private ChargedSweepRenderer() {}
 
+    public static void clear() { ACTIVE_SWEEPS.clear(); }
+
     public static void addSweep(ChargedSweepRenderData data) {
         ACTIVE_SWEEPS.add(data);
     }

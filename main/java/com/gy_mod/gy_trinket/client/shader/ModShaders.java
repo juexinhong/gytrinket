@@ -123,6 +123,36 @@ public class ModShaders {
     // ===== IslandSky 着色器（孤岛维度全程序化星云天空） =====
 
     private static ShaderInstance islandSkyShader;
+    private static ShaderInstance shieldFieldShader;
+    /** 同一套 shield_field vsh/fsh 的 Screen 混合版本（one, 1-srccolor），避免 1.20.1 BlendMode 覆写混合 */
+    private static ShaderInstance shieldFieldScreenShader;
+    private static ShaderInstance shieldHeatShader;
+
+    public static void setShieldFieldShader(ShaderInstance shader) {
+        shieldFieldShader = shader;
+    }
+
+    public static ShaderInstance getShieldFieldShader() {
+        return shieldFieldShader;
+    }
+
+    public static void setShieldFieldScreenShader(ShaderInstance shader) {
+        shieldFieldScreenShader = shader;
+    }
+
+    @Nullable
+    public static ShaderInstance getShieldFieldScreenShader() {
+        return shieldFieldScreenShader;
+    }
+
+    public static void setShieldHeatShader(ShaderInstance shader) {
+        shieldHeatShader = shader;
+    }
+
+    public static ShaderInstance getShieldHeatShader() {
+        return shieldHeatShader;
+    }
+
 
     public static void setIslandSkyShader(ShaderInstance shader) {
         islandSkyShader = shader;
@@ -152,4 +182,12 @@ public class ModShaders {
     public static ShaderInstance getBulletTrailShader() {
         return bulletTrailShader;
     }
+
+    private static ShaderInstance droneBeamVolShader;
+    private static ShaderInstance explosionVolShader;
+
+    public static ShaderInstance getDroneBeamVolShader() { return droneBeamVolShader; }
+    public static void setDroneBeamVolShader(ShaderInstance shader) { droneBeamVolShader = shader; }
+    public static ShaderInstance getExplosionVolShader() { return explosionVolShader; }
+    public static void setExplosionVolShader(ShaderInstance shader) { explosionVolShader = shader; }
 }

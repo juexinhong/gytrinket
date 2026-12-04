@@ -6,6 +6,8 @@ in vec3 viewPos;
 
 uniform sampler2D Sampler0;
 uniform float Brightness;
+/** 破裂白热（0..1）：击碎瞬间整颗发白 + 过曝，半秒内退回宝石本色 */
+uniform float BreakHeat;
 
 out vec4 fragColor;
 
@@ -50,13 +52,19 @@ void main() {
     // 暗面：保留材质颜色，亮度较低但始终可见
     // 亮面：亮度高，带宝石闪烁感
     float brightness = mix(0.3, 1.2, edgeFactor) * (1.0 + Brightness * 0.08);
+    // 破裂白热：整颗先烧白过曝，边缘再压一层炽白
+    brightness *= 1.0 + BreakHeat * 1.6;
     vec3 gemColor = baseColor * brightness;
+    gemColor = mix(gemColor, vec3(0.90, 0.99, 1.0), BreakHeat * 0.55);
 
     // 亮面镜面高光（宝石切面闪烁）
     vec3 specular = vec3(pow(fresnel, 2.0) * 0.4 * edgeFactor);
+    specular += vec3(BreakHeat * 0.35 * (0.35 + 0.65 * edgeFactor));
 
     // 透明度：暗面有一定不透明度，亮面更不透明
     float gemAlpha = alpha * mix(0.8, 0.9, edgeFactor);
+    // 碎开的瞬间更实一点，白光才压得住背景
+    gemAlpha = mix(gemAlpha, min(1.0, alpha + 0.10), BreakHeat * 0.25);
 
     fragColor = vec4(gemColor + specular, gemAlpha);
 }

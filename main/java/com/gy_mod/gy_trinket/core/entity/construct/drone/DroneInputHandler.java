@@ -26,6 +26,7 @@ import net.minecraftforge.fml.common.Mod;
 public class DroneInputHandler {
     private static KeyMapping arraySwitchKey;
     private static KeyMapping executeToggleKey;
+    private static KeyMapping architectSelfDestructKey;
 
     static {
         arraySwitchKey = new KeyMapping(
@@ -45,7 +46,10 @@ public class DroneInputHandler {
 
     public static void onRegisterKeyMappings(RegisterKeyMappingsEvent event) {
         event.register(arraySwitchKey);
-        event.register(executeToggleKey);
+
+        architectSelfDestructKey = new KeyMapping("key.gytrinket.architect_self_destruct",
+                InputConstants.Type.KEYSYM, InputConstants.KEY_G, "category.gytrinket.gameplay");
+        event.register(architectSelfDestructKey);        event.register(executeToggleKey);
     }
 
     @SubscribeEvent
@@ -65,6 +69,9 @@ public class DroneInputHandler {
 
         if (executeToggleKey.consumeClick()) {
             NetworkHandler.INSTANCE.sendToServer(new ToggleExecuteMessage());
+        }
+        if (architectSelfDestructKey.consumeClick()) {
+            com.gy_mod.gy_trinket.network.NetworkHandler.INSTANCE.sendToServer(new com.gy_mod.gy_trinket.network.packet.ArchitectSelfDestructMessage());
         }
     }
 }

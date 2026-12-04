@@ -1,0 +1,13 @@
+{
+  "items": {
+    "gytrinket:quick_reconstruction_module": {
+      "mechanic": false,
+      "sets": [],
+      "attributes": {
+        "shield_cooldown_reduction_independent": -0.15,
+        "player_health_independent": -0.25,
+        "recovery_efficiency_percent": 0.6
+      }
+    }
+  }
+}

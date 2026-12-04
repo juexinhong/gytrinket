@@ -4,7 +4,7 @@ import com.gy_mod.gy_trinket.config.Config;
 import com.gy_mod.gy_trinket.core.defs.MechanicValueDefs;
 import com.gy_mod.gy_trinket.core.entity.construct.drone.DroneArrayParams;
 import com.gy_mod.gy_trinket.core.entity.construct.drone.DroneConstructEntity;
-import com.gy_mod.gy_trinket.core.entity.construct.drone.DroneBeamProjectile;
+import com.gy_mod.gy_trinket.core.entity.construct.drone.DroneBeamManager;
 import com.gy_mod.gy_trinket.core.entity.construct.drone.DroneConstructTypes;
 import com.gy_mod.gy_trinket.core.entity.construct.drone.ModEntities;
 import net.minecraft.world.entity.Entity;
@@ -384,15 +384,9 @@ public class FormationBehavior implements IDroneBehavior {
                     drone.getServer(), drone.getOwnerUUID(), DroneArrayParams.SET_FORMATION);
             float beamDamage = droneDamage * (float) damageMult;
 
-            DroneBeamProjectile beam = new DroneBeamProjectile(
-                    ModEntities.DRONE_BEAM.get(),
-                    drone,
-                    pos,
-                    direction,
-                    beamDamage,
-                    ownerUUID
-            );
-            level.addFreshEntity(beam);
+            if (level instanceof net.minecraft.server.level.ServerLevel serverLevel) {
+                DroneBeamManager.fireBeam(serverLevel, drone, pos, direction, beamDamage, ownerUUID);
+            }
         }
     }
 

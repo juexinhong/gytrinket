@@ -80,7 +80,7 @@ public class AssaultManager {
 
         float selfDamage = (float) (com.gy_mod.gy_trinket.core.defs.DefsManager.resolveMechanicValue(player.getServer(), player.getUUID(),
                 "assault_items", "self_damage_per_stack",
-                MechanicValueDefs.defaultValueOf("assault_items", "self_damage_per_stack", 0.05)) * data.stacks);
+                MechanicValueDefs.defaultValueOf("assault_items", "self_damage_per_stack", 0.02)) * data.stacks);
         if (selfDamage > 0) {
             KnockbackManager.markNoKnockback(uuid);
             player.hurt(ModDamageTypes.getPlayerSelfDamageSource(player.level()), selfDamage);

@@ -1,5 +1,7 @@
 package com.gy_mod.gy_trinket.core.attack_mode.charged_attack;
 
+import com.gy_mod.gy_trinket.core.attack_mode.AttackModeManager;
+import com.gy_mod.gy_trinket.core.attack_mode.burst_fire.BurstFireManager;
 import com.gy_mod.gy_trinket.core.entity.construct.IConstructEntity;
 import com.gy_mod.gy_trinket.core.projectile.MultipartHitScan;
 import com.gy_mod.gy_trinket.gytrinket;
@@ -18,7 +20,6 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.entity.PartEntity;
 
-import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.function.Predicate;
@@ -48,7 +49,8 @@ public class ChargedAttackSweepHandler {
      * 判断物品是否支持横扫动作（剑类）
      */
     public static boolean isSwordItem(ItemStack stack) {
-        return !stack.isEmpty() && stack.getItem() instanceof SwordItem;
+        return !stack.isEmpty() && (stack.getItem() instanceof SwordItem || stack.is(net.minecraft.tags.ItemTags.SWORDS)
+                || stack.canPerformAction(net.minecraftforge.common.ToolActions.SWORD_SWEEP));
     }
 
     /**
@@ -94,18 +96,30 @@ public class ChargedAttackSweepHandler {
             return;
         }
 
-        UUID playerUUID = player.getUUID();
+        boolean readyForBurst = player.getAttackStrengthScale(0.0F) >= 0.9F;
+        LivingEntity primaryLiving = livingTarget(primaryTarget);
+        if (applySweep(player, primaryTarget, primaryLiving, chargeValue) && primaryLiving != null) {
+            AttackModeManager.triggerElectricDischarge(player);
+            if (readyForBurst) BurstFireManager.startChargedSweepCopies(player, primaryLiving, primaryTarget);
+        }
+    }
 
+    private static LivingEntity livingTarget(Entity target) {
+        if (target instanceof LivingEntity living) return living;
+        return target instanceof PartEntity<?> part && part.getParent() instanceof LivingEntity parent ? parent : null;
+    }
+
+    public static void repeatSweep(ServerPlayer player, Entity hitbox) {
+        // Match ordinary burst damage decay while preserving the sweep on every copy.
+        double charge = ChargedAttackDamageTracker.getChargeValue(player.getUUID());
+        applySweep(player, hitbox, livingTarget(hitbox), charge);
+        damageNonLivingTargetsAlongRaycast(player, charge);
+    }
+
+    private static boolean applySweep(ServerPlayer player, Entity primaryTarget, LivingEntity primaryLiving, double chargeValue) {
         // 对主要目标施加全额充能伤害
         float baseDamage = (float) player.getAttributeValue(net.minecraft.world.entity.ai.attributes.Attributes.ATTACK_DAMAGE);
         float chargedDamage = baseDamage * (1.0F + (float) chargeValue);
-
-        // 体节主目标：伤害经体节路由到父实体，无敌帧清除与横扫排除均按父实体处理
-        LivingEntity primaryLiving = primaryTarget instanceof LivingEntity livingTarget
-                ? livingTarget
-                : primaryTarget instanceof PartEntity<?> part && part.getParent() instanceof LivingEntity parent
-                        ? parent
-                        : null;
 
         // 移除无敌时间确保伤害生效
         if (primaryLiving != null) {
@@ -148,23 +162,16 @@ public class ChargedAttackSweepHandler {
                 },
                 false);
 
-        List<LivingEntity> sweepTargets = new ArrayList<>();
-        List<Entity> sweepHitboxes = new ArrayList<>();
-        for (MultipartHitScan.Hit hit : hits) {
-            sweepTargets.add(hit.target());
-            sweepHitboxes.add(hit.hitbox());
-        }
-
         // 统一对横扫目标施加伤害和击退
         double kbX = primaryTarget.getX() - player.getX();
         double kbZ = primaryTarget.getZ() - player.getZ();
-        for (int i = 0; i < sweepTargets.size(); i++) {
-            LivingEntity livingEntity = sweepTargets.get(i);
+        for (MultipartHitScan.Hit hit : hits) {
+            LivingEntity livingEntity = hit.target();
             // 移除无敌时间确保伤害生效
             livingEntity.invulnerableTime = 0;
 
             // 命中体节时由体节自身结算，保留各模组的体节倍率
-            sweepHitboxes.get(i).hurt(player.damageSources().playerAttack(player), sweepDamage);
+            hit.hitbox().hurt(player.damageSources().playerAttack(player), sweepDamage);
 
             // 击退效果（横扫击退）
             livingEntity.knockback(0.4F, -kbX, -kbZ);
@@ -181,6 +188,7 @@ public class ChargedAttackSweepHandler {
         if (hitLiving) {
             damageHeldItemDurability(player, chargeValue);
         }
+        return hitLiving;
     }
 
     /**

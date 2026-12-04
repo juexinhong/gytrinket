@@ -6,6 +6,9 @@ import com.gy_mod.gy_trinket.core.entity.construct.AbstractConstructEntity;
 import com.gy_mod.gy_trinket.core.entity.construct.ConstructManager;
 import com.gy_mod.gy_trinket.core.entity.construct.drone.DroneConstructTypes;
 import com.gy_mod.gy_trinket.core.entity.construct.swarm.SwarmConstructTypes;
+import com.gy_mod.gy_trinket.core.entity.construct.turret.PortableTurretManager;
+import com.gy_mod.gy_trinket.core.entity.construct.turret.TurretConstructEntity;
+import com.gy_mod.gy_trinket.core.entity.construct.turret.TurretConstructTypes;
 import com.gy_mod.gy_trinket.core.entity.construct.wingman.WingmanConstructTypes;
 import com.gy_mod.gy_trinket.storage.PlayerStoreUtils;
 import net.minecraft.server.MinecraftServer;
@@ -55,6 +58,18 @@ public class FurnaceCoreManager {
             processType(ownerUUID, DroneConstructTypes.DRONE, selfDamageTick);
             processType(ownerUUID, WingmanConstructTypes.WINGMAN, selfDamageTick);
             processType(ownerUUID, SwarmConstructTypes.SWARM, selfDamageTick);
+            processType(ownerUUID, TurretConstructTypes.TURRET, selfDamageTick);
+            processPortableTurrets(ownerUUID);
+        }
+    }
+
+    private static void processPortableTurrets(UUID ownerUUID) {
+        // 便携炮台可享受炉心融解的低血量攻速独立乘区，但免疫构造体自伤
+        for (TurretConstructEntity turret : PortableTurretManager.getLivePortableTurrets(ownerUUID)) {
+            float ratio = turret.getMaxHealth() > 0 ? turret.getHealth() / turret.getMaxHealth() : 1.0f;
+            double factor = Math.max(0.0, Math.min(1.0, (1.0 - ratio) / (1.0 - FULL_BONUS_AT_RATIO)));
+            double bonus = MAX_LOW_HP_BONUS * factor;
+            turret.setLowHpAttackSpeedMultiplier(1.0 + bonus);
         }
     }
 

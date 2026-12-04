@@ -13,4 +13,16 @@ public class ModSounds {
 
     public static final RegistryObject<SoundEvent> SHIELD_HIT = SOUND_EVENTS.register("shield_hit",
             () -> SoundEvent.createVariableRangeEvent(new ResourceLocation(gytrinket.MODID, "shield_hit")));
+
+    public static final RegistryObject<SoundEvent> TURRET_SHOOT = SOUND_EVENTS.register("turret_shoot",
+            () -> SoundEvent.createVariableRangeEvent(new ResourceLocation(gytrinket.MODID, "turret_shoot")));
+
+    public static final RegistryObject<SoundEvent> TURRET_RELOAD = SOUND_EVENTS.register("turret_reload",
+            () -> SoundEvent.createVariableRangeEvent(new ResourceLocation(gytrinket.MODID, "turret_reload")));
+
+    public static final RegistryObject<SoundEvent> TURRET_MISSILE_VOLLEY = SOUND_EVENTS.register("turret_missile_volley",
+            () -> SoundEvent.createVariableRangeEvent(new ResourceLocation(gytrinket.MODID, "turret_missile_volley")));
+
+    public static final RegistryObject<SoundEvent> TURRET_MISSILE_LAUNCH = SOUND_EVENTS.register("turret_missile_launch",
+            () -> SoundEvent.createVariableRangeEvent(new ResourceLocation(gytrinket.MODID, "turret_missile_launch")));
 }

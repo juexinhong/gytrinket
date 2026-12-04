@@ -8,6 +8,7 @@ import com.gy_mod.gy_trinket.core.shield.DisableSystem;
 import com.gy_mod.gy_trinket.event.AttributeDynamicChangeEvent;
 import com.gy_mod.gy_trinket.event.PlayerAttributesCalculatedEvent;
 import com.gy_mod.gy_trinket.event.ShieldBreakEvent;
+import com.gy_mod.gy_trinket.event.ShieldInstanceBreakEvent;
 import com.gy_mod.gy_trinket.gytrinket;
 import com.gy_mod.gy_trinket.network.NetworkHandler;
 import com.gy_mod.gy_trinket.storage.PlayerStoreUtils;
@@ -36,6 +37,9 @@ import java.util.concurrent.ConcurrentHashMap;
 /**
  * 护盾多实例管理：每个提供护盾的物品实例（每物品 × 每类型一条）独立维护池量与冷却，
  * 无护盾类型物品提供的护盾值（shield 组值超出物品实例上限之和的差额）均摊共享给所有实例上限。
+ * <p>
+ * 护盾值锁定（shield_lock 组）只压低当前值可达到的有效上限（实例 maxShield 保持真实值），
+ * 因此按“最大护盾值”计数的效果不受锁定影响。
  * <p>
  * 对外聚合 API（getCurrentShield/getMaxShield/getShieldData/addShield 等）保持 Σ 语义，
  * 旧调用点无需修改。
@@ -173,6 +177,8 @@ public class ShieldManager {
         ShieldRebuildInputs inputs = ShieldRebuildInputs.capture(playerUUID);
         boolean hasPendingRestore = PENDING_RESTORE.containsKey(playerUUID);
         if (!hasPendingRestore && inputs.equals(LAST_REBUILD_INPUTS.get(playerUUID))) {
+            // 实例上限无需重建，但护盾值锁定可能单独变化：只刷新锁定分摊并钳制当前值
+            applyShieldLock(playerUUID);
             return;
         }
         LAST_REBUILD_INPUTS.put(playerUUID, inputs);
@@ -290,6 +296,10 @@ public class ShieldManager {
                 // 钳 0：损耗占比合计可能超过实例价值（比例配置 >100% 时），负上限无意义
                 instance.setMaxShield(Math.max(0, preValues[i] + perInstanceFlat + lossShare));
             }
+
+            // 护盾值锁定：真实上限定稿后再按占比分摊锁定部分，
+            // 后续状态迁移与冷却回满均按“有效上限 = 真实上限 - 锁定值”钳制
+            applyShieldLock(playerUUID, newInstances);
         }
 
         // 状态迁移（上限已定稿，恢复值按最终上限 clamp，冷却进度按新旧上限比例折算保留）
@@ -319,6 +329,54 @@ public class ShieldManager {
         INSTANCES.put(playerUUID, newInstances);
     }
 
+    /**
+     * 刷新护盾值锁定分摊：锁定值按各实例“真实上限”占比分摊到实例，
+     * 当前值 clamp 到有效上限；真实上限本身不变。
+     * <p>
+     * 锁定值 = 全部实例真实上限之和 × [(1 + Σ百分比) × Π(1 + 独立乘区) - 1] + 底数；
+     * 底数在乘区之后额外锁定，并按真实上限占比分摊。
+     */
+    private static boolean applyShieldLock(UUID playerUUID) {
+        return applyShieldLock(playerUUID, INSTANCES.get(playerUUID));
+    }
+
+    private static boolean applyShieldLock(UUID playerUUID, List<ShieldInstance> instances) {
+        if (instances == null || instances.isEmpty()) {
+            return false;
+        }
+
+        double totalMax = 0;
+        double oldTotalLock = 0;
+        for (ShieldInstance instance : instances) {
+            totalMax += instance.getMaxShield();
+            oldTotalLock += instance.getLockedShield();
+        }
+
+        double lock = totalMax > 0
+                ? AttributeManager.getGroupLockAmount(playerUUID, "shield_lock", totalMax)
+                : 0;
+
+        double assigned = 0;
+        double newTotalLock = 0;
+        for (int i = 0; i < instances.size(); i++) {
+            ShieldInstance instance = instances.get(i);
+            double share;
+            if (i == instances.size() - 1) {
+                // 末个实例承接余数，保证锁定总额尽量等于目标锁定值
+                share = lock - assigned;
+            } else if (totalMax > 0) {
+                share = lock * instance.getMaxShield() / totalMax;
+            } else {
+                share = 0;
+            }
+            instance.setLockedShield(Math.max(0, share));
+            assigned += instance.getLockedShield();
+            newTotalLock += instance.getLockedShield();
+        }
+
+        return Math.abs(oldTotalLock - newTotalLock) > 1e-6;
+    }
+
     // ==================== 聚合 API ====================
 
     public static double getCurrentShield(UUID playerUUID) {
@@ -329,10 +387,29 @@ public class ShieldManager {
         return total;
     }
 
+    /** 最大护盾值：真实上限，不含护盾值锁定（按最大护盾计数的效果读这里） */
     public static double getMaxShield(UUID playerUUID) {
         double total = 0;
         for (ShieldInstance instance : getInstances(playerUUID)) {
             total += instance.getMaxShield();
+        }
+        return total;
+    }
+
+    /** 当前被护盾值锁定、不可用的护盾值总额（仅影响当前值上限） */
+    public static double getLockedShield(UUID playerUUID) {
+        double total = 0;
+        for (ShieldInstance instance : getInstances(playerUUID)) {
+            total += instance.getLockedShield();
+        }
+        return total;
+    }
+
+    /** 当前值可达到的有效护盾上限 = 最大护盾值 - 锁定值 */
+    public static double getEffectiveMaxShield(UUID playerUUID) {
+        double total = 0;
+        for (ShieldInstance instance : getInstances(playerUUID)) {
+            total += instance.getEffectiveMaxShield();
         }
         return total;
     }
@@ -369,7 +446,7 @@ public class ShieldManager {
             if (instance.isBroken()) {
                 continue;
             }
-            double space = instance.getMaxShield() - instance.getCurrentShield();
+            double space = instance.getEffectiveMaxShield() - instance.getCurrentShield();
             if (space > 0) {
                 double fill = Math.min(space, remaining);
                 instance.setCurrentShield(instance.getCurrentShield() + fill);
@@ -380,11 +457,11 @@ public class ShieldManager {
     }
 
     /**
-     * 护盾自然恢复：只对“有护盾值”的受损实例恢复，每个实例按其自身最大护盾值 × 比例恢复。
-     * <p>
-     * 池量为 0（破盾/待冷却）的实例不恢复——这部分交由冷却回满处理；已满的实例跳过。
+     * 护盾自然恢复：恢复量按真实最大护盾值 × 比例计算（锁定不改变“按最大护盾计数”的口径），
+     * 但当前值会钳在有效上限内，锁定部分不会被自然恢复填满。
+     * 池量为 0（破盾/待冷却）的实例不恢复；已达到有效上限的实例跳过。
      *
-     * @param ratePerCall 每次恢复调用占该实例最大护盾值的比例
+     * @param ratePerCall 每次恢复调用占该实例真实最大护盾值的比例
      * @return 本次实际恢复的护盾总量
      */
     public static double regenDamagedInstances(UUID playerUUID, double ratePerCall) {
@@ -398,11 +475,12 @@ public class ShieldManager {
             if (current <= 0) {
                 continue; // 护盾值为 0 的实例不恢复
             }
-            double max = instance.getMaxShield();
-            if (current >= max) {
+            double effectiveMax = instance.getEffectiveMaxShield();
+            if (current >= effectiveMax) {
                 continue;
             }
-            instance.setCurrentShield(current + max * ratePerCall);
+            // 恢复量按真实最大护盾值计算，当前值由 setCurrentShield 钳到有效上限
+            instance.setCurrentShield(current + instance.getMaxShield() * ratePerCall);
             added += instance.getCurrentShield() - current;
         }
         if (added > 0) {
@@ -427,6 +505,7 @@ public class ShieldManager {
             return;
         }
 
+        // 聚合池量上限按“有效上限”计算：锁定部分永远不可被填充
         double availableMax = 0;
         int lastNonBroken = -1;
         for (int i = 0; i < instances.size(); i++) {
@@ -434,7 +513,7 @@ public class ShieldManager {
             if (instance.isBroken()) {
                 continue;
             }
-            availableMax += instance.getMaxShield();
+            availableMax += instance.getEffectiveMaxShield();
             lastNonBroken = i;
         }
         if (availableMax <= 0) {
@@ -449,21 +528,27 @@ public class ShieldManager {
             if (instance.isBroken()) {
                 continue;
             }
-            if (i == lastNonBroken) {
-                double remaining = target - assigned;
-                instance.setCurrentShield(remaining);
-                assigned += remaining;
-            } else {
-                double part = instance.getMaxShield() * ratio;
-                instance.setCurrentShield(part);
-                assigned += part;
-            }
+            double part = i == lastNonBroken
+                    ? target - assigned
+                    : instance.getEffectiveMaxShield() * ratio;
+            instance.setCurrentShield(part);
+            assigned += instance.getCurrentShield();
         }
     }
 
     /** 实例池量变更后：玩家级破盾判定（旧总量>0 且新总量≤0）→ 存档槽同步 → 客户端同步。冷却系统回满实例后也经此同步 */
     public static void afterInstanceMutation(UUID playerUUID, Double oldTotal) {
-        if (oldTotal != null && oldTotal > 0 && getCurrentShield(playerUUID) <= 0) {
+        boolean totalBroken = oldTotal != null && oldTotal > 0 && getCurrentShield(playerUUID) <= 0;
+
+        // 单个实例被打空的标记（多实例护盾：可能只有其中一个碎了，其它还有值）
+        boolean anyInstanceBroken = false;
+        for (ShieldInstance instance : getInstances(playerUUID)) {
+            if (instance.consumeJustDepleted()) {
+                anyInstanceBroken = true;
+            }
+        }
+
+        if (totalBroken) {
             var server = ServerLifecycleHooks.getCurrentServer();
             if (server != null) {
                 ServerPlayer player = server.getPlayerList().getPlayer(playerUUID);
@@ -471,7 +556,17 @@ public class ShieldManager {
                     MinecraftForge.EVENT_BUS.post(new ShieldBreakEvent(playerUUID, player, oldTotal));
                 }
             }
+        } else if (anyInstanceBroken) {
+            // 还有别的实例有护盾值：只通知"某个实例碎了"（破裂粒子靠它触发，且一次变更只发一次）
+            var server = ServerLifecycleHooks.getCurrentServer();
+            if (server != null) {
+                ServerPlayer player = server.getPlayerList().getPlayer(playerUUID);
+                if (player != null) {
+                    MinecraftForge.EVENT_BUS.post(new ShieldInstanceBreakEvent(playerUUID, player));
+                }
+            }
         }
+
         saveAggregateToSlot(playerUUID);
         syncShieldToClient(playerUUID);
     }
@@ -525,6 +620,13 @@ public class ShieldManager {
             attrName.equals("shield_flat") ||
             attrName.equals("shield_convert_loss")) {
             rebuildInstances(playerUUID);
+            saveAggregateToSlot(playerUUID);
+            syncShieldToClient(playerUUID);
+        } else if (attrName.equals("shield_lock_base") ||
+                   attrName.equals("shield_lock_percent") ||
+                   attrName.equals("shield_lock_independent")) {
+            // 护盾值锁定变化：只刷新锁定分摊并钳制当前值，不重建实例（保留冷却进度与池量）
+            applyShieldLock(playerUUID);
             saveAggregateToSlot(playerUUID);
             syncShieldToClient(playerUUID);
         }

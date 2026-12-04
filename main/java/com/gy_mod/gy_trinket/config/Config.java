@@ -4,6 +4,7 @@ import com.gy_mod.gy_trinket.gytrinket;
 import com.gy_mod.gy_trinket.core.attribute.AttributeManager;
 import com.gy_mod.gy_trinket.core.attribute.AttributeType;
 import com.gy_mod.gy_trinket.core.defs.DefsManager;
+import com.gy_mod.gy_trinket.core.defs.ThreatExclusions;
 import com.gy_mod.gy_trinket.core.shield.DisableSystem;
 import com.gy_mod.gy_trinket.core.shield.type.ShieldTypeManager;
 import com.gy_mod.gy_trinket.core.upgrade.UpgradeManager;
@@ -42,6 +43,7 @@ public class Config {
     // ===== 合成禁用 (crafting_disable) =====
     /** 合成禁用模式：0=不禁用，1=禁用本模组命名空间下注册了实际效果的物品合成，2=禁用所有注册了实际效果的物品合成 */
     public static final ForgeConfigSpec.IntValue DISABLE_CRAFTING_MODE;
+    public static final ForgeConfigSpec.BooleanValue CURIOS_SHIELD_SLOT_ONLY;
 
     // ===== 33.5 随机构建系统 (random_build) =====
     public static final ForgeConfigSpec.BooleanValue RANDOM_BUILD_ENABLED;
@@ -152,6 +154,8 @@ public class Config {
     public static final ForgeConfigSpec.DoubleValue NEAR_DEATH_EXPLOSION_SEARCH_RADIUS;
     public static final ForgeConfigSpec.DoubleValue NEAR_DEATH_EXPLOSION_INITIAL_SPEED;
     public static final ForgeConfigSpec.DoubleValue NEAR_DEATH_EXPLOSION_SPEED_ACCELERATION;
+    public static final ForgeConfigSpec.DoubleValue NEAR_DEATH_EXPLOSION_TURN_SPEED_BASE;
+    public static final ForgeConfigSpec.DoubleValue NEAR_DEATH_EXPLOSION_TURN_SPEED_GROWTH_PER_SECOND;
 
     // ===== 25. 列队阵列 (formation_array) =====
     public static final ForgeConfigSpec.IntValue FORMATION_ATTACK_PASS_DELAY;
@@ -561,6 +565,16 @@ public class Config {
             "每tick增加的速度"
         ).defineInRange("nearDeathExplosionSpeedAcceleration", 0.05, 0.001, 1.0);
 
+        NEAR_DEATH_EXPLOSION_TURN_SPEED_BASE = BUILDER.comment(
+            "最后指令基础转向速度（度/tick）"
+        ).defineInRange("nearDeathExplosionTurnSpeedBase", 20.0, 1.0, 90.0);
+
+        NEAR_DEATH_EXPLOSION_TURN_SPEED_GROWTH_PER_SECOND = BUILDER.comment(
+            "最后指令转向速度每秒提升比例",
+            "实际转向速度 = 基础转向速度 × (1 + 每秒提升比例 × 已过去秒数)",
+            "默认0.1（每秒提升10%）"
+        ).defineInRange("nearDeathExplosionTurnSpeedGrowthPerSecond", 0.1, 0.0, 2.0);
+
         BUILDER.pop();
 
         // ===== 25. 列队阵列 =====
@@ -827,6 +841,14 @@ public class Config {
         BUILDER.pop();
 
         // ===== 34. 其他通用设置 =====
+        BUILDER.comment("装备位置规则（整合包可选；未安装 Curios 时保留原有核心装备行为）").push("equipment");
+        CURIOS_SHIELD_SLOT_ONLY = BUILDER.comment(
+            "启用后，声明了护盾类型的物品只能在 Curios shield 槽的第一格生效；",
+            "禁止放入个人光点核心，也不再通过右键快速装备。已有核心物品保留且可取出。",
+            "默认 false，不改变原模组行为；需要整合包另行分配大小为 1 的 shield 饰品槽。"
+        ).define("curiosShieldSlotOnly", false);
+        BUILDER.pop();
+
         BUILDER.comment("困难模式配置").push("hardcore_mode");
 
         HARDCORE_MODE_ENABLED = BUILDER.comment(
@@ -1026,6 +1048,11 @@ public class Config {
         loadItemSetFromDefs("self_destruct", "self_destruct_items");
         loadItemSetFromDefs("taskmaster", "taskmaster_items");
         loadItemSetFromDefs("furnace_core", "furnace_core_items");
+        loadItemSetFromDefs("turret_module", "turret_module_items");
+        loadItemSetFromDefs("turret_point_defense", "turret_point_defense_items");
+        loadItemSetFromDefs("turret_war_machine", "turret_war_machine_items");
+        loadItemSetFromDefs("turret_counter_artillery", "turret_counter_artillery_items");
+        loadItemSetFromDefs("architect_fuselage", "architect_fuselage_items");
         loadItemSetFromDefs("drone_module", "drone_module_items");
         loadItemSetFromDefs("assault_drone_module", "assault_drone_module_items");
         loadItemSetFromDefs("commander", "commander_required_items");
@@ -1064,6 +1091,7 @@ public class Config {
         // 危险实体
         DANGEROUS_ENTITY_SET.clear();
         DANGEROUS_ENTITY_SET.addAll(DefsManager.getEntitySet("dangerous_entities"));
+        ThreatExclusions.reload();
 
         // 依赖定义数据的子系统重载
         DisableSystem.loadConfig();
@@ -1314,6 +1342,26 @@ public class Config {
     /** 是否声明了特殊机制（special_mechanics 数据驱动，配置系统增删会实时反映）。 */
     public static boolean isSpecialMechanicItem(Item item) {
         return SPECIAL_MECHANIC_ITEM_SET.contains(item);
+    }
+
+    public static boolean isTurretModuleItem(Item item) {
+        return isModuleItem("turret_module", item);
+    }
+
+    public static boolean isTurretPointDefenseModuleItem(Item item) {
+        return isModuleItem("turret_point_defense", item);
+    }
+
+    public static boolean isTurretWarMachineModuleItem(Item item) {
+        return isModuleItem("turret_war_machine", item);
+    }
+
+    public static boolean isTurretCounterArtilleryModuleItem(Item item) {
+        return isModuleItem("turret_counter_artillery", item);
+    }
+
+    public static boolean isArchitectFuselageItem(Item item) {
+        return isModuleItem("architect_fuselage", item);
     }
 
     public static boolean isDroneModuleItem(Item item) {

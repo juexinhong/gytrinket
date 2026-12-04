@@ -18,9 +18,13 @@ import net.minecraft.core.registries.BuiltInRegistries;
 
 public class UpgradeSelectScreen extends AbstractPanelScreen {
 
+    private static final int INGREDIENT_ROW_HEIGHT = 10;
+    private static final int SLOT_STEP = 20;
+    private static final Component INVENTORY_HINT = Component.translatable("screen.gytrinket.upgrade_select_hint");
     private final String baseItemKey;
     private final String upgradedItemKey;
     private final ListTag ingredients;
+    private final ScrollBarComponent ingredientScroll = new ScrollBarComponent(2, 6);
 
     private ItemStack hoveredItem = ItemStack.EMPTY;
     private int hoveredSlotIndex = -1;
@@ -52,21 +56,28 @@ public class UpgradeSelectScreen extends AbstractPanelScreen {
     @Override
     protected void init() {
         super.init();
-        initPanelSize(200, 260, 20, 40);
+        initPanelSize(200, 260, 20, 46);
 
         int btnY = panelY + panelHeight + 5;
+        int btnWidth = Math.min(90, (panelWidth - 15) / 2);
         this.addRenderableWidget(SciFiButton.create(
                 Component.translatable("screen.gytrinket.return_materials"),
                 button -> {
                     NetworkHandler.INSTANCE.sendToServer(new UpgradeReturnMessage(baseItemKey, upgradedItemKey));
                     Minecraft.getInstance().setScreen(parentScreen);
                 }
-        ).bounds(panelX + 5, btnY, 90, 16).renderer(renderer).build());
+        ).bounds(panelX + 5, btnY, btnWidth, 16).renderer(renderer).build());
 
         this.addRenderableWidget(SciFiButton.create(
                 Component.translatable("screen.gytrinket.back"),
                 button -> Minecraft.getInstance().setScreen(parentScreen)
-        ).bounds(panelX + panelWidth - 95, btnY, 90, 16).renderer(renderer).build());
+        ).bounds(panelX + panelWidth - 5 - btnWidth, btnY, btnWidth, 16).renderer(renderer).build());
+    }
+
+    private int ingredientsTop() { return panelY + 18; }
+    private int ingredientsHeight(int hintLines) {
+        int available = panelY + panelHeight - 4 * SLOT_STEP - 12 - 10 * hintLines - ingredientsTop();
+        return Math.max(0, Math.min(ingredients.size(), available / INGREDIENT_ROW_HEIGHT)) * INGREDIENT_ROW_HEIGHT;
     }
 
     @Override
@@ -74,11 +85,23 @@ public class UpgradeSelectScreen extends AbstractPanelScreen {
         this.renderBackground(guiGraphics);
         renderPanelBackground(guiGraphics, mouseX, mouseY, partialTick);
 
-        guiGraphics.drawString(font, Component.translatable("screen.gytrinket.upgrade_select_title").getString(),
-                panelX + 8, panelY + 6, renderer.getAccentColor());
+        drawFittedText(guiGraphics, Component.translatable("screen.gytrinket.upgrade_select_title").getString(),
+                panelX + 8, panelY + 6, panelWidth - 16, renderer.getAccentColor());
 
-        int y = panelY + 18;
+        var hintLines = font.split(INVENTORY_HINT, panelWidth - 16);
+        int top = ingredientsTop();
+        int listHeight = ingredientsHeight(hintLines.size());
+        int totalHeight = ingredients.size() * INGREDIENT_ROW_HEIGHT;
+        ingredientScroll.updateMaxScroll(totalHeight, listHeight);
+        int y = top - ingredientScroll.getScrollOffset();
+        Component hoveredIngredient = null;
+        guiGraphics.enableScissor(panelX + 1, top, panelX + panelWidth - 1, top + listHeight);
         for (int i = 0; i < ingredients.size(); i++) {
+            if (y >= top + listHeight) break;
+            if (y + INGREDIENT_ROW_HEIGHT <= top) {
+                y += INGREDIENT_ROW_HEIGHT;
+                continue;
+            }
             CompoundTag ing = ingredients.getCompound(i);
             String itemKey = ing.getString("itemKey");
             int required = ing.getInt("required");
@@ -87,23 +110,34 @@ public class UpgradeSelectScreen extends AbstractPanelScreen {
             Item item = BuiltInRegistries.ITEM.get(new ResourceLocation(itemKey));
             String itemName = item != null ? new ItemStack(item).getHoverName().getString() : itemKey;
 
-            String text = itemName + " " + collected + "/" + required;
+            String count = " " + collected + "/" + required;
+            String shownName = ScreenUtils.fitText(font, itemName, panelWidth - 20 - font.width(count));
             int color = collected >= required ? renderer.getValueColor() : renderer.getTextColor();
-            guiGraphics.drawString(font, text, panelX + 10, y, color);
-            y += 10;
+            drawText(guiGraphics, shownName + count, panelX + 10, y, color);
+            if (!shownName.equals(itemName) && mouseX >= panelX + 10 && mouseX < panelX + panelWidth - 10
+                    && mouseY >= top && mouseY < top + listHeight && mouseY >= y && mouseY < y + INGREDIENT_ROW_HEIGHT) {
+                hoveredIngredient = Component.literal(itemName + count);
+            }
+            y += INGREDIENT_ROW_HEIGHT;
+        }
+        guiGraphics.disableScissor();
+        if (listHeight > 0) {
+            ingredientScroll.render(guiGraphics, renderer, panelX + panelWidth - 5, top, listHeight, listHeight, totalHeight);
         }
 
-        y += 4;
-        guiGraphics.drawString(font, Component.translatable("screen.gytrinket.upgrade_select_hint").getString(),
-                panelX + 8, y, renderer.getHintColor());
-        y += 12;
+        y = top + listHeight + 4;
+        for (var line : hintLines) {
+            guiGraphics.drawString(font, line, panelX + 8, y, renderer.getHintColor(), false);
+            y += 10;
+        }
+        y += 2;
 
         Player player = Minecraft.getInstance().player;
         if (player == null) return;
 
         Inventory inventory = player.getInventory();
         int cols = 9;
-        int slotSize = 20; // 网格步进（格子 18px，间隙 2px）
+        int slotSize = SLOT_STEP;
         int startX = panelX + (panelWidth - cols * slotSize) / 2;
         int startY = y;
 
@@ -156,15 +190,43 @@ public class UpgradeSelectScreen extends AbstractPanelScreen {
 
         if (!hoveredItem.isEmpty()) {
             guiGraphics.renderTooltip(font, hoveredItem, mouseX, mouseY);
+        } else if (hoveredIngredient != null) {
+            guiGraphics.renderTooltip(font, hoveredIngredient, mouseX, mouseY);
         }
     }
 
     @Override
     public boolean mouseClicked(double mouseX, double mouseY, int button) {
+        int listHeight = ingredientsHeight(font.split(INVENTORY_HINT, panelWidth - 16).size());
+        if (button == 0 && listHeight > 0 && ingredientScroll.mouseClicked(mouseX, mouseY, panelX + panelWidth - 5,
+                ingredientsTop(), listHeight, listHeight, ingredients.size() * INGREDIENT_ROW_HEIGHT)) {
+            return true;
+        }
         if (button == 0 && hoveredSlotIndex >= 0 && !hoveredItem.isEmpty()) {
             NetworkHandler.INSTANCE.sendToServer(new UpgradeConsumeMessage(hoveredSlotIndex, baseItemKey, upgradedItemKey));
             return true;
         }
         return super.mouseClicked(mouseX, mouseY, button);
+    }
+
+    @Override
+    public boolean mouseScrolled(double mouseX, double mouseY, double delta) {
+        int listHeight = ingredientsHeight(font.split(INVENTORY_HINT, panelWidth - 16).size());
+        if (mouseY >= ingredientsTop() && mouseY < ingredientsTop() + listHeight && ingredientScroll.mouseScrolled(delta)) {
+            return true;
+        }
+        return super.mouseScrolled(mouseX, mouseY, delta);
+    }
+
+    @Override
+    public boolean mouseDragged(double mouseX, double mouseY, int button, double dragX, double dragY) {
+        int listHeight = ingredientsHeight(font.split(INVENTORY_HINT, panelWidth - 16).size());
+        return ingredientScroll.mouseDragged(mouseY, ingredientsTop(), listHeight, listHeight,
+                ingredients.size() * INGREDIENT_ROW_HEIGHT) || super.mouseDragged(mouseX, mouseY, button, dragX, dragY);
+    }
+
+    @Override
+    public boolean mouseReleased(double mouseX, double mouseY, int button) {
+        return ingredientScroll.mouseReleased() || super.mouseReleased(mouseX, mouseY, button);
     }
 }

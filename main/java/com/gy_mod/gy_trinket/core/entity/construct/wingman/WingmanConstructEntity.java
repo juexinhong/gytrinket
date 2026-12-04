@@ -948,12 +948,6 @@ public class WingmanConstructEntity extends AbstractConstructEntity {
         return newData;
     }
 
-    @Override
-    protected void applyConstructAttributes(UUID playerUUID, Map<String, Double> attributes) {
-        ConstructType type = ConstructManager.getInstance().getConstructType(WingmanConstructTypes.WINGMAN);
-        ConstructAttributeApplier.applyAttributesToConstruct(this, getInstanceTags(), type, attributes);
-    }
-
     // ===== 拦截机模式 Getter（供外部查询，从Manager读取） =====
 
     public boolean isInterceptorMode() {

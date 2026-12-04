@@ -8,6 +8,8 @@ import com.gy_mod.gy_trinket.core.entity.construct.drone.DroneConstructTypes;
 import com.gy_mod.gy_trinket.core.entity.construct.swarm.MothershipManager;
 import com.gy_mod.gy_trinket.core.entity.construct.swarm.SwarmConstructEntity;
 import com.gy_mod.gy_trinket.core.entity.construct.swarm.SwarmConstructTypes;
+import com.gy_mod.gy_trinket.core.entity.construct.turret.TurretConstructEntity;
+import com.gy_mod.gy_trinket.core.entity.construct.turret.TurretConstructTypes;
 import com.gy_mod.gy_trinket.core.entity.construct.wingman.WingmanConstructEntity;
 import com.gy_mod.gy_trinket.core.entity.construct.wingman.WingmanConstructTypes;
 import com.gy_mod.gy_trinket.core.modifier.ModifierHelper;
@@ -72,12 +74,12 @@ public class ConstructAttributeApplier {
     }
 
     public static void refreshForPlayer(UUID playerUUID, ServerPlayer player) {
+        // 先更新蜂群溢出倍率（基于数量上限，非当前数量），确保随后应用属性时蜂群立即使用最新倍率
+        updateSwarmOverflowMultiplier(playerUUID);
+
         Map<String, Double> constructAttrs = computeConstructAttributes(playerUUID);
         PLAYER_CONSTRUCT_ATTR_CACHE.put(playerUUID, constructAttrs);
         applyAttributesToConstructs(playerUUID, player, constructAttrs);
-
-        // 属性重算后更新蜂群溢出倍率（基于数量上限，非当前数量）
-        updateSwarmOverflowMultiplier(playerUUID);
     }
 
     /**
@@ -120,8 +122,9 @@ public class ConstructAttributeApplier {
         Map<String, Double> constructAttrs = computeConstructAttributes(playerUUID);
         PLAYER_CONSTRUCT_ATTR_CACHE.put(playerUUID, constructAttrs);
 
-        // 如果脏属性中含非构造体属性，刷新所有构造体
+        // 如果脏属性中含非构造体属性，先更新蜂群溢出倍率再刷新所有构造体
         if (!dirtyAttributes.stream().allMatch(ConstructAttributeNameParser::isConstructAttribute)) {
+            updateSwarmOverflowMultiplier(playerUUID);
             applyAttributesToConstructs(playerUUID, player, constructAttrs);
             return;
         }
@@ -141,23 +144,27 @@ public class ConstructAttributeApplier {
             affectedTypeIds.addAll(parsed.getConstructTypes());
         }
 
-        // 如果无法确定类型或影响所有类型，刷新所有构造体
+        // 如果无法确定类型或影响所有类型，先更新蜂群溢出倍率再刷新所有构造体
         if (affectsAll || affectedTypeIds.isEmpty()) {
+            updateSwarmOverflowMultiplier(playerUUID);
             applyAttributesToConstructs(playerUUID, player, constructAttrs);
             return;
+        }
+
+        if (affectedTypeIds.contains(SwarmConstructTypes.SWARM)) {
+            updateSwarmOverflowMultiplier(playerUUID);
         }
 
         // 仅刷新受影响的构造体类型
         for (String typeId : affectedTypeIds) {
             if (DroneConstructTypes.DRONE.equals(typeId)) {
-                applyToType(playerUUID, typeId, DroneConstructEntity.class,
-                        ConstructAttributeApplier::collectDroneTags, constructAttrs);
+                applyToType(playerUUID, typeId, DroneConstructEntity.class, constructAttrs);
             } else if (WingmanConstructTypes.WINGMAN.equals(typeId)) {
-                applyToType(playerUUID, typeId, WingmanConstructEntity.class,
-                        ConstructAttributeApplier::collectWingmanTags, constructAttrs);
+                applyToType(playerUUID, typeId, WingmanConstructEntity.class, constructAttrs);
             } else if (SwarmConstructTypes.SWARM.equals(typeId)) {
-                applyToType(playerUUID, typeId, SwarmConstructEntity.class,
-                        ConstructAttributeApplier::collectSwarmTags, constructAttrs);
+                applyToType(playerUUID, typeId, SwarmConstructEntity.class, constructAttrs);
+            } else if (TurretConstructTypes.TURRET.equals(typeId)) {
+                applyToType(playerUUID, typeId, TurretConstructEntity.class, constructAttrs);
             }
         }
     }
@@ -184,43 +191,59 @@ public class ConstructAttributeApplier {
         applyAttributesToConstruct(construct, instanceTags, type, constructAttrs);
     }
 
-    public static Map<String, Double> computeConstructAttributes(UUID playerUUID) {
-        Map<String, Double> allAttrs = AttributeManager.getPlayerAttributes(playerUUID);
-        Map<String, Double> result = new HashMap<>();
+    // Cache definitions only. Each query still reads the player's current equipment and dynamic values.
+    private record ConstructIndex(Set<String> names, List<String> constructNames,
+                                  Map<ConstructAttributeNameParser.EffectType, List<ConstructAttributeNameParser.ParsedAttribute>> byEffect) {}
+    private static volatile ConstructIndex index;
 
-        for (Map.Entry<String, Double> entry : allAttrs.entrySet()) {
-            if (ConstructAttributeNameParser.isConstructAttribute(entry.getKey())) {
-                result.put(entry.getKey(), entry.getValue());
+    private static ConstructIndex constructIndex() {
+        Set<String> names = AttributeManager.registeredNames();
+        ConstructIndex cached = index;
+        if (cached != null && cached.names == names) return cached;
+        var byEffect = new EnumMap<ConstructAttributeNameParser.EffectType, List<ConstructAttributeNameParser.ParsedAttribute>>(
+                ConstructAttributeNameParser.EffectType.class);
+        List<String> constructNames = new ArrayList<>();
+        for (String name : names) {
+            if (!ConstructAttributeNameParser.isConstructAttribute(name)) continue;
+            constructNames.add(name);
+            var parsed = ConstructAttributeNameParser.parse(name);
+            if (parsed != null && parsed.getEffectType() != null) {
+                byEffect.computeIfAbsent(parsed.getEffectType(), ignored -> new ArrayList<>()).add(parsed);
             }
         }
+        cached = new ConstructIndex(names, constructNames, byEffect);
+        index = cached;
+        return cached;
+    }
 
+    public static Map<String, Double> computeConstructAttributes(UUID playerUUID) {
+        Map<String, Double> result = new HashMap<>();
+        for (String name : constructIndex().constructNames) {
+            result.put(name, AttributeManager.getPlayerAttribute(playerUUID, name));
+        }
         return result;
     }
 
     /**
-     * 将缓存的构造体属性应用到玩家所有活跃的构造体实体（无人机/僚机/蜂群）。
+     * 将缓存的构造体属性应用到玩家所有活跃的构造体实体（无人机/僚机/蜂群/炮台）。
      */
     private static void applyAttributesToConstructs(UUID playerUUID, ServerPlayer player, Map<String, Double> constructAttrs) {
-        applyToType(playerUUID, DroneConstructTypes.DRONE, DroneConstructEntity.class,
-                ConstructAttributeApplier::collectDroneTags, constructAttrs);
-        applyToType(playerUUID, WingmanConstructTypes.WINGMAN, WingmanConstructEntity.class,
-                ConstructAttributeApplier::collectWingmanTags, constructAttrs);
-        applyToType(playerUUID, SwarmConstructTypes.SWARM, SwarmConstructEntity.class,
-                ConstructAttributeApplier::collectSwarmTags, constructAttrs);
+        applyToType(playerUUID, DroneConstructTypes.DRONE, DroneConstructEntity.class, constructAttrs);
+        applyToType(playerUUID, WingmanConstructTypes.WINGMAN, WingmanConstructEntity.class, constructAttrs);
+        applyToType(playerUUID, SwarmConstructTypes.SWARM, SwarmConstructEntity.class, constructAttrs);
+        applyToType(playerUUID, TurretConstructTypes.TURRET, TurretConstructEntity.class, constructAttrs);
     }
 
     /**
      * 通用：对指定类型的所有活跃实体应用属性。
-     *
-     * @param typeId        构造体类型 ID
-     * @param entityClass   实体类
-     * @param tagsCollector 从实体收集 instanceTags 的回调
+     * <p>
+     * 统一读取实体自身的 {@link IConstructEntity#getInstanceTags()} 作为唯一标签来源，
+     * 保证新建、恢复、读档与在线重算时的标签匹配结果完全一致。
      */
     private static <T extends Entity & IConstructEntity> void applyToType(
             UUID playerUUID,
             String typeId,
             Class<T> entityClass,
-            java.util.function.Function<T, Set<String>> tagsCollector,
             Map<String, Double> constructAttrs) {
         Map<UUID, Entity> entities = ConstructManager.getInstance().getActiveConstructEntities(playerUUID, typeId);
         if (entities == null || entities.isEmpty()) {
@@ -231,61 +254,55 @@ public class ConstructAttributeApplier {
             if (!entityClass.isInstance(entity)) continue;
             T constructEntity = entityClass.cast(entity);
             if (!constructEntity.isAlive()) continue;
-            Set<String> instanceTags = tagsCollector.apply(constructEntity);
-            applyAttributesToConstruct(constructEntity, instanceTags, type, constructAttrs);
+            applyAttributesToConstruct(constructEntity, constructEntity.getInstanceTags(), type, constructAttrs);
         }
-    }
-
-    private static Set<String> collectDroneTags(DroneConstructEntity drone) {
-        Set<String> tags = new HashSet<>();
-        if (drone.getDroneConstruct() != null) {
-            tags.addAll(drone.getDroneConstruct().getCurrentTags());
-        }
-        if (drone.isCommander()) {
-            tags.add("commander");
-        }
-        return tags;
-    }
-
-    private static Set<String> collectWingmanTags(WingmanConstructEntity wingman) {
-        Set<String> tags = new HashSet<>();
-        if (wingman.getWingmanConstruct() != null) {
-            tags.addAll(wingman.getWingmanConstruct().getCurrentTags());
-        }
-        return tags;
-    }
-
-    private static Set<String> collectSwarmTags(SwarmConstructEntity swarm) {
-        Set<String> tags = new HashSet<>();
-        if (swarm.getSwarmConstruct() != null) {
-            tags.addAll(swarm.getSwarmConstruct().getCurrentTags());
-        }
-        return tags;
     }
 
     /**
-     * 通用属性应用：基于 {@link IConstructEntity} 接口统一处理所有构造体类型。
-     * <p>
-     * 计算 HEALTH / DAMAGE / ATTACK_SPEED 三类属性的 BASE/PERCENT/INDEPENDENT_MULTIPLY 加成，
-     * 然后通过修饰器应用到实体，并按比例保留当前生命值。
+     * 构造体属性计算快照（纯数值结果，便于统一应用与回归测试验证）。
      */
-    public static void applyAttributesToConstruct(IConstructEntity entity, Set<String> instanceTags,
-                                                   ConstructType type, Map<String, Double> constructAttrs) {
-        String typeId = entity.getConstructTypeId();
-        double healthBase = 0;
-        double healthPercent = 1.0;
+    public record ComputedConstructStats(
+            double finalMaxHealth,
+            double finalAttackDamage,
+            double attackSpeedMultiplier,
+            double weaponAttackSpeedMultiplier,
+            double moveSpeedMultiplier,
+            double orbitSpeedMultiplier,
+            double rotationSpeedMultiplier,
+            double sizeMultiplier
+    ) {}
+
+    /**
+     * 纯函数计算构造体最终属性。
+     * <p>
+     * 聚合规则与 {@link AttributeManager} 普通属性组语义保持一致：
+     * <ul>
+     *   <li>{@code BASE}：直接累加到基础值 {@code base + ΣbaseBonus}；</li>
+     *   <li>{@code PERCENT}：同乘区相加（每项已含基准 1.0，先减 1.0 取增量再求和，最终 {@code max(0, 1 + Σ(v - 1))}）；</li>
+     *   <li>{@code INDEPENDENT_MULTIPLY}：独立乘区连乘 {@code Πv}。</li>
+     * </ul>
+     */
+    public static ComputedConstructStats computeConstructStats(
+            String typeId,
+            ConstructType type,
+            Set<String> instanceTags,
+            double baseMaxHealth,
+            double baseAttackDamage,
+            Map<String, Double> constructAttrs) {
+        double healthBase = 0.0;
+        double healthPercentBonus = 0.0;
         double healthIndependent = 1.0;
-        double damageBase = 0;
-        double damagePercent = 1.0;
+        double damageBase = 0.0;
+        double damagePercentBonus = 0.0;
         double damageIndependent = 1.0;
-        double attackSpeedPercent = 1.0;
+        double attackSpeedPercentBonus = 0.0;
         double attackSpeedIndependent = 1.0;
-        double weaponAttackSpeedPercent = 1.0;
+        double weaponAttackSpeedPercentBonus = 0.0;
         double weaponAttackSpeedIndependent = 1.0;
-        double moveSpeedPercent = 1.0;
-        double orbitSpeedPercent = 1.0;
-        double rotationSpeedPercent = 1.0;
-        double sizePercent = 1.0;
+        double moveSpeedPercentBonus = 0.0;
+        double orbitSpeedPercentBonus = 0.0;
+        double rotationSpeedPercentBonus = 0.0;
+        double sizePercentBonus = 0.0;
         double sizeIndependent = 1.0;
 
         for (Map.Entry<String, Double> entry : constructAttrs.entrySet()) {
@@ -304,56 +321,56 @@ public class ConstructAttributeApplier {
                 case HEALTH -> {
                     switch (valueType) {
                         case BASE -> healthBase += value;
-                        case PERCENT -> healthPercent *= value;
+                        case PERCENT -> healthPercentBonus += (value - 1.0);
                         case INDEPENDENT_MULTIPLY -> healthIndependent *= value;
                     }
                 }
                 case DAMAGE -> {
                     switch (valueType) {
                         case BASE -> damageBase += value;
-                        case PERCENT -> damagePercent *= value;
+                        case PERCENT -> damagePercentBonus += (value - 1.0);
                         case INDEPENDENT_MULTIPLY -> damageIndependent *= value;
                     }
                 }
                 case ATTACK_SPEED -> {
                     switch (valueType) {
                         case BASE -> {} // 攻击速度无 BASE 类型
-                        case PERCENT -> attackSpeedPercent *= value;
+                        case PERCENT -> attackSpeedPercentBonus += (value - 1.0);
                         case INDEPENDENT_MULTIPLY -> attackSpeedIndependent *= value;
                     }
                 }
                 case WEAPON_ATTACK_SPEED -> {
                     switch (valueType) {
                         case BASE -> {} // 武器攻击速度无 BASE 类型
-                        case PERCENT -> weaponAttackSpeedPercent *= value;
+                        case PERCENT -> weaponAttackSpeedPercentBonus += (value - 1.0);
                         case INDEPENDENT_MULTIPLY -> weaponAttackSpeedIndependent *= value;
                     }
                 }
                 case MOVE_SPEED -> {
                     switch (valueType) {
                         case BASE -> {}
-                        case PERCENT -> moveSpeedPercent *= value;
+                        case PERCENT -> moveSpeedPercentBonus += (value - 1.0);
                         case INDEPENDENT_MULTIPLY -> {}
                     }
                 }
                 case ORBIT_SPEED -> {
                     switch (valueType) {
                         case BASE -> {}
-                        case PERCENT -> orbitSpeedPercent *= value;
+                        case PERCENT -> orbitSpeedPercentBonus += (value - 1.0);
                         case INDEPENDENT_MULTIPLY -> {}
                     }
                 }
                 case ROTATION_SPEED -> {
                     switch (valueType) {
                         case BASE -> {}
-                        case PERCENT -> rotationSpeedPercent *= value;
+                        case PERCENT -> rotationSpeedPercentBonus += (value - 1.0);
                         case INDEPENDENT_MULTIPLY -> {}
                     }
                 }
                 case SIZE -> {
                     switch (valueType) {
                         case BASE -> {} // 大小无 BASE 类型
-                        case PERCENT -> sizePercent *= value;
+                        case PERCENT -> sizePercentBonus += (value - 1.0);
                         case INDEPENDENT_MULTIPLY -> sizeIndependent *= value;
                     }
                 }
@@ -361,38 +378,68 @@ public class ConstructAttributeApplier {
             }
         }
 
-        double baseMaxHealth = entity.getBaseMaxHealth();
-        double finalMaxHealth = (baseMaxHealth + healthBase) * healthPercent * healthIndependent;
-        double baseAttackDamage = entity.getBaseAttackDamage();
-        double finalAttackDamage = (baseAttackDamage + damageBase) * damagePercent * damageIndependent;
+        double healthPercent = Math.max(0.0, 1.0 + healthPercentBonus);
+        double damagePercent = Math.max(0.0, 1.0 + damagePercentBonus);
+        double attackSpeedPercent = Math.max(0.0, 1.0 + attackSpeedPercentBonus);
+        double weaponAttackSpeedPercent = Math.max(0.0, 1.0 + weaponAttackSpeedPercentBonus);
+        double moveSpeedPercent = Math.max(0.0, 1.0 + moveSpeedPercentBonus);
+        double orbitSpeedPercent = Math.max(0.0, 1.0 + orbitSpeedPercentBonus);
+        double rotationSpeedPercent = Math.max(0.0, 1.0 + rotationSpeedPercentBonus);
+        double sizePercent = Math.max(0.0, 1.0 + sizePercentBonus);
+
+        double finalMaxHealth = Math.max(0.0, (baseMaxHealth + healthBase) * healthPercent * healthIndependent);
+        double finalAttackDamage = Math.max(0.0, (baseAttackDamage + damageBase) * damagePercent * damageIndependent);
         double finalAttackSpeedMultiplier = attackSpeedPercent * attackSpeedIndependent;
         double finalWeaponAttackSpeedMultiplier = weaponAttackSpeedPercent * weaponAttackSpeedIndependent;
+        double finalSizeMultiplier = sizePercent * sizeIndependent;
 
-        LivingEntity livingEntity = (LivingEntity) entity;
-        applyHealthModifier(livingEntity, baseMaxHealth, finalMaxHealth);
-        // ATTACK_DAMAGE 的基础值必须与实体基础伤害一致：
-        // 注册默认 0.3，若不同步为 getBaseAttackDamage()，applyDamageModifier 的差值
-        // 叠加到 0.3 上会得出错误数值（伤害倍率<1 时甚至归零）
-        if (entity instanceof DroneConstructEntity) {
-            AttributeInstance atkAttr = livingEntity.getAttribute(Attributes.ATTACK_DAMAGE);
-            if (atkAttr != null) {
-                atkAttr.setBaseValue(baseAttackDamage);
-            }
-        }
-        applyDamageModifier(livingEntity, baseAttackDamage, finalAttackDamage);
-        entity.setAttackSpeedMultiplier(finalAttackSpeedMultiplier);
-        entity.setWeaponAttackSpeedMultiplier(finalWeaponAttackSpeedMultiplier);
-        entity.setMoveSpeedMultiplier(moveSpeedPercent);
-        entity.setOrbitSpeedMultiplier(orbitSpeedPercent);
-        entity.setRotationSpeedMultiplier(rotationSpeedPercent);
-        // 大小倍率：同时缩放渲染模型与碰撞箱（客户端经 SynchedEntityData 同步）
-        entity.setSizeMultiplier(sizePercent * sizeIndependent);
-        // 重置低血量攻速独立乘区（炉心融解模块动态施加，属性重算时清除）
-        entity.setLowHpAttackSpeedMultiplier(1.0);
+        return new ComputedConstructStats(
+                finalMaxHealth,
+                finalAttackDamage,
+                finalAttackSpeedMultiplier,
+                finalWeaponAttackSpeedMultiplier,
+                moveSpeedPercent,
+                orbitSpeedPercent,
+                rotationSpeedPercent,
+                finalSizeMultiplier
+        );
     }
 
     /**
-     * 通用生命值修饰器应用：移除旧修饰器，添加新加成修饰器，并按比例保留当前生命值。
+     * 通用属性应用：基于 {@link IConstructEntity} 接口统一处理所有构造体类型。
+     * <p>
+     * 计算 HEALTH / DAMAGE / ATTACK_SPEED 等属性的 BASE/PERCENT/INDEPENDENT_MULTIPLY 加成，
+     * 同步原版 {@code MAX_HEALTH} / {@code ATTACK_DAMAGE} 基础值并施加修饰器，按比例保留当前生命值。
+     */
+    public static void applyAttributesToConstruct(IConstructEntity entity, Set<String> instanceTags,
+                                                   ConstructType type, Map<String, Double> constructAttrs) {
+        String typeId = entity.getConstructTypeId();
+        double baseMaxHealth = entity.getBaseMaxHealth();
+        double baseAttackDamage = entity.getBaseAttackDamage();
+
+        ComputedConstructStats stats = computeConstructStats(
+                typeId, type, instanceTags, baseMaxHealth, baseAttackDamage, constructAttrs);
+
+        LivingEntity livingEntity = (LivingEntity) entity;
+        applyHealthModifier(livingEntity, baseMaxHealth, stats.finalMaxHealth());
+        applyDamageModifier(livingEntity, baseAttackDamage, stats.finalAttackDamage());
+
+        entity.setAttackSpeedMultiplier(stats.attackSpeedMultiplier());
+        entity.setWeaponAttackSpeedMultiplier(stats.weaponAttackSpeedMultiplier());
+        entity.setMoveSpeedMultiplier(stats.moveSpeedMultiplier());
+        entity.setOrbitSpeedMultiplier(stats.orbitSpeedMultiplier());
+        entity.setRotationSpeedMultiplier(stats.rotationSpeedMultiplier());
+        // 大小倍率：同时缩放渲染模型与碰撞箱（客户端经 SynchedEntityData 同步）
+        entity.setSizeMultiplier(stats.sizeMultiplier());
+        // 重置低血量攻速独立乘区（炉心融解模块动态施加，属性重算时清除）
+        entity.setLowHpAttackSpeedMultiplier(1.0);
+        entity.onConstructAttributesRefreshed();
+    }
+
+    /**
+     * 通用生命值修饰器应用：
+     * 先记录当前生命比例，再同步原版 {@code MAX_HEALTH} 基础值为实体当前基础生命，
+     * 移除旧修饰器并施加新差值修饰器，最后按比例保留当前生命值。
      */
     private static void applyHealthModifier(LivingEntity entity, double baseHealth, double targetMaxHealth) {
         AttributeInstance healthAttr = entity.getAttribute(Attributes.MAX_HEALTH);
@@ -402,17 +449,10 @@ public class ConstructAttributeApplier {
 
         double oldMaxHealth = entity.getMaxHealth();
         float currentHealth = entity.getHealth();
-        float healthRatio = oldMaxHealth > 0 ? currentHealth / (float) oldMaxHealth : 1.0f;
+        float healthRatio = oldMaxHealth > 0 ? Math.min(1.0f, currentHealth / (float) oldMaxHealth) : 1.0f;
 
-        ModifierHelper.removeModifier(healthAttr, CONSTRUCT_HEALTH_MODIFIER_ID);
-        ModifierHelper.removeModifier(healthAttr, CONSTRUCT_HEALTH_PERCENT_MODIFIER_ID);
-
-        double addition = targetMaxHealth - baseHealth;
-        if (addition != 0) {
-            AttributeModifier addModifier = new AttributeModifier(modifierUuid(CONSTRUCT_HEALTH_MODIFIER_ID),
-                    CONSTRUCT_HEALTH_MODIFIER_ID.toString(), addition, AttributeModifier.Operation.ADDITION);
-            healthAttr.addPermanentModifier(addModifier);
-        }
+        applySyncedAttributeValue(healthAttr, CONSTRUCT_HEALTH_MODIFIER_ID, CONSTRUCT_HEALTH_PERCENT_MODIFIER_ID,
+                baseHealth, targetMaxHealth);
 
         double newMaxHealth = entity.getMaxHealth();
         float newHealth = (float) (newMaxHealth * healthRatio);
@@ -423,7 +463,7 @@ public class ConstructAttributeApplier {
     }
 
     /**
-     * 通用伤害修饰器应用：移除旧修饰器，添加新加成修饰器。
+     * 通用伤害修饰器应用：同步原版 {@code ATTACK_DAMAGE} 基础值，移除旧修饰器并施加新差值修饰器。
      */
     private static void applyDamageModifier(LivingEntity entity, double baseDamage, double targetDamage) {
         AttributeInstance damageAttr = entity.getAttribute(Attributes.ATTACK_DAMAGE);
@@ -431,14 +471,41 @@ public class ConstructAttributeApplier {
             return;
         }
 
-        ModifierHelper.removeModifier(damageAttr, CONSTRUCT_DAMAGE_MODIFIER_ID);
-        ModifierHelper.removeModifier(damageAttr, CONSTRUCT_DAMAGE_PERCENT_MODIFIER_ID);
+        applySyncedAttributeValue(damageAttr, CONSTRUCT_DAMAGE_MODIFIER_ID, CONSTRUCT_DAMAGE_PERCENT_MODIFIER_ID,
+                baseDamage, targetDamage);
+    }
 
-        double addition = targetDamage - baseDamage;
-        if (addition != 0) {
-            AttributeModifier addModifier = new AttributeModifier(modifierUuid(CONSTRUCT_DAMAGE_MODIFIER_ID),
-                    CONSTRUCT_DAMAGE_MODIFIER_ID.toString(), addition, AttributeModifier.Operation.ADDITION);
-            damageAttr.addPermanentModifier(addModifier);
+    /**
+     * 属性基础值同步与差值修饰器计算结果。
+     */
+    public record SyncedAttributePlan(double baseValue, double addModifier, double expectedValue) {}
+
+    public static SyncedAttributePlan planSyncedAttributeValue(double baseValue, double targetValue) {
+        double addition = targetValue - baseValue;
+        return new SyncedAttributePlan(baseValue, addition, baseValue + addition);
+    }
+
+    /**
+     * 同步属性实例基础值并施加目标差值修饰器：
+     * 始终先写入 {@code baseValue}，再施加 {@code targetValue - baseValue} 的 {@code ADD_VALUE} 修饰器，
+     * 确保无论注册默认值或此前覆盖值为何，最终属性值严格等于 {@code targetValue}（受原版属性范围约束）。
+     */
+    public static void applySyncedAttributeValue(AttributeInstance attr,
+                                                 ResourceLocation addModifierId,
+                                                 ResourceLocation legacyPercentModifierId,
+                                                 double baseValue,
+                                                 double targetValue) {
+        SyncedAttributePlan plan = planSyncedAttributeValue(baseValue, targetValue);
+        attr.setBaseValue(plan.baseValue());
+        ModifierHelper.removeModifier(attr, addModifierId);
+        if (legacyPercentModifierId != null) {
+            ModifierHelper.removeModifier(attr, legacyPercentModifierId);
+        }
+
+        if (plan.addModifier() != 0) {
+            AttributeModifier addModifier = new AttributeModifier(
+                    modifierUuid(addModifierId), addModifierId.toString(), plan.addModifier(), AttributeModifier.Operation.ADDITION);
+            attr.addPermanentModifier(addModifier);
         }
     }
 
@@ -453,17 +520,22 @@ public class ConstructAttributeApplier {
 
     public static void applyAttributesToDrone(UUID playerUUID, DroneConstructEntity drone, Map<String, Double> constructAttrs) {
         ConstructType type = ConstructManager.getInstance().getConstructType(DroneConstructTypes.DRONE);
-        applyAttributesToConstruct(drone, collectDroneTags(drone), type, constructAttrs);
+        applyAttributesToConstruct(drone, drone.getInstanceTags(), type, constructAttrs);
     }
 
     public static void applyAttributesToWingman(UUID playerUUID, WingmanConstructEntity wingman, Map<String, Double> constructAttrs) {
         ConstructType type = ConstructManager.getInstance().getConstructType(WingmanConstructTypes.WINGMAN);
-        applyAttributesToConstruct(wingman, collectWingmanTags(wingman), type, constructAttrs);
+        applyAttributesToConstruct(wingman, wingman.getInstanceTags(), type, constructAttrs);
     }
 
     public static void applyAttributesToSwarm(UUID playerUUID, SwarmConstructEntity swarm, Map<String, Double> constructAttrs) {
         ConstructType type = ConstructManager.getInstance().getConstructType(SwarmConstructTypes.SWARM);
-        applyAttributesToConstruct(swarm, collectSwarmTags(swarm), type, constructAttrs);
+        applyAttributesToConstruct(swarm, swarm.getInstanceTags(), type, constructAttrs);
+    }
+
+    public static void applyAttributesToTurret(UUID playerUUID, TurretConstructEntity turret, Map<String, Double> constructAttrs) {
+        ConstructType type = ConstructManager.getInstance().getConstructType(TurretConstructTypes.TURRET);
+        applyAttributesToConstruct(turret, turret.getInstanceTags(), type, constructAttrs);
     }
 
     public static double getCachedAttribute(UUID playerUUID, String attributeName) {
@@ -486,9 +558,13 @@ public class ConstructAttributeApplier {
         double rawCount = computeRawMaxCount(playerUUID, type, baseCountOverride);
 
         // 蜂群数量极限值截断（溢出倍率在 refreshForPlayer 中计算，不在此处设置副作用）
-        int swarmLimit = Config.getSwarmCountLimit();
-        if (swarmLimit > 0 && SwarmConstructTypes.SWARM.equals(type.getId()) && rawCount > swarmLimit) {
-            return swarmLimit;
+        // 注意：缔造机身不削减构造体数量上限本身（保留上限用于持续构建轮转及督战者等上限联动），
+        // 仅在部署时将场上同时存在的活跃构造体限制为 1 个并自动自毁旧构造体。
+        if (SwarmConstructTypes.SWARM.equals(type.getId())) {
+            int swarmLimit = Config.getSwarmCountLimit();
+            if (swarmLimit > 0 && rawCount > swarmLimit) {
+                return swarmLimit;
+            }
         }
 
         return rawCount;
@@ -498,60 +574,49 @@ public class ConstructAttributeApplier {
      * 计算构造体数量上限的原始值（不应用极限值截断）。
      */
     private static double computeRawMaxCount(UUID playerUUID, ConstructType type, int baseCount) {
-        double baseBonus = 0;
-        double percent = 1.0;
+        double baseBonus = 0.0;
+        double percentBonus = 0.0;
         double independent = 1.0;
         String typeId = type.getId();
 
-        Map<String, Double> allAttrs = AttributeManager.getPlayerAttributes(playerUUID);
-        for (Map.Entry<String, Double> entry : allAttrs.entrySet()) {
-            String attrName = entry.getKey();
-            if (!ConstructAttributeNameParser.isConstructAttribute(attrName)) continue;
-
-            ConstructAttributeNameParser.ParsedAttribute parsed = ConstructAttributeNameParser.parse(attrName);
-            if (parsed == null || parsed.getEffectType() != ConstructAttributeNameParser.EffectType.MAX_COUNT) continue;
+        for (var parsed : constructIndex().byEffect.getOrDefault(ConstructAttributeNameParser.EffectType.MAX_COUNT, List.of())) {
             if (!parsed.matches(typeId, type, Collections.emptySet())) continue;
 
             AttributeType valueType = parsed.getValueType();
             if (valueType == null) continue;
 
-            double value = entry.getValue();
+            double value = AttributeManager.getPlayerAttribute(playerUUID, parsed.getAttributeName());
             switch (valueType) {
                 case BASE -> baseBonus += value;
-                case PERCENT -> percent *= value;
+                case PERCENT -> percentBonus += (value - 1.0);
                 case INDEPENDENT_MULTIPLY -> independent *= value;
             }
         }
 
+        double percent = Math.max(0.0, 1.0 + percentBonus);
         // 向下取整：小数部分累积到整数时才生效，避免半值向上取整导致超量
-        return Math.floor((baseCount + baseBonus) * percent * independent);
+        return Math.floor(Math.max(0.0, (baseCount + baseBonus) * percent * independent));
     }
 
     public static double getEffectiveBuildSpeed(UUID playerUUID, ConstructType type) {
-        double percent = 1.0;
+        double percentBonus = 0.0;
         double independent = 1.0;
         String typeId = type.getId();
 
-        Map<String, Double> allAttrs = AttributeManager.getPlayerAttributes(playerUUID);
-        for (Map.Entry<String, Double> entry : allAttrs.entrySet()) {
-            String attrName = entry.getKey();
-            if (!ConstructAttributeNameParser.isConstructAttribute(attrName)) continue;
-
-            ConstructAttributeNameParser.ParsedAttribute parsed = ConstructAttributeNameParser.parse(attrName);
-            if (parsed == null || parsed.getEffectType() != ConstructAttributeNameParser.EffectType.BUILD_SPEED) continue;
+        for (var parsed : constructIndex().byEffect.getOrDefault(ConstructAttributeNameParser.EffectType.BUILD_SPEED, List.of())) {
             if (!parsed.matches(typeId, type, Collections.emptySet())) continue;
 
             AttributeType valueType = parsed.getValueType();
             if (valueType == null) continue;
 
-            double value = entry.getValue();
+            double value = AttributeManager.getPlayerAttribute(playerUUID, parsed.getAttributeName());
             switch (valueType) {
-                case PERCENT -> percent *= value;
+                case PERCENT -> percentBonus += (value - 1.0);
                 case INDEPENDENT_MULTIPLY -> independent *= value;
             }
         }
 
-        return percent * independent;
+        return Math.max(0.0, 1.0 + percentBonus) * independent;
     }
 
     /**
@@ -563,19 +628,13 @@ public class ConstructAttributeApplier {
         double baseBonus = 0;
         String typeId = type.getId();
 
-        Map<String, Double> allAttrs = AttributeManager.getPlayerAttributes(playerUUID);
-        for (Map.Entry<String, Double> entry : allAttrs.entrySet()) {
-            String attrName = entry.getKey();
-            if (!ConstructAttributeNameParser.isConstructAttribute(attrName)) continue;
-
-            ConstructAttributeNameParser.ParsedAttribute parsed = ConstructAttributeNameParser.parse(attrName);
-            if (parsed == null || parsed.getEffectType() != ConstructAttributeNameParser.EffectType.EXPLOSIVE_COUNT) continue;
+        for (var parsed : constructIndex().byEffect.getOrDefault(ConstructAttributeNameParser.EffectType.EXPLOSIVE_COUNT, List.of())) {
             if (!parsed.matches(typeId, type, Collections.emptySet())) continue;
 
             AttributeType valueType = parsed.getValueType();
             if (valueType == null) continue;
 
-            double value = entry.getValue();
+            double value = AttributeManager.getPlayerAttribute(playerUUID, parsed.getAttributeName());
             if (valueType == AttributeType.BASE) {
                 baseBonus += value;
             }

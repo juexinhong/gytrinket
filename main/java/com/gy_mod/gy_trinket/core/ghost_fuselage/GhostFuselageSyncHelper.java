@@ -19,4 +19,9 @@ public class GhostFuselageSyncHelper {
         NetworkHandler.INSTANCE.send(PacketDistributor.TRACKING_ENTITY_AND_SELF.with(() -> player),
             new SyncGhostStealthMessage(player.getId(), (float) progress));
     }
+
+    static void sendStealthProgressTo(ServerPlayer viewer, ServerPlayer target, float progress) {
+        NetworkHandler.INSTANCE.send(PacketDistributor.PLAYER.with(() -> viewer),
+                new SyncGhostStealthMessage(target.getId(), progress));
+    }
 }

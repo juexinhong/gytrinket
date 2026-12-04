@@ -1,0 +1,37 @@
+{
+  "parent": "minecraft:story/root",
+  "criteria": {
+    "has_architect_fuselage": {
+      "conditions": {
+        "items": [
+          {
+            "items": [
+              "gytrinket:architect_fuselage"
+            ]
+          }
+        ]
+      },
+      "trigger": "minecraft:inventory_changed"
+    }
+  },
+  "display": {
+    "announce_to_chat": true,
+    "description": {
+      "translate": "advancements.gytrinket.story.obtain_architect_fuselage.description"
+    },
+    "frame": "task",
+    "hidden": false,
+    "icon": {
+      "item": "gytrinket:architect_fuselage"
+    },
+    "show_toast": true,
+    "title": {
+      "translate": "advancements.gytrinket.story.obtain_architect_fuselage.title"
+    }
+  },
+  "requirements": [
+    [
+      "has_architect_fuselage"
+    ]
+  ]
+}

@@ -84,6 +84,7 @@ public final class BattlefieldTerrain {
     public record Sample(double height, double crater, double rim, double ejecta, double zone) {
     }
 
+    private static final Sample PAD_SAMPLE = new Sample(PAD_HEIGHT, 0.0, 0.0, 0.0, 1.0);
     private final HashNoise noise;
 
     public BattlefieldTerrain(long seed) {
@@ -92,6 +93,8 @@ public final class BattlefieldTerrain {
 
     public Sample sample(double x, double z) {
         double r = Math.sqrt(x * x + z * z);
+        // The entire pad lies inside the island, even at maximum cliff perturbation.
+        if (r < PAD_RADIUS) return PAD_SAMPLE;
         double angle = Math.atan2(z, x);
 
         // ---- 1. 三区权重：崖线随角度抖动，过渡带内平滑混合 ----
@@ -216,12 +219,7 @@ public final class BattlefieldTerrain {
         }
 
         // 落脚地：孤岛中心一块绝对平整的石台，正好托住城镇 1 的 291×291 地基
-        if (r < PAD_RADIUS) {
-            h = PAD_HEIGHT;
-            craterness = 0.0;
-            rim = 0.0;
-            ejecta = 0.0;
-        } else if (r < PAD_RADIUS + PAD_FADE) {
+        if (r < PAD_RADIUS + PAD_FADE) {
             double w = 1.0 - smoothstep((r - PAD_RADIUS) / PAD_FADE);
             h += (PAD_HEIGHT - h) * w;
             craterness *= (1.0 - w * 0.7);

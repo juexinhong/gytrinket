@@ -2,6 +2,7 @@ package com.gy_mod.gy_trinket.registry;
 
 import com.gy_mod.gy_trinket.core.random_build.PoolRefundRecipe;
 import com.gy_mod.gy_trinket.gytrinket;
+import com.gy_mod.gy_trinket.core.entity.construct.turret.PortableTurretRepairRecipe;
 import net.minecraft.world.item.crafting.RecipeSerializer;
 import net.minecraftforge.registries.DeferredRegister;
 import net.minecraftforge.registries.ForgeRegistries;
@@ -16,6 +17,9 @@ public class ModRecipes {
     /** 构建池反悔配方（构建池物品 → 点点光辉） */
     public static final RegistryObject<PoolRefundRecipe.Serializer> POOL_REFUND =
             SERIALIZERS.register("pool_refund", PoolRefundRecipe.Serializer::new);
+
+    public static final RegistryObject<PortableTurretRepairRecipe.Serializer> PORTABLE_TURRET_REPAIR =
+            SERIALIZERS.register("portable_turret_repair", PortableTurretRepairRecipe.Serializer::new);
 
     private ModRecipes() {}
 }

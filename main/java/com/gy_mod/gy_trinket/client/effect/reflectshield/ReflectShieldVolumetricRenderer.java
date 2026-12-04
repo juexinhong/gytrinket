@@ -5,6 +5,7 @@ import com.gy_mod.gy_trinket.client.effect.reflectshield.ReflectShieldVisualMana
 import com.gy_mod.gy_trinket.client.effect.reflectshield.ReflectShieldVisualManager.ReflectWaveData;
 import com.gy_mod.gy_trinket.client.effect.reflectshield.ReflectShieldVisualManager.WaveTransform;
 import com.gy_mod.gy_trinket.client.shader.ModShaders;
+import com.gy_mod.gy_trinket.client.effect.VolumetricBox;
 import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.mojang.blaze3d.vertex.BufferBuilder;
 import com.mojang.blaze3d.vertex.DefaultVertexFormat;
@@ -33,12 +34,15 @@ public final class ReflectShieldVolumetricRenderer {
         if (shader == null) return;
         WorldEffectRender.setupVolumeShader(shader, frame, target, depthTexture);
         for (var wave : waves) {
-            drawSingleWave(shader, wave, frame.time(), frame.partialTick(), frame.camera());
+            drawSingleWave(shader, wave, frame);
         }
     }
 
     private static void drawSingleWave(ShaderInstance shader,
-                                       ReflectWaveData wave, long currentTime, float partialTick, Vec3 camPos) {
+                                       ReflectWaveData wave, WorldEffectRender.Frame frame) {
+        long currentTime = frame.time();
+        float partialTick = frame.partialTick();
+        Vec3 camPos = frame.camera();
         float progress = ReflectShieldVisualManager.getProgress(wave, currentTime, partialTick);
         ReflectAnim anim = ReflectShieldVisualManager.computeAnimation(progress, wave.targetLen, wave.sizeScale);
         if (anim.mainAlpha() <= 0.002f && anim.diffAlpha() <= 0.002f && anim.burstAlpha() <= 0.002f) return;
@@ -67,6 +71,10 @@ public final class ReflectShieldVolumetricRenderer {
         float maxSpan = Math.max((activeHW + bloomMargin) * 1.25f, burstExtent * 1.12f);
         float maxBack = Math.max((rearLen + bloomMargin) * 1.25f, burstExtent * 1.12f);
         float maxForward = Math.max(Math.max(mainTipLen, diffTipLen) * 1.10f + bloomMargin * 0.35f, burstExtent * 1.12f);
+
+        var bounds = VolumetricBox.along(transform.position(), forward, maxSpan, maxBack, maxForward).bounds();
+        if (!VolumetricBox.isVisible(frame.frustum(), bounds)) return;
+        shader.safeGetUniform("DetailScale").set(VolumetricBox.detailScale(bounds, camPos));
 
         setUniformSafe(shader, "MaxSpan", maxSpan);
         setUniformSafe(shader, "MaxBack", maxBack);

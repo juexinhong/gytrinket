@@ -1,10 +1,9 @@
 package com.gy_mod.gy_trinket.core.shield.type;
 
-import com.gy_mod.gy_trinket.config.Config;
-import com.gy_mod.gy_trinket.core.defs.ShieldValueDefs;
 import com.gy_mod.gy_trinket.core.attribute.AttributeManager;
 import com.gy_mod.gy_trinket.core.damage.DamageAttributionWindow;
 import com.gy_mod.gy_trinket.core.defs.DefsManager;
+import com.gy_mod.gy_trinket.core.defs.ShieldValueDefs;
 import com.gy_mod.gy_trinket.core.entity.construct.HostileTargetManager;
 import com.gy_mod.gy_trinket.core.modifier.player.knockback.KnockbackManager;
 import com.gy_mod.gy_trinket.core.projectile.MultipartHitScan;
@@ -13,13 +12,14 @@ import com.gy_mod.gy_trinket.core.shield_transfer.ShieldTransferManager;
 import com.gy_mod.gy_trinket.core.damage.ModDamageTypes;
 import com.gy_mod.gy_trinket.network.NetworkHandler;
 import net.minecraft.core.registries.BuiltInRegistries;
-import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.util.Mth;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.server.ServerLifecycleHooks;
 
 import java.util.*;
@@ -32,9 +32,9 @@ public class SiphonShieldType implements IShieldType {
     // 方案B追踪Map：目标UUID → (玩家UUID, 物品id)，用于SiphonDamageListener按实例取 heal_ratio
     private static final Map<UUID, SiphonTargetRef> SIPHON_TARGET_TO_PLAYER = new HashMap<>();
 
-    /** 物品实例状态键（UUID 与 itemId 均不含 '|'，前缀匹配可安全清理） */
-    private static String instanceKey(UUID playerUUID, String itemId) {
-        return playerUUID + "|" + itemId;
+    /** 物品实例状态键（UUID 与 itemId 均不含 '|'，可安全拼接） */
+    private static String instanceKey(UUID playerUUID, ItemStack source) {
+        return playerUUID + "|" + BuiltInRegistries.ITEM.getKey(source.getItem());
     }
 
     /**
@@ -48,24 +48,25 @@ public class SiphonShieldType implements IShieldType {
     /** 虹吸伤害归属引用：玩家 UUID + 提供虹吸的物品 id（数值按该物品实例取） */
     public record SiphonTargetRef(UUID playerUUID, String itemId) {}
 
-    /** 物品实例取值：UI 覆盖优先，未覆盖回退 Config 默认值 */
-    private static double valueFor(MinecraftServer server, String itemId, String paramKey, double configDefault) {
-        return DefsManager.resolveShieldTypeValueForItem(server, itemId, "siphon", paramKey, configDefault);
-    }
+    private record SiphonHit(LivingEntity target, LivingEntity center, AABB bounds) {}
 
     private static class SiphonData {
         int stacks;
         int remainingTicks;
         int tickCounter;
         boolean decaying;
+        boolean hasTargets;
         int lastSyncedStacks;
+        boolean lastSyncedHasTargets;
 
         SiphonData() {
             this.stacks = 0;
             this.remainingTicks = 0;
             this.tickCounter = 0;
             this.decaying = false;
+            this.hasTargets = false;
             this.lastSyncedStacks = 0;
+            this.lastSyncedHasTargets = false;
         }
     }
 
@@ -83,8 +84,7 @@ public class SiphonShieldType implements IShieldType {
     public void onRemoved(Player player) {
         if (player.level().isClientSide) return;
         UUID uuid = player.getUUID();
-        String prefix = uuid + "|";
-        PLAYER_SIPHON_DATA.keySet().removeIf(key -> key.startsWith(prefix));
+        PLAYER_SIPHON_DATA.keySet().removeIf(key -> key.startsWith(uuid + "|"));
         AttributeManager.removeDynamicAttribute(uuid, "siphon", "shield_effect_percent");
         AttributeManager.removeDynamicAttribute(uuid, "siphon", "shield_effect_radius");
         if (player instanceof ServerPlayer serverPlayer) {
@@ -100,39 +100,40 @@ public class SiphonShieldType implements IShieldType {
         if (currentShield <= 0) return;
 
         UUID uuid = player.getUUID();
+        String itemKey = instanceKey(uuid, source);
         String itemId = BuiltInRegistries.ITEM.getKey(source.getItem()).toString();
-        String key = instanceKey(uuid, itemId);
-        MinecraftServer server = ServerLifecycleHooks.getCurrentServer();
 
         // [实例级闸门] 本实例护盾池量归零或实例不存在时：清空实例层数并重算聚合属性（破裂实例不再虹吸、层数加成关闭）
         if (isInstancePoolEmpty(uuid, itemId)) {
-            SiphonData removed = PLAYER_SIPHON_DATA.remove(key);
-            if (removed != null && removed.stacks > 0) {
+            SiphonData removed = PLAYER_SIPHON_DATA.remove(itemKey);
+            if (removed != null && (removed.stacks > 0 || removed.hasTargets)) {
                 updateSiphonAttributes(uuid);
                 syncSiphonStacksToClient(player, 0);
             }
             return;
         }
 
-        SiphonData data = PLAYER_SIPHON_DATA.computeIfAbsent(key, k -> new SiphonData());
+        SiphonData data = PLAYER_SIPHON_DATA.computeIfAbsent(itemKey, k -> new SiphonData());
 
         data.tickCounter++;
-        int tickInterval = (int) valueFor(server, itemId, "tick_interval", ShieldValueDefs.defaultValueOf("siphon", "tick_interval", 5.0));
+        int tickInterval = Math.max(1, (int) DefsManager.resolveShieldTypeValueForItem(player.getServer(), itemId,
+                "siphon", "tick_interval", ShieldValueDefs.defaultValueOf("siphon", "tick_interval", 5.0)));
         if (data.tickCounter >= tickInterval) {
             data.tickCounter = 0;
-            performSiphon(player, data, server, itemId);
+            performSiphon(player, data, itemId);
         }
 
-        updateSiphonDecay(data, server, itemId);
+        updateSiphonDecay(data, itemId);
         updateSiphonAttributes(uuid);
 
-        if (data.stacks != data.lastSyncedStacks) {
+        if (data.stacks != data.lastSyncedStacks || data.hasTargets != data.lastSyncedHasTargets) {
             data.lastSyncedStacks = data.stacks;
+            data.lastSyncedHasTargets = data.hasTargets;
             syncSiphonStacksToClient(player, data.stacks);
         }
     }
 
-    private void performSiphon(Player player, SiphonData data, MinecraftServer server, String itemId) {
+    private void performSiphon(Player player, SiphonData data, String itemId) {
         List<LivingEntity> effectCenters;
         if (!ShieldTransferManager.shouldProtectPlayer(player)) {
             effectCenters = ShieldTransferManager.getProtectedEntities(player.getUUID(), player.level());
@@ -141,37 +142,40 @@ public class SiphonShieldType implements IShieldType {
         }
 
         double shieldEffectRadius = AttributeManager.getGroupAttribute(player.getUUID(), "shield_effect_radius");
-        double baseRadius = valueFor(server, itemId, "radius", ShieldValueDefs.defaultValueOf("siphon", "radius", 4.0));
+        double baseRadius = Math.max(0.0, DefsManager.resolveShieldTypeValueForItem(player.getServer(), itemId,
+                "siphon", "radius", ShieldValueDefs.defaultValueOf("siphon", "radius", 4.0)));
         double radius = baseRadius * shieldEffectRadius;
 
         double shieldEffect = AttributeManager.getGroupAttribute(player.getUUID(), "shield_effect");
-        double baseDamage = valueFor(server, itemId, "damage", ShieldValueDefs.defaultValueOf("siphon", "damage", 0.3));
+        double baseDamage = Math.max(0.0, DefsManager.resolveShieldTypeValueForItem(player.getServer(), itemId,
+                "siphon", "damage", ShieldValueDefs.defaultValueOf("siphon", "damage", 0.3)));
         double totalDamage = baseDamage * shieldEffect;
 
-        List<LivingEntity> targets = new ArrayList<>();
+        List<SiphonHit> targets = new ArrayList<>();
 
         for (LivingEntity center : effectCenters) {
             if (center == null || !center.isAlive()) continue;
 
-            AABB boundingBox = center.getBoundingBox().inflate(radius);
-            // 多体节：体节不注册进 level 实体列表，只查父实体会漏掉伸出的身体节段；
-            // 虹吸伤害按生物结算（每个父实体只记一次）
+            AABB broadBox = ShieldRangeUtil.cylinderBroadBox(center, radius);
+            // 多体节：采用精确圆柱范围判定（半径 = radius，高度 = 身高 × 1.5，以脚底为中心正负各一半）
             for (MultipartHitScan.Hit hit : MultipartHitScan.collectInRegion(
-                    player.level(), boundingBox, center.position(),
+                    player.level(), broadBox, center.position(),
                     entity -> isValidTarget((LivingEntity) entity, center),
-                    boundingBox::intersects,
+                    box -> ShieldRangeUtil.intersectsCylinder(center, radius, box),
                     false)) {
                 LivingEntity target = hit.target();
                 if (target.isAlive() && target.getHealth() > 0) {
-                    targets.add(target);
+                    targets.add(new SiphonHit(target, center, hit.hitbox().getBoundingBox()));
                 }
             }
         }
 
+        data.hasTargets = !targets.isEmpty();
         if (!targets.isEmpty()) {
             float damagePerTarget = (float) (totalDamage / targets.size());
 
-            for (LivingEntity target : targets) {
+            for (SiphonHit hit : targets) {
+                LivingEntity target = hit.target();
                 KnockbackManager.markNoKnockback(target.getUUID());
                 target.invulnerableTime = 0;
 
@@ -179,7 +183,7 @@ public class SiphonShieldType implements IShieldType {
                 // 预估致死时由 ExecuteDamageHandler 取消原伤害并改用归属玩家的
                 // 斩杀伤害源（execute_damage）完成最后一击
                 DamageSource siphonSource = ModDamageTypes.getSiphonDamageSource(player.level(), null);
-                DamageAttributionWindow.mark(target, player);
+                DamageAttributionWindow.mark(target, player, siphonSource);
 
                 // 记录目标→(玩家,物品)映射，供SiphonDamageListener按实例取值
                 SIPHON_TARGET_TO_PLAYER.put(target.getUUID(), new SiphonTargetRef(player.getUUID(), itemId));
@@ -194,11 +198,12 @@ public class SiphonShieldType implements IShieldType {
                 // hurt()同步执行，监听器已处理完毕，移除追踪
                 SIPHON_TARGET_TO_PLAYER.remove(target.getUUID());
 
-                sendSiphonParticles(player, target);
+                sendSiphonParticles(player, hit, radius);
             }
 
             data.stacks++;
-            data.remainingTicks = (int) valueFor(server, itemId, "duration_ticks", ShieldValueDefs.defaultValueOf("siphon", "duration_ticks", 20.0));
+            data.remainingTicks = Math.max(1, (int) DefsManager.resolveShieldTypeValueForItem(player.getServer(), itemId,
+                    "siphon", "duration_ticks", ShieldValueDefs.defaultValueOf("siphon", "duration_ticks", 20.0)));
             data.decaying = false;
         }
     }
@@ -219,7 +224,7 @@ public class SiphonShieldType implements IShieldType {
         return false;
     }
 
-    private void updateSiphonDecay(SiphonData data, MinecraftServer server, String itemId) {
+    private void updateSiphonDecay(SiphonData data, String itemId) {
         if (data.stacks <= 0) return;
 
         if (!data.decaying) {
@@ -230,7 +235,9 @@ public class SiphonShieldType implements IShieldType {
         }
 
         if (data.decaying) {
-            double decayRatio = valueFor(server, itemId, "decay_ratio", ShieldValueDefs.defaultValueOf("siphon", "decay_ratio", 0.03));
+            double decayRatio = Math.max(0.0, DefsManager.resolveShieldTypeValueForItem(
+                    ServerLifecycleHooks.getCurrentServer(), itemId,
+                    "siphon", "decay_ratio", ShieldValueDefs.defaultValueOf("siphon", "decay_ratio", 0.03)));
             int decayAmount = 1 + (int) Math.floor(data.stacks * decayRatio);
             data.stacks -= decayAmount;
             if (data.stacks <= 0) {
@@ -246,7 +253,7 @@ public class SiphonShieldType implements IShieldType {
      * （动态属性命名空间为单值，多实例并存时写入总和）。
      */
     private void updateSiphonAttributes(UUID uuid) {
-        MinecraftServer server = ServerLifecycleHooks.getCurrentServer();
+        var server = ServerLifecycleHooks.getCurrentServer();
         String prefix = uuid + "|";
         double shieldEffectBonus = 0;
         double shieldEffectRadiusBonus = 0;
@@ -255,8 +262,10 @@ public class SiphonShieldType implements IShieldType {
             SiphonData data = e.getValue();
             if (data.stacks <= 0) continue;
             String instItemId = e.getKey().substring(prefix.length());
-            double effectPerStack = valueFor(server, instItemId, "effect_per_stack", ShieldValueDefs.defaultValueOf("siphon", "effect_per_stack", 0.025));
-            double maxEffect = valueFor(server, instItemId, "max_effect", ShieldValueDefs.defaultValueOf("siphon", "max_effect", 0.4));
+            double effectPerStack = Math.max(0.0, DefsManager.resolveShieldTypeValueForItem(server, instItemId,
+                    "siphon", "effect_per_stack", ShieldValueDefs.defaultValueOf("siphon", "effect_per_stack", 0.025)));
+            double maxEffect = Math.max(0.0, DefsManager.resolveShieldTypeValueForItem(server, instItemId,
+                    "siphon", "max_effect", ShieldValueDefs.defaultValueOf("siphon", "max_effect", 0.4)));
             shieldEffectBonus += Math.min(data.stacks * effectPerStack, maxEffect);
             shieldEffectRadiusBonus += Math.min(data.stacks * effectPerStack, maxEffect);
         }
@@ -273,45 +282,21 @@ public class SiphonShieldType implements IShieldType {
         }
     }
 
-    private void sendSiphonParticles(Player player, LivingEntity target) {
-        if (!(player instanceof ServerPlayer serverPlayer)) return;
-
-        double targetCenterX = target.getX();
-        double targetCenterY = target.getY() + target.getBbHeight() / 2.0;
-        double targetCenterZ = target.getZ();
-        double targetHeight = target.getBbHeight();
-
-        LivingEntity nearestCenter = findNearestEffectCenter(player, target);
-        double destX = nearestCenter.getX();
-        double destY = nearestCenter.getY() + nearestCenter.getBbHeight() / 2.0;
-        double destZ = nearestCenter.getZ();
-
-        NetworkHandler.sendSiphonParticlesToPlayer(serverPlayer,
-            targetCenterX, targetCenterY, targetCenterZ, targetHeight,
-            destX, destY, destZ);
+    private void sendSiphonParticles(Player player, SiphonHit hit, double radius) {
+        if (!(player instanceof ServerPlayer serverPlayer) || !(radius > 0)) return;
+        LivingEntity anchor = hit.center();
+        AABB bounds = hit.bounds();
+        if (!ShieldRangeUtil.intersectsCylinder(anchor, radius, bounds)) return;
+        double x = Mth.clamp(anchor.getX(), bounds.minX, bounds.maxX);
+        double z = Mth.clamp(anchor.getZ(), bounds.minZ, bounds.maxZ);
+        double y = Mth.clamp(anchor.getY() + 0.13, bounds.minY, bounds.maxY);
+        NetworkHandler.sendSiphonParticlesToPlayer(serverPlayer, anchor, hit.target(), new Vec3(x, y, z));
     }
 
-    private LivingEntity findNearestEffectCenter(Player player, LivingEntity target) {
-        List<LivingEntity> effectCenters;
-        if (!ShieldTransferManager.shouldProtectPlayer(player)) {
-            effectCenters = ShieldTransferManager.getProtectedEntities(player.getUUID(), player.level());
-        } else {
-            return player;
-        }
-
-        LivingEntity nearest = player;
-        double minDist = target.distanceToSqr(player);
-
-        for (LivingEntity center : effectCenters) {
-            if (center == null || !center.isAlive()) continue;
-            double dist = target.distanceToSqr(center);
-            if (dist < minDist) {
-                minDist = dist;
-                nearest = center;
-            }
-        }
-
-        return nearest;
+    /** 单实例查询：该物品实例当前是否需要显示虹吸特效（有目标或叠层尚未归零时保持显示，仅当叠层为 0 且无目标时渐隐） */
+    public static boolean isSiphoningForItem(UUID playerUUID, String itemId) {
+        SiphonData data = PLAYER_SIPHON_DATA.get(playerUUID + "|" + itemId);
+        return data != null && (data.hasTargets || data.stacks > 0);
     }
 
     /** 玩家全部 siphon 实例的层数总和（显示/HUD 用） */
@@ -328,7 +313,7 @@ public class SiphonShieldType implements IShieldType {
 
     /** 单实例查询：该物品实例的虹吸层数 */
     public static int getSiphonStacksForItem(UUID playerUUID, String itemId) {
-        SiphonData data = PLAYER_SIPHON_DATA.get(instanceKey(playerUUID, itemId));
+        SiphonData data = PLAYER_SIPHON_DATA.get(playerUUID + "|" + itemId);
         return data != null ? data.stacks : 0;
     }
 
@@ -342,8 +327,7 @@ public class SiphonShieldType implements IShieldType {
     }
 
     public static void clearPlayerData(UUID playerUUID) {
-        String prefix = playerUUID + "|";
-        boolean removed = PLAYER_SIPHON_DATA.keySet().removeIf(key -> key.startsWith(prefix));
+        boolean removed = PLAYER_SIPHON_DATA.keySet().removeIf(key -> key.startsWith(playerUUID + "|"));
         if (removed) {
             AttributeManager.removeDynamicAttribute(playerUUID, "siphon", "shield_effect_percent");
             AttributeManager.removeDynamicAttribute(playerUUID, "siphon", "shield_effect_radius");

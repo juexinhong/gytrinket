@@ -32,6 +32,7 @@
     "tooltip.gytrinket.attr.player_health_percent":  "Процент здоровья игрока",
     "tooltip.gytrinket.attr.player_health_independent":  "Независимый множитель здоровья игрока",
     "tooltip.gytrinket.attr.player_damage_reduction":  "Снижение урона игрока",
+    "tooltip.gytrinket.attr.player_damage_reduction_vulnerable": "Уязвимость игрока",
     "tooltip.gytrinket.attr.player_self_damage_reduction":  "Снижение собственного урона игрока",
     "tooltip.gytrinket.attr.coating":  "Покрытие",
     "tooltip.gytrinket.attr.adaptive_armor_duration":  "Длительность адаптивной брони",
@@ -355,5 +356,17 @@
     "entity.gytrinket.drone_beam":  "Луч дрона",
     "entity.gytrinket.explosive_projectile":  "Взрывной снаряд",
     "entity.gytrinket.armor_shard":  "Осколок брони",
-    "tooltip.gytrinket.adaptive_armor_bond":  "Связь"
+    "tooltip.gytrinket.adaptive_armor_bond":  "Связь",
+  "screen.gytrinket.no_active_attributes": "Нет активных атрибутов",
+  "screen.gytrinket.item_disabled": "[Отключено]",
+  "screen.gytrinket.interceptor_weapon_short": "Оружие",
+  "config.gytrinket.entry.equipment.curiosShieldSlotOnly": "Только слоты щита Curios",
+  "screen.gytrinket.random_pool": "Случайный выбор",
+  "screen.gytrinket.upgrade_points": "Очки улучшения",
+  "screen.gytrinket.random_points": "Очки обновления",
+  "screen.gytrinket.token": "Жетоны",
+  "screen.gytrinket.refresh_pool": "Обновить",
+  "screen.gytrinket.upgrade_points_real": "Фактические очки улучшения: %s",
+  "screen.gytrinket.upgrade_points_cost": "Предмет стоит %s очков улучшения",
+  "screen.gytrinket.token_shift_hint": "Удерживайте Shift, чтобы увидеть очки улучшения"
 }

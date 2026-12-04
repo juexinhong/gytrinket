@@ -32,6 +32,7 @@
     "tooltip.gytrinket.attr.player_health_percent":  "Spieler-Gesundheit Prozentsatz",
     "tooltip.gytrinket.attr.player_health_independent":  "Spieler-Gesundheit unabhängiger Multiplikator",
     "tooltip.gytrinket.attr.player_damage_reduction":  "Spieler-Schadensreduktion",
+    "tooltip.gytrinket.attr.player_damage_reduction_vulnerable": "Spieler-Verwundbarkeit",
     "tooltip.gytrinket.attr.player_self_damage_reduction":  "Spieler-Eigenschadensreduktion",
     "tooltip.gytrinket.attr.coating":  "Beschichtung",
     "tooltip.gytrinket.attr.adaptive_armor_duration":  "Adaptive-Rüstung-Dauer",
@@ -355,5 +356,17 @@
     "entity.gytrinket.drone_beam":  "Drohnen-Strahl",
     "entity.gytrinket.explosive_projectile":  "Explosives Geschoss",
     "entity.gytrinket.armor_shard":  "Panzerungssplitter",
-    "tooltip.gytrinket.adaptive_armor_bond":  "Bindung"
+    "tooltip.gytrinket.adaptive_armor_bond":  "Bindung",
+  "screen.gytrinket.no_active_attributes": "Keine aktiven Attribute",
+  "screen.gytrinket.item_disabled": "[Deaktiviert]",
+  "screen.gytrinket.interceptor_weapon_short": "Waffe",
+  "config.gytrinket.entry.equipment.curiosShieldSlotOnly": "Nur Curios-Schildplätze",
+  "screen.gytrinket.random_pool": "Zufallspool",
+  "screen.gytrinket.upgrade_points": "Upgradepunkte",
+  "screen.gytrinket.random_points": "Neuwürfe",
+  "screen.gytrinket.token": "Marken",
+  "screen.gytrinket.refresh_pool": "Neu würfeln",
+  "screen.gytrinket.upgrade_points_real": "Tatsächliche Upgradepunkte: %s",
+  "screen.gytrinket.upgrade_points_cost": "Jeder Gegenstand kostet %s Upgradepunkte",
+  "screen.gytrinket.token_shift_hint": "Umschalt gedrückt halten, um Upgradepunkte anzuzeigen"
 }

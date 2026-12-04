@@ -17,6 +17,7 @@ import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -59,6 +60,14 @@ import java.util.concurrent.ConcurrentHashMap;
  * 标记，随后同一实体在极短窗口内的重复死亡事件在 HIGHEST 优先级（早于 FTB
  * 计数）取消；若 execute 死亡被其他模组取消（如镜魂弱点武器机制）则不标记，
  * 后续死亡事件照常交由其他模组处理。
+ * <p>
+ * <b>重入防护（StackOverflowError 修复）</b>：斩杀重施加是"在 LivingDeathEvent
+ * 里再次 hurt()"，其他模组可能在 LivingHurtEvent 里对受伤者自身追加伤害
+ * （如 Apotheosis「狂战士之怒」施加 apotheosis:corrupted），该伤害再次致死 →
+ * 死亡事件再次被本处理器拦截 → 再重施加 → 死亡事件无限套娃。因此在重施加期间
+ * 以 {@link #EXECUTE_IN_PROGRESS} 标记目标，期间的死亡事件直接放行，绝不再回血
+ * 补刀（此时真实死亡由外层已完成的斩杀/外来伤害决定，掉落与经验仍归属玩家）。
+ * 同时归属窗口与灼烧窗口均绑定伤害源实例，外来伤害不会被误判成本模组伤害。
  */
 @Mod.EventBusSubscriber(modid = gytrinket.MODID)
 public class ExecuteDamageHandler {
@@ -77,9 +86,24 @@ public class ExecuteDamageHandler {
     private static final long DUPLICATE_DEATH_WINDOW_TICKS = 2L;
 
     /**
+     * 正在执行斩杀重施加的实体（重入保护）。重施加期间该实体若再次死亡
+     * （其他模组在 LivingHurtEvent 里追加伤害导致），直接放行，不再回血补刀，
+     * 否则死亡事件会无限套娃直到 StackOverflowError。
+     */
+    private static final Set<UUID> EXECUTE_IN_PROGRESS = ConcurrentHashMap.newKeySet();
+
+    /**
+     * 斩杀重施加的基础伤害：实际施加 {@code 999 + 目标最大生命 + 目标当前吸收量}。
+     * <p>
+     * 重施加的伤害必须远大于目标剩余血量：部分模组有极强的免伤/减伤，
+     * 若只施加与恢复血量等量的伤害（旧实现 1.0），对低血量目标可能被削减到
+     * 不足 1 点而打不死，斩杀就退化成"把目标回满 1 点血"。
+     */
+    private static final float EXECUTE_DAMAGE_BASE = 999.0F;
+
+    /**
      * 阻止死亡后恢复的血量：hurt() 对濒死（血量 ≤ 0）目标直接无效，
-     * 恢复正血量是重施加生效的前提；斩杀伤害穿甲穿魔咒穿抗性，
-     * 等量伤害足以致死
+     * 恢复正血量是重施加生效的前提
      */
     private static final float REVIVE_HEALTH = 1.0F;
 
@@ -88,8 +112,8 @@ public class ExecuteDamageHandler {
      * 且事件取消后后续监听者不再收到）。
      * <p>
      * 生物死于白名单伤害源时：取消本次死亡（FTB 不会对模组源计数），
-     * 恢复正血量并清空无敌帧后，立即以归属玩家的斩杀伤害源重施加等量
-     * 致死伤害完成玩家归属的真实击杀。
+     * 恢复 1 点血量并清空无敌帧后，立即以归属玩家的斩杀伤害源重施加
+     * {@code 999 + 目标最大生命 + 吸收量} 的致死伤害完成玩家归属的真实击杀。
      */
     @SubscribeEvent(priority = EventPriority.HIGHEST)
     public static void onLivingDeath(LivingDeathEvent event) {
@@ -106,33 +130,50 @@ public class ExecuteDamageHandler {
             return;
         }
 
-        // 防二次击杀：斩杀完成后短窗口内的重复死亡事件（残留的外层管线 die）→ 取消
-        Long markedAt = EXECUTED_DEATH_PENDING_DUPLICATE.remove(target.getUUID());
-        if (markedAt != null
-                && target.level().getGameTime() - markedAt <= DUPLICATE_DEATH_WINDOW_TICKS) {
+        // 重入保护：我们自己的斩杀重施加仍在结算中，说明本次死亡是其他模组在
+        // 同一调用栈内追加伤害造成的（例如 Apotheosis「狂战士之怒」在 LivingHurtEvent
+        // 里自伤）。直接放行，绝不再回血补刀，否则死亡事件无限套娃 → StackOverflowError
+        if (!EXECUTE_IN_PROGRESS.add(target.getUUID())) {
+            return;
+        }
+
+        try {
+            // 防二次击杀：斩杀完成后短窗口内的重复死亡事件（残留的外层管线 die）→ 取消
+            Long markedAt = EXECUTED_DEATH_PENDING_DUPLICATE.remove(target.getUUID());
+            if (markedAt != null
+                    && target.level().getGameTime() - markedAt <= DUPLICATE_DEATH_WINDOW_TICKS) {
+                event.setCanceled(true);
+                return;
+            }
+
+            // 白名单资格：仅本模组自定义伤害体系的击杀参与斩杀改判，
+            // 玩家近战/玩家射出的箭等原版伤害不参与
+            if (!isModDamage(event.getSource(), target)) {
+                return;
+            }
+
+            Player player = resolveAttributionPlayer(event.getSource(), target);
+            if (player == null) {
+                return;
+            }
+
+            if (!ExecuteToggleManager.isExecuteEnabled(player)) {
+                return;
+            }
+
             event.setCanceled(true);
-            return;
+            target.setHealth(REVIVE_HEALTH);
+            target.invulnerableTime = 0;
+            // 999 + 最大生命 + 当前吸收量：
+            //   · 穿甲/穿魔咒/穿抗性由 execute_damage 的 damage_type 标签给出；
+            //     其余百分比减伤再狠也削不掉这份绝对量（旧实现只施加 1.0，低血量
+            //     目标被削减到不足 1 点就打不死）
+            //   · 吸收（金色心）在扣血之前结算，必须一并打穿，否则厚盾目标杀不死
+            target.hurt(ModDamageTypes.getExecuteDamageSource(target.level(), player),
+                    EXECUTE_DAMAGE_BASE + target.getMaxHealth() + target.getAbsorptionAmount());
+        } finally {
+            EXECUTE_IN_PROGRESS.remove(target.getUUID());
         }
-
-        // 白名单资格：仅本模组自定义伤害体系的击杀参与斩杀改判，
-        // 玩家近战/玩家射出的箭等原版伤害不参与
-        if (!isModDamage(event.getSource(), target)) {
-            return;
-        }
-
-        Player player = resolveAttributionPlayer(event.getSource(), target);
-        if (player == null) {
-            return;
-        }
-
-        if (!ExecuteToggleManager.isExecuteEnabled(player)) {
-            return;
-        }
-
-        event.setCanceled(true);
-        target.setHealth(REVIVE_HEALTH);
-        target.invulnerableTime = 0;
-        target.hurt(ModDamageTypes.getExecuteDamageSource(target.level(), player), REVIVE_HEALTH);
     }
 
     /**
@@ -184,12 +225,13 @@ public class ExecuteDamageHandler {
         if (source.getEntity() instanceof AbstractConstructEntity) {
             return true;
         }
-        if (DamageAttributionWindow.get(target) != null) {
+        // 归属窗口只认窗口登记的那一次施加（按伤害源实例比对），
+        // 嵌套进来的其他模组伤害不会被误判为本模组伤害
+        if (DamageAttributionWindow.get(target, source) != null) {
             return true;
         }
-        ResourceKey<DamageType> magicType =
-                target.damageSources().magic().typeHolder().unwrapKey().orElse(null);
-        return damageType != null && damageType.equals(magicType) && BurnManager.isBurnApplying(target);
+        // 灼烧 magic 半份：同样按伤害源实例比对
+        return BurnManager.isBurnApplying(target, source);
     }
 
     /**
@@ -197,8 +239,9 @@ public class ExecuteDamageHandler {
      * 无法归属时返回 null
      */
     private static Player resolveAttributionPlayer(DamageSource source, LivingEntity target) {
-        // 施加期窗口标记优先（模拟爆炸/能量波/虹吸等施加时不带攻击者的伤害）
-        Player windowed = DamageAttributionWindow.get(target);
+        // 施加期窗口标记优先（模拟爆炸/能量波/虹吸等施加时不带攻击者的伤害），
+        // 仅认窗口登记的那一次施加（按伤害源实例比对）
+        Player windowed = DamageAttributionWindow.get(target, source);
         if (windowed != null) {
             return windowed;
         }
@@ -208,12 +251,8 @@ public class ExecuteDamageHandler {
             return null;
         }
 
-        ResourceKey<DamageType> magicType =
-                target.damageSources().magic().typeHolder().unwrapKey().orElse(null);
-
-        if (damageType == ModDamageTypes.BURN_DAMAGE
-                || (damageType.equals(magicType) && BurnManager.isBurnApplying(target))) {
-            // 灼烧（两段式：灼烧伤害源半份 + 施加中窗口内的 magic 半份）
+        if (damageType == ModDamageTypes.BURN_DAMAGE || BurnManager.isBurnApplying(target, source)) {
+            // 灼烧（两段式：灼烧伤害源半份 + 施加窗口内的 magic 半份）
             return toPlayer(BurnManager.getCurrentBurnInitiator(target));
         }
 

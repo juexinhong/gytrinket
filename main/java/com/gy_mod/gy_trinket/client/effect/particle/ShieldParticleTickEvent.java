@@ -1,6 +1,15 @@
 package com.gy_mod.gy_trinket.client.effect.particle;
 
+import net.minecraft.client.Minecraft;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraftforge.common.MinecraftForge;
+import net.minecraftforge.event.entity.EntityLeaveLevelEvent;
+import net.minecraftforge.event.level.LevelEvent;
+import com.gy_mod.gy_trinket.core.ghost_fuselage.GhostFuselageClientData;
+import com.gy_mod.gy_trinket.client.effect.energywave.EnergyWaveVisualManager;
+import com.gy_mod.gy_trinket.client.attack_mode.charged_attack.ChargedSweepRenderer;
+import com.gy_mod.gy_trinket.client.explosion.SimulatedExplosionFXRenderer;
+import com.gy_mod.gy_trinket.core.attack_mode.electric_discharge.client.LightningRenderManager;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 
@@ -11,24 +20,36 @@ public class ShieldParticleTickEvent {
 
     public static void init() {
         MinecraftForge.EVENT_BUS.addListener(ShieldParticleTickEvent::onClientTick);
-        MinecraftForge.EVENT_BUS.addListener(ShieldParticleTickEvent::unloadEffects);
+        MinecraftForge.EVENT_BUS.addListener(ShieldParticleTickEvent::leaveEntity);
+        MinecraftForge.EVENT_BUS.addListener(ShieldParticleTickEvent::unload);
     }
 
     @SubscribeEvent
     public static void onClientTick(TickEvent.ClientTickEvent event) {
         if (event.phase != TickEvent.Phase.END) return;
-        if (freezeAging) {
+        if (freezeAging || Minecraft.getInstance().isPaused()) {
             return;
         }
         ShieldParticleTimerManager.getInstance().tick();
         ShieldParticleRenderManager.getInstance().tick();
     }
+    private static void leaveEntity(EntityLeaveLevelEvent event) {
+        if (event.getLevel().isClientSide() && event.getEntity() instanceof LivingEntity living) {
+            ShieldParticleRenderManager.getInstance().forgetEntity(living.getId());
+            GhostFuselageClientData.setStealthProgress(living.getId(), 0);
+        }
+    }
 
-    private static void unloadEffects(net.minecraftforge.event.level.LevelEvent.Unload event) {
+    private static void unload(LevelEvent.Unload event) {
         if (!event.getLevel().isClientSide()) return;
-        com.gy_mod.gy_trinket.client.effect.energywave.EnergyWaveVisualManager.clear();
+        ShieldParticleRenderManager.getInstance().clear();
+        GhostFuselageClientData.clearAll();
+        EnergyWaveVisualManager.clear();
         com.gy_mod.gy_trinket.client.effect.reflectshield.ReflectShieldVisualManager.clear();
         com.gy_mod.gy_trinket.core.entity.construct.drone.client.renderer.DroneBulletTrailManager.clear();
         com.gy_mod.gy_trinket.client.effect.WorldEffectRender.clear();
+        LightningRenderManager.clear();
+        SimulatedExplosionFXRenderer.clear();
+        ChargedSweepRenderer.clear();
     }
 }

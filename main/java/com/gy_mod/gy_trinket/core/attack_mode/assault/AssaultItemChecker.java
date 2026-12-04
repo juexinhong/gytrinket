@@ -1,5 +1,7 @@
 package com.gy_mod.gy_trinket.core.attack_mode.assault;
 
+import net.minecraft.server.level.ServerPlayer;
+import com.gy_mod.gy_trinket.event.LightPointStoreSyncHandler;
 import com.gy_mod.gy_trinket.config.Config;
 import com.gy_mod.gy_trinket.core.attack_mode.AttackModeManager;
 import com.gy_mod.gy_trinket.core.attribute.AttributeManager;
@@ -42,7 +44,12 @@ public class AssaultItemChecker {
         AssaultManager.setHasAssault(playerUUID, hasAssault);
         com.gy_mod.gy_trinket.core.attack_mode.charged_attack.ChargedAttackManager.setHasChargedAttack(playerUUID, hasChargedAttack);
 
+        var previous = AttackModeManager.getPlayerModes(playerUUID);
+        boolean inputChanged = previous.hasAssault != hasAssault || previous.hasChargedAttack != hasChargedAttack;
         updateCoordinatorModes(playerUUID, hasBurstFire, hasAssault, hasChargedAttack, hasElectricDischarge);
+        if (inputChanged && player instanceof ServerPlayer serverPlayer) {
+            LightPointStoreSyncHandler.sendAttackInputModes(serverPlayer);
+        }
     }
 
     private static void updateCoordinatorModes(UUID playerUUID, boolean hasBurst, boolean hasAssault, boolean hasCharged, boolean hasElectric) {

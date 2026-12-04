@@ -16,13 +16,27 @@ public class ModItems {
     public static final RegistryObject<Item> GUARDIAN = ITEMS.register("guardian", () -> new Item(new Item.Properties())); // 哨卫机身
     public static final RegistryObject<Item> SWARM_MODULE = ITEMS.register("mothership_body", () -> new Item(new Item.Properties())); // 母舰机身
     public static final RegistryObject<Item> GHOST_FUSELAGE = ITEMS.register("ghost_fuselage", () -> new Item(new Item.Properties())); // 幽灵机身
+    public static final RegistryObject<Item> ARCHITECT_FUSELAGE = ITEMS.register("architect_fuselage", () -> new Item(new Item.Properties())); // 缔造机身
+    public static final RegistryObject<Item> TURRET_MODULE = ITEMS.register("turret_module", () -> new Item(new Item.Properties())); // 炮台模块
+    public static final RegistryObject<Item> TURRET_POINT_DEFENSE_MODULE = ITEMS.register("turret_point_defense_module", () -> new Item(new Item.Properties())); // 据点防守模块
+    public static final RegistryObject<Item> TURRET_WAR_MACHINE_MODULE = ITEMS.register("turret_war_machine_module", () -> new Item(new Item.Properties())); // 战争机器模块
+    public static final RegistryObject<Item> TURRET_COUNTER_ARTILLERY_MODULE = ITEMS.register("turret_counter_artillery_module", () -> new Item(new Item.Properties())); // 炮火反制模块
+    public static final RegistryObject<Item> PORTABLE_TURRET_PACK = ITEMS.register("portable_turret_pack",
+            () -> new PortableTurretPackItem(new Item.Properties().stacksTo(1))); // 便携炮台包装
+    public static final RegistryObject<Item> EMPTY_PORTABLE_TURRET_PACK = ITEMS.register("empty_portable_turret_pack",
+            () -> new EmptyPortableTurretPackItem(new Item.Properties().stacksTo(16))); // 空便携炮台包装
+    public static final RegistryObject<Item> TURRET_PART = ITEMS.register("turret_part", () -> new Item(new Item.Properties())); // 炮台零件
+    public static final RegistryObject<Item> TURRET_POINT_DEFENSE_PART = ITEMS.register("turret_point_defense_part", () -> new Item(new Item.Properties())); // 据点防守零件
+    public static final RegistryObject<Item> TURRET_WAR_MACHINE_PART = ITEMS.register("turret_war_machine_part", () -> new Item(new Item.Properties())); // 战争机器零件
+    public static final RegistryObject<Item> TURRET_COUNTER_ARTILLERY_PART = ITEMS.register("turret_counter_artillery_part", () -> new Item(new Item.Properties())); // 炮火反制零件
+
     public static final RegistryObject<Item> ENGINEERING_FUSELAGE = ITEMS.register("engineering_fuselage", () -> new Item(new Item.Properties())); // 工程机身
 
     // 基础护盾物品
-    public static final RegistryObject<Item> SHIELD_GY = ITEMS.register("shield_gy", () -> new Item(new Item.Properties())); // 基础护盾
-    public static final RegistryObject<Item> SHIELD_GY1 = ITEMS.register("shield_gy1", () -> new Item(new Item.Properties())); // 基础护盾+
-    public static final RegistryObject<Item> SHIELD_GY2 = ITEMS.register("shield_gy2", () -> new Item(new Item.Properties())); // 基础护盾++
-    public static final RegistryObject<Item> SHIELD_GY3 = ITEMS.register("shield_gy3", () -> new Item(new Item.Properties())); // 基础护盾+++
+    public static final RegistryObject<Item> SHIELD_GY = ITEMS.register("shield_gy", () -> new ExpeditionStackItem(new Item.Properties())); // 基础护盾
+    public static final RegistryObject<Item> SHIELD_GY1 = ITEMS.register("shield_gy1", () -> new ExpeditionStackItem(new Item.Properties())); // 基础护盾+
+    public static final RegistryObject<Item> SHIELD_GY2 = ITEMS.register("shield_gy2", () -> new ExpeditionStackItem(new Item.Properties())); // 基础护盾++
+    public static final RegistryObject<Item> SHIELD_GY3 = ITEMS.register("shield_gy3", () -> new ExpeditionStackItem(new Item.Properties())); // 基础护盾+++
 
     // 光环护盾物品
     public static final RegistryObject<Item> SHIELD_AURA_RING = ITEMS.register("shield_aura_ring", () -> new Item(new Item.Properties())); // 光环护盾
@@ -96,7 +110,7 @@ public class ModItems {
 
     // 协同物品
     public static final RegistryObject<Item> EFFICIENCY_MODULE = ITEMS.register("efficiency_module", () -> new Item(new Item.Properties())); // 效率模块
-    public static final RegistryObject<Item> TRANSFORMATION_MODULE = ITEMS.register("transformation_module", () -> new Item(new Item.Properties())); // 转化模块
+    public static final RegistryObject<Item> TRANSFORMATION_MODULE = ITEMS.register("transformation_module", () -> new ExpeditionStackItem(new Item.Properties())); // 转化模块
     public static final RegistryObject<Item> BINARY_PROTOCOL_MODULE = ITEMS.register("binary_protocol_module", () -> new Item(new Item.Properties())); // 二原协议模块
     
     // 攻击速度物品

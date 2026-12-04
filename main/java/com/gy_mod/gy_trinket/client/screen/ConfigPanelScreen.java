@@ -51,6 +51,7 @@ public class ConfigPanelScreen extends AbstractPanelScreen {
     private boolean hoveredAddBtn = false;
     private boolean hoveredRemoveBtn = false;
     private ItemStack hoveredItemStack = ItemStack.EMPTY;
+    private String hoveredText;
 
     private int selectedItemIndex = -1;
     private String editingAttrName = null;
@@ -160,28 +161,27 @@ public class ConfigPanelScreen extends AbstractPanelScreen {
     @Override
     protected void init() {
         super.init();
-        initPanelSize(400, 300, 20, 40);
+        initPanelSize(400, 300, 20, 46);
 
         int btnY = panelY + panelHeight + 5;
-        this.addRenderableWidget(SciFiButton.create(
-                Component.translatable("screen.gytrinket.add_item"),
-                button -> openAddItemInput()
-        ).bounds(panelX + 5, btnY, 80, 16).renderer(renderer).build());
-
-        this.addRenderableWidget(SciFiButton.create(
+        List<Component> labels = List.of(Component.translatable("screen.gytrinket.add_item"),
                 Component.translatable("screen.gytrinket.reset_defaults"),
-                button -> NetworkHandler.INSTANCE.sendToServer(new ConfigResetMessage())
-        ).bounds(panelX + 90, btnY, 80, 16).renderer(renderer).build());
-
-        this.addRenderableWidget(SciFiButton.create(
-                Component.translatable("screen.gytrinket.config_entries"),
-                button -> NetworkHandler.INSTANCE.sendToServer(new ConfigValuesRequestMessage())
-        ).bounds(panelX + 175, btnY, 80, 16).renderer(renderer).build());
-
-        this.addRenderableWidget(SciFiButton.create(
-                Component.translatable("screen.gytrinket.back"),
-                button -> Minecraft.getInstance().setScreen(parentScreen)
-        ).bounds(panelX + panelWidth - 85, btnY, 80, 16).renderer(renderer).build());
+                Component.translatable("screen.gytrinket.config_entries"), Component.translatable("screen.gytrinket.back"));
+        List<net.minecraft.client.gui.components.Button.OnPress> actions = List.of(
+                button -> openAddItemInput(), button -> NetworkHandler.INSTANCE.sendToServer(new ConfigResetMessage()),
+                button -> NetworkHandler.INSTANCE.sendToServer(new ConfigValuesRequestMessage()),
+                button -> Minecraft.getInstance().setScreen(parentScreen));
+        int[] preferredWidths = labels.stream().mapToInt(label -> Math.max(48, font.width(label) + 8)).toArray();
+        int total = Arrays.stream(preferredWidths).sum();
+        int budget = panelWidth - 25;
+        int x = panelX + 5;
+        for (int i = 0; i < labels.size(); i++) {
+            int width = total > budget ? preferredWidths[i] * budget / total : preferredWidths[i];
+            int buttonX = i == labels.size() - 1 ? panelX + panelWidth - 5 - width : x;
+            this.addRenderableWidget(SciFiButton.create(labels.get(i), actions.get(i))
+                    .bounds(buttonX, btnY, width, 16).renderer(renderer).build());
+            x += width + 5;
+        }
     }
 
     /** 打开护盾类型选择器：以当前物品的护盾类型为初始选择 */
@@ -830,24 +830,25 @@ public class ConfigPanelScreen extends AbstractPanelScreen {
         return text;
     }
 
-    /** 状态行可用右边界（面板右边距 - 滑块占位，滚动条显示时预留放大 4 倍） */
-    private int statusLineAvailX() {
-        return panelX + panelWidth - 8 - (scrollBar.needsScrollbar() ? 28 : 0);
+    private int attributeRight() {
+        return panelX + panelWidth - 27;
     }
 
     /** 状态行是否换行：特殊机制文本 + 护盾类型按钮超出面板可用宽度（含右侧滑块预留）时，护盾类型按钮换到下一行 */
     private boolean isStatusWrap(String statusText, String shieldTypeText) {
         int attrX = panelX + 28;
-        return attrX + font.width(statusText) + 12 + font.width(shieldTypeText) > statusLineAvailX();
+        return attrX + font.width(statusText) + 12 + font.width(shieldTypeText) > attributeRight();
     }
 
     /** 文本超宽时按宽度截断并追加省略号（防止机制文本自身溢出到滑块区域） */
     private String truncateToWidth(String text, int maxWidth) {
-        if (font.width(text) <= maxWidth) {
-            return text;
-        }
-        String trimmed = font.plainSubstrByWidth(text, Math.max(1, maxWidth - font.width("…")));
-        return trimmed + "…";
+        return ScreenUtils.fitText(font, text, maxWidth);
+    }
+
+    private String attributeCellText(CompoundTag attr) {
+        String name = attr.getString("name");
+        String value = isEditing && name.equals(editingAttrName) ? editingValue + "_" : formatValue(attr.getDouble("value"));
+        return Component.translatable("tooltip.gytrinket.attr." + name).getString() + "=" + value;
     }
 
     private int calcRowHeight(int itemIndex) {
@@ -869,21 +870,15 @@ public class ConfigPanelScreen extends AbstractPanelScreen {
         }
 
         int attrCellMaxWidth = panelWidth - 55;
-        int attrX = 0;
+        int usedWidth = 0;
         int attrLines = 1;
         for (int j = 0; j < attrs.size(); j++) {
-            CompoundTag attr = attrs.getCompound(j);
-            String attrName = attr.getString("name");
-            double attrValue = attr.getDouble("value");
-            String attrText = Component.translatable("tooltip.gytrinket.attr." + attrName).getString()
-                    + "=" + formatValue(attrValue);
-            int textWidth = font.width(attrText) + 8;
-            if (attrX + textWidth > attrCellMaxWidth) {
-                attrX = textWidth;
+            int cellWidth = Math.min(attrCellMaxWidth, font.width(attributeCellText(attrs.getCompound(j))) + 8);
+            if (usedWidth + cellWidth > attrCellMaxWidth) {
+                usedWidth = 0;
                 attrLines++;
-            } else {
-                attrX += textWidth;
             }
+            usedWidth += cellWidth + 2;
         }
         return BASE_ROW_HEIGHT + statusLines * ATTR_LINE_HEIGHT + attrLines * ATTR_LINE_HEIGHT + ATTR_LINE_HEIGHT;
     }
@@ -900,18 +895,15 @@ public class ConfigPanelScreen extends AbstractPanelScreen {
     public void render(GuiGraphics guiGraphics, int mouseX, int mouseY, float partialTick) {
         this.renderBackground(guiGraphics);
         renderPanelBackground(guiGraphics, mouseX, mouseY, partialTick);
+        hoveredText = null;
 
-        guiGraphics.drawString(font, Component.translatable("screen.gytrinket.config_panel_title").getString(),
-                panelX + 8, panelY + 6, renderer.getAccentColor());
-
-        if (isDeletingAttr) {
-            guiGraphics.drawString(font, Component.translatable("screen.gytrinket.delete_attr_hint").getString(),
-                    panelX + panelWidth / 2 + 5, panelY + 6, renderer.getDeleteColor());
-        }
-
-        if (isDraggingItem) {
-            guiGraphics.drawString(font, Component.translatable("screen.gytrinket.reorder_hint").getString(),
-                    panelX + panelWidth / 2 + 5, panelY + 6, renderer.getAccentColor());
+        boolean showHint = isDeletingAttr || isDraggingItem;
+        drawFittedText(guiGraphics, Component.translatable("screen.gytrinket.config_panel_title").getString(),
+                panelX + 8, panelY + 6, (showHint ? panelWidth / 2 : panelWidth) - 16, renderer.getAccentColor());
+        if (showHint) {
+            String key = isDraggingItem ? "screen.gytrinket.reorder_hint" : "screen.gytrinket.delete_attr_hint";
+            drawFittedText(guiGraphics, Component.translatable(key).getString(), panelX + panelWidth / 2,
+                    panelY + 6, panelWidth / 2 - 8, isDraggingItem ? renderer.getAccentColor() : renderer.getDeleteColor());
         }
 
         boolean hasOverlay = isSelectingAttr || isAddingItem || isSelectingShieldTypes || isSelectingMechanic || isEditingMechanicValues;
@@ -950,6 +942,8 @@ public class ConfigPanelScreen extends AbstractPanelScreen {
 
         if (!hoveredItemStack.isEmpty() && !hasOverlay) {
             guiGraphics.renderTooltip(font, hoveredItemStack, mouseX, mouseY);
+        } else if (hoveredText != null) {
+            guiGraphics.renderTooltip(font, List.of(Component.literal(hoveredText)), Optional.empty(), mouseX, mouseY);
         }
     }
 
@@ -1018,26 +1012,24 @@ public class ConfigPanelScreen extends AbstractPanelScreen {
                 hoveredItemIndex = i;
             }
 
+            int delX = panelX + panelWidth - 22;
             Item item = BuiltInRegistries.ITEM.get(new ResourceLocation(itemId));
             boolean uiDisabled = itemTag.getBoolean("uiDisabled");
+            String disabledLabel = uiDisabled ? " " + Component.translatable("screen.gytrinket.item_disabled").getString() : "";
             if (item != null) {
                 ItemStack itemStack = new ItemStack(item);
                 guiGraphics.renderItem(itemStack, panelX + 10, y + 1);
                 String itemName = itemStack.getHoverName().getString();
-                if (uiDisabled) {
-                    itemName = itemName + " [已禁用]";
-                }
-                guiGraphics.drawString(font, itemName, panelX + 28, y + 3,
+                drawFittedText(guiGraphics, itemName + disabledLabel, panelX + 28, y + 3, delX - panelX - 32,
                         uiDisabled ? renderer.getHintColor() : renderer.getTextColor());
                 if (mouseInClip && mouseX >= panelX + 10 && mouseX < panelX + 26 && mouseY >= y + 1 && mouseY < y + 17) {
                     hoveredItemStack = itemStack;
                 }
             } else {
-                guiGraphics.drawString(font, uiDisabled ? itemId + " [已禁用]" : itemId, panelX + 10, y + 3,
+                drawFittedText(guiGraphics, itemId + disabledLabel, panelX + 10, y + 3, delX - panelX - 14,
                         uiDisabled ? renderer.getHintColor() : renderer.getTextColor());
             }
 
-            int delX = panelX + panelWidth - 22;
             boolean delHovered = mouseInClip && mouseX >= delX && mouseX < delX + 16
                     && mouseY >= y + 1 && mouseY < y + 13;
             if (delHovered && !isDraggingItem) {
@@ -1058,7 +1050,6 @@ public class ConfigPanelScreen extends AbstractPanelScreen {
                 String statusText = buildStatusMechanicText(itemIdForStatus);
                 int statusColor = isMechanic ? renderer.getValueColor() : renderer.getHintColor();
                 String shieldTypeText = buildShieldTypeText(itemIdForStatus);
-                int shieldTextW = font.width(shieldTypeText);
                 int statusW = font.width(statusText);
 
                 boolean statusWrap = isStatusWrap(statusText, shieldTypeText);
@@ -1072,9 +1063,9 @@ public class ConfigPanelScreen extends AbstractPanelScreen {
                 }
 
                 // 换行时机制文本可能仍超宽（单独顶到滑块），按可用宽度截断加省略号
-                String displayStatus = statusWrap
-                        ? truncateToWidth(statusText, Math.max(10, statusLineAvailX() - attrX))
-                        : statusText;
+                String displayStatus = truncateToWidth(statusText, attributeRight() - attrX);
+                String displayShield = truncateToWidth(shieldTypeText, attributeRight() - shieldTypeX);
+                int shieldTextW = font.width(displayShield);
 
                 // 机制文本悬停可点击（打开该物品的机制数值编辑器）
                 boolean mechBtnHovered = isMechanic && mouseInClip
@@ -1085,6 +1076,7 @@ public class ConfigPanelScreen extends AbstractPanelScreen {
                 if (mechBtnHovered) {
                     hoveredMechanicValuesBtn = true;
                     hoveredItemIndex = i;
+                    if (!displayStatus.equals(statusText)) hoveredText = statusText;
                 }
 
                 // 护盾类型文本（悬停可点击打开选择器，无按钮样式）
@@ -1092,138 +1084,57 @@ public class ConfigPanelScreen extends AbstractPanelScreen {
                 boolean typeBtnHovered = mouseInClip
                         && mouseX >= shieldTypeX - 2 && mouseX < shieldTypeX + shieldTextW + 2
                         && mouseY >= shieldTypeY && mouseY < shieldTypeY + btnH;
-                guiGraphics.drawString(font, shieldTypeText, shieldTypeX, shieldTypeY + 2,
+                guiGraphics.drawString(font, displayShield, shieldTypeX, shieldTypeY + 2,
                         typeBtnHovered ? renderer.getAccentColor() : renderer.getHintColor());
                 if (typeBtnHovered) {
                     hoveredShieldTypeBtn = true;
                     hoveredItemIndex = i;
+                    if (!displayShield.equals(shieldTypeText)) hoveredText = shieldTypeText;
                 }
 
                 // 状态行占位：换行时占 2 行（护盾类型按钮在下一行），后续属性区从状态行之后开始
                 attrY += statusWrap ? 2 * ATTR_LINE_HEIGHT : ATTR_LINE_HEIGHT;
 
                 if (attrs.isEmpty()) {
-                    if (!isSelectingAttr && !isEditing && !isDeletingAttr) {
-                        guiGraphics.drawString(font,
-                                Component.translatable("screen.gytrinket.no_attributes").getString(),
-                                attrX, attrY + 2, renderer.getHintColor());
-
-                        String addText = hasShiftDown()
-                                ? Component.translatable("screen.gytrinket.add_mechanic").getString() : "[+]";
-                        int hintWidth = font.width(Component.translatable("screen.gytrinket.no_attributes").getString());
-                        int btnX = attrX + hintWidth + 8;
-                        int btnY = attrY;
-                        if (btnY < contentBottom) {
-                            boolean addHovered = mouseInClip && mouseX >= btnX && mouseX < btnX + font.width(addText) + 6
-                                    && mouseY >= btnY && mouseY < btnY + ATTR_LINE_HEIGHT - 1;
-                            guiGraphics.drawString(font, addText, btnX + 3, btnY + 2, addHovered ? renderer.getAccentColor() : renderer.getHintColor());
-                            if (addHovered) {
-                                hoveredAddBtn = true;
-                                hoveredItemIndex = i;
-                            }
-                        }
-
-                        String removeText = hasShiftDown()
-                                ? Component.translatable("screen.gytrinket.remove_mechanic").getString() : "[-]";
-                        int remBtnX = btnX + font.width(addText) + 8;
-                        int remBtnY = attrY;
-                        if (remBtnY < contentBottom) {
-                            boolean remHovered = mouseInClip && mouseX >= remBtnX && mouseX < remBtnX + font.width(removeText) + 6
-                                    && mouseY >= remBtnY && mouseY < remBtnY + ATTR_LINE_HEIGHT - 1;
-                            guiGraphics.drawString(font, removeText, remBtnX + 3, remBtnY + 2, remHovered ? renderer.getDeleteColor() : renderer.getHintColor());
-                            if (remHovered) {
-                                hoveredRemoveBtn = true;
-                                hoveredItemIndex = i;
-                            }
-                        }
+                    if (!isEditing && !isDeletingAttr) {
+                        drawFittedText(guiGraphics, Component.translatable("screen.gytrinket.no_attributes").getString(),
+                                attrX, attrY + 2, attrCellMaxWidth, renderer.getHintColor());
                     }
-                } else {
-                    for (int j = 0; j < attrs.size(); j++) {
+                }
+                for (int j = 0; j < attrs.size() && attrY < contentBottom; j++) {
+                    CompoundTag attr = attrs.getCompound(j);
+                    String attrText = attributeCellText(attr);
+                    int cellWidth = Math.min(attrCellMaxWidth, font.width(attrText) + 8);
+                    if (attrX + cellWidth > attributeRight()) {
+                        attrX = panelX + 28;
+                        attrY += ATTR_LINE_HEIGHT;
                         if (attrY >= contentBottom) break;
-                        CompoundTag attr = attrs.getCompound(j);
-                        String attrName = attr.getString("name");
-                        double attrValue = attr.getDouble("value");
-                        String attrText = Component.translatable("tooltip.gytrinket.attr." + attrName).getString()
-                                + "=" + formatValue(attrValue);
-                        int textWidth = font.width(attrText) + 8;
-
-                        if (isEditing && j == findAttrIndex(attrs, editingAttrName)) {
-                            String displayName = Component.translatable("tooltip.gytrinket.attr." + attrName).getString();
-                            String editText = displayName + "=" + editingValue + "_";
-                            int editTextWidth = font.width(editText) + 8;
-                            if (editTextWidth > textWidth) {
-                                textWidth = editTextWidth;
-                            }
-                        }
-
-                        if (attrX + textWidth > panelX + attrCellMaxWidth + 28) {
-                            attrX = panelX + 28;
-                            attrY += ATTR_LINE_HEIGHT;
-                            if (attrY >= contentBottom) break;
-                        }
-
-                        boolean attrHovered = mouseInClip
-                                && mouseX >= attrX && mouseX < attrX + textWidth
-                                && mouseY >= attrY && mouseY < attrY + ATTR_LINE_HEIGHT - 1;
-
-                        renderer.drawAttrCell(guiGraphics, attrX, attrY, textWidth, ATTR_LINE_HEIGHT - 1, attrHovered, isDeletingAttr);
-
-                        if (attrHovered) {
-                            hoveredAttrIndex = j;
-                            hoveredItemIndex = i;
-                        }
-
-                        if (isEditing && j == findAttrIndex(attrs, editingAttrName)) {
-                            String displayName = Component.translatable("tooltip.gytrinket.attr." + attrName).getString();
-                            String editText = displayName + "=" + editingValue + "_";
-                            guiGraphics.drawString(font, editText, attrX + 4, attrY + 2, renderer.getValueColor());
-                        } else if (isDeletingAttr) {
-                            guiGraphics.drawString(font, attrText, attrX + 4, attrY + 2,
-                                    attrHovered ? renderer.getDeleteColor() : renderer.getHintColor());
-                        } else {
-                            guiGraphics.drawString(font, attrText, attrX + 4, attrY + 2, renderer.getValueColor());
-                        }
-
-                        attrX += textWidth + 2;
                     }
 
-                    if (!isSelectingAttr && !isEditing && !isDeletingAttr) {
-                        String addText = hasShiftDown()
-                                ? Component.translatable("screen.gytrinket.add_mechanic").getString() : "[+]";
-                        int btnX = attrX + 2;
-                        int btnY = attrY;
-                        if (btnX + font.width(addText) + 6 > panelX + panelWidth - 25) {
-                            btnX = panelX + 28;
-                            btnY += ATTR_LINE_HEIGHT;
-                        }
-                        if (btnY < contentBottom) {
-                            boolean addHovered = mouseInClip && mouseX >= btnX && mouseX < btnX + font.width(addText) + 6
-                                    && mouseY >= btnY && mouseY < btnY + ATTR_LINE_HEIGHT - 1;
-                            guiGraphics.drawString(font, addText, btnX + 3, btnY + 2, addHovered ? renderer.getAccentColor() : renderer.getHintColor());
-                            if (addHovered) {
-                                hoveredAddBtn = true;
-                                hoveredItemIndex = i;
-                            }
-                        }
-
-                        String removeText = hasShiftDown()
-                                ? Component.translatable("screen.gytrinket.remove_mechanic").getString() : "[-]";
-                        int remBtnX = btnX + font.width(addText) + 8;
-                        int remBtnY = btnY;
-                        if (remBtnX + font.width(removeText) + 6 > panelX + panelWidth - 25) {
-                            remBtnX = panelX + 28;
-                            remBtnY += ATTR_LINE_HEIGHT;
-                        }
-                        if (remBtnY < contentBottom) {
-                            boolean remHovered = mouseInClip && mouseX >= remBtnX && mouseX < remBtnX + font.width(removeText) + 6
-                                    && mouseY >= remBtnY && mouseY < remBtnY + ATTR_LINE_HEIGHT - 1;
-                            guiGraphics.drawString(font, removeText, remBtnX + 3, remBtnY + 2, remHovered ? renderer.getDeleteColor() : renderer.getHintColor());
-                            if (remHovered) {
-                                hoveredRemoveBtn = true;
-                                hoveredItemIndex = i;
-                            }
-                        }
+                    boolean attrHovered = mouseInClip && mouseX >= attrX && mouseX < attrX + cellWidth
+                            && mouseY >= attrY && mouseY < attrY + ATTR_LINE_HEIGHT - 1;
+                    renderer.drawAttrCell(guiGraphics, attrX, attrY, cellWidth, ATTR_LINE_HEIGHT - 1, attrHovered, isDeletingAttr);
+                    if (attrHovered) {
+                        hoveredAttrIndex = j;
+                        hoveredItemIndex = i;
+                        if (font.width(attrText) > cellWidth - 8) hoveredText = attrText;
                     }
+
+                    int color = isDeletingAttr ? (attrHovered ? renderer.getDeleteColor() : renderer.getHintColor())
+                            : renderer.getValueColor();
+                    String shownText = attrText;
+                    if (font.width(attrText) > cellWidth - 8) {
+                        int separator = attrText.lastIndexOf('=');
+                        String shownValue = font.plainSubstrByWidth(attrText.substring(separator), (cellWidth - 8) * 2 / 3, true);
+                        shownText = truncateToWidth(attrText.substring(0, separator), cellWidth - 8 - font.width(shownValue)) + shownValue;
+                    }
+                    drawText(guiGraphics, shownText, attrX + 4, attrY + 2, color);
+                    attrX += cellWidth + 2;
+                }
+
+                int actionY = attrY + ATTR_LINE_HEIGHT;
+                if (!isSelectingAttr && !isEditing && !isDeletingAttr && actionY < contentBottom) {
+                    renderAttributeActions(guiGraphics, i, panelX + 28, actionY, attrCellMaxWidth, mouseX, mouseY, mouseInClip);
                 }
             }
 
@@ -1236,8 +1147,8 @@ public class ConfigPanelScreen extends AbstractPanelScreen {
         }
 
         if (itemConfigData.isEmpty()) {
-            guiGraphics.drawString(font, Component.translatable("screen.gytrinket.no_config_items").getString(),
-                    panelX + 15, contentY, renderer.getHintColor());
+            drawFittedText(guiGraphics, Component.translatable("screen.gytrinket.no_config_items").getString(),
+                    panelX + 15, contentY, panelWidth - 30, renderer.getHintColor());
         }
 
         guiGraphics.disableScissor();
@@ -1269,6 +1180,28 @@ public class ConfigPanelScreen extends AbstractPanelScreen {
         return Math.max(0, Math.min(targetIdx, itemConfigData.size() - 1));
     }
 
+    private void renderAttributeActions(GuiGraphics graphics, int itemIndex, int x, int y, int width,
+                                        int mouseX, int mouseY, boolean mouseInClip) {
+        boolean shift = hasShiftDown();
+        String addLabel = shift ? Component.translatable("screen.gytrinket.add_mechanic").getString() : "[+]";
+        String removeLabel = shift ? Component.translatable("screen.gytrinket.remove_mechanic").getString() : "[-]";
+        String add = truncateToWidth(addLabel, (width - 8) / 2);
+        String remove = truncateToWidth(removeLabel, width - 8 - font.width(add));
+        int removeX = x + font.width(add) + 8;
+        boolean onLine = mouseInClip && mouseY >= y && mouseY < y + ATTR_LINE_HEIGHT - 1;
+        boolean addHovered = onLine && mouseX >= x - 2 && mouseX < x + font.width(add) + 2;
+        boolean removeHovered = onLine && mouseX >= removeX - 2 && mouseX < removeX + font.width(remove) + 2;
+        drawText(graphics, add, x, y + 2, addHovered ? renderer.getAccentColor() : renderer.getHintColor());
+        drawText(graphics, remove, removeX, y + 2, removeHovered ? renderer.getDeleteColor() : renderer.getHintColor());
+        if (addHovered || removeHovered) {
+            hoveredAddBtn = addHovered;
+            hoveredRemoveBtn = removeHovered;
+            hoveredItemIndex = itemIndex;
+            if (addHovered && !add.equals(addLabel)) hoveredText = addLabel;
+            if (removeHovered && !remove.equals(removeLabel)) hoveredText = removeLabel;
+        }
+    }
+
     private void renderDraggedRow(GuiGraphics guiGraphics, int mouseX, int mouseY, int contentY, int contentBottom) {
         CompoundTag itemTag = itemConfigData.getCompound(dragFromIndex);
         String itemId = itemTag.getString("itemId");
@@ -1284,9 +1217,9 @@ public class ConfigPanelScreen extends AbstractPanelScreen {
             ItemStack itemStack = new ItemStack(item);
             guiGraphics.renderItem(itemStack, panelX + 10, dragY + 1);
             String itemName = itemStack.getHoverName().getString();
-            guiGraphics.drawString(font, itemName, panelX + 28, dragY + 3, renderer.getTextColor());
+            drawFittedText(guiGraphics, itemName, panelX + 28, dragY + 3, panelWidth - 36, renderer.getTextColor());
         } else {
-            guiGraphics.drawString(font, itemId, panelX + 10, dragY + 3, renderer.getTextColor());
+            drawFittedText(guiGraphics, itemId, panelX + 10, dragY + 3, panelWidth - 18, renderer.getTextColor());
         }
 
         guiGraphics.fill(panelX + 5, dragY, panelX + panelWidth - 5, dragY + 2, renderer.getAccentColor());
@@ -1302,8 +1235,8 @@ public class ConfigPanelScreen extends AbstractPanelScreen {
         renderer.drawOverlayBackground(guiGraphics, overlayX, overlayY, overlayW, overlayH);
         renderer.drawOverlayBorder(guiGraphics, overlayX, overlayY, overlayW, overlayH);
 
-        guiGraphics.drawString(font, Component.translatable("screen.gytrinket.select_attribute").getString(),
-                overlayX + 5, overlayY + 5, renderer.getAccentColor());
+        drawFittedText(guiGraphics, Component.translatable("screen.gytrinket.select_attribute").getString(),
+                overlayX + 5, overlayY + 5, overlayW - 10, renderer.getAccentColor());
 
         Set<String> existingAttrs = getExistingAttrs(selectedItemIndex);
 
@@ -1319,19 +1252,17 @@ public class ConfigPanelScreen extends AbstractPanelScreen {
             boolean hovered = mouseX >= overlayX + 5 && mouseX < overlayX + overlayW - 5
                     && mouseY >= listY && mouseY < listY + 10;
 
-            if (alreadyHas) {
-                guiGraphics.drawString(font, displayName, overlayX + 8, listY, renderer.getHintColor());
-                if (hovered) {
-                    guiGraphics.drawString(font, " *", overlayX + 8 + font.width(displayName), listY, renderer.getHintColor());
-                }
-            } else {
-                guiGraphics.drawString(font, displayName, overlayX + 8, listY, hovered ? renderer.getValueColor() : renderer.getTextColor());
-            }
+            String marker = alreadyHas && hovered ? " *" : "";
+            String shownName = truncateToWidth(displayName, overlayW - 16 - font.width(marker));
+            drawText(guiGraphics, shownName + marker, overlayX + 8, listY,
+                    alreadyHas ? renderer.getHintColor() : (hovered ? renderer.getValueColor() : renderer.getTextColor()));
+            if (hovered && !shownName.equals(displayName)) hoveredText = displayName;
             listY += 10;
         }
 
         if (allAttributeNames.isEmpty()) {
-            guiGraphics.drawString(font, Component.translatable("screen.gytrinket.no_attributes_registered").getString(), overlayX + 8, listY, renderer.getHintColor());
+            drawFittedText(guiGraphics, Component.translatable("screen.gytrinket.no_attributes_registered").getString(),
+                    overlayX + 8, listY, overlayW - 16, renderer.getHintColor());
         }
     }
 
@@ -1344,10 +1275,10 @@ public class ConfigPanelScreen extends AbstractPanelScreen {
         renderer.drawOverlayBackground(guiGraphics, overlayX, overlayY, overlayW, overlayH);
         renderer.drawOverlayBorder(guiGraphics, overlayX, overlayY, overlayW, overlayH);
 
-        guiGraphics.drawString(font, Component.translatable("screen.gytrinket.add_item_prompt").getString(),
-                overlayX + 8, overlayY + 8, renderer.getAccentColor());
-        guiGraphics.drawString(font, Component.translatable("screen.gytrinket.add_item_hint").getString(),
-                overlayX + 8, overlayY + overlayH - 10, renderer.getHintColor());
+        drawFittedText(guiGraphics, Component.translatable("screen.gytrinket.add_item_prompt").getString(),
+                overlayX + 8, overlayY + 8, overlayW - 16, renderer.getAccentColor());
+        drawFittedText(guiGraphics, Component.translatable("screen.gytrinket.add_item_hint").getString(),
+                overlayX + 8, overlayY + overlayH - 10, overlayW - 16, renderer.getHintColor());
 
         if (addingItemEditBox != null) {
             addingItemEditBox.render(guiGraphics, 0, 0, 0);
@@ -1360,7 +1291,7 @@ public class ConfigPanelScreen extends AbstractPanelScreen {
             boolean selected = i == addingSuggestionIndex;
             guiGraphics.fill(listX - 2, listY + i * 9 - 1, listX + overlayW - 18, listY + i * 9 + 8,
                     selected ? 0xFF2A4A8A : 0x80121A2E);
-            guiGraphics.drawString(font, addingSuggestions.get(i), listX, listY + i * 9,
+            drawFittedText(guiGraphics, addingSuggestions.get(i), listX, listY + i * 9, overlayW - 16,
                     selected ? renderer.getValueColor() : renderer.getTextColor());
         }
     }
@@ -1375,8 +1306,8 @@ public class ConfigPanelScreen extends AbstractPanelScreen {
         renderer.drawOverlayBackground(guiGraphics, overlayX, overlayY, overlayW, overlayH);
         renderer.drawOverlayBorder(guiGraphics, overlayX, overlayY, overlayW, overlayH);
 
-        guiGraphics.drawString(font, Component.translatable("screen.gytrinket.select_shield_types").getString(),
-                overlayX + 5, overlayY + 5, renderer.getAccentColor());
+        drawFittedText(guiGraphics, Component.translatable("screen.gytrinket.select_shield_types").getString(),
+                overlayX + 5, overlayY + 5, overlayW - 10, renderer.getAccentColor());
 
         Map<String, Boolean> allTypes = DefsManager.clientShieldTypes();
         int listY = overlayY + 18;
@@ -1391,18 +1322,21 @@ public class ConfigPanelScreen extends AbstractPanelScreen {
             String displayName = getShieldTypeDisplayName(typeName);
             String text = (selected ? "[√] " : "[ ] ") + displayName;
 
-            guiGraphics.drawString(font, text, overlayX + 8, listY,
+            drawFittedText(guiGraphics, text, overlayX + 8, listY, overlayW - 16,
                     hovered ? renderer.getValueColor() : (selected ? renderer.getValueColor() : renderer.getTextColor()));
 
             listY += 11;
         }
         if (allTypes.isEmpty()) {
-            guiGraphics.drawString(font, Component.translatable("screen.gytrinket.no_shield_types").getString(),
-                    overlayX + 8, listY, renderer.getHintColor());
+            drawFittedText(guiGraphics, Component.translatable("screen.gytrinket.no_shield_types").getString(),
+                    overlayX + 8, listY, overlayW - 16, renderer.getHintColor());
         }
 
         // 底部"编辑数值"按钮：进入所选护盾类型的物品级数值编辑器（未选中任何类型时置灰）
-        String editText = Component.translatable("screen.gytrinket.shield_types_edit_values").getString();
+        String saveText = truncateToWidth(Component.translatable("screen.gytrinket.shield_types_save").getString(), (overlayW - 22) / 2);
+        int saveX = overlayX + overlayW - 8 - font.width(saveText);
+        String editText = truncateToWidth(Component.translatable("screen.gytrinket.shield_types_edit_values").getString(),
+                saveX - overlayX - 14);
         int editX = overlayX + 8;
         int editY = overlayY + overlayH - 24;
         boolean canEdit = !shieldTypeSelection.isEmpty();
@@ -1413,8 +1347,7 @@ public class ConfigPanelScreen extends AbstractPanelScreen {
                         : renderer.getHintColor());
 
         // 底部"保存"按钮：应用类型/兼容选择（与数值编辑器的保存操作统一；Enter 等效）
-        String saveText = Component.translatable("screen.gytrinket.shield_types_save").getString();
-        int saveX = overlayX + overlayW - 8 - font.width(saveText);
+
         hoveredShieldTypeSaveBtn = mouseX >= saveX - 2 && mouseX < saveX + font.width(saveText) + 2
                 && mouseY >= editY - 2 && mouseY < editY + 11;
         guiGraphics.drawString(font, saveText, saveX, editY,
@@ -1425,18 +1358,53 @@ public class ConfigPanelScreen extends AbstractPanelScreen {
                 overlayX + 8, overlayY + overlayH - 12, renderer.getHintColor());
     }
 
-    /** 特殊机制数值编辑器 overlay：机制集合 tab 切换 + 参数行点击编辑 + 重置/保存 */
-    /** 特殊机制数值编辑器 overlay 宽度：随机制 tab 总宽自适应（多个机制时加宽，避免 tab 超出边框） */
     private int mechanicValuesOverlayWidth() {
-        List<String> sets = DefsManager.clientSpecialMechanicSets(mechanicValuesItemId);
-        int tabsWidth = 10; // 左缘 5 + 留白
-        for (String set : sets) {
-            String label = "[" + DefsManager.clientMechanicDisplayName(set) + "]";
-            tabsWidth += font.width(label) + 4;
+        return valueOverlayWidth(DefsManager.clientSpecialMechanicSets(mechanicValuesItemId), false);
+    }
+
+    private int valueOverlayWidth(List<String> keys, boolean shield) {
+        int tabsWidth = 10;
+        for (String key : keys) {
+            tabsWidth += font.width(valueTabLabel(key, shield)) + 4;
         }
-        // 至少保持基础宽，最多撑满可用屏幕宽（overlay 相对面板居中，超出面板宽度也可完整显示）
-        int cap = Math.max(MECHANIC_VALUES_OVERLAY_W, this.width - 12);
-        return Math.max(MECHANIC_VALUES_OVERLAY_W, Math.min(tabsWidth + 8, cap));
+        return Math.min(Math.max(MECHANIC_VALUES_OVERLAY_W, tabsWidth), this.width - 12);
+    }
+
+    private String valueTabLabel(String key, boolean shield) {
+        String name = shield ? getShieldTypeDisplayName(key) : DefsManager.clientMechanicDisplayName(key);
+        return "[" + name + "]";
+    }
+
+    private List<ValueTab> valueTabs(List<String> keys, boolean shield, int overlayX, int overlayWidth) {
+        List<ValueTab> tabs = new ArrayList<>();
+        int x = overlayX + 5;
+        int gap = Math.min(4, (overlayWidth - 10) / Math.max(1, 2 * keys.size()));
+        int remaining = overlayWidth - 10 - Math.max(0, keys.size() - 1) * gap;
+        for (int i = 0; i < keys.size(); i++) {
+            String key = keys.get(i);
+            String label = valueTabLabel(key, shield);
+            int width = Math.min(font.width(label), remaining / (keys.size() - i));
+            tabs.add(new ValueTab(key, label, x, width));
+            x += width + gap;
+            remaining -= width;
+        }
+        return tabs;
+    }
+
+    private void renderValueTabs(GuiGraphics graphics, List<ValueTab> tabs, String selected, int y, int mouseX, int mouseY) {
+        for (ValueTab tab : tabs) {
+            boolean hovered = tab.contains(y, mouseX, mouseY);
+            String shown = truncateToWidth(tab.label(), tab.width());
+            drawText(graphics, shown, tab.x(), y, tab.key().equals(selected) ? renderer.getValueColor()
+                    : (hovered ? renderer.getAccentColor() : renderer.getHintColor()));
+            if (hovered && !shown.equals(tab.label())) hoveredText = tab.label();
+        }
+    }
+
+    private record ValueTab(String key, String label, int x, int width) {
+        boolean contains(int y, double mouseX, double mouseY) {
+            return mouseX >= x && mouseX < x + width && mouseY >= y && mouseY < y + 11;
+        }
     }
 
     private void renderMechanicValuesOverlay(GuiGraphics guiGraphics, int mouseX, int mouseY) {
@@ -1448,29 +1416,21 @@ public class ConfigPanelScreen extends AbstractPanelScreen {
         renderer.drawOverlayBackground(guiGraphics, overlayX, overlayY, overlayW, overlayH);
         renderer.drawOverlayBorder(guiGraphics, overlayX, overlayY, overlayW, overlayH);
 
-        guiGraphics.drawString(font, Component.translatable("screen.gytrinket.mechanic_values_title").getString(),
-                overlayX + 5, overlayY + 5, renderer.getAccentColor());
+        drawFittedText(guiGraphics, Component.translatable("screen.gytrinket.mechanic_values_title").getString(),
+                overlayX + 5, overlayY + 5, overlayW - 10, renderer.getAccentColor());
 
         // 机制集合 tab 行：物品声明的多个机制，点击切换编辑目标（各机制的数值互相独立）
         List<String> sets = DefsManager.clientSpecialMechanicSets(mechanicValuesItemId);
-        int tabX = overlayX + 5;
-        for (String set : sets) {
-            String label = "[" + DefsManager.clientMechanicDisplayName(set) + "]";
-            boolean active = set.equals(mechanicValuesSet);
-            boolean tabHovered = mouseX >= tabX && mouseX < tabX + font.width(label)
-                    && mouseY >= overlayY + MECHANIC_VALUES_TAB_Y && mouseY < overlayY + MECHANIC_VALUES_TAB_Y + 11;
-            guiGraphics.drawString(font, label, tabX, overlayY + MECHANIC_VALUES_TAB_Y,
-                    active ? renderer.getValueColor() : (tabHovered ? renderer.getAccentColor() : renderer.getHintColor()));
-            tabX += font.width(label) + 4;
-        }
+        renderValueTabs(guiGraphics, valueTabs(sets, false, overlayX, overlayW),
+                mechanicValuesSet, overlayY + MECHANIC_VALUES_TAB_Y, mouseX, mouseY);
 
         // 参数行：覆盖值高亮；未覆盖显示 Config 默认值（带"默认"标记）
         List<MechanicValueDefs.ParamDef> defs = MechanicValueDefs.getParams(mechanicValuesSet);
         int rowY = overlayY + MECHANIC_VALUES_PARAMS_TOP;
         if (defs.isEmpty()) {
             // 该机制未注册数值参数：明确提示，避免误以为点击无效
-            guiGraphics.drawString(font, Component.translatable("screen.gytrinket.mechanic_values_no_params").getString(),
-                    overlayX + 8, rowY + 4, renderer.getHintColor());
+            drawFittedText(guiGraphics, Component.translatable("screen.gytrinket.mechanic_values_no_params").getString(),
+                    overlayX + 8, rowY + 4, overlayW - 16, renderer.getHintColor());
         }
         for (int idx = 0; idx < defs.size(); idx++) {
             MechanicValueDefs.ParamDef def = defs.get(idx);
@@ -1489,6 +1449,15 @@ public class ConfigPanelScreen extends AbstractPanelScreen {
                 valueColor = renderer.getHintColor();
             }
 
+            // 行尾按钮让位宽度（覆盖行计算；实例化机制无叠/单切换，仅 [重置]）
+            int buttonZone = 0;
+            if (mechanicValuesOverridden.contains(def.key())) {
+                buttonZone = font.width(Component.translatable("screen.gytrinket.mechanic_value_reset_btn").getString());
+                if (!MechanicValueDefs.isInstanceSet(mechanicValuesSet)) {
+                    buttonZone += font.width(stackableLabel(def.key())) + 6;
+                }
+            }
+
             boolean rowHovered = mouseX >= overlayX + 5 && mouseX < overlayX + overlayW - 5
                     && mouseY >= rowY && mouseY < rowY + MECHANIC_VALUES_ROW_H;
             if (rowHovered) {
@@ -1496,8 +1465,8 @@ public class ConfigPanelScreen extends AbstractPanelScreen {
                 guiGraphics.fill(overlayX + 4, rowY - 1, overlayX + overlayW - 4,
                         rowY + MECHANIC_VALUES_ROW_H - 1, 0xFF2A4A8A);
             }
-            guiGraphics.drawString(font, name + "=", overlayX + 8, rowY + 2, renderer.getTextColor());
-            guiGraphics.drawString(font, valueText, overlayX + 10 + font.width(name + "="), rowY + 2, valueColor);
+            drawParameterText(guiGraphics, name, valueText, overlayX + 8, rowY + 2,
+                    overlayW - 22 - buttonZone, valueColor, rowHovered, idx == mechanicValueEditIndex);
 
             // 行尾 [叠/单] 切换 + [重置]：仅已覆盖参数显示（叠 = 多物品求和，单 = 各物品独立比对取最大）
             // 实例化机制（反射护盾/无人机模块）参数按物品独立解析，叠/单无意义，仅显示 [重置]
@@ -1507,8 +1476,7 @@ public class ConfigPanelScreen extends AbstractPanelScreen {
                 int resetX = overlayX + overlayW - 8 - resetW;
                 if (!MechanicValueDefs.isInstanceSet(mechanicValuesSet)) {
                     boolean stackable = mechanicValuesStackable.getOrDefault(def.key(), Boolean.TRUE);
-                    String stackText = Component.translatable(stackable
-                            ? "screen.gytrinket.mechanic_value_stackable" : "screen.gytrinket.mechanic_value_non_stackable").getString();
+                    String stackText = stackableLabel(def.key());
                     int stackX = resetX - font.width(stackText) - 6;
                     boolean stackHovered = mouseX >= stackX - 1 && mouseX < stackX + font.width(stackText) + 1
                             && mouseY >= rowY && mouseY < rowY + MECHANIC_VALUES_ROW_H;
@@ -1547,8 +1515,27 @@ public class ConfigPanelScreen extends AbstractPanelScreen {
     }
 
     /** 护盾类型数值编辑器 overlay：护盾类型 tab 切换 + 参数行点击编辑 + 重置/保存（布局与机制数值编辑器一致） */
+    private String stackableLabel(String key) {
+        boolean stackable = mechanicValuesStackable.getOrDefault(key, Boolean.TRUE);
+        return Component.translatable(stackable ? "screen.gytrinket.mechanic_value_stackable"
+                : "screen.gytrinket.mechanic_value_non_stackable").getString();
+    }
+
+    private void drawParameterText(GuiGraphics graphics, String name, String value, int x, int y,
+                                   int width, int valueColor, boolean hovered, boolean editing) {
+        String shownValue = editing ? font.plainSubstrByWidth(value, Math.max(0, width / 2), true)
+                : truncateToWidth(value, width / 2);
+        String shownName = truncateToWidth(name + "=", width - 2 - font.width(shownValue));
+        drawText(graphics, shownName, x, y, renderer.getTextColor());
+        drawText(graphics, shownValue, x + font.width(shownName) + 2, y, valueColor);
+        if (hovered && !editing && (!shownName.equals(name + "=") || !shownValue.equals(value))) {
+            hoveredText = name + "=" + value;
+        }
+    }
+
     private void renderShieldValuesOverlay(GuiGraphics guiGraphics, int mouseX, int mouseY) {
-        int overlayW = MECHANIC_VALUES_OVERLAY_W;
+        List<String> types = shieldValuesTabTypes();
+        int overlayW = valueOverlayWidth(types, true);
         int overlayH = MECHANIC_VALUES_OVERLAY_H;
         int overlayX = panelX + panelWidth / 2 - overlayW / 2;
         int overlayY = panelY + panelHeight / 2 - overlayH / 2;
@@ -1556,29 +1543,20 @@ public class ConfigPanelScreen extends AbstractPanelScreen {
         renderer.drawOverlayBackground(guiGraphics, overlayX, overlayY, overlayW, overlayH);
         renderer.drawOverlayBorder(guiGraphics, overlayX, overlayY, overlayW, overlayH);
 
-        guiGraphics.drawString(font, Component.translatable("screen.gytrinket.shield_values_title").getString(),
-                overlayX + 5, overlayY + 5, renderer.getAccentColor());
+        drawFittedText(guiGraphics, Component.translatable("screen.gytrinket.shield_values_title").getString(),
+                overlayX + 5, overlayY + 5, overlayW - 10, renderer.getAccentColor());
 
         // 护盾类型 tab 行：物品声明的多个护盾类型，点击切换编辑目标（各类型的数值互相独立）
-        List<String> types = shieldValuesTabTypes();
-        int tabX = overlayX + 5;
-        for (String type : types) {
-            String label = "[" + getShieldTypeDisplayName(type) + "]";
-            boolean active = type.equals(shieldValuesType);
-            boolean tabHovered = mouseX >= tabX && mouseX < tabX + font.width(label)
-                    && mouseY >= overlayY + MECHANIC_VALUES_TAB_Y && mouseY < overlayY + MECHANIC_VALUES_TAB_Y + 11;
-            guiGraphics.drawString(font, label, tabX, overlayY + MECHANIC_VALUES_TAB_Y,
-                    active ? renderer.getValueColor() : (tabHovered ? renderer.getAccentColor() : renderer.getHintColor()));
-            tabX += font.width(label) + 4;
-        }
+        renderValueTabs(guiGraphics, valueTabs(types, true, overlayX, overlayW),
+                shieldValuesType, overlayY + MECHANIC_VALUES_TAB_Y, mouseX, mouseY);
 
         // 参数行：覆盖值高亮；未覆盖显示 Config 默认值（带"默认"标记）
         List<ShieldValueDefs.ParamDef> defs = ShieldValueDefs.getParams(shieldValuesType);
         int rowY = overlayY + MECHANIC_VALUES_PARAMS_TOP;
         if (defs.isEmpty()) {
             // 该类型未注册数值参数：明确提示，避免误以为点击无效（占一行，让穿盾行落到下一行，不与提示叠字）
-            guiGraphics.drawString(font, Component.translatable("screen.gytrinket.shield_values_no_params").getString(),
-                    overlayX + 8, rowY + 4, renderer.getHintColor());
+            drawFittedText(guiGraphics, Component.translatable("screen.gytrinket.shield_values_no_params").getString(),
+                    overlayX + 8, rowY + 4, overlayW - 16, renderer.getHintColor());
             rowY += MECHANIC_VALUES_ROW_H;
         }
         for (int idx = 0; idx < defs.size(); idx++) {
@@ -1598,6 +1576,10 @@ public class ConfigPanelScreen extends AbstractPanelScreen {
                 valueColor = renderer.getHintColor();
             }
 
+            // 行尾按钮让位宽度（覆盖行才有 [重置]）
+            int buttonZone = shieldValuesOverridden.contains(def.key())
+                    ? font.width(Component.translatable("screen.gytrinket.shield_value_reset_btn").getString()) : 0;
+
             boolean rowHovered = mouseX >= overlayX + 5 && mouseX < overlayX + overlayW - 5
                     && mouseY >= rowY && mouseY < rowY + MECHANIC_VALUES_ROW_H;
             if (rowHovered) {
@@ -1605,8 +1587,8 @@ public class ConfigPanelScreen extends AbstractPanelScreen {
                 guiGraphics.fill(overlayX + 4, rowY - 1, overlayX + overlayW - 4,
                         rowY + MECHANIC_VALUES_ROW_H - 1, 0xFF2A4A8A);
             }
-            guiGraphics.drawString(font, name + "=", overlayX + 8, rowY + 2, renderer.getTextColor());
-            guiGraphics.drawString(font, valueText, overlayX + 10 + font.width(name + "="), rowY + 2, valueColor);
+            drawParameterText(guiGraphics, name, valueText, overlayX + 8, rowY + 2,
+                    overlayW - 22 - buttonZone, valueColor, rowHovered, idx == shieldValueEditIndex);
 
             // 行尾 [重置]：仅已覆盖参数显示
             if (shieldValuesOverridden.contains(def.key())) {
@@ -1631,7 +1613,7 @@ public class ConfigPanelScreen extends AbstractPanelScreen {
             guiGraphics.fill(overlayX + 4, rowY - 1, overlayX + overlayW - 4,
                     rowY + MECHANIC_VALUES_ROW_H - 1, 0xFF2A4A8A);
         }
-        guiGraphics.drawString(font, pierceLabel, overlayX + 8, rowY + 2,
+        drawFittedText(guiGraphics, pierceLabel, overlayX + 8, rowY + 2, overlayW - 16,
                 shieldValuesPierce ? renderer.getValueColor() : renderer.getHintColor());
 
         // 底部保存按钮 + 提示
@@ -1673,8 +1655,8 @@ public class ConfigPanelScreen extends AbstractPanelScreen {
 
         String titleKey = selectingMechanicAdd
                 ? "screen.gytrinket.select_mechanic_add" : "screen.gytrinket.select_mechanic_remove";
-        guiGraphics.drawString(font, Component.translatable(titleKey).getString(),
-                overlayX + 5, overlayY + 5, renderer.getAccentColor());
+        drawFittedText(guiGraphics, Component.translatable(titleKey).getString(),
+                overlayX + 5, overlayY + 5, MECHANIC_OVERLAY_W - 10, renderer.getAccentColor());
 
         int listY = overlayY + MECHANIC_LIST_TOP;
         int listBottom = overlayY + MECHANIC_OVERLAY_H - MECHANIC_LIST_BOTTOM_MARGIN;
@@ -1689,26 +1671,22 @@ public class ConfigPanelScreen extends AbstractPanelScreen {
         mechanicScrollBar.render(guiGraphics, renderer,
                 overlayX + MECHANIC_OVERLAY_W - 6, listY, listHeight, visiblePx, totalPx);
 
-        int drawn = 0;
         for (int i = mechanicScrollOffset; i < mechanicPickNames.size(); i++) {
             if (listY + MECHANIC_ROW_HEIGHT > listBottom) break;
-            boolean hovered = mouseX >= overlayX + 5 && mouseX < overlayX + MECHANIC_OVERLAY_W - 5
+            boolean hovered = mouseX >= overlayX + 5 && mouseX < overlayX + MECHANIC_OVERLAY_W - 8
                     && mouseY >= listY && mouseY < listY + 10;
-            guiGraphics.drawString(font, mechanicPickNames.get(i), overlayX + 8, listY,
-                    hovered ? renderer.getValueColor() : renderer.getTextColor());
+            String name = mechanicPickNames.get(i);
+            String shown = truncateToWidth(name, MECHANIC_OVERLAY_W - 18);
+            drawText(guiGraphics, shown, overlayX + 8, listY, hovered ? renderer.getValueColor() : renderer.getTextColor());
+            if (hovered && !shown.equals(name)) hoveredText = name;
             listY += MECHANIC_ROW_HEIGHT;
-            drawn++;
         }
 
         if (mechanicPickNames.isEmpty()) {
             String emptyKey = selectingMechanicAdd
                     ? "screen.gytrinket.no_mechanic_to_add" : "screen.gytrinket.no_mechanic_to_remove";
-            guiGraphics.drawString(font, Component.translatable(emptyKey).getString(),
-                    overlayX + 8, overlayY + MECHANIC_LIST_TOP, renderer.getHintColor());
-        } else if (mechanicPickNames.size() > mechanicScrollOffset + drawn) {
-            // 下方还有未显示的条目：提示可用滚轮
-            guiGraphics.drawString(font, "▼ " + (mechanicPickNames.size() - (mechanicScrollOffset + drawn)) + " ▼",
-                    overlayX + 8, listY + 2, renderer.getHintColor());
+            drawFittedText(guiGraphics, Component.translatable(emptyKey).getString(),
+                    overlayX + 8, overlayY + MECHANIC_LIST_TOP, MECHANIC_OVERLAY_W - 16, renderer.getHintColor());
         }
 
         guiGraphics.drawString(font, truncateToWidth(
@@ -1922,17 +1900,13 @@ public class ConfigPanelScreen extends AbstractPanelScreen {
 
             // 机制集合 tab 切换
             List<String> sets = DefsManager.clientSpecialMechanicSets(mechanicValuesItemId);
-            int tabX = overlayX + 5;
-            for (String set : sets) {
-                String label = "[" + DefsManager.clientMechanicDisplayName(set) + "]";
-                if (mouseX >= tabX && mouseX < tabX + font.width(label)
-                        && mouseY >= overlayY + MECHANIC_VALUES_TAB_Y && mouseY < overlayY + MECHANIC_VALUES_TAB_Y + 11) {
-                    if (!set.equals(mechanicValuesSet)) {
-                        rebuildMechanicValuesDraft(set);
+            for (ValueTab tab : valueTabs(sets, false, overlayX, overlayW)) {
+                if (tab.contains(overlayY + MECHANIC_VALUES_TAB_Y, mouseX, mouseY)) {
+                    if (!tab.key().equals(mechanicValuesSet)) {
+                        rebuildMechanicValuesDraft(tab.key());
                     }
                     return true;
                 }
-                tabX += font.width(label) + 4;
             }
 
             // 保存按钮
@@ -1955,9 +1929,7 @@ public class ConfigPanelScreen extends AbstractPanelScreen {
                         String resetText = Component.translatable("screen.gytrinket.mechanic_value_reset_btn").getString();
                         int resetX = overlayX + overlayW - 8 - font.width(resetText);
                         if (!MechanicValueDefs.isInstanceSet(mechanicValuesSet)) {
-                            boolean stackable = mechanicValuesStackable.getOrDefault(def.key(), Boolean.TRUE);
-                            String stackText = Component.translatable(stackable
-                                    ? "screen.gytrinket.mechanic_value_stackable" : "screen.gytrinket.mechanic_value_non_stackable").getString();
+                            String stackText = stackableLabel(def.key());
                             int stackX = resetX - font.width(stackText) - 6;
                             if (mouseX >= stackX - 1 && mouseX < stackX + font.width(stackText) + 1) {
                                 toggleMechanicValueStackable(def.key());
@@ -1982,7 +1954,8 @@ public class ConfigPanelScreen extends AbstractPanelScreen {
         }
 
         if (isEditingShieldValues) {
-            int overlayW = MECHANIC_VALUES_OVERLAY_W;
+            List<String> types = shieldValuesTabTypes();
+            int overlayW = valueOverlayWidth(types, true);
             int overlayH = MECHANIC_VALUES_OVERLAY_H;
             int overlayX = panelX + panelWidth / 2 - overlayW / 2;
             int overlayY = panelY + panelHeight / 2 - overlayH / 2;
@@ -1994,18 +1967,13 @@ public class ConfigPanelScreen extends AbstractPanelScreen {
             }
 
             // 护盾类型 tab 切换
-            List<String> types = shieldValuesTabTypes();
-            int tabX = overlayX + 5;
-            for (String type : types) {
-                String label = "[" + getShieldTypeDisplayName(type) + "]";
-                if (mouseX >= tabX && mouseX < tabX + font.width(label)
-                        && mouseY >= overlayY + MECHANIC_VALUES_TAB_Y && mouseY < overlayY + MECHANIC_VALUES_TAB_Y + 11) {
-                    if (!type.equals(shieldValuesType)) {
-                        rebuildShieldValuesDraft(type);
+            for (ValueTab tab : valueTabs(types, true, overlayX, overlayW)) {
+                if (tab.contains(overlayY + MECHANIC_VALUES_TAB_Y, mouseX, mouseY)) {
+                    if (!tab.key().equals(shieldValuesType)) {
+                        rebuildShieldValuesDraft(tab.key());
                     }
                     return true;
                 }
-                tabX += font.width(label) + 4;
             }
 
             // 保存按钮

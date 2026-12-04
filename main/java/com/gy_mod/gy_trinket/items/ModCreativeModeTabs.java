@@ -25,6 +25,7 @@ public class ModCreativeModeTabs {
                         output.accept(ModItems.GUARDIAN.get());
                         output.accept(ModItems.SWARM_MODULE.get());
                         output.accept(ModItems.GHOST_FUSELAGE.get());
+                        output.accept(ModItems.ARCHITECT_FUSELAGE.get());
                         output.accept(ModItems.ENGINEERING_FUSELAGE.get());
 
                         // 基础护盾物品
@@ -137,6 +138,12 @@ public class ModCreativeModeTabs {
                         output.accept(ModItems.SHIELD_TRANSFER_MODULE.get());
 
                         // 无人机构建物品
+                        output.accept(ModItems.TURRET_MODULE.get());
+                        output.accept(ModItems.TURRET_POINT_DEFENSE_MODULE.get());
+                        output.accept(ModItems.TURRET_WAR_MACHINE_MODULE.get());
+                        output.accept(ModItems.TURRET_COUNTER_ARTILLERY_MODULE.get());
+                        output.accept(ModItems.PORTABLE_TURRET_PACK.get());
+                        output.accept(ModItems.EMPTY_PORTABLE_TURRET_PACK.get());
                         output.accept(ModItems.DRONE_MODULE.get());
                         output.accept(ModItems.WIDE_PROTOCOL_MODULE.get());
                         output.accept(ModItems.ADVANCED_ENGINEERING_MODULE.get());
@@ -198,6 +205,10 @@ public class ModCreativeModeTabs {
                         output.accept(ModItems.PRECISION_CONSTRUCT_PART.get());
                         output.accept(ModItems.TASKMASTER_PART.get());
                         output.accept(ModItems.SHIELD_TRANSFER_PART.get());
+                        output.accept(ModItems.TURRET_PART.get());
+                        output.accept(ModItems.TURRET_POINT_DEFENSE_PART.get());
+                        output.accept(ModItems.TURRET_WAR_MACHINE_PART.get());
+                        output.accept(ModItems.TURRET_COUNTER_ARTILLERY_PART.get());
                         output.accept(ModItems.DRONE_PART.get());
                         output.accept(ModItems.WIDE_PROTOCOL.get());
                         output.accept(ModItems.ADVANCED_ENGINEERING_PART.get());

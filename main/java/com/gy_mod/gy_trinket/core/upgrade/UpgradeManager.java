@@ -1,6 +1,7 @@
 package com.gy_mod.gy_trinket.core.upgrade;
 
 import com.gy_mod.gy_trinket.config.Config;
+import com.gy_mod.gy_trinket.compat.ShieldEquipmentPolicy;
 import com.gy_mod.gy_trinket.core.defs.DefsManager;
 import com.gy_mod.gy_trinket.gytrinket;
 import com.gy_mod.gy_trinket.storage.datacenter.PlayerDataCenter;
@@ -84,16 +85,22 @@ public class UpgradeManager {
 
     public static List<Item> getUpgradeTargets(Item baseItem) {
         List<Item> targets = UPGRADE_MAP.get(baseItem);
+        if (ShieldEquipmentPolicy.isShieldSlotOnly()) {
+            if (!ShieldEquipmentPolicy.canPlaceInCore(new ItemStack(baseItem)) || targets == null) {
+                return Collections.emptyList();
+            }
+            return targets.stream().filter(item -> ShieldEquipmentPolicy.canPlaceInCore(new ItemStack(item))).toList();
+        }
         return targets != null ? targets : Collections.emptyList();
     }
 
     public static Item getUpgradeTarget(Item baseItem) {
-        List<Item> targets = UPGRADE_MAP.get(baseItem);
+        List<Item> targets = getUpgradeTargets(baseItem);
         return (targets != null && !targets.isEmpty()) ? targets.get(0) : null;
     }
 
     public static boolean isUpgradableItem(Item item) {
-        return UPGRADE_MAP.containsKey(item);
+        return !getUpgradeTargets(item).isEmpty();
     }
 
     public static boolean isRelevantMaterial(Item item) {
@@ -344,6 +351,11 @@ public class UpgradeManager {
             ItemStackHandler handler, UpgradeData upgradeData,
             Item baseItem, Item upgradedItem, Recipe<?> recipe,
             UUID playerUUID) {
+
+        if (!ShieldEquipmentPolicy.canPlaceInCore(new ItemStack(baseItem))
+                || !ShieldEquipmentPolicy.canPlaceInCore(new ItemStack(upgradedItem))) {
+            return false;
+        }
 
         String baseKey = getItemKey(baseItem);
         String pathKey = baseKey + "->" + getItemKey(upgradedItem);

@@ -20,7 +20,7 @@ public class RequestAttributesMessage {
         context.enqueueWork(() -> {
             var player = context.getSender();
             if (player != null) {
-                var attributes = AttributeManager.getPlayerAttributes(player);
+                var attributes = AttributeManager.getActivePlayerAttributes(player.getUUID());
                 NetworkHandler.INSTANCE.send(PacketDistributor.PLAYER.with(() -> player),
                     new ResponseAttributesMessage(attributes));
             }

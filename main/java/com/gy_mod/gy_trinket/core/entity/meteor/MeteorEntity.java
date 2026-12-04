@@ -1,6 +1,7 @@
 package com.gy_mod.gy_trinket.core.entity.meteor;
 
 import com.gy_mod.gy_trinket.core.damage.ModDamageTypes;
+import com.gy_mod.gy_trinket.core.modifier.player.knockback.KnockbackManager;
 import com.gy_mod.gy_trinket.core.projectile.MultipartHitScan;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.particles.DustParticleOptions;
@@ -30,6 +31,7 @@ import net.minecraft.world.phys.Vec3;
 import org.joml.Vector3f;
 
 import java.util.List;
+import java.util.UUID;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -469,7 +471,7 @@ public class MeteorEntity extends Entity {
             double relativeSpeed = impactVelocity.subtract(other.getDeltaMovement()).length();
             float damage = (0.15F * this.getMaxHealth() + 3.0F)
                     * (float) (1.0 + 0.10 * relativeSpeed);
-            hitbox.hurt(source, damage);
+            hurtImpactTarget(hitbox, other, source, damage);
 
             Vec3 delta = otherCenter.subtract(center);
             if (delta.lengthSqr() < 1.0E-6) {
@@ -520,13 +522,25 @@ public class MeteorEntity extends Entity {
         float damage = (0.15F * this.getMaxHealth() + 3.0F) * (float) (1.0 + 0.10 * relativeSpeed);
 
         DamageSource source = ModDamageTypes.getMeteorImpactDamageSource(this.level(), this);
-        hitbox.hurt(source, damage);
+        hurtImpactTarget(hitbox, other, source, damage);
         this.applySeparation(other, relativeSpeed);
 
         if (!this.dead) {
             this.hurt(source, damage);
         }
         this.collisionCooldown = COLLISION_COOLDOWN_TICKS;
+    }
+
+    /** The meteor applies its own directional impulse after dealing damage. */
+    private static void hurtImpactTarget(Entity hitbox, LivingEntity victim, DamageSource source, float damage) {
+        UUID id = victim.getUUID();
+        boolean alreadyMarked = KnockbackManager.hasNoKnockbackMark(id);
+        KnockbackManager.markNoKnockback(id);
+        try {
+            hitbox.hurt(source, damage);
+        } finally {
+            if (!alreadyMarked) KnockbackManager.removeNoKnockbackMark(id);
+        }
     }
 
     private void applySeparation(LivingEntity other, double relativeSpeed) {

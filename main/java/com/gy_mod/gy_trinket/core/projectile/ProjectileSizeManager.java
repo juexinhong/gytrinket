@@ -2,19 +2,16 @@ package com.gy_mod.gy_trinket.core.projectile;
 
 import com.gy_mod.gy_trinket.core.attribute.AttributeManager;
 import com.gy_mod.gy_trinket.gytrinket;
-import com.gy_mod.gy_trinket.network.NetworkHandler;
 import com.gy_mod.gy_trinket.network.packet.ProjectileScaleMessage;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.projectile.Projectile;
-import net.minecraftforge.event.TickEvent;
-import net.minecraftforge.event.entity.EntityJoinLevelEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
+import net.minecraftforge.event.entity.EntityJoinLevelEvent;
+import net.minecraftforge.event.entity.player.PlayerEvent;
 import net.minecraftforge.network.PacketDistributor;
+import com.gy_mod.gy_trinket.network.NetworkHandler;
 
-import java.util.ArrayList;
-import java.util.List;
 import java.util.UUID;
 
 /**
@@ -29,8 +26,7 @@ import java.util.UUID;
  * 弹射物自身碰撞箱不参与精确命中，修改碰撞箱无法改变命中范围。
  * <p>
  * 覆盖范围：所有 {@link Projectile} 及其子类（与弹射物爆炸机制一致）。
- * 网络同步时序：EntityJoinLevelEvent 触发时追踪者尚未建立（spawn 包也未发出），
- * 故加入 pending 队列，下一服务端 tick 统一发送 TRACKING_ENTITY 包。
+ * 发射时把缩放保存在弹射物上，每个观察者开始追踪时收到同一份数据。
  * 客户端缓存在弹射物从世界移除时清理，防止 entityId 复用导致错误缩放。
  */
 @Mod.EventBusSubscriber(modid = gytrinket.MODID)
@@ -42,10 +38,7 @@ public class ProjectileSizeManager {
     /** 缩放下限，防止属性负值把模型缩没了 */
     public static final float MIN_SCALE = 0.05F;
 
-    /** 等待同步的弹射物（加入世界当刻收集，下一刻发送） */
-    private static final List<PendingSync> PENDING_SYNC = new ArrayList<>();
-
-    private record PendingSync(Entity entity, float scale) {}
+    private static final String SCALE_TAG = "gytrinket_projectile_scale";
 
     /**
      * 计算玩家弹射物缩放值：weapon_projectile_size 组值。
@@ -68,37 +61,26 @@ public class ProjectileSizeManager {
             return;
         }
 
-        if (!(projectile.getOwner() instanceof ServerPlayer player)) {
-            return;
-        }
+        captureScale(projectile);
+    }
 
-        float scale = computeScale(player.getUUID());
-        if (scale == 1.0F) {
-            return;
+    private static void captureScale(Projectile projectile) {
+        var data = projectile.getPersistentData();
+        if (!data.contains(SCALE_TAG) && projectile.getOwner() instanceof ServerPlayer owner) {
+            data.putFloat(SCALE_TAG, computeScale(owner.getUUID()));
         }
-
-        // 客户端模型缩放：下一刻随追踪者建立后同步
-        PENDING_SYNC.add(new PendingSync(projectile, scale));
     }
 
     @SubscribeEvent
-    public static void onServerTick(TickEvent.ServerTickEvent event) {
-        if (event.phase != TickEvent.Phase.END) {
-            return;
+    public static void onStartTracking(PlayerEvent.StartTracking event) {
+        if (!(event.getEntity() instanceof ServerPlayer viewer) || !(event.getTarget() instanceof Projectile projectile)) return;
+        captureScale(projectile); // Also covers old saves and projectiles whose owner was assigned after spawning.
+        var data = projectile.getPersistentData();
+        if (!data.contains(SCALE_TAG)) return;
+        float scale = data.getFloat(SCALE_TAG);
+        if (scale != 1.0F || projectile.getOwner() == viewer) {
+            NetworkHandler.INSTANCE.send(PacketDistributor.PLAYER.with(() -> viewer),
+                    new ProjectileScaleMessage(projectile.getId(), scale));
         }
-        if (PENDING_SYNC.isEmpty()) {
-            return;
-        }
-
-        for (PendingSync pending : PENDING_SYNC) {
-            Entity entity = pending.entity();
-            if (!entity.isAlive() || !entity.isAddedToWorld()) {
-                continue;
-            }
-            NetworkHandler.INSTANCE.send(
-                PacketDistributor.TRACKING_ENTITY.with(() -> entity),
-                new ProjectileScaleMessage(entity.getId(), pending.scale()));
-        }
-        PENDING_SYNC.clear();
     }
 }

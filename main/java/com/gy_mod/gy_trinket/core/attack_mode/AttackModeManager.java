@@ -86,7 +86,8 @@ public class AttackModeManager {
     }
 
     public static PlayerAttackModes getPlayerModes(UUID uuid) {
-        return PLAYER_MODES.getOrDefault(uuid, new PlayerAttackModes());
+        PlayerAttackModes modes = PLAYER_MODES.get(uuid);
+        return modes != null ? modes : new PlayerAttackModes();
     }
 
     public static void updatePlayerModes(UUID uuid, boolean hasBurst, boolean hasAssault, boolean hasCharged, boolean hasElectric) {

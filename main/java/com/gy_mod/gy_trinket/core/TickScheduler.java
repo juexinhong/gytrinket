@@ -20,7 +20,7 @@ import java.util.function.Consumer;
 public class TickScheduler {
     private static final Map<String, ScheduledTask> TASKS = new HashMap<>();
     private static long currentTick = 0;
-    private static long lastCleanupTick = 0;
+    private static volatile ScheduledTask[] snapshot = new ScheduledTask[0];
 
     private static class ScheduledTask {
         final int intervalTicks;
@@ -33,10 +33,7 @@ public class TickScheduler {
         }
 
         boolean shouldRun(long tick) {
-            if (lastRunTick < 0 || tick - lastRunTick >= intervalTicks) {
-                return true;
-            }
-            return false;
+            return lastRunTick < 0 || tick - lastRunTick >= intervalTicks;
         }
 
         void run(long tick) {
@@ -50,8 +47,8 @@ public class TickScheduler {
         if (event.phase == TickEvent.Phase.END) {
             currentTick++;
 
-            // 创建快照遍历，避免 task 执行期间调用 register() 修改 TASKS 导致 ConcurrentModificationException
-            for (ScheduledTask task : new ArrayList<>(TASKS.values())) {
+            // 本刻遍历固定快照，回调注册的任务在下一刻开始执行。
+            for (ScheduledTask task : snapshot) {
                 if (task.shouldRun(currentTick)) {
                     task.run(currentTick);
                 }
@@ -81,24 +78,27 @@ public class TickScheduler {
             }
 
             // 重置列队阵列的攻击传递状态
+            com.gy_mod.gy_trinket.core.entity.construct.drone.DroneBeamManager.tick();
             FormationBehavior.resetTickState();
         }
     }
 
     public static void register(String name, int intervalTicks, Runnable task) {
-        TASKS.put(name, new ScheduledTask(intervalTicks, tick -> task.run()));
+        register(name, intervalTicks, tick -> task.run());
     }
 
-    public static void register(String name, int intervalTicks, Consumer<Long> task) {
+    public static synchronized void register(String name, int intervalTicks, Consumer<Long> task) {
         TASKS.put(name, new ScheduledTask(intervalTicks, task));
+        snapshot = TASKS.values().toArray(ScheduledTask[]::new);
     }
 
-    public static void unregister(String name) {
-        TASKS.remove(name);
+    public static synchronized void unregister(String name) {
+        if (TASKS.remove(name) != null) snapshot = TASKS.values().toArray(ScheduledTask[]::new);
     }
 
-    public static void clear() {
+    public static synchronized void clear() {
         TASKS.clear();
+        snapshot = new ScheduledTask[0];
     }
 
     public static long getCurrentTick() {

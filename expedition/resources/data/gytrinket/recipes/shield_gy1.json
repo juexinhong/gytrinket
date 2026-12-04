@@ -1,0 +1,28 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "pattern": [
+    " F ",
+    "DSD",
+    " C "
+  ],
+  "key": {
+    "C": {
+      "item": "expedition:conductive_core"
+    },
+    "S": {
+      "item": "gytrinket:shield_gy"
+    },
+    "D": {
+      "item": "minecraft:diamond"
+    },
+    "F": {
+      "item": "expedition:tempered_frame"
+    }
+  },
+  "result": {
+    "item": "gytrinket:shield_gy1",
+    "count": 1,
+    "nbt": "{ExpeditionSingle:1b}"
+  }
+}

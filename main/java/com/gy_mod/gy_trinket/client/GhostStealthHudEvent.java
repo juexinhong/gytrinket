@@ -18,7 +18,8 @@ public class GhostStealthHudEvent {
 
     @SubscribeEvent
     public static void onRenderGameOverlay(RenderGuiOverlayEvent.Post event) {
-        if (Minecraft.getInstance().screen != null) return;
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.options.hideGui || mc.screen != null || mc.player == null || mc.player.isSpectator()) return;
 
         // 在准星渲染后绘制隐身进度
         if (event.getOverlay().id().equals(VanillaGuiOverlay.CROSSHAIR.type().id())) {

@@ -1,0 +1,18 @@
+{
+  "items": {
+    "gytrinket:architect_fuselage": {
+      "mechanic": true,
+      "sets": [
+        "architect_fuselage_items"
+      ],
+      "attributes": {
+        "construct_damage_independent": 0.50,
+        "construct_attack_speed_independent": 0.50,
+        "construct_build_speed_independent": 0.50,
+        "construct_health_independent": 0.30,
+        "construct_size_independent": 0.20,
+        "player_health": 2
+      }
+    }
+  }
+}

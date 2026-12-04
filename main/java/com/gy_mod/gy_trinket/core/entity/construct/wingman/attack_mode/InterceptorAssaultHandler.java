@@ -54,7 +54,7 @@ public class InterceptorAssaultHandler implements InterceptorAttackModeHandler {
         setAssaultStacks(wingman, stacks);
 
         // 自伤
-        float selfDamage = (float) (MechanicValueDefs.defaultValueOf("assault_items", "self_damage_per_stack", 0.05) * stacks);
+        float selfDamage = (float) (MechanicValueDefs.defaultValueOf("assault_items", "self_damage_per_stack", 0.02) * stacks);
         if (selfDamage > 0) {
             wingman.hurt(ModDamageTypes.getPlayerSelfDamageSource(wingman.level()), selfDamage);
         }

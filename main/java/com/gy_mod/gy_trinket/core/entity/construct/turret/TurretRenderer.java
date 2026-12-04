@@ -1,0 +1,278 @@
+package com.gy_mod.gy_trinket.core.entity.construct.turret;
+
+import com.mojang.blaze3d.vertex.PoseStack;
+import com.mojang.blaze3d.vertex.VertexConsumer;
+import com.mojang.math.Axis;
+import net.minecraft.client.model.EntityModel;
+import net.minecraft.client.model.geom.ModelPart;
+import net.minecraft.client.renderer.MultiBufferSource;
+import net.minecraft.client.renderer.RenderType;
+import net.minecraft.client.renderer.entity.EntityRendererProvider;
+import net.minecraft.client.renderer.entity.LivingEntityRenderer;
+import net.minecraft.client.renderer.entity.layers.RenderLayer;
+import net.minecraft.client.renderer.texture.OverlayTexture;
+import net.minecraft.core.BlockPos;
+import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.util.Mth;
+import net.minecraft.world.level.LightLayer;
+
+import java.util.List;
+
+/**
+ * 炮台构造体渲染器（4 种形态实时切换 + 固定四足下盘 / 独立平面回转轴 / 独立耳轴俯仰 / 独立动态抛壳池）
+ * <p>
+ * 三级真实机械关节结构：
+ * <ol>
+ *   <li>{@code base_legs}：四足重装底座与下层齿圈，始终锁死在部署锚定朝向（{@code baseYaw}）永不转动；</li>
+ *   <li>{@code turret_yaw}：上方水平回转转盘、机甲双叉臂摇架、4 组镀铬液压缸与八角耳轴鼓轮，绕水平转轴 360° 旋转追踪偏航；</li>
+ *   <li>{@code turret_head}：炮台腹甲云台鞍座、反应堆核心与双轨炮管，绕双叉臂耳轴独立完成 {@code [-90°, +90°]} 全向俯仰与双管交替后坐；</li>
+ *   <li>独立弹壳渲染池：每枚抛出的黄铜弹壳使用独立三维抛物线在世界相对空间中完整飞完，高速连射绝不互相打断消失。</li>
+ * </ol>
+ */
+public class TurretRenderer extends LivingEntityRenderer<TurretConstructEntity, EntityModel<TurretConstructEntity>> {
+    private static final ResourceLocation BASE_TEXTURE =
+            new ResourceLocation("gytrinket", "textures/entity/turret1.png");
+    private static final ResourceLocation BASE_GLOW =
+            new ResourceLocation("gytrinket", "textures/entity/turret2.png");
+
+    private static final ResourceLocation POINT_DEFENSE_TEXTURE =
+            new ResourceLocation("gytrinket", "textures/entity/turret_point_defense1.png");
+    private static final ResourceLocation POINT_DEFENSE_GLOW =
+            new ResourceLocation("gytrinket", "textures/entity/turret_point_defense2.png");
+
+    private static final ResourceLocation WAR_MACHINE_TEXTURE =
+            new ResourceLocation("gytrinket", "textures/entity/turret_war_machine1.png");
+    private static final ResourceLocation WAR_MACHINE_GLOW =
+            new ResourceLocation("gytrinket", "textures/entity/turret_war_machine2.png");
+
+    private static final ResourceLocation MAX_TEXTURE =
+            new ResourceLocation("gytrinket", "textures/entity/turret_max1.png");
+    private static final ResourceLocation MAX_GLOW =
+            new ResourceLocation("gytrinket", "textures/entity/turret_max2.png");
+
+    /** 4 种炮台模型共享的部件引用缓存，避免每帧字符串查找 */
+    private record VariantParts(
+            EntityModel<TurretConstructEntity> model,
+            ModelPart bone,
+            ModelPart baseLegs,
+            ModelPart turretYaw,
+            ModelPart turretHead,
+            ModelPart barrelLeft,
+            ModelPart barrelRight,
+            ModelPart shellCasing
+    ) {
+        static VariantParts bind(EntityModel<TurretConstructEntity> model, ModelPart rootBone) {
+            ModelPart baseLegs = rootBone.getChild("base_legs");
+            ModelPart turretYaw = rootBone.getChild("turret_yaw");
+            ModelPart head = turretYaw.getChild("turret_head");
+            ModelPart shell = rootBone.getChild("shell_casing");
+            return new VariantParts(
+                    model,
+                    rootBone,
+                    baseLegs,
+                    turretYaw,
+                    head,
+                    head.getChild("barrel_left"),
+                    head.getChild("barrel_right"),
+                    shell
+            );
+        }
+    }
+
+    private final VariantParts baseParts;
+    private final VariantParts pointDefenseParts;
+    private final VariantParts warMachineParts;
+    private final VariantParts maxParts;
+
+    public TurretRenderer(EntityRendererProvider.Context context) {
+        super(context, new TurretEntityModel(context.bakeLayer(TurretEntityModel.LAYER_LOCATION)), 0.35F);
+        TurretEntityModel baseModel = (TurretEntityModel) this.model;
+        TurretPointDefenseEntityModel pdModel = new TurretPointDefenseEntityModel(
+                context.bakeLayer(TurretPointDefenseEntityModel.LAYER_LOCATION));
+        TurretWarMachineEntityModel wmModel = new TurretWarMachineEntityModel(
+                context.bakeLayer(TurretWarMachineEntityModel.LAYER_LOCATION));
+        TurretMaxEntityModel maxModel = new TurretMaxEntityModel(
+                context.bakeLayer(TurretMaxEntityModel.LAYER_LOCATION));
+
+        this.baseParts = VariantParts.bind(baseModel, baseModel.getRootPart());
+        this.pointDefenseParts = VariantParts.bind(pdModel, pdModel.getRootPart());
+        this.warMachineParts = VariantParts.bind(wmModel, wmModel.getRootPart());
+        this.maxParts = VariantParts.bind(maxModel, maxModel.getRootPart());
+
+        this.addLayer(new RenderLayer<>(this) {
+            @Override
+            public void render(PoseStack poseStack, MultiBufferSource bufferSource, int packedLight,
+                               TurretConstructEntity entity, float limbSwing, float limbSwingAmount,
+                               float partialTick, float ageInTicks, float netHeadYaw, float headPitch) {
+                VertexConsumer glowBuffer = bufferSource.getBuffer(RenderType.eyes(getGlowTextureLocation(entity)));
+                getParentModel().renderToBuffer(poseStack, glowBuffer, packedLight, OverlayTexture.NO_OVERLAY, 1F, 1F, 1F, 1F);
+            }
+        });
+    }
+
+    @Override
+    public void render(TurretConstructEntity entity, float entityYaw, float partialTicks,
+                       PoseStack poseStack, MultiBufferSource bufferSource, int packedLight) {
+        VariantParts parts = pickVariantParts(entity);
+        this.model = parts.model();
+        applySplitTurretAnimation(parts, entity, partialTicks);
+        super.render(entity, entityYaw, partialTicks, poseStack, bufferSource, packedLight);
+        renderEjectedShells(parts, entity, partialTicks, poseStack, bufferSource, packedLight);
+    }
+
+    private VariantParts pickVariantParts(TurretConstructEntity entity) {
+        boolean wm = entity.hasWarMachine();
+        boolean pd = entity.hasPointDefense();
+        if (wm && pd) {
+            return this.maxParts;
+        }
+        if (wm) {
+            return this.warMachineParts;
+        }
+        if (pd) {
+            return this.pointDefenseParts;
+        }
+        return this.baseParts;
+    }
+
+    /**
+     * 驱动三级机械关节姿态：
+     * <ul>
+     *   <li>{@code base_legs}：完全不动（锚定在 {@code baseYaw}）；</li>
+     *   <li>{@code turret_yaw}：绕平面回转轴旋转相对偏航角 {@code (interpYaw - baseYaw)}；</li>
+     *   <li>{@code turret_head}：绕双叉臂耳轴独立全向俯仰 {@code [-90°, +90°]} 并叠加瞬时后坐震感；</li>
+     *   <li>{@code barrel_right / barrel_left}：与实际出弹侧一一对应独立液压后坐。</li>
+     * </ul>
+     */
+    private static void applySplitTurretAnimation(VariantParts parts, TurretConstructEntity entity, float partialTick) {
+        parts.bone().resetPose();
+        parts.baseLegs().resetPose();
+        parts.turretYaw().resetPose();
+        parts.turretHead().resetPose();
+        parts.barrelLeft().resetPose();
+        parts.barrelRight().resetPose();
+        parts.shellCasing().resetPose();
+        // 主体与自发光层渲染期间隐藏模板弹壳，由 renderEjectedShells 独立绘制全部飞行中弹壳
+        parts.shellCasing().visible = false;
+
+        // 1. 平面回转轴偏航：仅旋转 turret_yaw（上方转盘 + 双叉臂 + 液压缸 + 炮台），四条机械支腿纹丝不动
+        float interpYaw = Mth.rotLerp(partialTick, entity.yRotO, entity.getYRot());
+        float deltaYawDeg = Mth.wrapDegrees(interpYaw - entity.getBaseYaw());
+        parts.turretYaw().yRot = deltaYawDeg * Mth.DEG_TO_RAD;
+
+        // 2. 炮台主体独立俯仰 + 开火瞬时后坐震感
+        float aimPitchDeg = TurretConstructEntity.clampPitch(entity.getInterpolatedAimPitch(partialTick));
+        // 经 LivingEntityRenderer 的 scale(-1,-1,1) + rotY(180-baseYaw) 后：
+        // ModelPart +X 对应实体左侧（barrel_right），-X 对应实体右侧（barrel_left）
+        float sinceEntityLeft = entity.getTicksSinceLeftShot(partialTick);
+        float sinceEntityRight = entity.getTicksSinceRightShot(partialTick);
+        float kickModelPosX = TurretAnimationPose.computeHeadKickFactor(sinceEntityLeft);
+        float kickModelNegX = TurretAnimationPose.computeHeadKickFactor(sinceEntityRight);
+        float maxKick = Math.max(kickModelPosX, kickModelNegX);
+
+        parts.turretHead().z += TurretAnimationPose.HEAD_MAX_KICK_Z * maxKick;
+        parts.turretHead().xRot = (aimPitchDeg - TurretAnimationPose.HEAD_MAX_KICK_PITCH_DEG * maxKick) * Mth.DEG_TO_RAD;
+        parts.turretHead().yRot = ((kickModelPosX - kickModelNegX) * TurretAnimationPose.HEAD_MAX_KICK_YAW_DEG) * Mth.DEG_TO_RAD;
+
+        // 3. 左右双轨炮管独立液压后坐（战争机器增幅炮轨挂在对应炮管子级自动同步后坐）
+        parts.barrelRight().z += TurretAnimationPose.computeBarrelRecoilZ(sinceEntityLeft);
+        parts.barrelLeft().z += TurretAnimationPose.computeBarrelRecoilZ(sinceEntityRight);
+    }
+
+    /**
+     * 在世界相对空间中独立渲染每一枚飞行中的抛洒黄铜弹壳：
+     * 高频连射时各枚弹壳互不干扰、沿自身随机向身后抛物线完整飞完。
+     */
+    private void renderEjectedShells(VariantParts parts,
+                                     TurretConstructEntity entity,
+                                     float partialTick,
+                                     PoseStack poseStack,
+                                     MultiBufferSource bufferSource,
+                                     int packedLight) {
+        List<TurretAnimationPose.EjectedShell> shells = entity.getClientEjectedShells();
+        if (shells.isEmpty()) {
+            return;
+        }
+        ModelPart shellPart = parts.shellCasing();
+        shellPart.resetPose();
+        shellPart.visible = true;
+
+        VertexConsumer consumer = bufferSource.getBuffer(RenderType.entityCutoutNoCull(getTextureLocation(entity)));
+        float nowTick = entity.tickCount + partialTick;
+        for (int i = 0; i < shells.size(); i++) {
+            TurretAnimationPose.SampledShell sampled = TurretAnimationPose.sampleShell(shells.get(i), nowTick);
+            if (!sampled.visible() || sampled.scale() <= 0.01F) {
+                continue;
+            }
+            poseStack.pushPose();
+            poseStack.translate(sampled.offsetX(), sampled.offsetY(), sampled.offsetZ());
+            poseStack.mulPose(Axis.YP.rotation(sampled.rotY()));
+            poseStack.mulPose(Axis.XP.rotation(sampled.rotX()));
+            poseStack.mulPose(Axis.ZP.rotation(sampled.rotZ()));
+            float s = sampled.scale();
+            poseStack.scale(-s, -s, s);
+            shellPart.render(poseStack, consumer, packedLight, OverlayTexture.NO_OVERLAY, 1F, 1F, 1F, 1F);
+            poseStack.popPose();
+        }
+        shellPart.visible = false;
+    }
+
+    @Override
+    public ResourceLocation getTextureLocation(TurretConstructEntity entity) {
+        boolean wm = entity.hasWarMachine();
+        boolean pd = entity.hasPointDefense();
+        if (wm && pd) {
+            return MAX_TEXTURE;
+        }
+        if (wm) {
+            return WAR_MACHINE_TEXTURE;
+        }
+        if (pd) {
+            return POINT_DEFENSE_TEXTURE;
+        }
+        return BASE_TEXTURE;
+    }
+
+    private ResourceLocation getGlowTextureLocation(TurretConstructEntity entity) {
+        boolean wm = entity.hasWarMachine();
+        boolean pd = entity.hasPointDefense();
+        if (wm && pd) {
+            return MAX_GLOW;
+        }
+        if (wm) {
+            return WAR_MACHINE_GLOW;
+        }
+        if (pd) {
+            return POINT_DEFENSE_GLOW;
+        }
+        return BASE_GLOW;
+    }
+
+    @Override
+    protected void scale(TurretConstructEntity entity, PoseStack poseStack, float partialTickTime) {
+        // 实体大小倍率（含便携炮台 +50% 放大）已由 LivingEntityRenderer 通过 entity.getScale() 自动应用，渲染比例维持 0.9F 不变
+        poseStack.scale((float) (TurretAimMath.MODEL_RENDER_SCALE * entity.getScale()),
+                (float) (TurretAimMath.MODEL_RENDER_SCALE * entity.getScale()),
+                (float) (TurretAimMath.MODEL_RENDER_SCALE * entity.getScale()));
+    }
+
+    @Override
+    protected void setupRotations(TurretConstructEntity entity, PoseStack poseStack, float ageInTicks,
+                                  float rotationYaw, float partialTick) {
+        // 仅对齐固定四足底座的锚定偏航角 baseYaw，使 4 条机械支腿始终固定不转；
+        // 实际水平索敌转向交由 turret_yaw 平面回转轴完成，俯仰交由 turret_head 耳轴完成
+        poseStack.mulPose(Axis.YP.rotationDegrees(180.0F - entity.getBaseYaw()));
+    }
+
+    @Override
+    protected void renderNameTag(TurretConstructEntity entity, Component displayName, PoseStack poseStack,
+                                 MultiBufferSource bufferSource, int packedLight) {
+        // 构造体不渲染头顶名牌
+    }
+
+    @Override
+    protected int getBlockLightLevel(TurretConstructEntity entity, BlockPos pos) {
+        return entity.level().getBrightness(LightLayer.BLOCK, pos);
+    }
+}

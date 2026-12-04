@@ -29,6 +29,8 @@ import java.nio.file.Path;
  * shielddemo [x y z] [age]  在坐标（或视线前方）摆一圈护盾粒子并冻结年龄
  * shieldage n               把现有粒子年龄改成 n 刻
  * shieldfreeze [0]          冻结/解冻粒子计时
+ * shieldburst               立刻生成一次受击粒子
+ * shieldbreak               立刻生成一次护盾破裂粒子（整层壳炸开）
  * shieldstyle 1|2|3         切换护盾粒子形象（1 水晶 / 2 立体宝石 / 3 平面）
  * shieldrandom 0|1          平面粒子是否随机材质
  * shieldopacity n           粒子全局透明度（0..100）
@@ -237,6 +239,10 @@ public final class ClientConsole {
                 case "shieldburst" -> {
                     ShieldDemoHarness.burst(mc);
                     gytrinket.LOGGER.info("[cmd] shieldburst");
+                }
+                case "shieldbreak" -> {
+                    ShieldDemoHarness.breakBurst(mc);
+                    gytrinket.LOGGER.info("[cmd] shieldbreak");
                 }
                 case "shieldorbit" -> {
                     ShieldDemoHarness.orbit(mc,

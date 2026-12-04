@@ -1,5 +1,7 @@
 package com.gy_mod.gy_trinket.core.attack_mode.burst_fire;
 
+import net.minecraft.world.entity.Entity;
+import com.gy_mod.gy_trinket.core.attack_mode.charged_attack.ChargedAttackSweepHandler;
 import com.gy_mod.gy_trinket.core.attack_mode.AttackModeManager;
 import com.gy_mod.gy_trinket.core.attack_mode.PlayerAttackLockManager;
 import com.gy_mod.gy_trinket.gytrinket;
@@ -54,10 +56,12 @@ public class BurstFireManager {
     // 单个点射循环状态：独立目标 + 剩余段数 + 段间延迟（循环之间互不干扰）
     private static final class ComboCopyState {
         final LivingEntity target;
+        final Entity sweepHitbox;
         int remainingCopies;
         int delay;
 
-        ComboCopyState(LivingEntity target, int comboStacksBonus) {
+        ComboCopyState(LivingEntity target, int comboStacksBonus, Entity sweepHitbox) {
+            this.sweepHitbox = sweepHitbox;
             this.target = target;
             // 本次首发攻击已消耗一段，剩余为复制的段数
             this.remainingCopies = comboStacksBonus;
@@ -141,18 +145,7 @@ public class BurstFireManager {
         // 确认点射会触发，移除目标无敌时间
         target.invulnerableTime = 0;
 
-        // 触发时即挂冷却：冷却 = 连击段数 × 攻击间隔（首发不计，已承受自身原本的冷却）
-        double attackSpeed = BurstFireSupport.captureEffectiveAttackSpeed(player);
-        int cooldownTicks = BurstFireSupport.calcBurstCooldownTicks(comboStacksBonus, attackSpeed);
-        COMBO_COOLDOWN.put(playerUUID, cooldownTicks);
-        NetworkHandler.sendComboCooldownToPlayer(player, true, cooldownTicks);
-
-        // 启动一个独立的点射循环（高攻速下旧循环未结束时也可叠加，循环间互不干扰）
-        ACTIVE.computeIfAbsent(playerUUID, k -> new ArrayList<>())
-                .add(new ComboCopyState(target, comboStacksBonus));
-
-        // 同步点射进行中状态到客户端
-        NetworkHandler.sendBurstFiringToPlayer(player, true);
+        startLoop(player, target, comboStacksBonus, null);
     }
 
     /**
@@ -221,14 +214,28 @@ public class BurstFireManager {
             }
 
             LivingEntity target = state.target;
-            if (target == null || !target.isAlive()) {
+            if (target == null || !target.isAlive() || target.level() != player.level()) {
                 // 目标失效，直接移除该循环（冷却已在触发时挂过）
                 iterator.remove();
                 continue;
             }
 
             // 执行一段自动攻击
-            executeAutoAttack(player, target);
+            if (state.sweepHitbox == null) {
+                executeAutoAttack(player, target);
+            } else {
+                if (state.sweepHitbox.isRemoved() || !ChargedAttackSweepHandler.isSwordItem(player.getMainHandItem())) {
+                    iterator.remove();
+                    continue;
+                }
+                AUTO_ATTACK_REENTRANCY.put(playerUUID, true);
+                try {
+                    ChargedAttackSweepHandler.repeatSweep(player, state.sweepHitbox);
+                    AttackModeManager.onBurstFireAutoAttack(player, target);
+                } finally {
+                    AUTO_ATTACK_REENTRANCY.remove(playerUUID);
+                }
+            }
 
             state.remainingCopies--;
             if (state.remainingCopies > 0 && target.isAlive()) {
@@ -325,15 +332,29 @@ public class BurstFireManager {
         // 不取消攻击也不重复启动循环（onPlayerTick 末尾统一清理）
         AUTO_ATTACK_REENTRANCY.put(playerUUID, true);
 
+        startLoop(player, target, comboStacksBonus, null);
+    }
+
+    public static void startChargedSweepCopies(ServerPlayer player, LivingEntity target, Entity hitbox) {
+        UUID id = player.getUUID();
+        if (PlayerAttackLockManager.isLocked(id) || isInComboCooldown(id)
+                || !AttackModeManager.canBurstFireTriggerFromChargedRelease(AttackModeManager.getCombo(id))) return;
+        int copies = BurstFireSupport.getComboStacksBonus(player);
+        if (copies > 0) startLoop(player, target, copies, hitbox);
+    }
+
+    private static void startLoop(ServerPlayer player, LivingEntity target, int comboStacksBonus,
+                                  Entity hitbox) {
+        UUID playerUUID = player.getUUID();
         // 触发时即挂冷却：冷却 = 连击段数 × 攻击间隔（首发不计，已承受自身原本的冷却）
         double attackSpeed = BurstFireSupport.captureEffectiveAttackSpeed(player);
         int cooldownTicks = BurstFireSupport.calcBurstCooldownTicks(comboStacksBonus, attackSpeed);
         COMBO_COOLDOWN.put(playerUUID, cooldownTicks);
         NetworkHandler.sendComboCooldownToPlayer(player, true, cooldownTicks);
 
-        // 启动一个独立的点射循环
+        // 启动一个独立的点射循环（高攻速下旧循环未结束时也可叠加，循环间互不干扰）
         ACTIVE.computeIfAbsent(playerUUID, k -> new ArrayList<>())
-                .add(new ComboCopyState(target, comboStacksBonus));
+                .add(new ComboCopyState(target, comboStacksBonus, hitbox));
 
         // 同步点射进行中状态到客户端
         NetworkHandler.sendBurstFiringToPlayer(player, true);

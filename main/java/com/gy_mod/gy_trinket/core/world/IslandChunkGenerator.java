@@ -111,6 +111,7 @@ public class IslandChunkGenerator extends ChunkGenerator {
         int minX = chunk.getPos().getMinBlockX();
         int minZ = chunk.getPos().getMinBlockZ();
         BattlefieldTerrain terrain = terrain(random);
+        var columnRandom = random.getOrCreateRandomFactory(TERRAIN_SALT);
         BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
 
         for (int x = 0; x < 16; x++) {
@@ -124,8 +125,7 @@ public class IslandChunkGenerator extends ChunkGenerator {
                 }
 
                 // 每列的确定性随机（与地形种子无关，仅用于材质变化）
-                RandomSource colRandom = random.getOrCreateRandomFactory(TERRAIN_SALT)
-                        .at(wx, 0, wz);
+                RandomSource colRandom = columnRandom.at(wx, 0, wz);
                 int depth = 3 + colRandom.nextInt(3);
 
                 BlockState surface = surfaceBlock(sample, colRandom);

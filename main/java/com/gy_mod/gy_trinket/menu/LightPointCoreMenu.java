@@ -31,7 +31,12 @@ public class LightPointCoreMenu extends AbstractContainerMenu {
         // 与 1.21.1 一致：槽位整体向右下偏移 1px（物品渲染位置 = slot.x + 1）
         for (int row = 0; row < 3; row++) {
             for (int col = 0; col < 9; col++) {
-                addSlot(new Slot(container, col + row * 9, 8 + col * 20 + 1, 18 + row * 20 + 1));
+                addSlot(new Slot(container, col + row * 9, 8 + col * 20 + 1, 18 + row * 20 + 1) {
+                    @Override
+                    public boolean mayPlace(ItemStack stack) {
+                        return com.gy_mod.gy_trinket.compat.ShieldEquipmentPolicy.canPlaceInCore(stack) && super.mayPlace(stack);
+                    }
+                });
             }
         }
         // 玩家背包：3 行（与光点核心容器间距 14px，容纳"玩家背包"分割标签）

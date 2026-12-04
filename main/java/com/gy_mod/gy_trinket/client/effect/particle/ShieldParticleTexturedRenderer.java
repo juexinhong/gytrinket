@@ -106,6 +106,9 @@ public final class ShieldParticleTexturedRenderer {
         if (shader.getUniform("Brightness") != null) {
             shader.getUniform("Brightness").set(BRIGHTNESS);
         }
+        // 破裂白热：0 = 常规宝石，1 = 刚碎开的白热瞬间。这套宝石一颗一次 draw call，
+        // 所以白热是按颗设的（比水晶那套按分组更准）。
+        com.mojang.blaze3d.shaders.Uniform uHeat = shader.getUniform("BreakHeat");
         RenderSystem.setShader(() -> shader);
 
         BufferBuilder bufferBuilder = Tesselator.getInstance().getBuilder();
@@ -114,12 +117,16 @@ public final class ShieldParticleTexturedRenderer {
             int textureIndex = Math.min(particle.age - 1, SHIELD_TEXTURES.length - 1);
             if (textureIndex < 0) continue;
 
+            // 破裂碎片锚在世界坐标上：主体跑远 / 卸载也照样把自己那颗画完
             Entity entity = mc.level.getEntity(particle.entityId);
-            if (entity == null) continue;
+            if (entity == null && !particle.anchored) continue;
 
             RenderSystem.setShaderTexture(0, SHIELD_TEXTURES[textureIndex]);
 
             ParticleGeo geo = computeGeometry(particle, entity, partialTicks);
+            if (uHeat != null) {
+                uHeat.set(geo.heat);
+            }
             float centerX = (geo.fcx + geo.bcx) * 0.5F;
             float centerY = (geo.fcy + geo.bcy) * 0.5F;
             float centerZ = (geo.fcz + geo.bcz) * 0.5F;
@@ -374,86 +381,98 @@ public final class ShieldParticleTexturedRenderer {
         }
     }
 
+    /**
+     * 计算粒子的3D棱柱几何
+     * <p>
+     * 位置、尺寸、透明度、自旋都走 {@link ShieldParticleRenderer} 里那套共用规则：
+     * 常规受击粒子是"原地弹出 + 指数淡出"，破裂碎片是"顿住 → 炸开 → 翻滚缩小"。
+     */
     private static ParticleGeo computeGeometry(ShieldParticleData particle, Entity entity, float partialTicks) {
         ParticleGeo geo = new ParticleGeo();
-        double entityX = entity.xOld + (entity.getX() - entity.xOld) * partialTicks;
-        double entityY = entity.yOld + (entity.getY() - entity.yOld) * partialTicks;
-        double entityZ = entity.zOld + (entity.getZ() - entity.zOld) * partialTicks;
 
-        double originX = entityX + particle.originOffsetX;
-        double originY = entityY + particle.originOffsetY;
-        double originZ = entityZ + particle.originOffsetZ;
+        boolean breaking = particle.isBreak();
+        float age = particle.age + partialTicks;
 
-        double px = originX + particle.offsetX;
-        double py = originY + particle.offsetY;
-        double pz = originZ + particle.offsetZ;
-
-        geo.size = calculateSize(particle.age);
-        // 出现/消散/让位的透明度与另外两套形象共用同一份包络：
+        if (breaking) {
+            // 破裂碎片：基准取旧版满尺寸（0.16），再乘破裂的尺寸曲线
+            geo.size = 0.16F * ShieldParticleRenderer.breakSizeMul(particle, partialTicks);
+        } else {
+            geo.size = calculateSize(particle.age);
+        }
+        // 出现/消散/让位/破裂的透明度与另外两套形象共用同一份包络：
         // 旧版的 calculateAlpha 在 age≈13 就归零，且不响应 yielding，
         // 连续受击时会让位淡出变成硬切。
         geo.alpha = ShieldParticleRenderer.particleAlpha(particle, partialTicks);
+        geo.heat = ShieldParticleRenderer.breakHeat(particle, partialTicks);
 
-        float dirX = (float) (originX - px);
-        float dirY = (float) (originY - py);
-        float dirZ = (float) (originZ - pz);
-        float len = (float) Math.sqrt(dirX * dirX + dirY * dirY + dirZ * dirZ);
-        if (len > 0.0F) {
-            dirX /= len;
-            dirY /= len;
-            dirZ /= len;
+        float[] center = ShieldParticleRenderer.CENTER.get();
+        ShieldParticleRenderer.particleCenter(particle, entity, partialTicks, center);
+
+        // 粒子相对球心的偏移（= 球心指向粒子），破裂碎片的锚点是球心，用它算方向同样成立
+        float dx = (float) (particle.offsetX);
+        float dy = (float) (particle.offsetY);
+        float dz = (float) (particle.offsetZ);
+        float r = (float) Math.sqrt(dx * dx + dy * dy + dz * dz);
+
+        // 外法线（球心 → 粒子）；破裂碎片先整体翻滚，棱柱才会翻面而不是一张薄片原地转
+        float outX, outY, outZ;
+        if (r > 1.0E-4F) {
+            outX = dx / r;
+            outY = dy / r;
+            outZ = dz / r;
+        } else {
+            outX = 0.0F;
+            outY = 1.0F;
+            outZ = 0.0F;
         }
+        if (breaking) {
+            float[] tumbled = ShieldParticleRenderer.TUMBLE.get();
+            ShieldParticleRenderer.tumbleDirection(particle, age, outX, outY, outZ, tumbled);
+            outX = tumbled[0];
+            outY = tumbled[1];
+            outZ = tumbled[2];
+        }
+
+        // 粒子到球心方向（归一化，作为正面法线）
+        float dirX = -outX;
+        float dirY = -outY;
+        float dirZ = -outZ;
         geo.dirX = dirX;
         geo.dirY = dirY;
         geo.dirZ = dirZ;
 
-        float dx = (float) (px - originX);
-        float dy = (float) (py - originY);
-        float dz = (float) (pz - originZ);
-        float r = (float) Math.sqrt(dx * dx + dy * dy + dz * dz);
-        if (r > 1.0E-4F) {
-            float theta = (float) Math.acos(Math.max(-1.0, Math.min(1.0, dy / r)));
-            float phi = (float) Math.atan2(dz, dx);
-            float sinTheta = (float) Math.sin(theta);
-            float cosTheta = (float) Math.cos(theta);
-            float sinPhi = (float) Math.sin(phi);
-            float cosPhi = (float) Math.cos(phi);
+        float[] right = ShieldParticleRenderer.TUMBLE.get();
+        ShieldParticleRenderer.cellRight(particle, age, right);
+        geo.rightX = right[0];
+        geo.rightY = right[1];
+        geo.rightZ = right[2];
+        geo.upX = right[1] * outZ - right[2] * outY;
+        geo.upY = right[2] * outX - right[0] * outZ;
+        geo.upZ = right[0] * outY - right[1] * outX;
 
-            geo.rightX = -sinPhi;
-            geo.rightY = 0.0F;
-            geo.rightZ = cosPhi;
-            geo.upX = -cosTheta * cosPhi;
-            geo.upY = sinTheta;
-            geo.upZ = -cosTheta * sinPhi;
-
-            if (sinTheta < 0.01F) {
-                float hDirX = dirX;
-                float hDirZ = dirZ;
-                float hLen = (float) Math.sqrt(hDirX * hDirX + hDirZ * hDirZ);
-                if (hLen > 0.001F) {
-                    geo.upX = hDirX / hLen;
-                    geo.upY = 0.0F;
-                    geo.upZ = hDirZ / hLen;
-                    geo.rightX = -geo.upZ;
-                    geo.rightY = 0.0F;
-                    geo.rightZ = geo.upX;
-                }
-            }
-        } else {
-            geo.rightX = 1.0F;
-            geo.rightY = 0.0F;
-            geo.rightZ = 0.0F;
-            geo.upX = 0.0F;
-            geo.upY = 1.0F;
-            geo.upZ = 0.0F;
+        if (breaking) {
+            // 碎片的翻滚：在棱柱自己的面内把 right/up 转一个角度（和水晶形象同一个角）
+            float ang = ShieldBreakAnim.spin(particle, age);
+            float ca = (float) Math.cos(ang);
+            float sa = (float) Math.sin(ang);
+            float rx = geo.rightX * ca + geo.upX * sa;
+            float ry = geo.rightY * ca + geo.upY * sa;
+            float rz = geo.rightZ * ca + geo.upZ * sa;
+            float ux = geo.upX * ca - geo.rightX * sa;
+            float uy = geo.upY * ca - geo.rightY * sa;
+            float uz = geo.upZ * ca - geo.rightZ * sa;
+            geo.rightX = rx; geo.rightY = ry; geo.rightZ = rz;
+            geo.upX = ux; geo.upY = uy; geo.upZ = uz;
         }
 
-        geo.fcx = (float) px + dirX * THICKNESS_HALF;
-        geo.fcy = (float) py + dirY * THICKNESS_HALF;
-        geo.fcz = (float) pz + dirZ * THICKNESS_HALF;
-        geo.bcx = (float) px - dirX * THICKNESS_HALF;
-        geo.bcy = (float) py - dirY * THICKNESS_HALF;
-        geo.bcz = (float) pz - dirZ * THICKNESS_HALF;
+        // 正面中心
+        geo.fcx = center[0] + dirX * THICKNESS_HALF;
+        geo.fcy = center[1] + dirY * THICKNESS_HALF;
+        geo.fcz = center[2] + dirZ * THICKNESS_HALF;
+        // 背面中心
+        geo.bcx = center[0] - dirX * THICKNESS_HALF;
+        geo.bcy = center[1] - dirY * THICKNESS_HALF;
+        geo.bcz = center[2] - dirZ * THICKNESS_HALF;
         return geo;
     }
 
@@ -486,5 +505,7 @@ public final class ShieldParticleTexturedRenderer {
         float upX, upY, upZ;
         float size;
         float alpha;
+        /** 破裂白热程度（0..1）：常规宝石恒为 0 */
+        float heat;
     }
 }

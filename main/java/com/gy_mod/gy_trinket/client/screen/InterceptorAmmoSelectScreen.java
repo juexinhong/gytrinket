@@ -73,7 +73,8 @@ public class InterceptorAmmoSelectScreen extends Screen {
         renderer.drawPanelBackground(guiGraphics, px, py, panelWidth(), panelHeight());
         renderer.drawPanelBorder(guiGraphics, px, py, panelWidth(), panelHeight());
         renderer.drawPanelHeader(guiGraphics, px + 1, py + 1, panelWidth() - 2, 16);
-        guiGraphics.drawString(this.font, this.title.getString(), px + 10, py + 5, renderer.getAccentColor(), false);
+        ScreenUtils.drawFittedLabel(guiGraphics, this.font, this.title, px + 10, py + 5,
+                panelWidth() - 20, renderer.getAccentColor());
 
         super.render(guiGraphics, mouseX, mouseY, partialTick);
     }

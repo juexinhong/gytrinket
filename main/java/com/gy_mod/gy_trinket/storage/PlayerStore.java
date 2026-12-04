@@ -1,5 +1,7 @@
 package com.gy_mod.gy_trinket.storage;
 
+import net.minecraft.world.item.ItemStack;
+
 import com.gy_mod.gy_trinket.event.PlayerLightPointStoreChangedEvent;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.items.ItemStackHandler;
@@ -32,6 +34,11 @@ public class PlayerStore {
      */
     private ItemStackHandler createItemHandler() {
         return new ItemStackHandler(27) {
+            @Override
+            public boolean isItemValid(int slot, ItemStack stack) {
+                return com.gy_mod.gy_trinket.compat.ShieldEquipmentPolicy.canPlaceInCore(stack) && super.isItemValid(slot, stack);
+            }
+
             @Override
             protected void onContentsChanged(int slot) {
                 super.onContentsChanged(slot);

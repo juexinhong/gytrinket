@@ -1,0 +1,30 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "pattern": [
+    "LCL",
+    "DFD",
+    " T "
+  ],
+  "key": {
+    "L": {
+      "item": "minecraft:leather"
+    },
+    "C": {
+      "item": "expedition:conductive_core"
+    },
+    "D": {
+      "item": "minecraft:diamond"
+    },
+    "T": {
+      "item": "minecraft:string"
+    },
+    "F": {
+      "item": "expedition:tempered_frame"
+    }
+  },
+  "result": {
+    "item": "paraglider:paraglider",
+    "count": 1
+  }
+}

@@ -1,0 +1,38 @@
+{
+  "items": {
+    "gytrinket:turret_point_defense_module": {
+      "mechanic": true,
+      "sets": [
+        "turret_point_defense_items"
+      ],
+      "values": {
+        "turret_point_defense_items": {
+          "health_per_level": {
+            "value": 0.02,
+            "stackable": false
+          },
+          "heal_radius": {
+            "value": 5.0,
+            "stackable": false
+          },
+          "health_regen_per_second": {
+            "value": 0.6,
+            "stackable": false
+          },
+          "shield_regen_per_second": {
+            "value": 0.6,
+            "stackable": false
+          },
+          "shield_power_bonus": {
+            "value": 0.30,
+            "stackable": false
+          },
+          "shield_radius_bonus": {
+            "value": 0.30,
+            "stackable": false
+          }
+        }
+      }
+    }
+  }
+}

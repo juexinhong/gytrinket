@@ -1,5 +1,6 @@
 package com.gy_mod.gy_trinket.core.entity.construct;
 
+import com.gy_mod.gy_trinket.core.entity.construct.drone.DroneArrayManager;
 import net.minecraft.world.entity.player.Player;
 import java.util.UUID;
 
@@ -78,12 +79,31 @@ public class ConstructBuilder {
         IConstruct construct = createConstruct();
         if (construct == null) return;
 
+        if (shouldDeferSpawnForStandby()) {
+            // 高阶构造体在待机阵列下构建完成：不立即生成实体，记录到待机存储中，退出待机阵列时一次性生成
+            UUID placeholderUUID = UUID.randomUUID();
+            ConstructData data = construct.createData(placeholderUUID);
+            data.setHealthRatio(1.0);
+            data.setActive(true);
+            DroneArrayManager.getInstance().addStandbyConstruct(player.getUUID(), data);
+            return;
+        }
+
         construct.onCreated();
 
         UUID entityUUID = construct.getEntityUUID() != null ? construct.getEntityUUID() : UUID.randomUUID();
         ConstructData data = construct.createData(entityUUID);
 
         ConstructManager.getInstance().addConstruct(player, data);
+    }
+
+    private boolean shouldDeferSpawnForStandby() {
+        if (player == null || !ConstructManager.canBuildWhileStandby(constructType)) {
+            return false;
+        }
+        UUID playerUUID = player.getUUID();
+        return DroneArrayManager.getInstance().isInStandby(playerUUID)
+                || ConstructManager.getInstance().isBuildingDisabled(playerUUID);
     }
 
     /**

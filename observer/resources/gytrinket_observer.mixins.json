@@ -3,5 +3,16 @@
   "minVersion": "0.8",
   "package": "com.gy_mod.gy_trinket.observer.mixin",
   "compatibilityLevel": "JAVA_17",
-  "mixins": []
+  "refmap": "gytrinket_observer.refmap.json",
+  "mixins": [
+    "EntityMixin",
+    "LivingEntityMixin",
+    "PlayerMixin",
+    "ServerPlayerMixin",
+    "ForgeHooksMixin",
+    "ForgeEventFactoryMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
 }

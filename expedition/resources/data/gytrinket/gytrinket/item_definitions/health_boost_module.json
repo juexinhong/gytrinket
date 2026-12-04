@@ -1,0 +1,12 @@
+{
+  "items": {
+    "gytrinket:health_boost_module": {
+      "mechanic": false,
+      "sets": [],
+      "attributes": {
+        "player_health_percent": 0.25,
+        "shield_independent": -0.15
+      }
+    }
+  }
+}

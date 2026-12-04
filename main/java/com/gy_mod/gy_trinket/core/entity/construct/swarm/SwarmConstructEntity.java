@@ -213,6 +213,20 @@ public class SwarmConstructEntity extends AbstractConstructEntity {
                 * resolveInstanceParam(SwarmInstanceParams.KEY_MOVE_SPEED, 1.0D);
     }
 
+    /** 蜂群基础最大生命：物品级参数 × 等阶倍率 × 母舰溢出倍率（在线改配置/溢出倍率变动即时生效） */
+    @Override
+    public double getBaseMaxHealth() {
+        double base = resolveInstanceParam(SwarmInstanceParams.KEY_BASE_HEALTH, super.getBaseMaxHealth());
+        return base * getTierMultiplier() * MothershipManager.getOverflowMultiplier(getOwnerUUID());
+    }
+
+    /** 蜂群基础攻击伤害：物品级参数 × 等阶倍率 × 母舰溢出倍率（在线改配置/溢出倍率变动即时生效） */
+    @Override
+    public double getBaseAttackDamage() {
+        double base = resolveInstanceParam(SwarmInstanceParams.KEY_BASE_DAMAGE, super.getBaseAttackDamage());
+        return base * getTierMultiplier() * MothershipManager.getOverflowMultiplier(getOwnerUUID());
+    }
+
     @Override
     protected void defineSynchedData() {
         super.defineSynchedData();
@@ -582,7 +596,7 @@ public class SwarmConstructEntity extends AbstractConstructEntity {
             return;
         }
 
-        float damage = (float) this.baseAttackDamage;
+        float damage = (float) this.getAttributeValue(Attributes.ATTACK_DAMAGE);
         float vulnValue = (float) (Config.getSwarmVulnerabilityValue() * MothershipManager.getOverflowMultiplier(owner.getUUID()));
 
         // 多体节：体节不注册进 level 实体列表，只查父实体会漏掉伸出的身体节段
@@ -727,7 +741,7 @@ public class SwarmConstructEntity extends AbstractConstructEntity {
         double distance = swarm.distanceTo(owner);
         if (distance > attackRange) return;
 
-        double damage = this.baseAttackDamage;
+        double damage = this.getAttributeValue(Attributes.ATTACK_DAMAGE);
         double restore = damage * Config.getSwarmShieldRepairMultiplier();
 
         ShieldManager.addShield(owner.getUUID(), restore);
@@ -748,7 +762,7 @@ public class SwarmConstructEntity extends AbstractConstructEntity {
     }
 
     /**
-     * 攻击能量波：从蜂群前端发出，保持发射瞬间的位置与朝向。
+     * 攻击能量波：从蜂群前端沿发射瞬间的朝向发出并固定在原地，不再跟随蜂群转向或移动。
      */
     private void spawnAttackEnergyWave(Entity swarm) {
         if (!(this.level() instanceof ServerLevel serverLevel)) return;
@@ -790,29 +804,20 @@ public class SwarmConstructEntity extends AbstractConstructEntity {
         }
     }
 
-    // ===== 属性应用 =====
-
-    /**
-     * 蜂群重写：根据等阶重算基础生命/伤害，再调用基类应用 MAX_HEALTH + refreshConstructAttributes。
-     * 当蜂群数量超过极限值时，溢出倍率会放大基础属性以保持等效战力。
-     */
-    @Override
-    protected void applyAttributeModifiers() {
-        double tierMult = getTierMultiplier();
-        double overflowMult = MothershipManager.getOverflowMultiplier(getOwnerUUID());
-        // 物品级实例参数优先（实例键为空回退 Config 默认），再叠加等阶与溢出倍率
-        this.baseMaxHealth = resolveInstanceParam(SwarmInstanceParams.KEY_BASE_HEALTH, MechanicValueDefs.defaultValueOf("swarm_module_items", "base_health", 1.6))
-                * tierMult * overflowMult;
-        this.baseAttackDamage = resolveInstanceParam(SwarmInstanceParams.KEY_BASE_DAMAGE, MechanicValueDefs.defaultValueOf("swarm_module_items", "base_damage", 0.08))
-                * tierMult * overflowMult;
-        super.applyAttributeModifiers();
-    }
-
     // ===== 抽象方法实现 =====
 
     @Override
     public String getConstructTypeId() {
         return SwarmConstructTypes.SWARM;
+    }
+
+    @Override
+    public Set<String> getInstanceTags() {
+        Set<String> tags = super.getInstanceTags();
+        if (this.swarmConstruct != null) {
+            tags.addAll(this.swarmConstruct.getCurrentTags());
+        }
+        return tags;
     }
 
     @Override
@@ -826,10 +831,5 @@ public class SwarmConstructEntity extends AbstractConstructEntity {
         // 快照/注册数据必须携带实例键：实例化蜂群退出待机时 restore 依赖它重建，缺失会被拒绝恢复
         newData.setInstanceKey(this.getInstanceKey());
         return newData;
-    }
-
-    @Override
-    protected void applyConstructAttributes(UUID playerUUID, Map<String, Double> attributes) {
-        ConstructAttributeApplier.applyAttributesToSwarm(playerUUID, this, attributes);
     }
 }

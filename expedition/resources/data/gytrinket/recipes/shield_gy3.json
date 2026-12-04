@@ -1,0 +1,31 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "pattern": [
+    "FOF",
+    "ISI",
+    " C "
+  ],
+  "key": {
+    "C": {
+      "item": "expedition:conductive_core"
+    },
+    "O": {
+      "item": "minecraft:crying_obsidian"
+    },
+    "S": {
+      "item": "gytrinket:shield_gy2"
+    },
+    "I": {
+      "item": "expedition:infernal_capacitor"
+    },
+    "F": {
+      "item": "expedition:tempered_frame"
+    }
+  },
+  "result": {
+    "item": "gytrinket:shield_gy3",
+    "count": 1,
+    "nbt": "{ExpeditionSingle:1b}"
+  }
+}

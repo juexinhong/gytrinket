@@ -1,5 +1,11 @@
 package com.gy_mod.gy_trinket.observer;
 
+import com.gy_mod.gy_trinket.observer.damage.DamageChainPayload;
+import com.mojang.blaze3d.platform.InputConstants;
+import net.minecraftforge.client.event.RegisterKeyMappingsEvent;
+import net.minecraftforge.client.settings.KeyConflictContext;
+import org.lwjgl.glfw.GLFW;
+import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.Screenshot;
 import net.minecraftforge.api.distmarker.Dist;
@@ -29,6 +35,28 @@ import java.util.function.Supplier;
 @Mod.EventBusSubscriber(modid = ObserverMod.MODID, value = Dist.CLIENT, bus = Mod.EventBusSubscriber.Bus.FORGE)
 public final class ObserverClient {
 
+    public static final KeyMapping DAMAGE_CHAIN_KEY = new KeyMapping(
+            "key.gytrinket_observer.damage_chain",
+            KeyConflictContext.UNIVERSAL,
+            InputConstants.Type.KEYSYM,
+            GLFW.GLFW_KEY_I,
+            "key.categories.gytrinket_observer");
+
+    @Mod.EventBusSubscriber(modid = ObserverMod.MODID, value = Dist.CLIENT, bus = Mod.EventBusSubscriber.Bus.MOD)
+    public static final class ClientModEvents {
+        private ClientModEvents() {}
+
+        @SubscribeEvent
+        public static void registerKeys(RegisterKeyMappingsEvent event) {
+            event.register(DAMAGE_CHAIN_KEY);
+        }
+    }
+
+    private static boolean requestDamageChain(Minecraft minecraft, int count) {
+        var listener = minecraft.getConnection();
+        return listener != null && DamageChainPayload.request(listener.getConnection(), count);
+    }
+
     private static SimpleHttpServer http;
     private static boolean started;
     private static long lastScreenshot;
@@ -46,11 +74,14 @@ public final class ObserverClient {
         if (minecraft.player == null || minecraft.level == null) {
             return;
         }
+        while (DAMAGE_CHAIN_KEY.consumeClick()) {
+            requestDamageChain(minecraft, 1);
+        }
         if (!started) {
             started = true;
             startHttp(minecraft);
         }
-        pollConsole(minecraft);
+        if (minecraft.player.tickCount % 4 == 0) pollConsole(minecraft);
     }
 
     private static synchronized void startHttp(Minecraft minecraft) {
@@ -67,6 +98,21 @@ public final class ObserverClient {
         routes.put("/cmd", (query, body) -> SimpleHttpServer.Response.json(onClient(minecraft, () -> clientCommand(minecraft, query, body))));
         routes.put("/hand", (query, body) -> SimpleHttpServer.Response.json(onClient(minecraft, () -> hand(minecraft, query))));
         routes.put("/reload", (query, body) -> SimpleHttpServer.Response.json(onClient(minecraft, () -> reload(minecraft))));
+        routes.put("/quit", (query, body) -> SimpleHttpServer.Response.jsonAfterSend(
+                "{\"quitRequested\":true}", () -> minecraft.execute(minecraft::stop)));
+        routes.put("/respawn", (query, body) -> SimpleHttpServer.Response.json(onClient(minecraft, () -> {
+            if (minecraft.player == null || !minecraft.player.isDeadOrDying()) {
+                return "{\"requested\":false}";
+            }
+            // LocalPlayer.respawn sends the normal PERFORM_RESPAWN client command packet.
+            minecraft.player.respawn();
+            minecraft.setScreen(null);
+            return "{\"requested\":true}";
+        })));
+        routes.put("/dmg", (query, body) -> SimpleHttpServer.Response.json(onClient(minecraft, () ->
+                "{\"requested\":" + requestDamageChain(minecraft, Integer.parseInt(query.getOrDefault("count", "1"))) + "}")));
+        routes.put("/keypress", (query, body) -> SimpleHttpServer.Response.json(onClient(minecraft, () ->
+                keyPress(query.getOrDefault("key", "i")))));
         routes.put("/renderdistance", (query, body) -> SimpleHttpServer.Response.json(onClient(minecraft, () -> renderDistance(minecraft, query))));
         routes.put("/fps", (query, body) -> SimpleHttpServer.Response.json("{\"fps\":" + Minecraft.getInstance().getFps() + "}"));
         try {
@@ -90,6 +136,17 @@ public final class ObserverClient {
             return future.get(15, TimeUnit.SECONDS);
         } catch (Exception exception) {
             throw new RuntimeException(exception);
+        }
+    }
+
+    private static String keyPress(String keyName) {
+        try {
+            InputConstants.Key key = InputConstants.getKey("key.keyboard." + keyName.toLowerCase(java.util.Locale.ROOT));
+            KeyMapping.click(key);
+            ObserverMod.LOGGER.info("[observer] simulated key press {}", key.getName());
+            return "{\"key\":\"" + SimpleHttpServer.escape(key.getName()) + "\"}";
+        } catch (Exception exception) {
+            throw new IllegalArgumentException("bad key name: " + keyName);
         }
     }
 
@@ -136,6 +193,7 @@ public final class ObserverClient {
                 case "hud" -> minecraft.options.hideGui = parts.length > 1 && parts[1].equalsIgnoreCase("off");
                 case "hand" -> minecraft.gameRenderer.setRenderHand(parts.length > 1 && parts[1].equalsIgnoreCase("on"));
                 case "reload" -> reload(minecraft);
+                case "dmg" -> requestDamageChain(minecraft, parts.length > 1 ? Integer.parseInt(parts[1]) : 1);
                 case "cmd" -> minecraft.player.connection.sendCommand(line.substring(4).trim());
                 default -> ObserverMod.LOGGER.warn("[observer] unknown console command: {}", line);
             }

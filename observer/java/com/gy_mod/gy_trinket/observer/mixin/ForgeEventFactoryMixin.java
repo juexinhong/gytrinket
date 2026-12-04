@@ -1,0 +1,19 @@
+package com.gy_mod.gy_trinket.observer.mixin;
+
+import com.gy_mod.gy_trinket.observer.damage.BusPatcher;
+import net.minecraftforge.event.ForgeEventFactory;
+import net.minecraftforge.eventbus.api.Event;
+import net.minecraftforge.eventbus.api.IEventBus;
+import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Redirect;
+
+@Mixin(value = ForgeEventFactory.class, remap = false)
+public abstract class ForgeEventFactoryMixin {
+    @Redirect(method = "onLivingHeal",
+            at = @At(value = "INVOKE", target = "Lnet/minecraftforge/eventbus/api/IEventBus;post(Lnet/minecraftforge/eventbus/api/Event;)Z"),
+            require = 1)
+    private static boolean observer$post(IEventBus bus, Event event) {
+        return BusPatcher.post(bus, event);
+    }
+}

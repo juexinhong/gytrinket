@@ -9,6 +9,7 @@ import net.minecraft.network.syncher.EntityDataAccessor;
 import net.minecraft.network.syncher.EntityDataSerializers;
 import net.minecraft.network.syncher.SynchedEntityData;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.sounds.SoundEvent;
 import net.minecraft.util.Mth;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.Entity;
@@ -54,7 +55,6 @@ import java.util.function.Predicate;
  * <ul>
  *   <li>{@link #getConstructTypeId()} - 返回构造体类型 ID</li>
  *   <li>{@link #createConstructDataForRegistration(ServerPlayer)} - 创建注册用的构造体数据</li>
- *   <li>{@link #applyConstructAttributes(UUID, Map)} - 调用类型特定的属性应用方法</li>
  * </ul>
  */
 public abstract class AbstractConstructEntity extends PathfinderMob implements IConstructEntity, net.minecraft.world.entity.OwnableEntity {
@@ -702,18 +702,15 @@ public abstract class AbstractConstructEntity extends PathfinderMob implements I
     }
 
     /**
-     * 应用属性修饰器：设置基础生命值并刷新构造体属性。
-     * 子类可重写以添加额外逻辑（如蜂群的等阶倍率）。
+     * 应用属性修饰器：统一委托给 {@link #refreshConstructAttributes()}。
+     * <p>
+     * {@link ConstructAttributeApplier} 会在单次属性应用中统一同步
+     * {@code MAX_HEALTH} / {@code ATTACK_DAMAGE} 基础值及全部修饰器，
+     * 确保新建、恢复、读档与在线重算行为完全一致。
      */
     protected void applyAttributeModifiers() {
-        if (this.getAttribute(Attributes.MAX_HEALTH) != null) {
-            this.getAttribute(Attributes.MAX_HEALTH).setBaseValue(getBaseMaxHealth());
-        }
         refreshConstructAttributes();
     }
-
-    /** 调用类型特定的属性应用方法（applyAttributesToDrone/Wingman/Swarm） */
-    protected abstract void applyConstructAttributes(UUID playerUUID, Map<String, Double> attributes);
 
     // ===== 抽象方法 =====
 
@@ -791,6 +788,28 @@ public abstract class AbstractConstructEntity extends PathfinderMob implements I
     @Override
     public boolean hasCustomName() {
         return false;
+    }
+
+    // ===== 音效屏蔽 =====
+
+    /**
+     * 所有构造体（无人机、蜂群、炮台、僚机）一律取消受击与死亡音效。
+     */
+    @Nullable
+    @Override
+    protected SoundEvent getHurtSound(DamageSource damageSource) {
+        return null;
+    }
+
+    @Nullable
+    @Override
+    protected SoundEvent getDeathSound() {
+        return null;
+    }
+
+    @Override
+    protected void playHurtSound(DamageSource source) {
+        // 取消受击音效
     }
 
 }

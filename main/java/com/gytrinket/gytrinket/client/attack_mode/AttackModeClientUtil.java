@@ -68,6 +68,9 @@ public class AttackModeClientUtil {
 
     @SubscribeEvent
     public static void onClientLoggingOut(ClientPlayerNetworkEvent.LoggingOut event) {
+        com.gytrinket.gytrinket.client.ClientItemAttributes.disconnect();
+        com.gytrinket.gytrinket.client.storage.ClientPlayerStoreManager.clear();
+        ClientDataCenter.reset();
         ClientDataCenter.getSnapshot().updateCuriosItems(List.of());
     }
 
@@ -228,7 +231,7 @@ public class AttackModeClientUtil {
         var snapshot = ClientDataCenter.getSnapshot();
         for (int i = 0; i < snapshot.getSlotCount(); i++) {
             ItemStack stack = snapshot.getItemInSlot(i);
-            if (!stack.isEmpty() && itemPredicate.test(stack.getItem())) {
+            if (!stack.isEmpty() && com.gytrinket.gytrinket.compat.ShieldEquipmentPolicy.canPlaceInCore(stack) && itemPredicate.test(stack.getItem())) {
                 return true;
             }
         }
@@ -245,13 +248,15 @@ public class AttackModeClientUtil {
      * 检查玩家是否拥有充能攻击物品
      */
     public static boolean hasChargedAttackItem() {
-        return hasActiveItem(Config::isChargedAttackItem);
+        Boolean enabled = ClientDataCenter.getSnapshot().chargedAttackEnabled();
+        return enabled != null ? enabled : hasActiveItem(Config::isChargedAttackItem);
     }
 
     /**
      * 检查玩家是否拥有强袭物品
      */
     public static boolean hasAssaultItem() {
-        return hasActiveItem(Config::isAssaultItem);
+        Boolean enabled = ClientDataCenter.getSnapshot().assaultEnabled();
+        return enabled != null ? enabled : hasActiveItem(Config::isAssaultItem);
     }
 }

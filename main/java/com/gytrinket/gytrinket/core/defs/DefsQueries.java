@@ -367,6 +367,21 @@ public final class DefsQueries {
     }
 
     /**
+     * 服务端：导出所有物品的机制数值生效快照（item_definitions.values 数据包定义 + UI 覆写合并结果），
+     * 供 {@code ConfigDefsSyncMessage} 同步到专用服务器客户端显示。
+     */
+    public static Map<String, Map<String, Map<String, ParamValue>>> getServerItemMechanicValues() {
+        Map<String, Map<String, Map<String, ParamValue>>> result = new LinkedHashMap<>();
+        for (var e : DefsManager.ITEM_DEFINITIONS.entrySet()) {
+            ItemDefinition def = e.getValue();
+            if (def != null && !def.removed() && def.values() != null && !def.values().isEmpty()) {
+                result.put(e.getKey(), def.values());
+            }
+        }
+        return result;
+    }
+
+    /**
      * 服务端：获取当前覆盖数据（供同步到客户端，过渡期将 items 统一结构转译回旧分段结构）。
      * items 条目优先（mechanic 非 null 才产生条目）；旧分段条目仅在未被 items 字段级接管时补充。
      */

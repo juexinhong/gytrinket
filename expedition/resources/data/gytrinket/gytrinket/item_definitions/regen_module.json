@@ -1,0 +1,12 @@
+{
+  "items": {
+    "gytrinket:regen_module": {
+      "mechanic": false,
+      "sets": [],
+      "attributes": {
+        "player_health_independent": -0.1,
+        "recovery_efficiency_percent": 0.3
+      }
+    }
+  }
+}

@@ -28,6 +28,7 @@ uniform float BurstAlpha;
 uniform float Progress;
 uniform float FadeAlpha;
 uniform float Seed;
+uniform float DetailScale;
 
 out vec4 fragColor;
 
@@ -218,8 +219,9 @@ void main() {
     // ===== 3) Volumetric 3D Raymarch through Main Slender Lance + Separate Diffuse Blue Sheath =====
     vec3 ro = localCamPos;
     float spanLen = tFar - tStart;
-    int steps = 96;
-    float baseStep = clamp(spanLen / float(steps), min(activeHW, 0.10) * 0.06, max(activeHW * 0.30, 0.04));
+    float steps = mix(56.0, 96.0, DetailScale);
+    float stepMultiplier = mix(1.6, 1.0, DetailScale);
+    float baseStep = clamp(spanLen / steps, min(activeHW, 0.10) * 0.06, max(activeHW * 0.30, 0.04) * stepMultiplier);
     float minStep  = max(baseStep * 0.14, 0.0015);
 
     float path4 = 0.0, path3 = 0.0, path2 = 0.0, path1 = 0.0;
@@ -237,7 +239,8 @@ void main() {
     float bestZDiff = 0.0;
 
     float t = tStart;
-    for (int i = 0; i < 120; i++) {
+    int maxSteps = (FadeAlpha > 0.002 || DiffAlpha > 0.002) ? int(mix(72.0, 120.0, DetailScale)) : 0;
+    for (int i = 0; i < maxSteps; i++) {
         if (t >= tFar) break;
 
         vec3 pCur = ro + rd * t;
@@ -246,7 +249,7 @@ void main() {
         float nearest = max(s4, sDiff);
 
         float stepSz = nearest > -activeHW * 0.25
-                ? clamp(baseStep * 0.50, minStep, max(activeHW * 0.12, 0.014))
+                ? clamp(baseStep * 0.50, minStep, max(activeHW * 0.12, 0.014) * stepMultiplier)
                 : clamp(abs(nearest) * 0.68, minStep, baseStep * 1.9);
         float nextT = min(t + stepSz, tFar);
         float dt = nextT - t;

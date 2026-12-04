@@ -1,0 +1,12 @@
+{
+  "items": {
+    "gytrinket:shield_effect_boost_module": {
+      "mechanic": false,
+      "sets": [],
+      "attributes": {
+        "shield_damage_reduction": -0.12,
+        "shield_cooldown_reduction_independent": -0.2
+      }
+    }
+  }
+}

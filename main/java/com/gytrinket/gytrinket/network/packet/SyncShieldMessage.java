@@ -12,6 +12,7 @@ import java.util.function.Supplier;
 public class SyncShieldMessage {
     private double currentShield;
     private double maxShield;
+    private double lockedShield;
     private int currentCooldown;
     private int maxCooldown;
     private double adaptiveArmorReduction;
@@ -27,24 +28,27 @@ public class SyncShieldMessage {
         public final String shieldTypeName;
         public final double currentShield;
         public final double maxShield;
+        public final double lockedShield;
         public final boolean broken;
         public final double cooldownProgress;
         public final int maxCooldown;
 
         public InstanceShieldData(String itemId, String shieldTypeName, double currentShield, double maxShield,
-                                  boolean broken, double cooldownProgress, int maxCooldown) {
+                                  double lockedShield, boolean broken, double cooldownProgress, int maxCooldown) {
             this.itemId = itemId;
             this.shieldTypeName = shieldTypeName;
             this.currentShield = currentShield;
             this.maxShield = maxShield;
+            this.lockedShield = lockedShield;
             this.broken = broken;
             this.cooldownProgress = cooldownProgress;
             this.maxCooldown = maxCooldown;
         }
 
-        /** 冷却充能中：护盾未满（受损或破盾）且冷却未完成 */
+        /** 冷却充能中：护盾未满（按扣除锁定后的有效上限判断）且冷却未完成 */
         public boolean isCoolingDown() {
-            return maxCooldown > 0 && cooldownProgress < maxCooldown && currentShield < maxShield;
+            return maxCooldown > 0 && cooldownProgress < maxCooldown
+                    && currentShield < Math.max(0, maxShield - lockedShield);
         }
     }
 
@@ -71,11 +75,16 @@ public class SyncShieldMessage {
         }
     }
 
+    public double currentShield() { return currentShield; }
+    public int[] protectedEntityIds() { return protectedEntityIds; }
+    public List<ItemShieldState> shieldStates() { return shieldStates; }
+
     public SyncShieldMessage() {}
 
-    public SyncShieldMessage(double currentShield, double maxShield, int currentCooldown, int maxCooldown, double adaptiveArmorReduction, int[] protectedEntityIds, List<ItemShieldState> shieldStates, List<InstanceShieldData> instances) {
+    public SyncShieldMessage(double currentShield, double maxShield, double lockedShield, int currentCooldown, int maxCooldown, double adaptiveArmorReduction, int[] protectedEntityIds, List<ItemShieldState> shieldStates, List<InstanceShieldData> instances) {
         this.currentShield = currentShield;
         this.maxShield = maxShield;
+        this.lockedShield = lockedShield;
         this.currentCooldown = currentCooldown;
         this.maxCooldown = maxCooldown;
         this.adaptiveArmorReduction = adaptiveArmorReduction;
@@ -87,6 +96,7 @@ public class SyncShieldMessage {
     public SyncShieldMessage(FriendlyByteBuf buf) {
         this.currentShield = buf.readDouble();
         this.maxShield = buf.readDouble();
+        this.lockedShield = buf.readDouble();
         this.currentCooldown = buf.readInt();
         this.maxCooldown = buf.readInt();
         this.adaptiveArmorReduction = buf.readDouble();
@@ -104,7 +114,7 @@ public class SyncShieldMessage {
         this.instances = new ArrayList<>(instCount);
         for (int i = 0; i < instCount; i++) {
             this.instances.add(new InstanceShieldData(buf.readUtf(), buf.readUtf(),
-                    buf.readDouble(), buf.readDouble(), buf.readBoolean(),
+                    buf.readDouble(), buf.readDouble(), buf.readDouble(), buf.readBoolean(),
                     buf.readDouble(), buf.readVarInt()));
         }
     }
@@ -112,6 +122,7 @@ public class SyncShieldMessage {
     public void toBytes(FriendlyByteBuf buf) {
         buf.writeDouble(currentShield);
         buf.writeDouble(maxShield);
+        buf.writeDouble(lockedShield);
         buf.writeInt(currentCooldown);
         buf.writeInt(maxCooldown);
         buf.writeDouble(adaptiveArmorReduction);
@@ -136,6 +147,7 @@ public class SyncShieldMessage {
             buf.writeUtf(inst.shieldTypeName);
             buf.writeDouble(inst.currentShield);
             buf.writeDouble(inst.maxShield);
+            buf.writeDouble(inst.lockedShield);
             buf.writeBoolean(inst.broken);
             buf.writeDouble(inst.cooldownProgress);
             buf.writeVarInt(inst.maxCooldown);
@@ -149,7 +161,7 @@ public class SyncShieldMessage {
             List<InstanceShieldData> instanceData = this.instances;
             DistExecutor.unsafeRunWhenOn(Dist.CLIENT, () -> () ->
                 com.gytrinket.gytrinket.client.network.ClientNetworkHandler.handleSyncShieldMessage(
-                    currentShield, maxShield, adaptiveArmorReduction,
+                    currentShield, maxShield, lockedShield, adaptiveArmorReduction,
                     protectedEntityIds, states, instanceData));
         });
         context.setPacketHandled(true);

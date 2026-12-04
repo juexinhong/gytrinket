@@ -1,5 +1,6 @@
 package com.gytrinket.gytrinket.bootstrap.modules;
 
+import com.gytrinket.gytrinket.core.entity.construct.turret.TurretRegistry;
 import com.gytrinket.gytrinket.bootstrap.GyModule;
 import com.gytrinket.gytrinket.bootstrap.ModuleContext;
 import com.gytrinket.gytrinket.core.entity.construct.ConstructTypeRegistry;
@@ -37,6 +38,7 @@ public final class ConstructModule implements GyModule {
 
         ConstructTypeRegistry.register(new DroneRegistry());
         ConstructTypeRegistry.register(new WingmanRegistry());
+        ConstructTypeRegistry.register(new TurretRegistry());
         ConstructTypeRegistry.register(new SwarmRegistry());
         ConstructTypeRegistry.executeRegistries();
 

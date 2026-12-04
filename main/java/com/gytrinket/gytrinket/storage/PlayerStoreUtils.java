@@ -1,6 +1,7 @@
 package com.gytrinket.gytrinket.storage;
 
 import com.gytrinket.gytrinket.compat.CuriosCompat;
+import com.gytrinket.gytrinket.compat.ShieldEquipmentPolicy;
 import com.gytrinket.gytrinket.core.shield.DisableSystem;
 import net.minecraft.core.Registry;
 import net.minecraft.server.level.ServerPlayer;
@@ -31,15 +32,7 @@ public class PlayerStoreUtils {
      */
     public static List<ItemStack> getAllEquippedStacks(Player player) {
         List<ItemStack> result = new ArrayList<>();
-        PlayerStore store = PlayerStoreManager.getPlayerStore(player.getUUID());
-        if (store != null) {
-            for (int i = 0; i < store.getItemHandler().getSlots(); i++) {
-                ItemStack stack = store.getItemHandler().getStackInSlot(i);
-                if (!stack.isEmpty()) {
-                    result.add(stack);
-                }
-            }
-        }
+        addCoreStacks(player.getUUID(), result);
         if (CuriosCompat.isCuriosLoaded()) {
             result.addAll(CuriosCompat.getEquippedCurios(player));
         }
@@ -47,22 +40,15 @@ public class PlayerStoreUtils {
     }
 
     /**
-     * 获取玩家全部已装备物品，Curios 饰品栏优先、光点核心存储在后（护盾实例扫描序）。
+     * 获取玩家全部已装备物品，Curios 饰品栏在前、光点核心存储在后。
+     * 护盾实例构建等需要"饰品优先"语义的扫描使用。
      */
     public static List<ItemStack> getEquippedStacksCuriosFirst(Player player) {
         List<ItemStack> result = new ArrayList<>();
         if (CuriosCompat.isCuriosLoaded()) {
             result.addAll(CuriosCompat.getEquippedCurios(player));
         }
-        PlayerStore store = PlayerStoreManager.getPlayerStore(player.getUUID());
-        if (store != null) {
-            for (int i = 0; i < store.getItemHandler().getSlots(); i++) {
-                ItemStack stack = store.getItemHandler().getStackInSlot(i);
-                if (!stack.isEmpty()) {
-                    result.add(stack);
-                }
-            }
-        }
+        addCoreStacks(player.getUUID(), result);
         return result;
     }
 
@@ -70,11 +56,7 @@ public class PlayerStoreUtils {
      * 获取玩家全部已装备物品的注册 ID 集合（光点核心存储 + Curios 饰品栏）。
      */
     public static Set<String> getAllEquippedItemIds(Player player) {
-        Set<String> ids = new LinkedHashSet<>();
-        for (ItemStack stack : getAllEquippedStacks(player)) {
-            ids.add(Registry.ITEM.getKey(stack.getItem()).toString());
-        }
-        return ids;
+        return equippedIds(player.getUUID(), player);
     }
 
     /**
@@ -82,21 +64,17 @@ public class PlayerStoreUtils {
      * 玩家在线时包含 Curios 饰品栏物品；离线时仅光点核心存储。
      */
     public static Set<String> getAllEquippedItemIds(UUID playerUUID) {
-        ServerPlayer player = CuriosCompat.getServerPlayer(playerUUID);
-        if (player != null) {
-            return getAllEquippedItemIds(player);
-        }
-        // 离线兜底：仅扫描光点核心存储
+        return equippedIds(playerUUID, CuriosCompat.getServerPlayer(playerUUID));
+    }
+
+    private static Set<String> equippedIds(UUID id, Player player) {
         Set<String> ids = new LinkedHashSet<>();
-        PlayerStore store = PlayerStoreManager.getPlayerStore(playerUUID);
-        if (store != null) {
-            for (int i = 0; i < store.getItemHandler().getSlots(); i++) {
-                ItemStack stack = store.getItemHandler().getStackInSlot(i);
-                if (!stack.isEmpty()) {
-                    ids.add(Registry.ITEM.getKey(stack.getItem()).toString());
-                }
-            }
-        }
+        Predicate<ItemStack> collect = stack -> {
+            ids.add(Registry.ITEM.getKey(stack.getItem()).toString());
+            return false;
+        };
+        anyCoreStack(id, collect);
+        if (player != null && CuriosCompat.isCuriosLoaded()) CuriosCompat.anyEquippedCurio(player, collect);
         return ids;
     }
 
@@ -111,16 +89,26 @@ public class PlayerStoreUtils {
         }
         // 离线兜底：仅光点核心存储
         List<ItemStack> result = new ArrayList<>();
-        PlayerStore store = PlayerStoreManager.getPlayerStore(playerUUID);
-        if (store != null) {
-            for (int i = 0; i < store.getItemHandler().getSlots(); i++) {
-                ItemStack stack = store.getItemHandler().getStackInSlot(i);
-                if (!stack.isEmpty()) {
-                    result.add(stack);
-                }
-            }
-        }
+        addCoreStacks(playerUUID, result);
         return result;
+    }
+
+    private static void addCoreStacks(UUID playerUUID, List<ItemStack> result) {
+        anyCoreStack(playerUUID, stack -> {
+            result.add(stack);
+            return false;
+        });
+    }
+
+    private static boolean anyCoreStack(UUID playerUUID, Predicate<ItemStack> test) {
+        PlayerStore store = PlayerStoreManager.getPlayerStore(playerUUID);
+        if (store == null) return false;
+        var slots = store.getItemHandler();
+        for (int i = 0; i < slots.getSlots(); i++) {
+            ItemStack stack = slots.getStackInSlot(i);
+            if (!stack.isEmpty() && ShieldEquipmentPolicy.canPlaceInCore(stack) && test.test(stack)) return true;
+        }
+        return false;
     }
 
     /**
@@ -131,12 +119,8 @@ public class PlayerStoreUtils {
      * @return 是否拥有匹配的活跃物品
      */
     public static boolean hasActiveItem(Player player, Predicate<Item> itemCheck) {
-        for (ItemStack stack : getAllEquippedStacks(player)) {
-            if (!stack.isEmpty() && !DisableSystem.isItemDisabled(player.getUUID(), stack) && itemCheck.test(stack.getItem())) {
-                return true;
-            }
-        }
-        return false;
+        UUID id = player.getUUID();
+        Predicate<ItemStack> active = stack -> itemCheck.test(stack.getItem()) && !DisableSystem.isItemDisabled(id, stack);
+        return anyCoreStack(id, active) || (CuriosCompat.isCuriosLoaded() && CuriosCompat.anyEquippedCurio(player, active));
     }
 }
-

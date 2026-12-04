@@ -12,28 +12,36 @@ import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.arguments.EntityArgument;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.level.GameRules;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.event.CommandEvent;
+import net.minecraftforge.event.OnDatapackSyncEvent;
 import net.minecraftforge.event.entity.living.LivingExperienceDropEvent;
 import net.minecraftforge.event.entity.player.PlayerEvent;
 import net.minecraftforge.event.server.ServerStartedEvent;
+import net.minecraftforge.eventbus.api.EventPriority;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 
+import java.util.ArrayList;
 import java.util.List;
 
 /**
  * 光点等级事件处理器
- * 光点经验来源：实体死亡掉落的经验。
- * 实体死亡时（LivingExperienceDropEvent，含抢夺等修正后的最终掉落量），
- * 将掉落经验直接平分给死亡位置 20 格内的所有存活玩家（作为光点经验），
- * 不再监听玩家的实际拾取/原版经验值变化。
- * 因此其他模组"储存经验再取出回流"的经验球、附魔瓶、熔炉/钓鱼/繁殖等
- * 非实体死亡来源的经验均不会计入光点经验，杜绝此类刷取途径。
+ * 光点经验来自实体死亡，由死亡点 20 格内的存活玩家平分。
+ * 有玩家击杀归属时，击杀者也参与结算，并至少获得 1 点经验。
  * 例外后门：指令给予的经验（/experience add 或 /xp add）也计入光点经验。
+ * 联动来源：FTB 任务（FTB Quests）的「经验 / 经验等级」奖励也计入光点经验，
+ * 由 {@link com.gytrinket.gytrinket.compat.FtbQuestsCompat} 在安装 FTB Quests 时接管。
  */
 @Mod.EventBusSubscriber(modid = gytrinket.MODID)
 public class ModLevelEventHandler {
+
+    private static final double LIGHT_EXP_SHARE_RADIUS = 20.0;
 
     private ModLevelEventHandler() {}
 
@@ -55,36 +63,65 @@ public class ModLevelEventHandler {
     }
 
     /**
-     * 实体死亡掉落经验：直接将掉落经验平分给死亡位置 20 格内的所有存活玩家（作为光点经验）。
-     * 经验值为最终掉落量（含抢夺附魔修正），平分向下取整，余数舍弃。
+     * 数据包重载完成（/reload）：重新下发定义同步。
+     * 登录时的单玩家同步由 {@link #onPlayerLoggedIn} 负责，这里只处理 getPlayer()==null 的全员重载。
+     * 专用服务器客户端不跑数据包重载，需要靠这次同步拿到最新的 item_definitions.values。
      */
     @SubscribeEvent
-    public static void onExperienceDrop(LivingExperienceDropEvent event) {
-        if (event.getEntity().getLevel().isClientSide()) {
+    public static void onDatapackSync(OnDatapackSyncEvent event) {
+        if (event.getPlayer() != null) {
             return;
         }
+        for (ServerPlayer player : event.getPlayerList().getPlayers()) {
+            NetworkHandler.sendDefsSyncToPlayer(player);
+        }
+    }
 
-        int total = event.getDroppedExperience();
+    /** Forge 提供经其他模组调整后的掉落经验。 */
+    @SubscribeEvent(priority = EventPriority.LOWEST)
+    public static void onExperienceDrop(LivingExperienceDropEvent event) {
+        LivingEntity entity = event.getEntity();
+        if (event.isCanceled() || !(entity.level instanceof ServerLevel level)) {
+            return;
+        }
+        ServerPlayer killer = event.getAttackingPlayer() instanceof ServerPlayer player ? player : null;
+        shareLightPointExp(level, entity.position(), event.getDroppedExperience(), killer);
+    }
+
+    /** 由 dropExperience 的尾部调用，处理原版省略掉落事件的环境死亡。 */
+    public static void onDeathWithoutExperienceDrop(LivingEntity entity) {
+        if (!(entity.level instanceof ServerLevel level)
+                || !entity.shouldDropExperience() || entity.wasExperienceConsumed()
+                || !level.getGameRules().getBoolean(GameRules.RULE_DOMOBLOOT)) {
+            return;
+        }
+        shareLightPointExp(level, entity.position(), entity.getExperienceReward(), null);
+    }
+
+    private static void shareLightPointExp(ServerLevel level, Vec3 center, int total, ServerPlayer killer) {
         if (total <= 0) {
             return;
         }
-
-        // 收集死亡位置 20 格内的存活玩家
-        List<ServerPlayer> nearby = event.getEntity().getLevel().getEntitiesOfClass(
+        double radiusSq = LIGHT_EXP_SHARE_RADIUS * LIGHT_EXP_SHARE_RADIUS;
+        List<ServerPlayer> recipients = new ArrayList<>(level.getEntitiesOfClass(
                 ServerPlayer.class,
-                event.getEntity().getBoundingBox().inflate(20.0),
-                p -> p.isAlive() && p.distanceToSqr(event.getEntity()) <= 20.0 * 20.0
-        );
-        if (nearby.isEmpty()) {
+                new AABB(center, center).inflate(LIGHT_EXP_SHARE_RADIUS),
+                player -> player.isAlive() && !player.isSpectator() && player.distanceToSqr(center) <= radiusSq));
+        boolean eligibleKiller = killer != null && killer.level == level && !killer.isSpectator();
+        if (eligibleKiller && !recipients.contains(killer)) {
+            recipients.add(killer);
+        }
+        if (recipients.isEmpty()) {
             return;
         }
-
-        int share = total / nearby.size();
-        if (share <= 0) {
+        int share = total / recipients.size();
+        if (share == 0) {
+            if (eligibleKiller) {
+                ModLevelManager.addUpgradeExp(killer.getUUID(), 1);
+            }
             return;
         }
-
-        for (ServerPlayer player : nearby) {
+        for (ServerPlayer player : recipients) {
             ModLevelManager.addUpgradeExp(player.getUUID(), share);
         }
     }
@@ -155,22 +192,10 @@ public class ModLevelEventHandler {
             return;
         }
         for (ServerPlayer player : EntityArgument.getPlayers(ctx, "targets")) {
-            int points = levels ? levelsToPoints(player, amount) : amount;
+            int points = levels ? ModLevelData.getXpForLevels(player.experienceLevel, amount) : amount;
             if (points > 0) {
                 ModLevelManager.addUpgradeExp(player.getUUID(), points);
             }
         }
-    }
-
-    /** 将指令给予的等级按原版每级升级所需经验逐级换算为点数（最多累计 1000 级，防极端数值卡顿） */
-    private static int levelsToPoints(ServerPlayer player, int levels) {
-        int total = 0;
-        int start = Math.max(0, player.experienceLevel);
-        int count = Math.min(levels, 1000);
-        for (int i = 0; i < count; i++) {
-            int lvl = start + i;
-            total += lvl >= 30 ? 112 + (lvl - 30) * 9 : (lvl >= 15 ? 37 + (lvl - 15) * 5 : 7 + lvl * 2);
-        }
-        return total;
     }
 }

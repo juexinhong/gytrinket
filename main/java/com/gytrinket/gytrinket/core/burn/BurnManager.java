@@ -12,9 +12,7 @@ import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.Map;
-import java.util.Set;
 import java.util.UUID;
 
 @Mod.EventBusSubscriber(modid = com.gytrinket.gytrinket.gytrinket.MODID)
@@ -27,8 +25,18 @@ public class BurnManager {
     private static final Map<String, Long> BURN_COOLDOWN = new HashMap<>();
     private static final long BURN_COOLDOWN_TICKS = 5;
     private static long lastProcessedTick = -1;
-    /** 两段式灼烧伤害施加中窗口（目标UUID），供斩杀死效预估识别 */
-    private static final Set<UUID> BURN_APPLYING = new HashSet<>();
+    /**
+     * 两段式灼烧伤害施加中窗口（目标UUID -> 本次施加的 magic 伤害源），
+     * 供斩杀识别 magic 半份属于灼烧。与 {@link
+     * com.gytrinket.gytrinket.core.damage.DamageAttributionWindow} 同理绑定伤害源：
+     * 只认本次施加使用的那个伤害源实例，避免把嵌套进来的其他模组 magic 伤害
+     * 误判成本模组伤害。
+     * <p>
+     * 注意 1.19.2 的 magic 是共享常量 {@link DamageSource#MAGIC}，此处的实例比对
+     * 等价于"施加窗口内命中 MAGIC"，与旧实现一致（1.20.1+/1.21.1 每次生成新实例，
+     * 可比对到具体的这一次施加）。
+     */
+    private static final Map<UUID, DamageSource> BURN_APPLYING = new HashMap<>();
 
     private static String getCooldownKey(UUID targetUUID, String sourceName) {
         return targetUUID.toString() + "_" + sourceName;
@@ -151,14 +159,16 @@ public class BurnManager {
         com.gytrinket.gytrinket.core.modifier.player.knockback.KnockbackManager.markNoKnockback(target.getUUID());
 
         // 两段式伤害（灼烧伤害源半份 + magic 半份）施加期间打标记，
-        // 供 ExecuteDamageHandler 识别 magic 半份属于灼烧并解析归属
-        BURN_APPLYING.add(target.getUUID());
+        // 供 ExecuteDamageHandler 识别 magic 半份属于灼烧并解析归属。
+        // 登记本次使用的 magic 伤害源，嵌套进来的其他 magic 伤害不会被认成灼烧
+        DamageSource magicSource = DamageSource.MAGIC;
+        BURN_APPLYING.put(target.getUUID(), magicSource);
         try {
             target.invulnerableTime = 0;
             target.hurt(ModDamageTypes.getBurnDamageSource(target.getLevel(), null), halfDamage);
 
             target.invulnerableTime = 0;
-            target.hurt(DamageSource.MAGIC, halfDamage);
+            target.hurt(magicSource, halfDamage);
         } finally {
             BURN_APPLYING.remove(target.getUUID());
         }
@@ -167,10 +177,11 @@ public class BurnManager {
     }
 
     /**
-     * 灼烧伤害是否正在施加中（两段式施加窗口，供斩杀死效预估识别）
+     * 该伤害源是否正是本模组灼烧施加中的 magic 半份
+     * （两段式施加窗口，供斩杀死效预估识别；按伤害源比对）
      */
-    public static boolean isBurnApplying(LivingEntity target) {
-        return BURN_APPLYING.contains(target.getUUID());
+    public static boolean isBurnApplying(LivingEntity target, DamageSource source) {
+        return BURN_APPLYING.get(target.getUUID()) == source;
     }
 
     /**

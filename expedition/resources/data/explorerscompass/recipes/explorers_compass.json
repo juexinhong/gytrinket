@@ -1,0 +1,27 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "equipment",
+  "pattern": [
+    " F ",
+    "GCG",
+    " R "
+  ],
+  "key": {
+    "F": {
+      "item": "expedition:tempered_frame"
+    },
+    "G": {
+      "item": "minecraft:gold_ingot"
+    },
+    "C": {
+      "item": "minecraft:compass"
+    },
+    "R": {
+      "item": "expedition:conductive_core"
+    }
+  },
+  "result": {
+    "item": "explorerscompass:explorerscompass",
+    "count": 1
+  }
+}

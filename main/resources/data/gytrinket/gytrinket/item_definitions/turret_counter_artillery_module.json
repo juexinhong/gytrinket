@@ -1,0 +1,36 @@
+{
+  "items": {
+    "gytrinket:turret_counter_artillery_module": {
+      "mechanic": true,
+      "sets": [
+        "turret_counter_artillery_items"
+      ],
+      "attributes": {
+        "construct_turret_health_percent": 0.1,
+        "construct_turret_attack_speed_percent": 0.1,
+        "construct_turret_rotation_speed_percent": 0.1,
+        "construct_turret_damage_percent": 0.1
+      },
+      "values": {
+        "turret_counter_artillery_items": {
+          "intercept_efficiency": {
+            "value": 3.0,
+            "stackable": false
+          },
+          "fallback_projectile_damage": {
+            "value": 2.0,
+            "stackable": false
+          },
+          "intercept_hitbox_inflate": {
+            "value": 0.45,
+            "stackable": false
+          },
+          "intercept_priority_range": {
+            "value": 16.0,
+            "stackable": false
+          }
+        }
+      }
+    }
+  }
+}

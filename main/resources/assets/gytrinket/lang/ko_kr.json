@@ -33,6 +33,7 @@
     "tooltip.gytrinket.attr.player_health_percent":  "플레이어 체력 퍼센트",
     "tooltip.gytrinket.attr.player_health_independent":  "플레이어 체력 독립 배율",
     "tooltip.gytrinket.attr.player_damage_reduction":  "플레이어 피해 감소",
+    "tooltip.gytrinket.attr.player_damage_reduction_vulnerable": "플레이어 취약",
     "tooltip.gytrinket.attr.player_self_damage_reduction":  "플레이어 자가 피해 감소",
     "tooltip.gytrinket.attr.coating":  "코팅",
     "tooltip.gytrinket.attr.adaptive_armor_duration":  "적응 아머 지속시간",
@@ -356,5 +357,17 @@
     "entity.gytrinket.drone_beam":  "드론 빔",
     "entity.gytrinket.explosive_projectile":  "폭발성 발사체",
     "entity.gytrinket.armor_shard":  "장갑 파편",
-    "tooltip.gytrinket.adaptive_armor_bond":  "결속"
+    "tooltip.gytrinket.adaptive_armor_bond":  "결속",
+  "screen.gytrinket.no_active_attributes": "활성 속성 없음",
+  "screen.gytrinket.item_disabled": "[비활성화]",
+  "screen.gytrinket.interceptor_weapon_short": "무기",
+  "config.gytrinket.entry.equipment.curiosShieldSlotOnly": "Curios 방패 슬롯만 사용",
+  "screen.gytrinket.random_pool": "무작위 목록",
+  "screen.gytrinket.upgrade_points": "강화 포인트",
+  "screen.gytrinket.random_points": "갱신 포인트",
+  "screen.gytrinket.token": "토큰",
+  "screen.gytrinket.refresh_pool": "갱신",
+  "screen.gytrinket.upgrade_points_real": "실제 강화 포인트: %s",
+  "screen.gytrinket.upgrade_points_cost": "목록에서 아이템을 얻을 때 강화 포인트 %s 소모",
+  "screen.gytrinket.token_shift_hint": "Shift를 누르면 강화 포인트 표시"
 }

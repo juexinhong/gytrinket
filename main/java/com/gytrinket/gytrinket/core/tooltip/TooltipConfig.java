@@ -5,6 +5,7 @@ import com.gytrinket.gytrinket.core.defs.DefsTypes;
 
 import com.gytrinket.gytrinket.config.Config;
 import com.gytrinket.gytrinket.core.defs.DefsManager;
+import com.gytrinket.gytrinket.core.defs.MechanicValueDefs;
 import net.minecraft.ChatFormatting;
 
 import java.util.ArrayList;
@@ -193,11 +194,20 @@ public class TooltipConfig {
     }
 
     /**
-     * 解析数值参数：优先物品级机制覆盖值，未覆盖时回退 Config 默认值
+     * 参数原始数值：物品定义值（item_definitions 的 values 段 + UI 覆写）优先；
+     * 未定义时优先取机制注册表的静态默认，再回退 Config 值（尚未迁移的机制）。
+     * 避免已迁移机制在 Config 项删除后、或客户端拿不到数据包定义时显示 0。
      */
     private static double rawValue(String itemId, String source) {
+        String[] mapping = MECHANIC_VALUE_SOURCES.get(source);
         Object configValue = Config.getValue(source);
         double fallback = configValue instanceof Number number ? number.doubleValue() : 0.0D;
+        if (mapping != null) {
+            Double registered = MechanicValueDefs.getDefaultValue(mapping[0], mapping[1]);
+            if (registered != null) {
+                fallback = registered;
+            }
+        }
         return mechanicValue(itemId, source, fallback);
     }
 

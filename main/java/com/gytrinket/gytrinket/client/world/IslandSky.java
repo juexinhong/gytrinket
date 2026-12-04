@@ -141,7 +141,10 @@ public final class IslandSky {
         if (!skyVisible) {
             return;
         }
-        int depthTexture = ShaderModCompat.getIrisDepthTexture();
+        int depthTexture = ShaderModCompat.getIrisNoHandDepthTexture();
+        if (depthTexture <= 0) {
+            depthTexture = ShaderModCompat.getIrisDepthTexture();
+        }
         if (depthTexture <= 0) {
             if (!depthLogged) {
                 depthLogged = true;
@@ -192,9 +195,7 @@ public final class IslandSky {
         setUniform(shader, "SkyInvProj", inverted(projection));
         setUniform(shader, "SkyFogColor", (float) FOG_COLOR.x,
                 (float) FOG_COLOR.y, (float) FOG_COLOR.z);
-        if (depthTexture > 0) {
-            RenderSystem.setShaderTexture(0, depthTexture);
-        }
+        shader.setSampler("SkyDepth", Math.max(depthTexture, 0));
 
         // 非光影：深度缓冲此时已写满实体/镂空地形，LEQUAL 只在天空像素通过。
         // 光影补画：主深度已不是场景深度，关闭硬件深度测试，由 fsh 采样 SkyDepth 做 discard。

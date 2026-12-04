@@ -1,6 +1,7 @@
 package com.gytrinket.gytrinket.network.packet;
 
 import com.gytrinket.gytrinket.core.attack_mode.PlayerAttackLockManager;
+import com.gytrinket.gytrinket.core.attack_mode.burst_fire.BurstFireManager;
 import com.gytrinket.gytrinket.core.attack_mode.charged_attack.ChargedAttackDamageTracker;
 import com.gytrinket.gytrinket.core.attack_mode.charged_attack.ChargedAttackEvent;
 import com.gytrinket.gytrinket.core.attack_mode.charged_attack.ChargedAttackManager;
@@ -91,6 +92,13 @@ public class ChargedAttackMessage {
                     NetworkHandler.sendChargedAttackSyncToPlayer(player, 0);
                 }
                 case 4 -> {
+                    // 客户端只发释放请求，武器和冷却以服务端当前状态为准。
+                    if (!ChargedAttackSweepHandler.isSwordItem(player.getMainHandItem())
+                            || PlayerAttackLockManager.isLocked(uuid)
+                            || BurstFireManager.isInComboCooldown(uuid)) {
+                        NetworkHandler.sendChargedAttackSyncToPlayer(player, 0);
+                        return;
+                    }
                     // 充能横扫攻击释放（剑类物品，替代原版attack）
                     double chargeValue = ChargedAttackDamageTracker.getChargeValue(uuid);
                     if (chargeValue <= 0) {

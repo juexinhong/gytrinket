@@ -1,5 +1,9 @@
 package com.gytrinket.gytrinket.observer;
 
+import com.gytrinket.gytrinket.observer.damage.DamageChainEvents;
+import com.gytrinket.gytrinket.observer.damage.DamageChainPayload;
+import com.gytrinket.gytrinket.observer.damage.DamageChainSelfTest;
+import com.gytrinket.gytrinket.observer.damage.ModNames;
 import com.mojang.logging.LogUtils;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.event.server.ServerStartedEvent;
@@ -34,6 +38,9 @@ public final class ObserverMod {
         MinecraftForge.EVENT_BUS.register(this);
         MinecraftForge.EVENT_BUS.register(ObserverCommands.class);
         MinecraftForge.EVENT_BUS.register(DevCommands.class);
+        MinecraftForge.EVENT_BUS.register(DamageChainEvents.class);
+        MinecraftForge.EVENT_BUS.register(DamageChainSelfTest.class);
+        DamageChainPayload.register();
         EventProbe.register();
         LOGGER.info("[observer] common mod initialized");
     }
@@ -41,6 +48,7 @@ public final class ObserverMod {
     @SubscribeEvent
     public void onServerStarted(ServerStartedEvent event) {
         ObserverHttpServer.start(event.getServer());
+        ModNames.warmUp();
     }
 
     @SubscribeEvent

@@ -1,0 +1,16 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "ingredients": [
+    {
+      "item": "minecraft:barrier"
+    }
+  ],
+  "result": {
+    "item": "gytrinket:self_destruct_module"
+  },
+  "conditions": [
+    {
+      "type": "forge:false"
+    }
+  ]
+}

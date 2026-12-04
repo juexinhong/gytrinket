@@ -34,6 +34,7 @@ import java.nio.file.Path;
  * shieldopacity n           粒子全局透明度（0..100）
  * shieldstagger 0|1         圈层是否错开（四圈 2/4/6 刻）
  * shieldclear               清掉护盾粒子与演示实体
+ * shieldbreak               立刻生成一次护盾破裂粒子（整层壳炸开）
  * wavedemo [length] [color] 在视线前方生成一发爆炸能量波（光影兼容自检）
  * </pre>
  */
@@ -471,6 +472,10 @@ public final class ClientConsole {
                     ShieldDemoHarness.burst(mc);
                     gytrinket.LOGGER.info("[cmd] shieldburst");
                 }
+                case "shieldbreak" -> {
+                    ShieldDemoHarness.breakBurst(mc);
+                    gytrinket.LOGGER.info("[cmd] shieldbreak");
+                }
                 case "shieldorbit" -> {
                     ShieldDemoHarness.orbit(mc,
                             p.length > 1 ? Double.parseDouble(p[1]) : 38.0D,
@@ -629,7 +634,7 @@ public final class ClientConsole {
                     double adaptive = p.length > 3 ? Double.parseDouble(p[3]) : 0.15D;
                     double locked = p.length > 4 ? Double.parseDouble(p[4]) : 0.0D;
                     com.gytrinket.gytrinket.client.shield.ShieldHudRenderer.getInstance()
-                            .updateShieldData(cur, max, adaptive);
+                            .updateShieldData(cur, max, locked, adaptive);
                     gytrinket.LOGGER.info("[cmd] hudshield current={} max={} locked={} adaptive={}", cur, max, locked, adaptive);
                 }
                 case "click" -> {

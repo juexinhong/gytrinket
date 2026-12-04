@@ -38,6 +38,15 @@ public final class ObserverHttpServer {
         routes.put("/block", (query, body) -> SimpleHttpServer.Response.json(onServer(server, () -> blockJson(server, query))));
         routes.put("/region", (query, body) -> SimpleHttpServer.Response.json(onServer(server, () -> regionJson(server, query))));
         routes.put("/command", (query, body) -> SimpleHttpServer.Response.json(onServer(server, () -> commandJson(server, query, body))));
+        routes.put("/damage", (query, body) -> SimpleHttpServer.Response.json(onServer(server, () -> damageJson(server, query))));
+        routes.put("/player", (query, body) -> SimpleHttpServer.Response.json(onServer(server, () -> ObserverPackApi.player(server, query))));
+        routes.put("/curios", (query, body) -> SimpleHttpServer.Response.json(onServer(server, () -> ObserverPackApi.curios(server, query))));
+        routes.put("/recipe", (query, body) -> SimpleHttpServer.Response.json(onServer(server, () -> ObserverPackApi.recipes(server, query))));
+        routes.put("/core", (query, body) -> SimpleHttpServer.Response.json(onServer(server, () -> ObserverPackApi.core(server, query))));
+        routes.put("/save", (query, body) -> SimpleHttpServer.Response.json(onServer(server, () -> {
+            boolean result = server.saveEverything(false, true, true);
+            return "{\"saved\":true,\"flushed\":true,\"saveEverythingResult\":" + result + "}";
+        })));
         routes.put("/top", (query, body) -> new SimpleHttpServer.Response(200, "image/png",
                 onServer(server, () -> renderTop(server, query))));
         routes.put("/dump", (query, body) -> new SimpleHttpServer.Response(200, "application/x-nbt",
@@ -206,4 +215,36 @@ public final class ObserverHttpServer {
         }
         return ids;
     }
+    /** 伤害链的 JSON 视图（给自动化脚本用；聊天栏/按键是给人看的）。 */
+    private static String damageJson(MinecraftServer server, Map<String, String> query) {
+        String playerName = query.get("player");
+        var target = playerName == null || playerName.isEmpty()
+                ? (server.getPlayerList().getPlayers().isEmpty() ? null : server.getPlayerList().getPlayers().get(0))
+                : server.getPlayerList().getPlayerByName(playerName);
+        if (target == null) {
+            throw new IllegalArgumentException("no such online player: " + playerName);
+        }
+        int count = Math.min(20, Math.max(1, Integer.parseInt(query.getOrDefault("count", "1"))));
+        List<com.gytrinket.gytrinket.observer.damage.DamageChain> chains =
+                com.gytrinket.gytrinket.observer.damage.DamageChainRecorder.recent(target.getUUID(), count);
+        StringJoiner out = new StringJoiner(",", "{\"player\":\"" + SimpleHttpServer.escape(target.getName().getString())
+                + "\",\"chains\":[", "]}");
+        for (com.gytrinket.gytrinket.observer.damage.DamageChain chain : chains) {
+            String text = com.gytrinket.gytrinket.observer.damage.DamageChainReport.plain(chain, false);
+            out.add("{\"id\":" + chain.id
+                    + ",\"finished\":" + chain.finished
+                    + ",\"hurtResult\":" + chain.hurtResult
+                    + ",\"applied\":" + chain.applied
+                    + ",\"canceled\":" + chain.canceled
+                    + ",\"iframeBlocked\":" + chain.iframeBlocked
+                    + ",\"zeroedAtPre\":" + chain.zeroedAtPre
+                    + ",\"healthRestored\":" + chain.healthRestored
+                    + ",\"healthBefore\":" + chain.healthAtEnter
+                    + ",\"healthAfter\":" + chain.healthAtExit
+                    + ",\"postInvulnerabilityTicks\":" + chain.postInvulnTicks
+                    + ",\"text\":\"" + SimpleHttpServer.escape(text) + "\"}");
+        }
+        return out.toString();
+    }
+
 }

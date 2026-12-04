@@ -31,6 +31,7 @@ import com.gytrinket.gytrinket.items.ModItems;
 import com.gytrinket.gytrinket.key.KeyInputHandler;
 import com.gytrinket.gytrinket.core.entity.construct.drone.DroneInputHandler;
 import com.mojang.blaze3d.vertex.DefaultVertexFormat;
+import com.gytrinket.gytrinket.core.entity.construct.turret.*;
 import net.minecraft.client.renderer.BlockEntityWithoutLevelRenderer;
 import net.minecraft.client.renderer.ShaderInstance;
 import net.minecraft.resources.ResourceLocation;
@@ -88,6 +89,15 @@ public class ModClient {
      */
     @SubscribeEvent
     public static void onRegisterShaders(RegisterShadersEvent event) throws java.io.IOException {
+        event.registerShader(new ShaderInstance(event.getResourceManager(),
+                new ResourceLocation(com.gytrinket.gytrinket.gytrinket.MODID, "shield_field"),
+                DefaultVertexFormat.POSITION_TEX_COLOR), ModShaders::setShieldFieldShader);
+        event.registerShader(new ShaderInstance(event.getResourceManager(),
+                new ResourceLocation(com.gytrinket.gytrinket.gytrinket.MODID, "shield_field_screen"),
+                DefaultVertexFormat.POSITION_TEX_COLOR), ModShaders::setShieldFieldScreenShader);
+        event.registerShader(new ShaderInstance(event.getResourceManager(),
+                new ResourceLocation(com.gytrinket.gytrinket.gytrinket.MODID, "shield_heat"),
+                DefaultVertexFormat.POSITION_TEX_COLOR), ModShaders::setShieldHeatShader);
         event.registerShader(
             new ShaderInstance(
                 event.getResourceManager(),
@@ -131,6 +141,22 @@ public class ModClient {
                 DefaultVertexFormat.POSITION_TEX
             ),
             ModShaders::setEnergyWaveVolShader
+        );
+        event.registerShader(
+            new ShaderInstance(
+                event.getResourceManager(),
+                new ResourceLocation(com.gytrinket.gytrinket.gytrinket.MODID, "gytrinket_drone_beam_vol"),
+                DefaultVertexFormat.POSITION_TEX
+            ),
+            ModShaders::setDroneBeamVolShader
+        );
+        event.registerShader(
+            new ShaderInstance(
+                event.getResourceManager(),
+                new ResourceLocation(com.gytrinket.gytrinket.gytrinket.MODID, "gytrinket_explosion_vol"),
+                DefaultVertexFormat.POSITION_TEX
+            ),
+            ModShaders::setExplosionVolShader
         );
         event.registerShader(
             new ShaderInstance(
@@ -184,6 +210,8 @@ public class ModClient {
         // 注册光点核心方块的渲染器
         event.registerBlockEntityRenderer(ModBlockEntities.LIGHT_POINT_CORE.get(), LightPointCoreBlockRenderer::new);
         // 注册无人机渲染器
+        event.registerEntityRenderer(ModEntities.TURRET_CONSTRUCT.get(), TurretRenderer::new);
+        event.registerEntityRenderer(ModEntities.TURRET_MISSILE.get(), TurretMissileRenderer::new);
         event.registerEntityRenderer(ModEntities.DRONE_CONSTRUCT.get(), DroneRenderer::new);
         // 注册无人机子弹渲染器
         event.registerEntityRenderer(ModEntities.DRONE_BULLET.get(), DroneBulletRenderer::new);
@@ -214,6 +242,10 @@ public class ModClient {
         event.registerLayerDefinition(AssaultDroneEntityModel.LAYER_LOCATION, AssaultDroneEntityModel::createBodyLayer);
         event.registerLayerDefinition(DefenseDroneEntityModel.LAYER_LOCATION, DefenseDroneEntityModel::createBodyLayer);
         event.registerLayerDefinition(ArmorFragmentEntityModel.LAYER_LOCATION, ArmorFragmentEntityModel::createBodyLayer);
+        event.registerLayerDefinition(TurretEntityModel.LAYER_LOCATION, TurretEntityModel::createBodyLayer);
+        event.registerLayerDefinition(TurretMaxEntityModel.LAYER_LOCATION, TurretMaxEntityModel::createBodyLayer);
+        event.registerLayerDefinition(TurretPointDefenseEntityModel.LAYER_LOCATION, TurretPointDefenseEntityModel::createBodyLayer);
+        event.registerLayerDefinition(TurretWarMachineEntityModel.LAYER_LOCATION, TurretWarMachineEntityModel::createBodyLayer);
         event.registerLayerDefinition(DroneBeamEntityModel.LAYER_LOCATION, DroneBeamEntityModel::createBodyLayer);
         event.registerLayerDefinition(SwarmEntityModel.LAYER_LOCATION, SwarmEntityModel::createBodyLayer);
         event.registerLayerDefinition(LightPointCoreBlockModel.LAYER_LOCATION, LightPointCoreBlockModel::createBodyLayer);

@@ -4,6 +4,8 @@ import com.gytrinket.gytrinket.core.entity.construct.swarm.SwarmConstructEntity;
 import com.gytrinket.gytrinket.core.entity.construct.wingman.ExplosiveProjectile;
 import com.gytrinket.gytrinket.core.entity.construct.wingman.WingmanConstructEntity;
 import com.gytrinket.gytrinket.gytrinket;
+import com.gytrinket.gytrinket.core.entity.construct.turret.TurretConstructEntity;
+import com.gytrinket.gytrinket.core.entity.construct.turret.TurretMissileEntity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.MobCategory;
 import net.minecraftforge.eventbus.api.IEventBus;
@@ -33,6 +35,25 @@ public class ModEntities {
                     .updateInterval(1)
                     .fireImmune()
                     .build("drone_bullet")
+    );
+
+    public static final RegistryObject<EntityType<TurretConstructEntity>> TURRET_CONSTRUCT = ENTITIES.register(
+            "turret_construct",
+            () -> EntityType.Builder.<TurretConstructEntity>of(TurretConstructEntity::new, MobCategory.CREATURE)
+                    .sized(2.2f, 0.85f)
+                    .clientTrackingRange(8)
+                    .updateInterval(2)
+                    .build("turret_construct")
+    );
+
+    public static final RegistryObject<EntityType<TurretMissileEntity>> TURRET_MISSILE = ENTITIES.register(
+            "turret_missile",
+            () -> EntityType.Builder.<TurretMissileEntity>of(TurretMissileEntity::new, MobCategory.MISC)
+                    .sized(0.32f, 0.32f)
+                    .clientTrackingRange(64)
+                    .updateInterval(1)
+                    .fireImmune()
+                    .build("turret_missile")
     );
 
     public static final RegistryObject<EntityType<DroneBeamProjectile>> DRONE_BEAM = ENTITIES.register(

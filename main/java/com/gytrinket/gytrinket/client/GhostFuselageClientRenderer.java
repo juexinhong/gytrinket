@@ -40,9 +40,6 @@ public class GhostFuselageClientRenderer {
     /** 完全隐身进度上限（alpha曲线基准：进度满时透明度最低） */
     private static final float STEALTH_CAP = 1.0f;
 
-    /** 完全隐身进入阈值（与服务端一致：进度>=95%时服务端设置invisible，需同步恢复） */
-    private static final float STEALTH_ENTER_THRESHOLD = 0.95f;
-
     /** 最低透明度（完全隐身时） */
     private static final float MIN_ALPHA = 0.3f;
 
@@ -64,9 +61,9 @@ public class GhostFuselageClientRenderer {
         // 抵消服务端 invisible 同步导致的模型完全隐藏
         AbstractClientPlayer player = (AbstractClientPlayer) event.getEntity();
         boolean wasInvisible = player.isInvisible();
-        if (wasInvisible) {
-            player.setInvisible(false);
-        }
+        // Respect vanilla potion and spectator visibility, including the transition out of stealth.
+        if (wasInvisible && (progress < 0.9f || player.isSpectator()
+                || player.hasEffect(net.minecraft.world.effect.MobEffects.INVISIBILITY))) return;
 
         // 取消原渲染，手动渲染：仅玩家身体层通过 GhostAlphaBufferSource 降低顶点 alpha，
         // 铠甲/手持物品按原渲染类型正常绘制（不透明、材质正确）
@@ -80,9 +77,11 @@ public class GhostFuselageClientRenderer {
 
         isManualRendering = true;
         try {
+            if (wasInvisible) player.setInvisible(false);
             renderer.render(player, player.getYRot(), event.getPartialTick(),
                     poseStack, wrappedSource, event.getPackedLight());
         } finally {
+            if (wasInvisible) player.setInvisible(true);
             isManualRendering = false;
         }
 
@@ -93,9 +92,5 @@ public class GhostFuselageClientRenderer {
             }
         }
 
-        // 恢复 invisible 状态（服务端同步值；取消事件后 Post 不会触发）
-        if (wasInvisible && progress >= STEALTH_ENTER_THRESHOLD) {
-            player.setInvisible(true);
-        }
     }
 }

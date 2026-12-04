@@ -1,0 +1,31 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "category": "misc",
+  "ingredients": [
+    {
+      "item": "gytrinket:modular_framework"
+    },
+    {
+      "item": "minecraft:brick"
+    },
+    {
+      "item": "minecraft:brick"
+    },
+    {
+      "item": "minecraft:brick"
+    },
+    {
+      "item": "minecraft:brick"
+    },
+    {
+      "item": "minecraft:iron_block"
+    },
+    {
+      "item": "expedition:conductive_core"
+    }
+  ],
+  "result": {
+    "item": "gytrinket:coating_module",
+    "count": 1
+  }
+}

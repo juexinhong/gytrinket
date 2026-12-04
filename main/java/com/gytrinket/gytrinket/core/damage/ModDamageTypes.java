@@ -87,7 +87,7 @@ public final class ModDamageTypes {
 
     /** 陨石撞击伤害。 */
     public static final GyDamageType METEOR_IMPACT = new GyDamageType("meteor_impact")
-            .exhaustion(0.1f);
+            .exhaustion(0.1f).withBypassesCooldown();
 
     private ModDamageTypes() {
     }

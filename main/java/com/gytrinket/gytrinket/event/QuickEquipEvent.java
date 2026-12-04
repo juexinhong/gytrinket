@@ -57,6 +57,8 @@ public class QuickEquipEvent {
         }
 
         // 饰品类物品（Curios 可穿戴）：最合适的装备位置在饰品栏，禁止快速装备到光点核心
+        if (!com.gytrinket.gytrinket.compat.ShieldEquipmentPolicy.canPlaceInCore(stack)) return;
+
         if (RandomBuildManager.isTrinketItem(item)) {
             return;
         }

@@ -97,7 +97,7 @@ public class SwarmConstructTypes {
             swarmEntity.setOwnerUUID(player.getUUID());
             swarmEntity.setInstanceKey(instanceKey);
             swarmEntity.setTier(swarmData.getTier());
-            swarmEntity.applyAttributeModifiers();
+            swarmEntity.refreshConstructAttributes();
 
             float healthRatio = (float) swarmData.getHealthRatio();
             float newMaxHealth = swarmEntity.getMaxHealth();

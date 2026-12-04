@@ -16,6 +16,8 @@ public class ShieldHudRenderer {
     private static ShieldHudRenderer instance;
     private double currentShield = 0;
     private double maxShield = 0;
+    /** 被护盾值锁定、不可用的护盾值（只用于 HUD 黑色锁定段） */
+    private double lockedShield = 0;
     private double adaptiveArmorReduction = 0;
     private static final float TEXT_SCALE = 0.75f;
 
@@ -46,9 +48,10 @@ public class ShieldHudRenderer {
 
     private ShieldHudRenderer() {}
 
-    public void updateShieldData(double current, double max, double adaptiveArmorReduction) {
-        this.currentShield = Math.max(0, Math.min(current, max));
+    public void updateShieldData(double current, double max, double locked, double adaptiveArmorReduction) {
         this.maxShield = Math.max(0, max);
+        this.currentShield = Math.max(0, Math.min(current, this.maxShield));
+        this.lockedShield = Math.max(0, Math.min(locked, this.maxShield));
         this.adaptiveArmorReduction = adaptiveArmorReduction;
     }
 
@@ -71,7 +74,7 @@ public class ShieldHudRenderer {
     }
 
     public double getCurrentShield() {
-        return this.displayShield;
+        return Math.max(this.currentShield, this.displayShield);
     }
 
     public void render(PoseStack poseStack) {
@@ -179,6 +182,14 @@ public class ShieldHudRenderer {
         }
     }
 
+    /** 锁定段宽度：满条宽度 × 锁定值 / 真实最大值（右端对齐） */
+    private int lockedWidth(int totalWidth) {
+        if (maxShield <= 0 || lockedShield <= 0) {
+            return 0;
+        }
+        return Mth.clamp((int) Math.round(totalWidth * (lockedShield / maxShield)), 0, totalWidth);
+    }
+
     private void drawShieldHUD(GuiCanvas guiGraphics, int x, int y) {
         Minecraft mc = Minecraft.getInstance();
         Font font = mc.font;
@@ -187,7 +198,8 @@ public class ShieldHudRenderer {
         int barHeight = ClientConfig.HUD_DEFAULT_BAR_HEIGHT.get();
         int cooldownHeight = ClientConfig.HUD_DEFAULT_COOLDOWN_HEIGHT.get();
 
-        String shieldText = String.format("%.1f / %.1f", displayShield, maxShield);
+        // 只显示当前护盾值；锁定部分用黑色段表示
+        String shieldText = String.format("%.1f", displayShield);
         int textWidth = (int) (font.width(shieldText) * TEXT_SCALE);
 
         int bgX = x - barWidth / 2;
@@ -212,6 +224,12 @@ public class ShieldHudRenderer {
                 if (focusWidth > 0) {
                     guiGraphics.fill(bgX, bgY, bgX + focusWidth, bgY + barHeight, 0xFF55AACC);
                 }
+            }
+
+            // 锁定段：满条最右端（蓝色当前值之后）画成黑色
+            int lockedWidth = lockedWidth(barWidth);
+            if (lockedWidth > 0) {
+                guiGraphics.fill(bgX + barWidth - lockedWidth, bgY, bgX + barWidth, bgY + barHeight, 0xFF000000);
             }
 
             int textX = bgX + (barWidth - textWidth) / 2;
@@ -296,7 +314,17 @@ public class ShieldHudRenderer {
                 }
             }
 
-            // 冷却条：当前护盾冷却进度（贴图叠加，透明度走配置）
+            // 锁定段：满条最右端画黑色（保留原贴图透明度形状）
+            int lockedVisibleWidth = lockedWidth(TEXTURE_WIDTH);
+            if (lockedVisibleWidth > 0) {
+                int uOffset = TEXTURE_WIDTH - lockedVisibleWidth;
+                RenderSystem.setShaderColor(0.0f, 0.0f, 0.0f, 1.0f);
+                guiGraphics.blit(SHIELD_HUD_TEXTURE, uOffset, 0, uOffset, 0,
+                        lockedVisibleWidth, TEXTURE_HEIGHT, TEXTURE_WIDTH, TEXTURE_HEIGHT);
+                RenderSystem.setShaderColor(1.0f, 1.0f, 1.0f, 1.0f);
+            }
+
+            // 冷却条：当前护盾冷却进度（贴图叠加，透明度走配置）；最后绘制，优先级最高
             if (displayCooldownRatio > 0) {
                 int cooldownVisibleWidth = Mth.clamp((int) (TEXTURE_WIDTH * displayCooldownRatio), 0, TEXTURE_WIDTH);
 
@@ -310,9 +338,9 @@ public class ShieldHudRenderer {
 
             poseStack.popPose();
 
+            // 只显示当前护盾值；锁定部分用黑色段表示
             double displayShieldCapped = Math.min(displayShield, 999.9);
-            double maxShieldCapped = Math.min(maxShield, 999.9);
-            String shieldText = String.format("%.1f / %.1f", displayShieldCapped, maxShieldCapped);
+            String shieldText = String.format("%.1f", displayShieldCapped);
             int textWidth = font.width(shieldText);
             int scaledTextureWidth = (int) (TEXTURE_WIDTH * scale);
             int textX = left + scaledTextureWidth - textWidth + ClientConfig.HUD_VANILLA_TEXT_OFFSET_X.get();
@@ -324,6 +352,7 @@ public class ShieldHudRenderer {
     public void reset() {
         this.currentShield = 0;
         this.maxShield = 0;
+        this.lockedShield = 0;
         this.adaptiveArmorReduction = 0;
         this.displayShield = 0;
         this.displayFocusShield = 0;

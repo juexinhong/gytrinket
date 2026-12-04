@@ -35,6 +35,7 @@ public class ShieldParticleRenderEvent {
     }
 
     public static void onRenderLevel(RenderLevelStageEvent event) {
+        if (ShieldParticleRenderManager.getInstance().getParticles().isEmpty()) return;
         if (ShaderModCompat.isRenderingShadows()) return;
 
         boolean shaderActive = ShaderModCompat.isShaderPackInUse();

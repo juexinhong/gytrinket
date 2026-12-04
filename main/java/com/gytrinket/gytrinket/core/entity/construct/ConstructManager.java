@@ -2,6 +2,9 @@ package com.gytrinket.gytrinket.core.entity.construct;
 
 import com.gytrinket.gytrinket.bootstrap.GyBuses;
 
+import com.gytrinket.gytrinket.core.architect_fuselage.ArchitectFuselageManager;
+import com.gytrinket.gytrinket.core.entity.construct.drone.DroneArrayManager;
+import com.gytrinket.gytrinket.core.entity.construct.drone.DroneConstructEntity;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.Level;
@@ -83,6 +86,13 @@ public class ConstructManager {
     /** 获取单例实例 */
     public static ConstructManager getInstance() {
         return INSTANCE;
+    }
+
+    /** 标记指定玩家在下次 tick 立即执行超限清理（如切换缔造机身时） */
+    public void markCleanupDirty(UUID playerUUID) {
+        if (playerUUID != null) {
+            cleanupDirtyPlayers.add(playerUUID);
+        }
     }
 
     /**
@@ -293,30 +303,66 @@ public class ConstructManager {
             }
             ResourceKey<Level> playerDim = player.getLevel().dimension();
 
-            // 统计当前维度已有的构造体数量（以活跃实体为准，排除本次新构建的实体，
-            // 否则构建第 max 个时会把自身计入而误判溢出，淘汰掉最早的构造体）
-            long currentDimCount = 0;
-            Map<String, Map<UUID, net.minecraft.world.entity.Entity>> playerEntities = activeConstructEntities.get(playerUUID);
-            if (playerEntities != null) {
-                Map<UUID, net.minecraft.world.entity.Entity> entities = playerEntities.get(constructId);
-                if (entities != null) {
-                    UUID newEntityUUID = constructData.getEntityUUID();
-                    currentDimCount = entities.values().stream()
-                            .filter(e -> !e.isRemoved() && e.getLevel() != null && e.getLevel().dimension().equals(playerDim))
-                            .filter(e -> newEntityUUID == null || !e.getUUID().equals(newEntityUUID))
-                            .filter(e -> matchesInstance(e, instanceKey))
-                            .count();
+            if (ArchitectFuselageManager.hasArchitectFuselage(playerUUID)) {
+                evictAllOtherConstructsInDimension(playerUUID, playerDim, constructData.getEntityUUID());
+            } else {
+                // 统计当前维度已有的构造体数量（以活跃实体为准，排除本次新构建的实体，
+                // 否则构建第 max 个时会把自身计入而误判溢出，淘汰掉最早的构造体）
+                long currentDimCount = 0;
+                Map<String, Map<UUID, net.minecraft.world.entity.Entity>> playerEntities = activeConstructEntities.get(playerUUID);
+                if (playerEntities != null) {
+                    Map<UUID, net.minecraft.world.entity.Entity> entities = playerEntities.get(constructId);
+                    if (entities != null) {
+                        UUID newEntityUUID = constructData.getEntityUUID();
+                        currentDimCount = entities.values().stream()
+                                .filter(e -> !e.isRemoved() && e.level != null && e.level.dimension().equals(playerDim))
+                                .filter(e -> newEntityUUID == null || !e.getUUID().equals(newEntityUUID))
+                                .filter(e -> matchesInstance(e, instanceKey))
+                                .count();
+                    }
                 }
-            }
 
-            while (currentDimCount >= effectiveMaxCount) {
-                ConstructData oldestData = evictOldestInDimension(playerUUID, constructId, constructList, playerDim, instanceKey);
-                if (oldestData == null) break;
-                currentDimCount--;
+                while (currentDimCount >= effectiveMaxCount) {
+                    ConstructData oldestData = evictOldestInDimension(playerUUID, constructId, constructList, playerDim, instanceKey);
+                    if (oldestData == null) break;
+                    currentDimCount--;
+                }
             }
         }
 
         constructList.add(constructData);
+    }
+
+    /**
+     * 缔造机身专用：部署新构造体时，自动自毁当前维度中除新实体外的全部既有活跃构造体（场上仅允许同时存在 1 个）。
+     * <p>
+     * 通过 {@link ArchitectFuselageManager#selfDestructConstruct} 触发真实自毁（结算自毁装置、炉心融解灼烧、最终指令等）；
+     * 若被宽限协议等机制拦截死亡且未进入最终指令自爆冲锋，则兜底移除，确保场上严格仅保留新部署的 1 个构造体。
+     */
+    private void evictAllOtherConstructsInDimension(UUID playerUUID, ResourceKey<Level> dim, @Nullable UUID keepEntityUUID) {
+        Map<String, Map<UUID, net.minecraft.world.entity.Entity>> playerEntities = activeConstructEntities.get(playerUUID);
+        if (playerEntities == null) return;
+        for (String typeId : new ArrayList<>(playerEntities.keySet())) {
+            Map<UUID, net.minecraft.world.entity.Entity> entities = playerEntities.get(typeId);
+            if (entities == null) continue;
+            for (Map.Entry<UUID, net.minecraft.world.entity.Entity> entry : new ArrayList<>(entities.entrySet())) {
+                UUID entityUUID = entry.getKey();
+                if (keepEntityUUID != null && keepEntityUUID.equals(entityUUID)) continue;
+                net.minecraft.world.entity.Entity entity = entry.getValue();
+                if (entity == null || entity.level == null || !entity.level.dimension().equals(dim)) continue;
+                if (entity instanceof AbstractConstructEntity construct && construct.isAlive() && !construct.isRemoved()) {
+                    ArchitectFuselageManager.selfDestructConstruct(construct);
+                    boolean explodingDrone = construct instanceof DroneConstructEntity drone && drone.isExploding();
+                    if (construct.isAlive() && !construct.isRemoved() && !explodingDrone) {
+                        construct.remove(net.minecraft.world.entity.Entity.RemovalReason.DISCARDED);
+                    }
+                } else if (entity.isAlive()) {
+                    entity.remove(net.minecraft.world.entity.Entity.RemovalReason.DISCARDED);
+                }
+                unregisterConstructEntity(playerUUID, typeId, entityUUID);
+                removeConstruct(playerUUID, entityUUID);
+            }
+        }
     }
 
     /** 实体是否属于指定实例（entity 有 instanceKey 时按物品 ID 匹配；null instanceKey 仅匹配同样无实例键的实体） */
@@ -423,6 +469,13 @@ public class ConstructManager {
         if (constructs != null) {
             constructs.remove(constructId);
         }
+
+        // 同步清理待机存储中该类型的记录及所有实例构建器
+        DroneArrayManager.getInstance().removeStandbyBackupsByType(playerUUID, constructId);
+        Map<String, ConstructBuilder> builders = playerBuilders.get(playerUUID);
+        if (builders != null) {
+            builders.keySet().removeIf(key -> constructId.equals(parseConstructId(key)));
+        }
     }
 
     /**
@@ -453,6 +506,8 @@ public class ConstructManager {
                 dataList.removeIf(data -> java.util.Objects.equals(data.getInstanceKey(), instanceKey));
             }
         }
+
+        DroneArrayManager.getInstance().removeStandbyBackupsByInstance(playerUUID, constructId, instanceKey);
     }
 
     /**
@@ -551,31 +606,29 @@ public class ConstructManager {
 
         UUID playerUUID = player.getUUID();
         double effectiveMaxCount = ConstructAttributeApplier.getEffectiveMaxCount(playerUUID, type);
+        long standbyCount = DroneArrayManager.getInstance().getStandbyBackupCount(playerUUID, constructId);
 
+        long currentDimCount = 0;
         Map<String, Map<UUID, net.minecraft.world.entity.Entity>> playerConstructs = activeConstructEntities.get(playerUUID);
-        if (playerConstructs == null) {
-            return 0 < effectiveMaxCount;
+        if (playerConstructs != null) {
+            Map<UUID, net.minecraft.world.entity.Entity> entities = playerConstructs.get(constructId);
+            if (entities != null) {
+                entities.entrySet().removeIf(entry -> entry.getValue().isRemoved());
+
+                ResourceKey<Level> playerDim = player.getLevel().dimension();
+                currentDimCount = entities.values().stream()
+                        .filter(e -> e.level != null && e.level.dimension().equals(playerDim))
+                        .count();
+            }
         }
 
-        Map<UUID, net.minecraft.world.entity.Entity> entities = playerConstructs.get(constructId);
-        if (entities == null) {
-            return 0 < effectiveMaxCount;
-        }
-
-        entities.entrySet().removeIf(entry -> entry.getValue().isRemoved());
-
-        ResourceKey<Level> playerDim = player.getLevel().dimension();
-        long currentDimCount = entities.values().stream()
-                .filter(e -> e.getLevel() != null && e.getLevel().dimension().equals(playerDim))
-                .count();
-
-        return currentDimCount < effectiveMaxCount;
+        return (currentDimCount + standbyCount) < effectiveMaxCount;
     }
 
     /**
      * 检查指定实例是否可以创建构造体
      * <p>
-     * 只统计玩家当前维度中该实例的构造体数量；baseCount 非空时上限按
+     * 只统计玩家当前维度中该实例的构造体数量（含待机存储中该实例已记录的数量）；baseCount 非空时上限按
      * "实例基础数量 + 属性修正" 计算，为 null 时沿用类型级上限（按实例过滤统计）。
      *
      * @param player      玩家
@@ -595,26 +648,24 @@ public class ConstructManager {
         double effectiveMaxCount = baseCount != null
                 ? ConstructAttributeApplier.getEffectiveMaxCountForInstance(playerUUID, type, baseCount)
                 : ConstructAttributeApplier.getEffectiveMaxCount(playerUUID, type);
+        long standbyCount = DroneArrayManager.getInstance().getStandbyBackupCount(playerUUID, constructId, instanceKey);
 
+        long currentDimCount = 0;
         Map<String, Map<UUID, net.minecraft.world.entity.Entity>> playerConstructs = activeConstructEntities.get(playerUUID);
-        if (playerConstructs == null) {
-            return 0 < effectiveMaxCount;
+        if (playerConstructs != null) {
+            Map<UUID, net.minecraft.world.entity.Entity> entities = playerConstructs.get(constructId);
+            if (entities != null) {
+                entities.entrySet().removeIf(entry -> entry.getValue().isRemoved());
+
+                ResourceKey<Level> playerDim = player.getLevel().dimension();
+                currentDimCount = entities.values().stream()
+                        .filter(e -> e.level != null && e.level.dimension().equals(playerDim))
+                        .filter(e -> matchesInstance(e, instanceKey))
+                        .count();
+            }
         }
 
-        Map<UUID, net.minecraft.world.entity.Entity> entities = playerConstructs.get(constructId);
-        if (entities == null) {
-            return 0 < effectiveMaxCount;
-        }
-
-        entities.entrySet().removeIf(entry -> entry.getValue().isRemoved());
-
-        ResourceKey<Level> playerDim = player.getLevel().dimension();
-        long currentDimCount = entities.values().stream()
-                .filter(e -> e.getLevel() != null && e.getLevel().dimension().equals(playerDim))
-                .filter(e -> matchesInstance(e, instanceKey))
-                .count();
-
-        return currentDimCount < effectiveMaxCount;
+        return (currentDimCount + standbyCount) < effectiveMaxCount;
     }
 
     /**
@@ -627,6 +678,36 @@ public class ConstructManager {
     public boolean isBuilding(Player player, String constructId) {
         Map<String, ConstructBuilder> builders = playerBuilders.get(player.getUUID());
         return builders != null && builders.containsKey(constructId);
+    }
+
+    /**
+     * 检查指定构造体类型是否允许在待机阵列（构建禁用态）期间继续构建。
+     * 仅高阶构造体（如炮台、僚机）允许在待机阵列下构建并暂存，退出待机阵列时统一生成。
+     */
+    public static boolean canBuildWhileStandby(@Nullable ConstructType type) {
+        return type != null && type.isAdvanced();
+    }
+
+    private boolean isBuildingBlockedForType(UUID playerUUID, @Nullable ConstructType type) {
+        return buildingDisabledPlayers.contains(playerUUID) && !canBuildWhileStandby(type);
+    }
+
+    /**
+     * 开始构建指定构造体
+     * <p>
+     * 如果已经在构建或已达到数量上限，则不会开始新的构建
+     *
+     * @param player      玩家
+     * @param constructId 构造体ID
+     */
+    public void startBuilding(Player player, String constructId) {
+        ConstructType type = getConstructType(constructId);
+        if (type == null || isBuildingBlockedForType(player.getUUID(), type)) return;
+        if (!isBuilding(player, constructId) && canCreateConstruct(player, constructId)) {
+            UUID playerUUID = player.getUUID();
+            playerBuilders.computeIfAbsent(playerUUID, k -> new ConcurrentHashMap<>());
+            playerBuilders.get(playerUUID).put(constructId, new ConstructBuilder(player, type));
+        }
     }
 
     /** 检查指定存储键（constructId 或 "constructId|instanceKey"）是否正在构建 */
@@ -646,10 +727,10 @@ public class ConstructManager {
      * @param storageKey 存储键
      */
     public void startBuildingStorage(Player player, ConstructBuilder builder, String storageKey) {
-        if (buildingDisabledPlayers.contains(player.getUUID())) return;
         if (builder == null) {
             return;
         }
+        if (isBuildingBlockedForType(player.getUUID(), builder.getConstructType())) return;
         if (isBuildingStorage(player, storageKey)) {
             return;
         }
@@ -685,18 +766,6 @@ public class ConstructManager {
      * @param player      玩家
      * @param constructId 构造体ID
      */
-    public void startBuilding(Player player, String constructId) {
-        if (buildingDisabledPlayers.contains(player.getUUID())) return;
-        if (!isBuilding(player, constructId) && canCreateConstruct(player, constructId)) {
-            ConstructType type = getConstructType(constructId);
-            if (type != null) {
-                UUID playerUUID = player.getUUID();
-                playerBuilders.computeIfAbsent(playerUUID, k -> new ConcurrentHashMap<>());
-                playerBuilders.get(playerUUID).put(constructId, new ConstructBuilder(player, type));
-            }
-        }
-    }
-
     /**
      * 开始构建指定构造体（使用自定义构建器）
      * <p>
@@ -706,10 +775,10 @@ public class ConstructManager {
      * @param builder 自定义构建器
      */
     public void startBuilding(Player player, ConstructBuilder builder) {
-        if (buildingDisabledPlayers.contains(player.getUUID())) return;
         if (builder == null) {
             return;
         }
+        if (isBuildingBlockedForType(player.getUUID(), builder.getConstructType())) return;
         String constructId = builder.getConstructType().getId();
         if (!isBuilding(player, constructId) && canCreateConstruct(player, constructId)) {
             UUID playerUUID = player.getUUID();
@@ -787,8 +856,8 @@ public class ConstructManager {
                     continue;
                 }
 
-                // 构建禁用时暂停但不取消构建进度
-                if (buildingDisabledPlayers.contains(playerUUID)) {
+                // 构建禁用（待机阵列）时非高阶构造体暂停但不取消构建进度；高阶构造体允许继续构建并暂存
+                if (isBuildingBlockedForType(playerUUID, builder.getConstructType())) {
                     continue;
                 }
 
@@ -827,6 +896,11 @@ public class ConstructManager {
      */
     private void cleanupExcessConstructs(Player player) {
         UUID playerUUID = player.getUUID();
+        if (ArchitectFuselageManager.hasArchitectFuselage(playerUUID)) {
+            enforceArchitectSingleConstructLimit(player);
+            return;
+        }
+        cleanupExcessStandbyConstructs(player);
 
         Map<String, Map<UUID, net.minecraft.world.entity.Entity>> playerEntities = activeConstructEntities.get(playerUUID);
         if (playerEntities == null) {
@@ -912,6 +986,111 @@ public class ConstructManager {
                         }
                     }
                 }
+            }
+        }
+    }
+
+    /**
+     * 清理待机存储中超出当前上限的构造体记录（如待机期间属性变动导致上限下调）。
+     */
+    private void cleanupExcessStandbyConstructs(Player player) {
+        UUID playerUUID = player.getUUID();
+        Map<String, List<ConstructData>> allBackups = DroneArrayManager.getInstance().getAllStandbyBackups(playerUUID);
+        if (allBackups.isEmpty()) {
+            return;
+        }
+        for (Map.Entry<String, List<ConstructData>> entry : allBackups.entrySet()) {
+            String constructId = entry.getKey();
+            List<ConstructData> list = entry.getValue();
+            if (list == null || list.isEmpty()) continue;
+
+            ConstructType type = getConstructType(constructId);
+            if (type == null) continue;
+
+            Set<String> instanceKeys = new LinkedHashSet<>();
+            synchronized (list) {
+                for (ConstructData data : list) {
+                    instanceKeys.add(data.getInstanceKey());
+                }
+            }
+
+            for (String instKey : instanceKeys) {
+                Integer baseCount = instKey != null ? getInstanceBaseCount(player, constructId, instKey) : null;
+                double effectiveMaxCount = baseCount != null
+                        ? ConstructAttributeApplier.getEffectiveMaxCountForInstance(playerUUID, type, baseCount)
+                        : ConstructAttributeApplier.getEffectiveMaxCount(playerUUID, type);
+                DroneArrayManager.getInstance().trimStandbyBackup(
+                        playerUUID, constructId, instKey, (int) effectiveMaxCount);
+            }
+        }
+    }
+
+    /**
+     * 缔造机身全局单构造体清理：
+     * 跨所有类型（当前维度活跃实体 + 待机存储）仅保留优先级最高的 1 个构造体
+     * （优先级：僚机 &gt; 炮台 &gt; 无人机 &gt; 蜂群；同级优先保留活跃实体），其余全部销毁并移除。
+     */
+    private void enforceArchitectSingleConstructLimit(Player player) {
+        UUID playerUUID = player.getUUID();
+        ResourceKey<Level> playerDim = player.getLevel().dimension();
+
+        // 1. 选出优先级最高的唯一保留目标（活跃实体优先于待机备份）
+        String keepActiveType = null;
+        UUID keepActiveUuid = null;
+        int bestActivePriority = Integer.MIN_VALUE;
+
+        Map<String, Map<UUID, net.minecraft.world.entity.Entity>> playerEntities = activeConstructEntities.get(playerUUID);
+        if (playerEntities != null) {
+            for (Map.Entry<String, Map<UUID, net.minecraft.world.entity.Entity>> entry : playerEntities.entrySet()) {
+                String typeId = entry.getKey();
+                Map<UUID, net.minecraft.world.entity.Entity> entities = entry.getValue();
+                entities.entrySet().removeIf(e -> e.getValue().isRemoved());
+                int prio = ArchitectFuselageManager.constructPriority(typeId);
+                for (Map.Entry<UUID, net.minecraft.world.entity.Entity> eEntry : entities.entrySet()) {
+                    net.minecraft.world.entity.Entity entity = eEntry.getValue();
+                    if (entity == null || !entity.isAlive() || entity.level == null
+                            || !entity.level.dimension().equals(playerDim)) continue;
+                    if (prio > bestActivePriority) {
+                        bestActivePriority = prio;
+                        keepActiveType = typeId;
+                        keepActiveUuid = eEntry.getKey();
+                    }
+                }
+            }
+        }
+
+        // 2. 清理所有非保留的活跃实体
+        if (playerEntities != null) {
+            for (String typeId : new ArrayList<>(playerEntities.keySet())) {
+                Map<UUID, net.minecraft.world.entity.Entity> entities = playerEntities.get(typeId);
+                if (entities == null) continue;
+                for (Map.Entry<UUID, net.minecraft.world.entity.Entity> eEntry : new ArrayList<>(entities.entrySet())) {
+                    UUID entityUUID = eEntry.getKey();
+                    if (entityUUID.equals(keepActiveUuid) && typeId.equals(keepActiveType)) continue;
+                    net.minecraft.world.entity.Entity entity = eEntry.getValue();
+                    if (entity == null || entity.level == null
+                            || !entity.level.dimension().equals(playerDim)) continue;
+                    if (entity.isAlive()) {
+                        entity.remove(net.minecraft.world.entity.Entity.RemovalReason.DISCARDED);
+                    }
+                    unregisterConstructEntity(playerUUID, typeId, entityUUID);
+                    removeConstruct(playerUUID, entityUUID);
+                }
+            }
+        }
+
+        // 3. 处理待机存储：已有活跃实体时清空待机存储；处于待机状态时按各类型/实例自身上限裁剪，
+        // 退出待机时再由 DroneArrayManager 选出优先级最高的 1 个部署。
+        // 注意：不取消进行中的构建器（缔造允许在已有 1 个部署构造体时继续按各自上限构建并在部署时自动自毁旧构造体）。
+        DroneArrayManager dam = DroneArrayManager.getInstance();
+        Map<String, List<ConstructData>> allBackups = dam.getAllStandbyBackups(playerUUID);
+        if (!allBackups.isEmpty()) {
+            if (keepActiveUuid != null) {
+                for (String typeId : new ArrayList<>(allBackups.keySet())) {
+                    dam.removeStandbyBackupsByType(playerUUID, typeId);
+                }
+            } else {
+                cleanupExcessStandbyConstructs(player);
             }
         }
     }

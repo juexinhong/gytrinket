@@ -1,5 +1,7 @@
 package com.gytrinket.gytrinket.storage;
 
+import net.minecraft.world.item.ItemStack;
+
 import com.gytrinket.gytrinket.bootstrap.GyBuses;
 
 import com.gytrinket.gytrinket.event.PlayerLightPointStoreChangedEvent;
@@ -34,6 +36,11 @@ public class PlayerStore {
      */
     private ItemStackHandler createItemHandler() {
         return new ItemStackHandler(27) {
+            @Override
+            public boolean isItemValid(int slot, ItemStack stack) {
+                return com.gytrinket.gytrinket.compat.ShieldEquipmentPolicy.canPlaceInCore(stack) && super.isItemValid(slot, stack);
+            }
+
             @Override
             protected void onContentsChanged(int slot) {
                 super.onContentsChanged(slot);

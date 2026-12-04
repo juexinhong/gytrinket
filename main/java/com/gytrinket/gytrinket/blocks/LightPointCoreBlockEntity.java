@@ -165,7 +165,7 @@ public class LightPointCoreBlockEntity extends BlockEntity implements MenuProvid
              */
             @Override
             public boolean canPlaceItem(int slot, ItemStack stack) {
-                return true;
+                return playerHandler.isItemValid(slot, stack);
             }
 
             /**

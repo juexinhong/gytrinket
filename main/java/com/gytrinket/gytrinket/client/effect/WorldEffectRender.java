@@ -4,6 +4,9 @@ import com.gytrinket.gytrinket.client.compat.ShaderModCompat;
 import com.gytrinket.gytrinket.client.effect.energywave.EnergyWaveVisualManager;
 import com.gytrinket.gytrinket.client.effect.reflectshield.ReflectShieldVisualManager;
 import com.gytrinket.gytrinket.core.entity.construct.drone.client.renderer.DroneBulletTrailManager;
+import com.gytrinket.gytrinket.client.effect.dronebeam.DroneBeamVisualManager;
+import com.gytrinket.gytrinket.client.explosion.SimulatedExplosionFXRenderer;
+import net.minecraft.client.renderer.culling.Frustum;
 import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.mojang.blaze3d.platform.GlStateManager;
 import com.mojang.blaze3d.systems.RenderSystem;
@@ -46,7 +49,10 @@ public final class WorldEffectRender {
         boolean energy = EnergyWaveVisualManager.hasWaves(time);
         boolean reflect = ReflectShieldVisualManager.hasWaves(time);
         boolean trails = DroneBulletTrailManager.advance(event.getPartialTick());
-        if (!energy && !reflect && !trails) return;
+        long now = System.nanoTime();
+        boolean beam = DroneBeamVisualManager.hasBeams(time);
+        boolean explosion = SimulatedExplosionFXRenderer.hasEffects(now);
+        if (!energy && !reflect && !trails && !beam && !explosion) return;
 
         Camera camera = event.getCamera();
         var left = camera.getLeftVector();
@@ -55,7 +61,7 @@ public final class WorldEffectRender {
         Frame frame = new Frame(event.getProjectionMatrix().copy(), event.getPoseStack().last().pose().copy(),
                 camera.getPosition(), new Vec3(-left.x(), -left.y(), -left.z()).normalize(),
                 new Vec3(up.x(), up.y(), up.z()).normalize(), time, event.getPartialTick(),
-                energy, reflect, trails);
+                energy, reflect, trails, beam, explosion, event.getFrustum(), now);
         if (shaders) deferred = frame;
         else render(frame, false);
     }
@@ -74,6 +80,8 @@ public final class WorldEffectRender {
 
     public static void clear() {
         deferred = null;
+        DroneBeamVisualManager.clear();
+        SimulatedExplosionFXRenderer.clear();
         VolumetricDepthHelper.clear();
     }
 
@@ -105,13 +113,15 @@ public final class WorldEffectRender {
             try {
                 int sceneDepth = shaders ? ShaderModCompat.getIrisDepthTexture() : -1;
                 if (sceneDepth == main.getDepthTextureId()) sceneDepth = -1;
-                if (sceneDepth <= 0 && (frame.energy() || frame.reflect())) {
+                if (sceneDepth <= 0 && (frame.energy() || frame.reflect() || frame.beam() || frame.explosion())) {
                     sceneDepth = VolumetricDepthHelper.copySceneDepth(main, main);
                 }
                 main.bindWrite(true);
                 RenderSystem.colorMask(true, true, true, true);
                 if (frame.energy()) EnergyWaveVisualManager.render(frame, main, sceneDepth);
                 if (frame.reflect()) ReflectShieldVisualManager.render(frame, main, sceneDepth);
+                if (frame.beam()) DroneBeamVisualManager.render(frame, main, sceneDepth);
+                if (frame.explosion()) SimulatedExplosionFXRenderer.render(frame, main, sceneDepth);
                 if (frame.trails()) DroneBulletTrailManager.render(frame, main, shaders ? sceneDepth : -1);
             } finally {
                 GlStateManager._glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, read);
@@ -176,5 +186,6 @@ public final class WorldEffectRender {
     }
 
     public record Frame(Matrix4f projection, Matrix4f view, Vec3 camera, Vec3 right, Vec3 up,
-                        long time, float partialTick, boolean energy, boolean reflect, boolean trails) {}
+                        long time, float partialTick, boolean energy, boolean reflect, boolean trails, boolean beam, boolean explosion,
+                        Frustum frustum, long nowNanos) {}
 }

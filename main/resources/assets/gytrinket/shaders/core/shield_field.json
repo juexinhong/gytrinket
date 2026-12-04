@@ -1,0 +1,70 @@
+{
+  "blend": {
+    "func": "add",
+    "srcrgb": "srcalpha",
+    "dstrgb": "oneminussrcalpha",
+    "srcalpha": "zero",
+    "dstalpha": "one"
+  },
+  "vertex": "gytrinket:shield_field",
+  "fragment": "gytrinket:shield_field",
+  "samplers": [
+    {
+      "name": "SceneDepth"
+    }, { "name": "NoiseTex" }
+  ],
+  "uniforms": [
+    {
+      "name": "ModelViewMat",
+      "type": "matrix4x4",
+      "count": 16,
+      "values": [
+        1, 0, 0, 0,
+        0, 1, 0, 0,
+        0, 0, 1, 0,
+        0, 0, 0, 1
+      ]
+    },
+    {
+      "name": "ProjMat",
+      "type": "matrix4x4",
+      "count": 16,
+      "values": [
+        1, 0, 0, 0,
+        0, 1, 0, 0,
+        0, 0, 1, 0,
+        0, 0, 0, 1
+      ]
+    },
+    {
+      "name": "Time",
+      "type": "float",
+      "count": 1,
+      "values": [ 0 ]
+    },
+    {
+      "name": "Mode",
+      "type": "float",
+      "count": 1,
+      "values": [ 0 ]
+    },
+    {
+      "name": "UseSceneDepth",
+      "type": "float",
+      "count": 1,
+      "values": [ 0 ]
+    },
+    {
+      "name": "ViewportSize",
+      "type": "float",
+      "count": 2,
+      "values": [ 1, 1 ]
+    },
+    {
+      "name": "DepthScale",
+      "type": "float",
+      "count": 2,
+      "values": [ 1, 1 ]
+    }
+  ]
+}

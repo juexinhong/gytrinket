@@ -167,13 +167,8 @@ public class DefsManager {
 
     /** 获取指定类别下所有模块树的终阶模块（最后一层的模块并集） */
     public static Set<String> getCategoryFinalModules(String category) {
-        Set<String> result = new HashSet<>();
-        for (ModuleTreeDef def : MODULE_TREES.values()) {
-            if (!category.equals(def.category())) continue;
-            if (def.tiers() == null || def.tiers().isEmpty()) continue;
-            result.addAll(def.tiers().get(def.tiers().size() - 1));
-        }
-        return result;
+        DefsSnapshot snapshot = currentSnapshot;
+        return snapshot == null ? Set.of() : snapshot.finalModules.getOrDefault(category, Set.of());
     }
 
     public static Map<String, List<String>> getUpgradePaths() {

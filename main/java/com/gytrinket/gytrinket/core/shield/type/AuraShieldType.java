@@ -1,12 +1,10 @@
 package com.gytrinket.gytrinket.core.shield.type;
-import com.gytrinket.gytrinket.core.defs.DefsQueries;
 
-import com.gytrinket.gytrinket.config.Config;
-import com.gytrinket.gytrinket.core.defs.ShieldValueDefs;
 import com.gytrinket.gytrinket.core.attribute.AttributeManager;
 import com.gytrinket.gytrinket.core.burn.BurnManager;
 import com.gytrinket.gytrinket.core.burn.IBurnSource;
-import com.gytrinket.gytrinket.core.defs.DefsManager;
+import com.gytrinket.gytrinket.core.defs.DefsQueries;
+import com.gytrinket.gytrinket.core.defs.ShieldValueDefs;
 import com.gytrinket.gytrinket.core.entity.construct.HostileTargetManager;
 import com.gytrinket.gytrinket.core.ignite.IIgniteSource;
 import com.gytrinket.gytrinket.core.ignite.IgniteManager;
@@ -15,15 +13,12 @@ import com.gytrinket.gytrinket.core.shield.ShieldManager;
 import com.gytrinket.gytrinket.core.shield_transfer.ShieldTransferManager;
 import com.gytrinket.gytrinket.core.damage.ModDamageTypes;
 import com.gytrinket.gytrinket.network.NetworkHandler;
-import net.minecraft.core.Registry;
-import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.phys.AABB;
-import net.minecraftforge.server.ServerLifecycleHooks;
 
 import java.util.*;
 
@@ -31,6 +26,7 @@ public class AuraShieldType implements IShieldType {
 
     /** 实例状态分桶：键 = playerUUID + "|" + itemId（护盾类型数值每物品实例独立） */
     private static final Map<String, Boolean> AURA_DAMAGING = new HashMap<>();
+    /** tick 计数：键 = playerUUID + "|" + itemId（每物品实例独立计数；同物品多件共享计数，数值相同等效叠加触发） */
     private static final Map<String, Integer> TICK_COUNTERS = new HashMap<>();
 
     /** 实例状态键：UUID 与 itemId 均不含 '|'，前缀匹配可安全清理某玩家全部实例 */
@@ -44,11 +40,6 @@ public class AuraShieldType implements IShieldType {
      */
     private static boolean isInstancePoolEmpty(UUID playerUUID, String itemId) {
         return ShieldManager.isInstancePoolEmpty(playerUUID, itemId, "aura");
-    }
-
-    /** 物品实例取值：UI 覆盖优先，未覆盖回退 Config 默认值 */
-    private static double valueFor(MinecraftServer server, String itemId, String paramKey, double configDefault) {
-        return DefsQueries.resolveShieldTypeValueForItem(server, itemId, "aura", paramKey, configDefault);
     }
 
     private static class AuraBurnSource implements IBurnSource {
@@ -101,9 +92,7 @@ public class AuraShieldType implements IShieldType {
     public void onRemoved(Player player) {
         if (player.getLevel().isClientSide) return;
         UUID uuid = player.getUUID();
-        String prefix = uuid + "|";
-        AURA_DAMAGING.keySet().removeIf(k -> k.startsWith(prefix));
-        TICK_COUNTERS.keySet().removeIf(k -> k.startsWith(prefix));
+        clearPlayerData(uuid);
         if (player instanceof ServerPlayer serverPlayer) {
             NetworkHandler.sendShieldSyncToPlayer(serverPlayer,
                 ShieldManager.getCurrentShield(uuid), ShieldManager.getMaxShield(uuid));
@@ -117,82 +106,66 @@ public class AuraShieldType implements IShieldType {
         }
 
         UUID uuid = player.getUUID();
-        String itemId = Registry.ITEM.getKey(source.getItem()).toString();
-        String key = instanceKey(uuid, itemId);
-        MinecraftServer server = ServerLifecycleHooks.getCurrentServer();
+        String itemId = net.minecraft.core.Registry.ITEM.getKey(source.getItem()).toString();
+        String itemKey = instanceKey(uuid, itemId);
 
         double currentShield = ShieldManager.getCurrentShield(uuid);
-        if (currentShield <= 0) {
-            AURA_DAMAGING.put(key, false);
-            TICK_COUNTERS.remove(key);
+        if (currentShield <= 0 || isInstancePoolEmpty(uuid, itemId)) {
+            boolean wasDamaging = Boolean.TRUE.equals(AURA_DAMAGING.remove(itemKey));
+            TICK_COUNTERS.remove(itemKey);
+            if (wasDamaging && player instanceof ServerPlayer serverPlayer) {
+                NetworkHandler.sendShieldSyncToPlayer(serverPlayer, currentShield, ShieldManager.getMaxShield(uuid));
+            }
             return;
         }
 
-        // [实例级闸门] 本实例护盾池量归零或实例不存在时：光环失活（破裂实例不再攻击敌人、不再经全局护盾扣费）
-        if (isInstancePoolEmpty(uuid, itemId)) {
-            AURA_DAMAGING.put(key, false);
-            TICK_COUNTERS.remove(key);
-            return;
-        }
-
-        int triggerFrequency = (int) valueFor(server, itemId, "trigger_frequency", ShieldValueDefs.defaultValueOf("aura", "trigger_frequency", 5.0));
-        int tickCounter = TICK_COUNTERS.getOrDefault(key, 0) + 1;
+        int tickCounter = TICK_COUNTERS.getOrDefault(itemKey, 0) + 1;
+        int triggerFrequency = Math.max(1, (int) DefsQueries.resolveShieldTypeValueForItem(player.getServer(), itemId,
+                "aura", "trigger_frequency", ShieldValueDefs.defaultValueOf("aura", "trigger_frequency", 5.0)));
         if (tickCounter < triggerFrequency) {
-            TICK_COUNTERS.put(key, tickCounter);
+            TICK_COUNTERS.put(itemKey, tickCounter);
             return;
         }
-        TICK_COUNTERS.put(key, 0);
+        TICK_COUNTERS.put(itemKey, 0);
 
         List<LivingEntity> effectCenters;
         if (!ShieldTransferManager.shouldProtectPlayer(player)) {
-            effectCenters = ShieldTransferManager.getProtectedEntities(uuid, player.getLevel());
+            effectCenters = ShieldTransferManager.getProtectedEntities(player.getUUID(), player.getLevel());
         } else {
             effectCenters = List.of(player);
         }
 
-        double shieldEffectRadius = AttributeManager.getGroupAttribute(uuid, "shield_effect_radius");
-        double baseRadius = valueFor(server, itemId, "radius", ShieldValueDefs.defaultValueOf("aura", "radius", 3.5));
+        double shieldEffectRadius = AttributeManager.getGroupAttribute(player.getUUID(), "shield_effect_radius");
+        double baseRadius = Math.max(0.0, DefsQueries.resolveShieldTypeValueForItem(player.getServer(), itemId,
+                "aura", "radius", ShieldValueDefs.defaultValueOf("aura", "radius", 3.5)));
         double radius = baseRadius * shieldEffectRadius;
 
-        double chargeRate = valueFor(server, itemId, "damage", ShieldValueDefs.defaultValueOf("aura", "damage", 0.75));
-        double baseShieldCost = valueFor(server, itemId, "shield_cost", ShieldValueDefs.defaultValueOf("aura", "shield_cost", 0.042));
+        int hitCount = 0;
 
-        float totalShieldCost = 0;
-        boolean hasEnemies = false;
-
-        Map<LivingEntity, Float> burnChargeMap = new HashMap<>();
-        Set<LivingEntity> igniteTargets = new HashSet<>();
+        Map<LivingEntity, Integer> hitsPerTarget = new HashMap<>();
 
         for (LivingEntity center : effectCenters) {
             if (center == null || !center.isAlive()) {
                 continue;
             }
 
-            AABB boundingBox = center.getBoundingBox().inflate(radius);
+            AABB broadBox = ShieldRangeUtil.cylinderBroadBox(center, radius);
             // 多体节：体节不注册进 level 实体列表，只查父实体会漏掉伸出的身体节段；
-            // 每个父实体只记一次（灼烧/点燃按生物结算）
+            // 采用精确圆柱体与碰撞箱相交判定（半径 = radius，高度 = 身高 × 1.5，以脚底为中心正负各一半）
             List<MultipartHitScan.Hit> hits = MultipartHitScan.collectInRegion(
-                player.getLevel(), boundingBox, center.position(),
+                player.getLevel(), broadBox, center.position(),
                 entity -> isValidTarget((LivingEntity) entity, center),
-                boundingBox::intersects,
+                box -> ShieldRangeUtil.intersectsCylinder(center, radius, box),
                 false);
 
             for (MultipartHitScan.Hit hit : hits) {
-                LivingEntity target = hit.target();
-                hasEnemies = true;
-                double shieldEffect = AttributeManager.getGroupAttribute(uuid, "shield_effect");
-                float charge = (float)(chargeRate * shieldEffect);
-
-                burnChargeMap.merge(target, charge, Float::sum);
-                igniteTargets.add(target);
+                hitsPerTarget.merge(hit.target(), 1, Integer::sum);
             }
-
-            if (!hits.isEmpty()) {
-                totalShieldCost += baseShieldCost * hits.size();
-            }
+            hitCount += hits.size();
         }
 
-        AURA_DAMAGING.put(key, hasEnemies);
+        boolean hasEnemies = hitCount > 0;
+        AURA_DAMAGING.put(itemKey, hasEnemies);
 
         // 同步auraDamaging到客户端：光环渲染贴图透明度由客户端damaging状态驱动，
         // 若不同步，客户端10刻确认超时后会将damaging置false，导致纯光环攻击时贴图不显示。
@@ -202,20 +175,24 @@ public class AuraShieldType implements IShieldType {
                 ShieldManager.getCurrentShield(uuid), ShieldManager.getMaxShield(uuid));
         }
 
+        if (!hasEnemies) return;
+        double chargeRate = Math.max(0.0, DefsQueries.resolveShieldTypeValueForItem(player.getServer(), itemId,
+                "aura", "damage", ShieldValueDefs.defaultValueOf("aura", "damage", 0.75)));
+        float charge = (float) (chargeRate * AttributeManager.getGroupAttribute(uuid, "shield_effect"));
+        double cost = Math.max(0.0, DefsQueries.resolveShieldTypeValueForItem(player.getServer(), itemId,
+                "aura", "shield_cost", ShieldValueDefs.defaultValueOf("aura", "shield_cost", 0.042)));
         IBurnSource burnSource = new AuraBurnSource(player);
-        for (Map.Entry<LivingEntity, Float> entry : burnChargeMap.entrySet()) {
-            BurnManager.applyBurnCharge(entry.getKey(), entry.getValue(), burnSource);
+        for (Map.Entry<LivingEntity, Integer> entry : hitsPerTarget.entrySet()) {
+            BurnManager.applyBurnCharge(entry.getKey(), entry.getValue() * charge, burnSource);
         }
 
         IIgniteSource igniteSource = new AuraIgniteSource(player);
-        for (LivingEntity target : igniteTargets) {
+        for (LivingEntity target : hitsPerTarget.keySet()) {
             IgniteManager.applyIgnite(target, igniteSource, "AuraShield", false);
         }
 
-        if (hasEnemies) {
-            DamageSource shieldSelfDamage = ModDamageTypes.getShieldSelfDamageSource(player.getLevel());
-            player.hurt(shieldSelfDamage, totalShieldCost);
-        }
+        DamageSource shieldSelfDamage = ModDamageTypes.getShieldSelfDamageSource(player.getLevel());
+        player.hurt(shieldSelfDamage, (float) (cost * hitCount));
     }
 
     private boolean isValidTarget(LivingEntity entity, LivingEntity center) {
@@ -244,7 +221,7 @@ public class AuraShieldType implements IShieldType {
         return false;
     }
 
-    /** 客户端渲染查询：玩家任一 aura 实例处于攻击状态即为 true（多实例聚合） */
+    /** 玩家全部 aura 实例任一处于攻击状态（HUD/聚合显示用） */
     public static boolean isAuraDamaging(UUID playerUUID) {
         String prefix = playerUUID + "|";
         for (Map.Entry<String, Boolean> e : AURA_DAMAGING.entrySet()) {
@@ -262,8 +239,8 @@ public class AuraShieldType implements IShieldType {
 
     public static void clearPlayerData(UUID playerUUID) {
         String prefix = playerUUID + "|";
-        AURA_DAMAGING.keySet().removeIf(k -> k.startsWith(prefix));
-        TICK_COUNTERS.keySet().removeIf(k -> k.startsWith(prefix));
+        AURA_DAMAGING.keySet().removeIf(key -> key.startsWith(prefix));
+        TICK_COUNTERS.keySet().removeIf(key -> key.startsWith(prefix));
     }
 
     public static void clearAllData() {

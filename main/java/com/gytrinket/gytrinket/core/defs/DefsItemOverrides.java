@@ -41,19 +41,25 @@ public final class DefsItemOverrides {
         DefsOverrideIO.saveOverridesToFile(server);
         applyOverrides(server);
     }
-    /** 拷贝物品既有的机制数值覆盖（统一 items 覆写优先，旧段覆盖回退；内层 map 深拷贝） */
+    /** 拷贝物品既有的机制数值覆盖（旧段覆盖 → 统一 items 覆写 → 数据包定义合并结果，内层 map 深拷贝） */
     static Map<String, Map<String, ParamValue>> copyExistingValues(String itemId) {
         Map<String, Map<String, ParamValue>> values = new LinkedHashMap<>();
-        ItemDefinition item = DefsManager.SERVER_ITEM_OVERRIDES.get(itemId);
-        if (item != null && item.values() != null) {
-            for (var e : item.values().entrySet()) {
-                values.put(e.getKey(), new LinkedHashMap<>(e.getValue()));
-            }
-            return values;
-        }
         SpecialMechanicOverride existing = DefsManager.SERVER_SPECIAL_MECHANIC_OVERRIDES.get(itemId);
         if (existing != null && !existing.removed()) {
             for (var e : existing.values().entrySet()) {
+                values.put(e.getKey(), new LinkedHashMap<>(e.getValue()));
+            }
+        }
+        ItemDefinition item = DefsManager.SERVER_ITEM_OVERRIDES.get(itemId);
+        if (item != null && !item.removed() && item.values() != null) {
+            for (var e : item.values().entrySet()) {
+                values.put(e.getKey(), new LinkedHashMap<>(e.getValue()));
+            }
+        }
+        // 数据包 item_definitions 的 values 段：编辑某个机制集合时保留其他集合/参数的既有定义值
+        ItemDefinition merged = DefsManager.ITEM_DEFINITIONS.get(itemId);
+        if (merged != null && !merged.removed() && merged.values() != null) {
+            for (var e : merged.values().entrySet()) {
                 values.put(e.getKey(), new LinkedHashMap<>(e.getValue()));
             }
         }

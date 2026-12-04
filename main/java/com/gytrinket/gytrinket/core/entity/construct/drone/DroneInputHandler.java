@@ -28,6 +28,7 @@ import org.lwjgl.glfw.GLFW;
 public class DroneInputHandler {
     private static KeyMapping arraySwitchKey;
     private static KeyMapping executeToggleKey;
+    private static KeyMapping architectSelfDestructKey;
 
     static {
         arraySwitchKey = new KeyMapping(
@@ -47,7 +48,10 @@ public class DroneInputHandler {
 
     public static void onRegisterKeyMappings(RegisterKeyMappingsEvent event) {
         event.register(arraySwitchKey);
-        event.register(executeToggleKey);
+
+        architectSelfDestructKey = new KeyMapping("key.gytrinket.architect_self_destruct",
+                InputConstants.Type.KEYSYM, InputConstants.KEY_G, "category.gytrinket.gameplay");
+        event.register(architectSelfDestructKey);        event.register(executeToggleKey);
     }
 
     /**
@@ -88,6 +92,9 @@ public class DroneInputHandler {
         if (executeToggleKey.consumeClick()) {
             gytrinket.LOGGER.info("[drone] execute toggle key pressed -> send ToggleExecuteMessage");
             NetworkHandler.INSTANCE.sendToServer(new ToggleExecuteMessage());
+        }
+        if (architectSelfDestructKey.consumeClick()) {
+            com.gytrinket.gytrinket.network.NetworkHandler.INSTANCE.sendToServer(new com.gytrinket.gytrinket.network.packet.ArchitectSelfDestructMessage());
         }
     }
 }

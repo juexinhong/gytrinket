@@ -5,7 +5,9 @@ import com.gytrinket.gytrinket.bootstrap.GyBuses;
 import com.gytrinket.gytrinket.config.Config;
 import com.gytrinket.gytrinket.core.defs.MechanicValueDefs;
 import com.gytrinket.gytrinket.core.damage.SecondaryDamageMerger;
+import com.gytrinket.gytrinket.core.entity.construct.AbstractConstructEntity;
 import com.gytrinket.gytrinket.core.entity.construct.HostileTargetManager;
+import com.gytrinket.gytrinket.core.entity.construct.turret.TurretCounterArtilleryManager;
 import com.gytrinket.gytrinket.core.modifier.player.knockback.KnockbackManager;
 import com.gytrinket.gytrinket.core.projectile.MultipartHitScan;
 import com.gytrinket.gytrinket.core.vulnerability.VulnerabilityApplyEvent;
@@ -43,6 +45,10 @@ public class DroneBullet extends ThrowableItemProjectile {
     private static final EntityDataAccessor<Boolean> FROM_DRONE = SynchedEntityData.defineId(DroneBullet.class, EntityDataSerializers.BOOLEAN);
     private static final EntityDataAccessor<Float> DAMAGE = SynchedEntityData.defineId(DroneBullet.class, EntityDataSerializers.FLOAT);
 
+    /** 可选的发射者枢轴起点：首刻射线从该点起扫，覆盖「枢轴→炮口→下一刻」全链路，杜绝贴脸盲区 */
+    @Nullable
+    private Vec3 spawnOriginPos;
+
     public DroneBullet(EntityType<? extends DroneBullet> type, Level level) {
         super(type, level);
         this.noPhysics = true;
@@ -78,6 +84,37 @@ public class DroneBullet extends ThrowableItemProjectile {
         return this.entityData.get(DAMAGE);
     }
 
+    /**
+     * 记录发射者的枢轴位置，用于子弹首刻补扫「枢轴→出弹口→下一刻」段。
+     */
+    public void setSpawnOrigin(@Nullable Vec3 origin) {
+        this.spawnOriginPos = origin;
+    }
+
+    /**
+     * 在生成瞬间立即沿 {@code from -> to} 做一次命中检测（含零距离重叠判定）。
+     * <p>
+     * 解决炮台与敌人紧贴/重叠时，出弹点落在目标碰撞箱边缘或下一刻目标位移导致子弹穿空的问题。
+     *
+     * @return 若已在生成瞬间命中并结算伤害（同时销毁子弹）则返回 {@code true}
+     */
+    public boolean tryImmediateSpawnHit(Vec3 from, Vec3 to) {
+        if (this.level.isClientSide || this.isRemoved()) {
+            return false;
+        }
+        if (TurretCounterArtilleryManager.tryInterceptOnBulletPath(this, from, to)) {
+            return true;
+        }
+        MultipartHitScan.Hit hit = findTargetInPath(from, to);
+        if (hit != null) {
+            this.setPos(hit.position().x, hit.position().y, hit.position().z);
+            dealDamageToTarget(hit);
+            this.discard();
+            return true;
+        }
+        return false;
+    }
+
     @Override
     protected void defineSynchedData() {
         super.defineSynchedData();
@@ -111,9 +148,19 @@ public class DroneBullet extends ThrowableItemProjectile {
         if (!this.getLevel().isClientSide) {
             Vec3 velocity = this.getDeltaMovement();
             Vec3 currentPos = this.position();
+            Vec3 scanStart = currentPos;
+            if (this.spawnOriginPos != null) {
+                scanStart = this.spawnOriginPos;
+                this.spawnOriginPos = null;
+            }
             Vec3 nextPos = currentPos.add(velocity);
 
-            MultipartHitScan.Hit hit = findTargetInPath(currentPos, nextPos);
+            // 炮火反制：炮台子弹沿飞行路径与敌方弹射物对撞拦截
+            if (TurretCounterArtilleryManager.tryInterceptOnBulletPath(this, scanStart, nextPos)) {
+                return;
+            }
+
+            MultipartHitScan.Hit hit = findTargetInPath(scanStart, nextPos);
             if (hit != null) {
                 // 将子弹移动到上一刻（本刻预测）计算得出的相交位置，再结算伤害
                 this.setPos(hit.position().x, hit.position().y, hit.position().z);
@@ -163,8 +210,8 @@ public class DroneBullet extends ThrowableItemProjectile {
     @Nullable
     private Player getOwnerPlayer() {
         Entity owner = this.getOwner();
-        if (owner instanceof DroneConstructEntity droneOwner) {
-            Entity ownerEntity = droneOwner.getOwner();
+        if (owner instanceof AbstractConstructEntity constructOwner) {
+            Entity ownerEntity = constructOwner.getOwner();
             if (ownerEntity instanceof Player player) {
                 return player;
             }

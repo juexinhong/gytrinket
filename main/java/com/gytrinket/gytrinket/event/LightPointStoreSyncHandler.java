@@ -1,5 +1,6 @@
 package com.gytrinket.gytrinket.event;
 
+import com.gytrinket.gytrinket.core.attack_mode.AttackModeManager;
 import com.gytrinket.gytrinket.core.shield.ShieldData;
 import com.gytrinket.gytrinket.core.shield.type.IShieldType;
 import com.gytrinket.gytrinket.core.shield.type.ShieldTypeManager;
@@ -34,10 +35,22 @@ public class LightPointStoreSyncHandler {
         sendDataSnapshotToClient(player);
     }
 
+    private static CompoundTag attackInputModes(ServerPlayer player) {
+        var modes = AttackModeManager.getPlayerModes(player.getUUID());
+        CompoundTag tag = new CompoundTag();
+        tag.putBoolean("chargedAttackEnabled", modes.hasChargedAttack);
+        tag.putBoolean("assaultEnabled", modes.hasAssault);
+        return tag;
+    }
+
+    public static void sendAttackInputModes(ServerPlayer player) {
+        NetworkHandler.sendPlayerDataSnapshotToClient(player, attackInputModes(player));
+    }
+
     public static void sendDataSnapshotToClient(ServerPlayer player) {
         UUID uuid = player.getUUID();
 
-        CompoundTag snapshot = new CompoundTag();
+        CompoundTag snapshot = attackInputModes(player);
 
         var store = PlayerStoreManager.getPlayerStore(uuid);
         if (store != null) {

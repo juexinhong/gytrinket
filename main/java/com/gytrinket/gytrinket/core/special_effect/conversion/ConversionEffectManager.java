@@ -239,8 +239,10 @@ public class ConversionEffectManager {
             double healthGain = totalHealthFlat - lastHealthFlat;
             if (healthGain != 0) {
                 float newHealth = (float) (player.getHealth() + healthGain);
-                newHealth = Math.min(newHealth, player.getMaxHealth());
-                newHealth = Math.max(newHealth, 1.0F); // 原版保底：转化扣减不致死
+                // 生命锁定只限制当前生命软上限，最大生命与转化基准仍保持原值
+                float healthCap = PlayerHealthManager.getPlayerHealthCap(player);
+                newHealth = Math.min(newHealth, healthCap);
+                newHealth = Math.max(newHealth, Math.min(1.0F, healthCap)); // 原版保底：转化扣减不致死
                 player.setHealth(newHealth);
             }
         }

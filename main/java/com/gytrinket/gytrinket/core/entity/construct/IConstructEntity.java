@@ -102,5 +102,5 @@ public interface IConstructEntity {
     default String getInstanceKey() {
         return null;
     }
+    default void onConstructAttributesRefreshed() {}
 }
-

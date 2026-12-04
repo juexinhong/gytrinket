@@ -17,6 +17,7 @@ import com.gytrinket.gytrinket.items.ModItems;
 import com.gytrinket.gytrinket.items.ModMenus;
 import com.gytrinket.gytrinket.particle.ModParticles;
 import com.gytrinket.gytrinket.registry.ModRecipes;
+import com.gytrinket.gytrinket.core.entity.construct.turret.TurretConstructEntity;
 import net.minecraftforge.event.entity.EntityAttributeCreationEvent;
 
 /**
@@ -47,6 +48,7 @@ public final class RegistryModule implements GyModule {
     }
 
     private static void registerEntityAttributes(EntityAttributeCreationEvent event) {
+        event.put(ModEntities.TURRET_CONSTRUCT.get(), TurretConstructEntity.createAttributes().build());
         event.put(ModEntities.DRONE_CONSTRUCT.get(), DroneConstructEntity.createAttributes().build());
         event.put(ModEntities.SWARM_CONSTRUCT.get(), SwarmConstructEntity.createAttributes().build());
         event.put(ModEntities.WINGMAN_CONSTRUCT.get(), WingmanConstructEntity.createAttributes().build());

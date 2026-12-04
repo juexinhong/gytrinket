@@ -1,0 +1,13 @@
+{
+  "items": {
+    "gytrinket:coating_module": {
+      "mechanic": false,
+      "sets": [],
+      "attributes": {
+        "recovery_efficiency_independent": -0.2,
+        "shield_independent": -0.1,
+        "coating": 1.0
+      }
+    }
+  }
+}

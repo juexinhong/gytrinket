@@ -45,7 +45,8 @@ public class RandomBuildHudEvent {
 
     @SubscribeEvent
     public static void onRenderGameOverlay(RenderGuiOverlayEvent.Post event) {
-        if (Minecraft.getInstance().screen != null) return;
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.options.hideGui || mc.screen != null || mc.player == null || mc.player.isSpectator()) return;
         if (!Config.isRandomBuildEnabled()) return;
         if (!Config.isShowUpgradeReminderHud()) return;
 
@@ -109,8 +110,8 @@ public class RandomBuildHudEvent {
         // 使用实际绑定的按键名（玩家可自定义面板打开按键）
         Component keyMessage = KeyInputHandler.getAttributeKey().getTranslatedKeyMessage();
         Component text = Component.translatable("hud.gytrinket.random_build.hint", keyMessage);
-        int textWidth = mc.font.width(text);
-        int barWidth = textWidth + 24;
+        if (width < 33) return;
+        int barWidth = Math.min(width - 8, mc.font.width(text) + 24);
         int barHeight = 14;
         int x = (width - barWidth) / 2;
         // 原版物品栏大约在 guiHeight-44，提示条放在其上方；淡出时向下滑出屏幕
@@ -136,6 +137,6 @@ public class RandomBuildHudEvent {
         // 青色流动字体（与边框同风格），随淡出同步变透明
         int textColor = ScreenUtils.flowingColor(0xFF66F2E0, time, 0.5f);
         textColor = ScreenUtils.withAlpha(textColor, (int) ((textColor >>> 24) * fade));
-        g.drawString(mc.font, text, x + 12, y + 3, textColor, false);
+        ScreenUtils.drawFittedLabel(g, mc.font, text, x + 12, y + 3, barWidth - 24, textColor);
     }
 }

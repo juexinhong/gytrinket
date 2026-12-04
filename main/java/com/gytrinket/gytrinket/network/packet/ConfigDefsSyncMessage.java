@@ -32,6 +32,8 @@ public class ConfigDefsSyncMessage {
     private final List<DefsTypes.AttributeEntry> attributeDefs;
     /** 服务端定义快照 revision（内容哈希）；客户端只保存用于诊断对齐。 */
     private final long revision;
+    /** 物品机制数值生效快照：itemId -> 机制集合 -> 参数 -> 值（含 stackable），供专用服客户端 tooltip/模拟使用 */
+    private final Map<String, Map<String, Map<String, DefsTypes.ParamValue>>> itemMechanicValues;
 
     public ConfigDefsSyncMessage(Map<String, Boolean> shieldTypes,
                                  List<String> specialMechanicItems,
@@ -42,7 +44,8 @@ public class ConfigDefsSyncMessage {
                                  Map<String, Map<String, Double>> shieldTypeParamDefaults,
                                  Map<String, Map<String, Double>> attributes,
                                  List<DefsTypes.AttributeEntry> attributeDefs,
-                                 long revision) {
+                                 long revision,
+                                 Map<String, Map<String, Map<String, DefsTypes.ParamValue>>> itemMechanicValues) {
         this.shieldTypes = shieldTypes;
         this.specialMechanicItems = specialMechanicItems;
         this.itemToSets = itemToSets;
@@ -53,6 +56,7 @@ public class ConfigDefsSyncMessage {
         this.attributes = attributes;
         this.attributeDefs = attributeDefs;
         this.revision = revision;
+        this.itemMechanicValues = itemMechanicValues;
     }
 
     public void toBytes(FriendlyByteBuf buf) {
@@ -191,6 +195,64 @@ public class ConfigDefsSyncMessage {
             buf.writeUtf(def.group());
         }
         buf.writeLong(revision);
+        // itemMechanicValues：物品 id -> 机制集合 -> (参数键 -> 值 + 是否可叠加)
+        writeItemMechanicValues(buf, itemMechanicValues);
+    }
+
+    /** 编码 itemId -> 机制集合 -> 参数 -> ParamValue 的三层映射 */
+    private static void writeItemMechanicValues(FriendlyByteBuf buf,
+                                                Map<String, Map<String, Map<String, DefsTypes.ParamValue>>> valuesByItem) {
+        int items = valuesByItem == null ? 0 : valuesByItem.size();
+        buf.writeVarInt(items);
+        if (valuesByItem == null) {
+            return;
+        }
+        for (var itemEntry : valuesByItem.entrySet()) {
+            buf.writeUtf(itemEntry.getKey());
+            Map<String, Map<String, DefsTypes.ParamValue>> sets = itemEntry.getValue();
+            int setCount = sets == null ? 0 : sets.size();
+            buf.writeVarInt(setCount);
+            if (sets == null) {
+                continue;
+            }
+            for (var setEntry : sets.entrySet()) {
+                buf.writeUtf(setEntry.getKey());
+                Map<String, DefsTypes.ParamValue> params = setEntry.getValue();
+                int paramCount = params == null ? 0 : params.size();
+                buf.writeVarInt(paramCount);
+                if (params == null) {
+                    continue;
+                }
+                for (var paramEntry : params.entrySet()) {
+                    buf.writeUtf(paramEntry.getKey());
+                    buf.writeDouble(paramEntry.getValue().value());
+                    buf.writeBoolean(paramEntry.getValue().stackable());
+                }
+            }
+        }
+    }
+
+    /** 解码 itemId -> 机制集合 -> 参数 -> ParamValue 的三层映射 */
+    private static Map<String, Map<String, Map<String, DefsTypes.ParamValue>>> readItemMechanicValues(FriendlyByteBuf buf) {
+        int items = buf.readVarInt();
+        Map<String, Map<String, Map<String, DefsTypes.ParamValue>>> result = new HashMap<>();
+        for (int i = 0; i < items; i++) {
+            String itemId = buf.readUtf();
+            int setCount = buf.readVarInt();
+            Map<String, Map<String, DefsTypes.ParamValue>> sets = new HashMap<>();
+            for (int j = 0; j < setCount; j++) {
+                String setName = buf.readUtf();
+                int paramCount = buf.readVarInt();
+                Map<String, DefsTypes.ParamValue> params = new HashMap<>();
+                for (int k = 0; k < paramCount; k++) {
+                    String paramKey = buf.readUtf();
+                    params.put(paramKey, new DefsTypes.ParamValue(buf.readDouble(), buf.readBoolean()));
+                }
+                sets.put(setName, params);
+            }
+            result.put(itemId, sets);
+        }
+        return result;
     }
 
     public ConfigDefsSyncMessage(FriendlyByteBuf buf) {
@@ -319,6 +381,7 @@ public class ConfigDefsSyncMessage {
             this.attributeDefs.add(new DefsTypes.AttributeEntry(buf.readUtf(), buf.readUtf(), buf.readUtf()));
         }
         this.revision = buf.readLong();
+        this.itemMechanicValues = readItemMechanicValues(buf);
     }
 
     public void handle(Supplier<NetworkEvent.Context> contextSupplier) {
@@ -326,6 +389,7 @@ public class ConfigDefsSyncMessage {
         if (context.getSender() == null) {
             // 客户端接收
             DefsClientView.applyClientSync(shieldTypes, specialMechanicItems, itemToSets, tooltipRules, specialMechanicOverrides, shieldTypeOverrides, shieldTypeParamDefaults, revision);
+            DefsClientView.applyClientItemMechanicValues(itemMechanicValues);
             // 专用服联机时客户端不跑 datapack 重载，必须在这里重建 Config 的模块物品集合，
             // 否则 isAssaultItem/isChargedAttackItem 等客户端判定永远为 false（强袭/充能攻击失效）
             com.gytrinket.gytrinket.config.Config.applyClientDefs();
@@ -343,11 +407,7 @@ public class ConfigDefsSyncMessage {
                     }
                 }
             }
-            if (attributes != null && !attributes.isEmpty()) {
-                // 属性静态表：仅在有数据时重建，避免空推送清空配置界面回包已填充的表
-                AttributeManager.clearAllItemAttributes();
-                attributes.forEach((itemId, attrs) -> AttributeManager.registerItemAttributes(itemId, attrs));
-            }
+            com.gytrinket.gytrinket.client.ClientItemAttributes.replace(attributes);
         }
         context.setPacketHandled(true);
     }

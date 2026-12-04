@@ -1,5 +1,7 @@
 package com.gytrinket.gytrinket.core.defs;
 
+import com.gytrinket.shared.defs.DefinitionIndex;
+
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -20,6 +22,7 @@ public final class DefsSnapshot {
 
     public final long loadId;
     public final long revision;
+    final Map<String, Set<String>> finalModules;
 
     public final Map<String, Set<String>> itemSets;
     public final Map<String, Set<String>> entitySets;
@@ -71,6 +74,8 @@ public final class DefsSnapshot {
         this.disableCategories = copySetMap(disableCategories);
         this.dependenciesAll = copyNestedListMap(dependenciesAll);
         this.moduleTrees = Collections.unmodifiableMap(new LinkedHashMap<>(moduleTrees));
+        this.finalModules = DefinitionIndex.finalModules(this.moduleTrees.values(),
+                DefsTypes.ModuleTreeDef::category, DefsTypes.ModuleTreeDef::tiers);
         this.upgradePaths = copyListMap(upgradePaths);
         this.tooltipRules = List.copyOf(tooltipRules);
         this.itemDefinitions = Collections.unmodifiableMap(new LinkedHashMap<>(itemDefinitions));

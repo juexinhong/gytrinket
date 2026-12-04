@@ -42,6 +42,10 @@ public abstract class AbstractPanelScreen extends Screen {
         g.drawString(font, text, x, y, color, false);
     }
 
+    protected void drawFittedText(GuiCanvas g, String text, int x, int y, int width, int color) {
+        ScreenUtils.drawFittedText(g, font, text, x, y, width, color);
+    }
+
     @Override
     public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
         if (KeyInputHandler.getAttributeKey().isActiveAndMatches(InputConstants.getKey(keyCode, scanCode))) {

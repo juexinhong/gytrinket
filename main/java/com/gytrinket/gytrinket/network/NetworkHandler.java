@@ -118,7 +118,14 @@ public class NetworkHandler {
         specs.add(spec(Direction.S2C, "config_values_sync", ConfigValuesSyncMessage.class, ConfigValuesSyncMessage::toBytes, ConfigValuesSyncMessage::new, ConfigValuesSyncMessage::handle));
         specs.add(spec(Direction.S2C, "config_mechanic_values", ConfigMechanicValuesMessage.class, ConfigMechanicValuesMessage::toBytes, ConfigMechanicValuesMessage::new, ConfigMechanicValuesMessage::handle));
         specs.add(spec(Direction.S2C, "config_shield_values", ConfigShieldValuesMessage.class, ConfigShieldValuesMessage::toBytes, ConfigShieldValuesMessage::new, ConfigShieldValuesMessage::handle));
+        specs.add(spec(Direction.S2C, "shield_break_burst", ShieldBreakBurstPacket.class, ShieldBreakBurstPacket::toBytes, ShieldBreakBurstPacket::new, ShieldBreakBurstPacket::handle));
+        specs.add(spec(Direction.S2C, "amplifier_links", AmplifierLinksMessage.class, AmplifierLinksMessage::toBytes, AmplifierLinksMessage::read, AmplifierLinksMessage::handle));
+        specs.add(spec(Direction.S2C, "shield_decals", ShieldDecalsMessage.class, ShieldDecalsMessage::toBytes, ShieldDecalsMessage::read, ShieldDecalsMessage::handle));
+        specs.add(spec(Direction.S2C, "siphon_infall", SiphonInfallMessage.class, SiphonInfallMessage::toBytes, SiphonInfallMessage::read, SiphonInfallMessage::handle));
+        specs.add(spec(Direction.S2C, "shield_ring", ShieldRingMessage.class, ShieldRingMessage::toBytes, ShieldRingMessage::read, ShieldRingMessage::handle));
         specs.add(spec(Direction.S2C, "reflect_shield_wave", ReflectShieldWavePacket.class, ReflectShieldWavePacket::toBytes, ReflectShieldWavePacket::new, ReflectShieldWavePacket::handle));
+        specs.add(spec(Direction.S2C, "drone_beam", DroneBeamMessage.class, DroneBeamMessage::toBytes, DroneBeamMessage::new, DroneBeamMessage::handle));
+        specs.add(spec(Direction.C2S, "architect_self_destruct", ArchitectSelfDestructMessage.class, ArchitectSelfDestructMessage::toBytes, ArchitectSelfDestructMessage::new, ArchitectSelfDestructMessage::handle));
         NetChannel.registerAll(specs);
     }
 
@@ -136,6 +143,13 @@ public class NetworkHandler {
 
     public static int nextShieldBurstId() {
         return ++shieldBurstCounter;
+    }
+
+    public static void sendShieldRing(net.minecraft.world.entity.Entity anchor, double height,
+                                      Vec3 direction, int burstId, boolean inward) {
+        var ring = new ShieldRingMessage(anchor.getId(), height, direction, burstId, inward,
+                Config.SHIELD_RING_STAGGER.get());
+        INSTANCE.send(PacketDistributor.TRACKING_ENTITY_AND_SELF.with(() -> anchor), ring);
     }
 
     public static void sendShieldParticleToPlayer(ServerPlayer player, net.minecraft.world.entity.Entity trackedEntity,
@@ -156,9 +170,22 @@ public class NetworkHandler {
             new ShieldParticlePacket(trackedEntity.getId(), originOffsetX, originOffsetY, originOffsetZ, offsetX, offsetY, offsetZ, dirX, dirY, dirZ, delayTicks, burstId));
     }
 
+    /**
+     * 护盾破裂：一次破裂只发一个包（球心 / 冲击轴 / 批次号 / 种子），碎片由客户端在本地铺满整层球面。
+     *
+     * @param owner   护盾主人（发包范围跟着他走）
+     * @param tracked 护盾主体的实体（只取 id 用于批次让位）
+     */
+    public static void sendShieldBreakBurst(ServerPlayer owner, net.minecraft.world.entity.Entity tracked,
+                                            double x, double y, double z,
+                                            double dirX, double dirY, double dirZ,
+                                            int burstId, int seed) {
+        INSTANCE.send(PacketDistributor.TRACKING_ENTITY_AND_SELF.with(() -> tracked),
+            new ShieldBreakBurstPacket(tracked.getId(), x, y, z, dirX, dirY, dirZ, burstId, seed));
+    }
+
     public static void sendShieldSyncToPlayer(ServerPlayer player, double currentShield, double maxShield) {
-        SyncShieldMessage message = buildShieldSyncMessage(player, currentShield, maxShield);
-        INSTANCE.send(PacketDistributor.PLAYER.with(() -> player), message);
+        ShieldVisualSync.markDirty(player, currentShield, maxShield);
     }
 
     /**
@@ -190,8 +217,10 @@ public class NetworkHandler {
                         "aura", "radius", ShieldValueDefs.defaultValueOf("aura", "radius", 3.5)) * shieldEffectRadius;
             } else if ("siphon".equals(typeName)) {
                 state.siphonStacks += com.gytrinket.gytrinket.core.shield.type.SiphonShieldType.getSiphonStacksForItem(uuid, itemId);
-                state.siphonRadius = DefsQueries.resolveShieldTypeValueForItem(player.getServer(), itemId,
-                        "siphon", "radius", ShieldValueDefs.defaultValueOf("siphon", "radius", 4.0)) * shieldEffectRadius;
+                if (com.gytrinket.gytrinket.core.shield.type.SiphonShieldType.isSiphoningForItem(uuid, itemId)) {
+                    state.siphonRadius = DefsQueries.resolveShieldTypeValueForItem(player.getServer(), itemId,
+                            "siphon", "radius", ShieldValueDefs.defaultValueOf("siphon", "radius", 4.0)) * shieldEffectRadius;
+                }
             } else if ("amplification".equals(typeName)) {
                 state.amplificationProgress = Math.max(state.amplificationProgress,
                     com.gytrinket.gytrinket.core.shield.type.AmplificationShieldType.getProgressForItem(uuid, itemId));
@@ -205,10 +234,11 @@ public class NetworkHandler {
         for (com.gytrinket.gytrinket.core.shield.ShieldInstance inst : com.gytrinket.gytrinket.core.shield.ShieldManager.getInstances(uuid)) {
             instances.add(new SyncShieldMessage.InstanceShieldData(
                     inst.getItemId(), inst.getShieldTypeName() == null ? "" : inst.getShieldTypeName(),
-                    inst.getCurrentShield(), inst.getMaxShield(), inst.isBroken(),
+                    inst.getCurrentShield(), inst.getMaxShield(), inst.getLockedShield(), inst.isBroken(),
                     inst.getCooldownProgress(), inst.getMaxCooldown()));
         }
-        return new SyncShieldMessage(currentShield, maxShield, currentCooldown, maxCooldown, adaptiveArmorReduction,
+        double lockedShield = com.gytrinket.gytrinket.core.shield.ShieldManager.getLockedShield(uuid);
+        return new SyncShieldMessage(currentShield, maxShield, lockedShield, currentCooldown, maxCooldown, adaptiveArmorReduction,
             protectedEntityIds, new ArrayList<>(byItem.values()), instances);
     }
 
@@ -291,6 +321,15 @@ public class NetworkHandler {
                 new EnergyWaveExplosionPacket(center.x, center.y, center.z, direction.x, direction.y, direction.z, splashLength, positionSyncEntityId, colorType, offsetDistance));
     }
 
+    public static void sendDroneBeamToAll(net.minecraft.server.level.ServerLevel level, Vec3 start, Vec3 direction,
+                                         float length, int duration, boolean commander) {
+        Vec3 midpoint = start.add(direction.scale(length * 0.5));
+        INSTANCE.send(PacketDistributor.NEAR.with(() -> new PacketDistributor.TargetPoint(
+                midpoint.x, midpoint.y, midpoint.z, 96 + length, level.dimension())),
+                new DroneBeamMessage(start.x, start.y, start.z, direction.x, direction.y, direction.z,
+                        length, duration, commander));
+    }
+
     public static void sendReflectShieldWaveToAll(net.minecraft.server.level.ServerLevel level, Vec3 center, Vec3 direction,
                                                   double length, double sizeScale, int positionSyncEntityId, double offsetDistance) {
         var message = new ReflectShieldWavePacket(center.x, center.y, center.z, direction.x, direction.y, direction.z,
@@ -319,10 +358,15 @@ public class NetworkHandler {
         INSTANCE.send(PacketDistributor.PLAYER.with(() -> player), new SyncAttackStrengthMessage(reflectToFull));
     }
 
-    public static void sendSiphonParticlesToPlayer(ServerPlayer player, double targetX, double targetY, double targetZ, double targetHeight,
-                                                    double playerHeadX, double playerHeadY, double playerHeadZ) {
-        INSTANCE.send(PacketDistributor.TRACKING_ENTITY_AND_SELF.with(() -> player),
-            new SiphonParticlePacket(targetX, targetY, targetZ, targetHeight, playerHeadX, playerHeadY, playerHeadZ));
+    public static void sendSiphonParticlesToPlayer(ServerPlayer player, net.minecraft.world.entity.LivingEntity anchor, net.minecraft.world.entity.LivingEntity target, Vec3 contact) {
+        Vec3 feet = anchor.position().add(0, 0.05, 0);
+        double range = 64 + contact.distanceTo(feet);
+        var infall = new SiphonInfallMessage(anchor.getId(), target.getId(), contact, feet, target.getBbHeight());
+        for (ServerPlayer viewer : player.getLevel().players()) {
+            if (viewer.distanceToSqr(contact) <= range * range) {
+                INSTANCE.send(PacketDistributor.PLAYER.with(() -> viewer), infall);
+            }
+        }
     }
 
     public static void sendPlayerDataSnapshotToClient(ServerPlayer player, CompoundTag snapshotData) {
@@ -388,8 +432,11 @@ public class NetworkHandler {
 
     /** 同步玩家背包代币数量到客户端（随机构建代币机制） */
     public static void sendTokenCountToPlayer(ServerPlayer player) {
-        INSTANCE.send(PacketDistributor.PLAYER.with(() -> player),
-            new SyncTokenCountMessage(RandomBuildManager.countTokens(player)));
+        sendTokenCountToPlayer(player, RandomBuildManager.countTokens(player));
+    }
+
+    public static void sendTokenCountToPlayer(ServerPlayer player, int count) {
+        INSTANCE.send(PacketDistributor.PLAYER.with(() -> player), new SyncTokenCountMessage(count));
     }
 
     /**
@@ -435,7 +482,7 @@ public class NetworkHandler {
     }
 
     public static void sendPanelUpdate(ServerPlayer player) {
-        var attributes = AttributeManager.getPlayerAttributes(player);
+        var attributes = AttributeManager.getActivePlayerAttributes(player.getUUID());
         PlayerStore store = PlayerStoreManager.getPlayerStore(player);
         ListTag items = new ListTag();
         int slotCount = 0;
@@ -513,7 +560,8 @@ public class NetworkHandler {
             DefsQueries.getServerShieldTypeParamDefaultDoubles(),
             DefsQueries.collectEffectiveItemAttributes(),
             new java.util.ArrayList<>(DefsManager.getAttributeDefs()),
-            DefsManager.snapshotRevision()
+            DefsManager.snapshotRevision(),
+            DefsQueries.getServerItemMechanicValues()
         );
     }
 

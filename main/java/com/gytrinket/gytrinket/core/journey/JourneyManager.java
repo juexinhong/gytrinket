@@ -2,6 +2,7 @@ package com.gytrinket.gytrinket.core.journey;
 
 import com.gytrinket.gytrinket.config.Config;
 import com.gytrinket.gytrinket.core.attribute.AttributeManager;
+import com.gytrinket.gytrinket.core.defs.DefsQueries;
 import com.gytrinket.gytrinket.event.PlayerAttributesCalculatedEvent;
 import com.gytrinket.gytrinket.gytrinket;
 import com.gytrinket.gytrinket.storage.PlayerStoreUtils;
@@ -22,12 +23,9 @@ import java.util.concurrent.ConcurrentHashMap;
  * <p>
  * 玩家每击杀一个实体累积 1 层战意：
  * <ul>
- *   <li>每层战意提供 +{@code Config.JOURNEY_ATTACK_SPEED_PER_STACK} 攻击速度动态独立乘区加成</li>
- *   <li>每层战意提供 +{@code Config.JOURNEY_MOVEMENT_SPEED_PER_STACK} 移动速度动态独立乘区加成</li>
- *   <li>叠加时刷新持续时间（{@code Config.JOURNEY_DURATION_TICKS}），期间持续保持层数</li>
- *   <li>持续时间耗尽后快速消退：每 {@code Config.JOURNEY_DECAY_INTERVAL_TICKS} 刻消退
- *       {@code Config.JOURNEY_DECAY_PER_INTERVAL} 层</li>
- *   <li>最多叠加 {@code Config.JOURNEY_MAX_STACKS} 层</li>
+ *   <li>每层战意提供物品定义中的攻速与移速独立乘区加成。</li>
+ *   <li>击杀刷新持续时间。过期后按物品定义的间隔和数量消退。</li>
+ *   <li>各参数缺失时回退旧版全局配置。</li>
  * </ul>
  * 加成通过本模组属性池（{@link AttributeManager}）的 attack_speed_independent /
  * movement_speed_independent 动态属性施加：玩家面板可显示聚合值，
@@ -39,6 +37,7 @@ import java.util.concurrent.ConcurrentHashMap;
 public class JourneyManager {
 
     private static final String NAMESPACE = "journey";
+    private static final String MECHANIC_SET = "journey_module_items";
     private static final String ATTR_ATTACK_SPEED = "attack_speed_independent";
     private static final String ATTR_MOVEMENT_SPEED = "movement_speed_independent";
 
@@ -112,9 +111,9 @@ public class JourneyManager {
         } else {
             // 持续时间已耗尽：快速消退战意层数
             int decayTicker = PLAYER_DECAY_TICKER.getOrDefault(uuid, 0) + 1;
-            if (decayTicker >= Config.getJourneyDecayIntervalTicks()) {
+            if (decayTicker >= Math.max(1, (int) param(player, "decay_interval_ticks", Config.getJourneyDecayIntervalTicks()))) {
                 PLAYER_DECAY_TICKER.remove(uuid);
-                count = Math.max(0, count - Config.getJourneyDecayPerInterval());
+                count = Math.max(0, count - Math.max(1, (int) param(player, "decay_per_interval", Config.getJourneyDecayPerInterval())));
                 if (count <= 0) {
                     PLAYER_STACK_COUNT.remove(uuid);
                     PLAYER_STACK_TIMER.remove(uuid);
@@ -136,10 +135,10 @@ public class JourneyManager {
     private static void addStack(ServerPlayer player) {
         UUID uuid = player.getUUID();
         int count = PLAYER_STACK_COUNT.getOrDefault(uuid, 0);
-        count = Math.min(count + 1, Config.getJourneyMaxStacks());
+        count = Math.min(count + 1, Math.max(1, (int) param(player, "max_stacks", Config.getJourneyMaxStacks())));
         PLAYER_STACK_COUNT.put(uuid, count);
         // 叠加时刷新持续时间，并停止消退
-        PLAYER_STACK_TIMER.put(uuid, Config.getJourneyDurationTicks());
+        PLAYER_STACK_TIMER.put(uuid, Math.max(1, (int) param(player, "duration_ticks", Config.getJourneyDurationTicks())));
         PLAYER_DECAY_TICKER.remove(uuid);
         applyAttributes(player, count);
     }
@@ -153,19 +152,23 @@ public class JourneyManager {
         }
         PLAYER_APPLIED_STACKS.put(uuid, stacks);
 
-        double attackSpeedBonus = stacks * Config.getJourneyAttackSpeedPerStack();
+        double attackSpeedBonus = stacks * param(player, "attack_speed_per_stack", Config.getJourneyAttackSpeedPerStack());
         if (attackSpeedBonus > 0) {
             AttributeManager.setDynamicAttribute(uuid, NAMESPACE, ATTR_ATTACK_SPEED, attackSpeedBonus);
         } else {
             AttributeManager.removeDynamicAttribute(uuid, NAMESPACE, ATTR_ATTACK_SPEED);
         }
 
-        double movementSpeedBonus = stacks * Config.getJourneyMovementSpeedPerStack();
+        double movementSpeedBonus = stacks * param(player, "movement_speed_per_stack", Config.getJourneyMovementSpeedPerStack());
         if (movementSpeedBonus > 0) {
             AttributeManager.setDynamicAttribute(uuid, NAMESPACE, ATTR_MOVEMENT_SPEED, movementSpeedBonus);
         } else {
             AttributeManager.removeDynamicAttribute(uuid, NAMESPACE, ATTR_MOVEMENT_SPEED);
         }
+    }
+
+    private static double param(ServerPlayer player, String key, double fallback) {
+        return DefsQueries.resolveMechanicValue(player.getServer(), player.getUUID(), MECHANIC_SET, key, fallback);
     }
 
     /** 清空指定玩家的战意层数与动态属性 */

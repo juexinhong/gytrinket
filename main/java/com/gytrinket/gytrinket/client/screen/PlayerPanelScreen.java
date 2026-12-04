@@ -3,8 +3,6 @@ package com.gytrinket.gytrinket.client.screen;
 import com.mojang.blaze3d.vertex.PoseStack;
 
 import com.gytrinket.gytrinket.config.Config;
-import com.gytrinket.gytrinket.core.attribute.AttributeDefinition;
-import com.gytrinket.gytrinket.core.attribute.AttributeManager;
 import com.gytrinket.gytrinket.core.level.ModLevelData;
 import com.gytrinket.gytrinket.core.random_build.RandomBuildManager;
 import com.gytrinket.gytrinket.network.NetworkHandler;
@@ -19,7 +17,6 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.world.item.ItemStack;
 
 import java.util.Comparator;
-import java.util.HashMap;
 import java.util.Map;
 import java.util.ArrayList;
 import java.util.List;
@@ -46,6 +43,8 @@ public class PlayerPanelScreen extends AbstractPanelScreen {
 
     private List<Map.Entry<String, Double>> sortedAttrs = new ArrayList<>();
     private int attrVisibleLines;
+    private int headerTextWidth;
+    private Component hoveredText;
     private final ScrollBarComponent scrollBar = new ScrollBarComponent();
 
     private ItemStack hoveredItem = ItemStack.EMPTY;
@@ -67,7 +66,7 @@ public class PlayerPanelScreen extends AbstractPanelScreen {
                               int modLevel, int upgradeExp, int upgradePoints, int randomPoints,
                               int tokenCount, String[] disabledReasons) {
         super(Component.translatable("screen.gytrinket.player_panel"), null, SolidUIRenderer.PANEL);
-        this.attributes = attributes != null ? attributes : new HashMap<>();
+        this.attributes = attributes != null ? attributes : Map.of();
         this.slotCount = slotCount;
         this.upgradeDataTag = upgradeDataTag != null ? upgradeDataTag : new CompoundTag();
         this.upgradeTargets = upgradeTargets != null ? upgradeTargets : new ListTag();
@@ -105,13 +104,12 @@ public class PlayerPanelScreen extends AbstractPanelScreen {
     /** 装备区宽度（随列数动态变化，最多 5 列宽） */
     private int equipWidth() { return equipColumns() * SLOT_STEP; }
 
-    /** 光点等级右栏（固定宽度，右下角） */
-    private int rightColWidth() { return 100; }
+    private int rightColWidth() { return Math.min(128, panelWidth / 3); }
     private int rightColX() { return panelX + panelWidth - 8 - rightColWidth(); }
 
     /** 属性栏：起点跟随装备区右移，宽度填满剩余空间 */
     private int attrColX() { return equipColX() + equipWidth() + 8; }
-    private int attrColWidth() { return Math.max(80, rightColX() - 8 - attrColX()); }
+    private int attrColWidth() { return rightColX() - 12 - attrColX(); }
 
     private void parseItems(ListTag items) {
         this.equippedItems = new ArrayList<>();
@@ -132,7 +130,7 @@ public class PlayerPanelScreen extends AbstractPanelScreen {
                             CompoundTag upgradeDataTag, ListTag upgradeTargets,
                             int modLevel, int upgradeExp, int upgradePoints, int randomPoints,
                             int tokenCount, String[] disabledReasons) {
-        this.attributes = attributes != null ? attributes : new HashMap<>();
+        this.attributes = attributes != null ? attributes : Map.of();
         this.slotCount = slotCount;
         this.upgradeDataTag = upgradeDataTag != null ? upgradeDataTag : new CompoundTag();
         this.upgradeTargets = upgradeTargets != null ? upgradeTargets : new ListTag();
@@ -152,11 +150,6 @@ public class PlayerPanelScreen extends AbstractPanelScreen {
 
     private void rebuildSortedAttrs() {
         this.sortedAttrs = attributes.entrySet().stream()
-                .filter(e -> {
-                    AttributeDefinition def = AttributeManager.getAttributeDefinition(e.getKey());
-                    double defaultValue = def != null ? def.getDefaultValue() : 0.0;
-                    return Double.compare(e.getValue(), defaultValue) != 0;
-                })
                 .sorted(Comparator.comparing(e ->
                         Component.translatable("tooltip.gytrinket.attr." + e.getKey()).getString()))
                 .toList();
@@ -172,19 +165,23 @@ public class PlayerPanelScreen extends AbstractPanelScreen {
         // 顶部导航标签
         int tabH = 14;
         int tabY = panelY + 3;
-        int tabW = 48;
-        int configX = panelX + panelWidth - 8 - tabW;
-        int upgradeX = configX - 4 - tabW;
+        Component configLabel = Component.translatable("screen.gytrinket.config_button");
+        Component upgradeLabel = Component.translatable("screen.gytrinket.upgrade_button");
+        int configWidth = Math.min(panelWidth / 3, Math.max(48, font.width(configLabel) + 8));
+        int upgradeWidth = Math.min(panelWidth / 3, Math.max(48, font.width(upgradeLabel) + 8));
+        int configX = panelX + panelWidth - 8 - configWidth;
+        int upgradeX = configX - 4 - upgradeWidth;
+        headerTextWidth = upgradeX - (panelX + 10) - 4;
 
         this.addRenderableWidget(SciFiButton.create(
-                Component.translatable("screen.gytrinket.upgrade_button"),
+                upgradeLabel,
                 button -> openUpgradeTargetScreen()
-        ).bounds(upgradeX, tabY, tabW, tabH).renderer(renderer).build());
+        ).bounds(upgradeX, tabY, upgradeWidth, tabH).renderer(renderer).build());
 
         this.addRenderableWidget(SciFiButton.create(
-                Component.translatable("screen.gytrinket.config_button"),
+                configLabel,
                 button -> openConfigScreen()
-        ).bounds(configX, tabY, tabW, tabH).renderer(renderer).build());
+        ).bounds(configX, tabY, configWidth, tabH).renderer(renderer).build());
 
         // 随机构建系统启用时请求随机池
         if (Config.isRandomBuildEnabled()) {
@@ -194,7 +191,7 @@ public class PlayerPanelScreen extends AbstractPanelScreen {
             this.refreshButton = SciFiButton.create(
                     Component.translatable("screen.gytrinket.refresh_pool"),
                     button -> NetworkHandler.INSTANCE.sendToServer(new RequestRefreshRandomPoolMessage())
-            ).bounds(poolX0() + POOL_GRID - 62, poolY0() + POOL_GRID + 2, 62, 12)
+            ).bounds(rightColX() + 4, poolY0() + POOL_GRID + 2, rightColWidth() - 8, 12)
              .renderer(renderer).build();
             this.addRenderableWidget(refreshButton);
         }
@@ -278,13 +275,13 @@ public class PlayerPanelScreen extends AbstractPanelScreen {
 
         // 顶部标题栏
         renderer.drawPanelHeader(guiGraphics, panelX + 1, panelY + 1, panelWidth - 2, 18);
-        drawText(guiGraphics, Component.translatable("screen.gytrinket.player_panel").getString(),
-                panelX + 10, panelY + 5, renderer.getAccentColor());
+        drawFittedText(guiGraphics, title.getString(), panelX + 10, panelY + 5, headerTextWidth, renderer.getAccentColor());
 
+        hoveredText = null;
         renderEquipment(guiGraphics, mouseX, mouseY);
-        renderAttributes(guiGraphics);
+        renderAttributes(guiGraphics, mouseX, mouseY);
         renderRandomPool(guiGraphics, mouseX, mouseY);
-        renderLevelInfo(guiGraphics);
+        renderLevelInfo(guiGraphics, mouseX, mouseY);
 
         // 分栏分隔线
         guiGraphics.fill(attrColX() - 6, bodyTop(), attrColX() - 5, bodyBottom(), renderer.getDividerColor());
@@ -345,13 +342,13 @@ public class PlayerPanelScreen extends AbstractPanelScreen {
         }
     }
 
-    private void renderAttributes(GuiCanvas g) {
+    private void renderAttributes(GuiCanvas g, int mouseX, int mouseY) {
         int colX = attrColX();
         int colWidth = attrColWidth();
 
-        drawText(g, Component.translatable("screen.gytrinket.attributes").getString(),
-                colX + 2, bodyTop(), renderer.getAccentColor());
-        renderer.drawTitleUnderline(g, colX + 2, bodyTop() + 9, 56);
+        drawFittedText(g, Component.translatable("screen.gytrinket.attributes").getString(),
+                colX + 2, bodyTop(), colWidth - 4, renderer.getAccentColor());
+        renderer.drawTitleUnderline(g, colX + 2, bodyTop() + 9, Math.min(56, colWidth - 4));
 
         int listTop = attrListTop();
         int listBottom = bodyBottom();
@@ -361,12 +358,20 @@ public class PlayerPanelScreen extends AbstractPanelScreen {
 
         int ay = listTop;
         g.enableScissor(colX, listTop, colX + colWidth + 3, listBottom);
-        for (int i = scrollBar.getScrollOffset(); i < sortedAttrs.size(); i++) {
+        if (sortedAttrs.isEmpty()) {
+            Component label = Component.translatable("screen.gytrinket.no_active_attributes");
+            ScreenUtils.drawFittedLabel(g, font, label, colX + 4, ay, colWidth - 8, renderer.getHintColor());
+            if (font.width(label) > colWidth - 8 && mouseX >= colX && mouseX < colX + colWidth
+                    && mouseY >= ay && mouseY < ay + 10 && mouseY < listBottom) {
+                hoveredText = label;
+            }
+        }
+        for (int i = scrollBar.getScrollOffset(); i < sortedAttrs.size() && ay + 10 <= listBottom; i++) {
             Map.Entry<String, Double> entry = sortedAttrs.get(i);
             String name = Component.translatable("tooltip.gytrinket.attr." + entry.getKey()).getString();
             String value = ScreenUtils.formatValue(entry.getValue());
-            drawText(g, name, colX + 4, ay, renderer.getTextColor());
-            drawText(g, value, colX + colWidth - 4 - font.width(value), ay, renderer.getValueColor());
+            drawStatLine(g, name, value, colX + 4, ay, colWidth - 8, renderer.getTextColor(),
+                    renderer.getValueColor(), mouseX, mouseY);
             ay += 10;
         }
         g.disableScissor();
@@ -429,8 +434,8 @@ public class PlayerPanelScreen extends AbstractPanelScreen {
         int y0 = poolY0();
 
         // 标题
-        drawText(g, Component.translatable("screen.gytrinket.random_pool").getString(),
-                colX + 2, bodyTop(), renderer.getAccentColor());
+        drawFittedText(g, Component.translatable("screen.gytrinket.random_pool").getString(),
+                colX + 2, bodyTop(), rightColWidth() - 4, renderer.getAccentColor());
         renderer.drawTitleUnderline(g, colX + 2, bodyTop() + 9, 56);
 
         hoveredPoolIndex = -1;
@@ -458,19 +463,18 @@ public class PlayerPanelScreen extends AbstractPanelScreen {
         }
     }
 
-    private void renderLevelInfo(GuiCanvas g) {
+    private void renderLevelInfo(GuiCanvas g, int mouseX, int mouseY) {
         int colX = rightColX();
         int colWidth = rightColWidth();
 
         // 光点等级信息（右下角紧凑区）
-        int y = bodyBottom() - 32;
+        int y = bodyBottom() - 42;
 
         String levelStr = "Lv." + modLevel;
-        drawText(g, levelStr, colX + 4, y, renderer.getValueColor());
-
         int xpNeeded = ModLevelData.getXpNeededForNextLevel(modLevel);
         String expStr = upgradeExp + "/" + xpNeeded;
-        drawText(g, expStr, colX + colWidth - 4 - font.width(expStr), y, renderer.getTextColor());
+        drawStatLine(g, levelStr, expStr, colX + 4, y, colWidth - 8, renderer.getValueColor(),
+                renderer.getTextColor(), mouseX, mouseY);
 
         // 经验进度条
         int barY = y + 10;
@@ -482,26 +486,33 @@ public class PlayerPanelScreen extends AbstractPanelScreen {
         boolean tokenMode = com.gytrinket.gytrinket.config.Config.isRandomBuildTokenEnabled();
         int equipCost = RandomBuildManager.getEquipUpgradePointCost();
         this.upgradePointsPenalized = !tokenMode && equipCost > 1;
-        String pointsStr;
-        int pointsColor;
-        if (tokenMode) {
-            pointsStr = Component.translatable("screen.gytrinket.token").getString() + ": " + tokenCount;
-            pointsColor = renderer.getValueColor();
-        } else {
-            int shownPoints = this.upgradePointsPenalized ? upgradePoints / equipCost : upgradePoints;
-            pointsStr = Component.translatable("screen.gytrinket.upgrade_points").getString() + ": " + shownPoints;
-            pointsColor = renderer.getTextColor();
-        }
-        drawText(g, pointsStr, colX + 4, barY + 8, pointsColor);
+        String pointsLabel = Component.translatable(tokenMode ? "screen.gytrinket.token" : "screen.gytrinket.upgrade_points").getString();
+        int shownPoints = tokenMode ? tokenCount : (upgradePointsPenalized ? upgradePoints / equipCost : upgradePoints);
+        drawStatLine(g, pointsLabel, Integer.toString(shownPoints), colX + 4, barY + 8, colWidth - 8,
+                renderer.getTextColor(), tokenMode ? renderer.getValueColor() : renderer.getTextColor(), mouseX, mouseY);
         this.tokenPointsHoverShown = tokenMode;
         this.upgradePointsTextX = colX + 4;
         this.upgradePointsTextY = barY + 8;
-        this.upgradePointsTextW = font.width(pointsStr);
+        this.upgradePointsTextW = colWidth - 8;
 
         // 刷新点（青色数值，放在右侧右对齐，实时读取客户端缓存）
-        String randomStr = Component.translatable("screen.gytrinket.random_points").getString() + ": "
-                + com.gytrinket.gytrinket.client.datacenter.ClientDataCenter.getRandomPoints();
-        drawText(g, randomStr, colX + colWidth - 4 - font.width(randomStr), barY + 8, renderer.getValueColor());
+        String randomLabel = Component.translatable("screen.gytrinket.random_points").getString();
+        String randomValue = Integer.toString(com.gytrinket.gytrinket.client.datacenter.ClientDataCenter.getRandomPoints());
+        drawStatLine(g, randomLabel, randomValue, colX + 4, barY + 20, colWidth - 8,
+                renderer.getTextColor(), renderer.getValueColor(), mouseX, mouseY);
+    }
+
+    private void drawStatLine(GuiCanvas g, String label, String value, int x, int y, int width,
+                              int labelColor, int valueColor, int mouseX, int mouseY) {
+        String shownValue = ScreenUtils.fitText(font, value, width * 2 / 3);
+        int valueX = x + width - font.width(shownValue);
+        String shownLabel = ScreenUtils.fitText(font, label, valueX - x - 4);
+        drawText(g, shownLabel, x, y, labelColor);
+        drawText(g, shownValue, valueX, y, valueColor);
+        if ((!shownLabel.equals(label) || !shownValue.equals(value))
+                && mouseX >= x && mouseX < x + width && mouseY >= y && mouseY < y + 10) {
+            hoveredText = Component.literal(label + ": " + value);
+        }
     }
 
     private void renderTooltip(GuiCanvas guiGraphics, int mouseX, int mouseY) {
@@ -527,34 +538,24 @@ public class PlayerPanelScreen extends AbstractPanelScreen {
             return;
         }
         // 升级点/代币文本悬停区域（代币模式显示代币，Shift+悬停显示升级点；非代币模式显示惩罚 tooltip）
-        if (mouseX >= this.upgradePointsTextX && mouseX < this.upgradePointsTextX + this.upgradePointsTextW
-                && mouseY >= this.upgradePointsTextY && mouseY < this.upgradePointsTextY + 9) {
-            if (this.tokenPointsHoverShown) {
-                // 代币模式：Shift+悬停显示升级点数量（构建池消耗惩罚说明一并展示）
-                if (hasShiftDown()) {
-                    int cost = RandomBuildManager.getEquipUpgradePointCost();
-                    java.util.List<Component> lines = new java.util.ArrayList<>();
-                    lines.add(Component.translatable("screen.gytrinket.upgrade_points_real", upgradePoints));
-                    if (cost > 1) {
-                        lines.add(Component.translatable("screen.gytrinket.upgrade_points_cost", cost)
-                                .withStyle(net.minecraft.ChatFormatting.GRAY));
-                    }
-                    guiGraphics.renderTooltip(font, lines, java.util.Optional.empty(), mouseX, mouseY);
-                } else {
-                    guiGraphics.renderTooltip(font, java.util.List.of(
-                            Component.translatable("screen.gytrinket.token_shift_hint")
-                                    .withStyle(net.minecraft.ChatFormatting.GRAY)),
-                            java.util.Optional.empty(), mouseX, mouseY);
-                }
-            } else if (this.upgradePointsPenalized) {
-                // 升级点模式：悬停显示真实升级点数值与单次消耗
+        boolean pointsHovered = mouseX >= upgradePointsTextX && mouseX < upgradePointsTextX + upgradePointsTextW
+                && mouseY >= upgradePointsTextY && mouseY < upgradePointsTextY + 10
+                && (tokenPointsHoverShown || upgradePointsPenalized);
+        if (hoveredText == null && !pointsHovered) return;
+        List<Component> textTooltip = new ArrayList<>();
+        if (hoveredText != null) textTooltip.add(hoveredText);
+        if (pointsHovered) {
+            if (tokenPointsHoverShown && !hasShiftDown()) {
+                textTooltip.add(Component.translatable("screen.gytrinket.token_shift_hint").withStyle(net.minecraft.ChatFormatting.GRAY));
+            } else {
+                textTooltip.add(Component.translatable("screen.gytrinket.upgrade_points_real", upgradePoints));
                 int cost = RandomBuildManager.getEquipUpgradePointCost();
-                guiGraphics.renderTooltip(font, java.util.List.of(
-                        Component.translatable("screen.gytrinket.upgrade_points_real", upgradePoints),
-                        Component.translatable("screen.gytrinket.upgrade_points_cost", cost)
-                                .withStyle(net.minecraft.ChatFormatting.GRAY)),
-                        java.util.Optional.empty(), mouseX, mouseY);
+                if (cost > 1) {
+                    textTooltip.add(Component.translatable("screen.gytrinket.upgrade_points_cost", cost)
+                            .withStyle(net.minecraft.ChatFormatting.GRAY));
+                }
             }
         }
+        guiGraphics.renderTooltip(font, textTooltip, java.util.Optional.empty(), mouseX, mouseY);
     }
 }

@@ -1,0 +1,13 @@
+{
+  "items": {
+    "gytrinket:shield_quick_charge_module": {
+      "mechanic": false,
+      "sets": [],
+      "attributes": {
+        "shield_independent": -0.4,
+        "shield_cooldown_reduction_percent": 0.65,
+        "shield_hit_cooldown_extend_final_multiplier": 0.5
+      }
+    }
+  }
+}

@@ -1,5 +1,7 @@
 package com.gytrinket.gytrinket.core.entity.construct;
 
+import com.gytrinket.gytrinket.core.defs.ThreatExclusions;
+
 import net.minecraft.world.damagesource.DamageSource;
 
 import com.gytrinket.gytrinket.config.Config;
@@ -167,6 +169,13 @@ public class HostileTargetManager {
      * @return 是否为危险实体
      */
     public static boolean isDangerousEntity(Entity entity) {
+        if (ThreatExclusions.contains(entity.getType())) {
+            return false;
+        }
+        return isConfiguredDangerous(entity);
+    }
+
+    private static boolean isConfiguredDangerous(Entity entity) {
         var key = net.minecraft.core.Registry.ENTITY_TYPE.getKey(entity.getType());
         return key != null && Config.isDangerousEntity(key.toString());
     }
@@ -188,7 +197,7 @@ public class HostileTargetManager {
      */
     public static boolean shouldAttackPlayer(Entity entity, Player player) {
         // 空实体或已死亡
-        if (entity == null || !entity.isAlive()) {
+        if (entity == null || !entity.isAlive() || ThreatExclusions.contains(entity.getType())) {
             return false;
         }
 
@@ -207,7 +216,7 @@ public class HostileTargetManager {
         }
 
         if (player == null) {
-            return isDangerousEntity(entity);
+            return isConfiguredDangerous(entity);
         }
         
         // 玩家自己
@@ -251,7 +260,7 @@ public class HostileTargetManager {
         }
         
         // 配置中的危险实体
-        if (isDangerousEntity(entity)) {
+        if (isConfiguredDangerous(entity)) {
             return true;
         }
         

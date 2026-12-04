@@ -3,6 +3,8 @@ package com.gytrinket.gytrinket.core.world;
 import com.gytrinket.gytrinket.core.world.terrain.HashNoise;
 import com.gytrinket.gytrinket.core.world.terrain.RuinedTowerBlueprint;
 import net.minecraft.core.BlockPos;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.core.Registry;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.ChunkPos;
@@ -67,7 +69,7 @@ public class RuinedTowerPiece extends StructurePiece {
         tag.putLong("Seed", this.towerSeed);
     }
 
-    private Map<Long, List<int[]>> buckets() {
+    private synchronized Map<Long, List<int[]>> buckets() {
         if (this.buckets == null) {
             Map<Long, List<int[]>> map = new HashMap<>();
             new RuinedTowerBlueprint(this.towerSeed).build((x, y, z, material) -> {
@@ -93,7 +95,7 @@ public class RuinedTowerPiece extends StructurePiece {
             return;
         }
         BlockPos.MutableBlockPos mutable = new BlockPos.MutableBlockPos();
-        RuinedTowerBlueprint.Material[] materials = RuinedTowerBlueprint.Material.values();
+        BlockState[] palette = Palette.STATES;
 
         for (int[] entry : list) {
             int worldX = this.centerX + entry[0];
@@ -103,7 +105,7 @@ public class RuinedTowerPiece extends StructurePiece {
                 continue;
             }
             mutable.set(worldX, worldY, worldZ);
-            BlockState state = blockFor(materials[entry[3]]);
+            BlockState state = palette[entry[3]];
             if (state.isAir()) {
                 // 清理地形：只在原本不是空气时写入，省掉大量无意义的方块更新
                 if (!level.getBlockState(mutable).isAir()) {
@@ -118,39 +120,12 @@ public class RuinedTowerPiece extends StructurePiece {
         }
     }
 
-    /** 抽象材质 → 实际方块。整体白色系：石英、方解石、闪长岩。 */
-    private static BlockState blockFor(RuinedTowerBlueprint.Material material) {
-        return switch (material) {
-            case WHITE_BRICK -> Blocks.QUARTZ_BRICKS.defaultBlockState();
-            case WHITE_BLOCK -> Blocks.QUARTZ_BLOCK.defaultBlockState();
-            case WHITE_SMOOTH -> Blocks.SMOOTH_QUARTZ.defaultBlockState();
-            case WHITE_POLISHED -> Blocks.POLISHED_DIORITE.defaultBlockState();
-            case WHITE_STONE -> Blocks.CALCITE.defaultBlockState();
-            case WHITE_TRIM -> Blocks.CHISELED_QUARTZ_BLOCK.defaultBlockState();
-            case PILLAR -> Blocks.QUARTZ_PILLAR.defaultBlockState();
-            case STONE_BRICK -> Blocks.STONE_BRICKS.defaultBlockState();
-            case SMOOTH_STONE -> Blocks.SMOOTH_STONE.defaultBlockState();
-            case GILDED -> Blocks.GOLD_BLOCK.defaultBlockState();
-            case GLOW -> Blocks.SEA_LANTERN.defaultBlockState();
-            case CRYSTAL -> Blocks.AMETHYST_BLOCK.defaultBlockState();
-            case RUNE -> Blocks.CRYING_OBSIDIAN.defaultBlockState();
-            case GLASS -> Blocks.LIGHT_BLUE_STAINED_GLASS.defaultBlockState();
-            case BARS -> Blocks.IRON_BARS.defaultBlockState();
-            case RUBBLE -> Blocks.COBBLESTONE.defaultBlockState();
-            case DARK -> Blocks.DEEPSLATE_TILES.defaultBlockState();
-            case DARK_STAIR -> Blocks.DEEPSLATE_TILE_STAIRS.defaultBlockState();
-            case ROOF -> Blocks.DEEPSLATE_TILES.defaultBlockState();
-            case ROOF_STAIR -> Blocks.DEEPSLATE_TILE_STAIRS.defaultBlockState();
-            case WOOD -> Blocks.BIRCH_PLANKS.defaultBlockState();
-            case LEAVES -> Blocks.OAK_LEAVES.defaultBlockState();
-            case PANE -> Blocks.GLASS_PANE.defaultBlockState();
-            case STAIR -> Blocks.QUARTZ_STAIRS.defaultBlockState();
-            case FENCE -> Blocks.OAK_FENCE.defaultBlockState();
-            case TRAPDOOR -> Blocks.OAK_TRAPDOOR.defaultBlockState();
-            case SLAB -> Blocks.QUARTZ_SLAB.defaultBlockState();
-            case CARPET -> Blocks.RED_CARPET.defaultBlockState();
-            case LANTERN -> Blocks.LANTERN.defaultBlockState();
-            case AIR -> Blocks.AIR.defaultBlockState();
-        };
+    // Resolve the vanilla registry only once, when the structure is first placed.
+    private static final class Palette {
+        private static final BlockState[] STATES = java.util.Arrays.stream(RuinedTowerBlueprint.Material.values())
+                .map(material -> Registry.BLOCK.getOptional(new ResourceLocation(material.blockId()))
+                        .orElseThrow(() -> new IllegalStateException("Unknown tower block " + material.blockId()))
+                        .defaultBlockState())
+                .toArray(BlockState[]::new);
     }
 }

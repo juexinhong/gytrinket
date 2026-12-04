@@ -31,6 +31,8 @@ public final class ShieldDemoHarness {
     /** 自动循环：每 20 刻（=粒子寿命）替换一批，绝不会越堆越多 */
     private static final int BURST_INTERVAL = 20;
     private static double targetX, targetY, targetZ;
+    /** 观察台自己的批次号：破裂谱系要求批次号递增才会触发让位/作废 */
+    private static int demoBurstId = 1000;
 
     private ShieldDemoHarness() {
     }
@@ -121,6 +123,35 @@ public final class ShieldDemoHarness {
         spawnBurst(mc, target);
     }
 
+    /**
+     * 破裂观察：在观察台上放一次护盾破裂（整层壳炸开）。
+     * <p>
+     * 冲击方向取"球心 → 摄像机"，这样冲击点那圈密碎片正对镜头，方便和受击粒子对比。
+     */
+    public static void breakBurst(Minecraft mc) {
+        Entity target = findTarget(mc);
+        if (target == null) {
+            gytrinket.LOGGER.warn("[shielddemo] target entity not loaded yet");
+            return;
+        }
+        ShieldParticleRenderManager.getInstance().clear();
+
+        double centerX = target.getX();
+        double centerY = target.getY() + 0.95;
+        double centerZ = target.getZ();
+
+        Vec3 eye = mc.gameRenderer.getMainCamera().getPosition();
+        ShieldParticleRenderManager.getInstance().spawnBreakBurst(target.getId(),
+                centerX, centerY, centerZ,
+                eye.x - centerX, eye.y - centerY, eye.z - centerZ,
+                ++demoBurstId, 20261104L);
+        gytrinket.LOGGER.info("[shielddemo] break burst at {} {} {} | target#{} @ {} {} {} | player {} {} {}",
+                centerX, centerY, centerZ, target.getId(), target.getX(), target.getY(), target.getZ(),
+                mc.player == null ? "-" : mc.player.getX(),
+                mc.player == null ? "-" : mc.player.getY(),
+                mc.player == null ? "-" : mc.player.getZ());
+    }
+
     public static void tick(Minecraft mc) {
         if (!auto || ShieldParticleTickEvent.freezeAging || mc.level == null || mc.player == null) {
             return;
@@ -178,95 +209,15 @@ public final class ShieldDemoHarness {
         return nearest;
     }
 
-    /**
-     * 复刻服务端 {@code ShieldParticleHandler} 的生成逻辑：
-     * 一颗中心粒子 + 三圈六边形（半径递减、延迟 2/4 刻），全部朝向观察者方向。
-     */
+    /** Preview the gameplay layout with all points visible on the same frame. */
     private static void spawnBurst(Minecraft mc, Entity target) {
-        double originX = target.getX();
-        double originY = target.getY() + 0.95;
-        double originZ = target.getZ();
-        double radius = 1.0;
-
-        Vec3 eye = mc.gameRenderer.getMainCamera().getPosition();
-        double dirX = eye.x - originX;
-        double dirY = eye.y - originY;
-        double dirZ = eye.z - originZ;
-        double length = Math.sqrt(dirX * dirX + dirY * dirY + dirZ * dirZ);
-        if (length < 1.0E-4D) {
-            dirX = 0;
-            dirY = 0;
-            dirZ = 1;
-        } else {
-            dirX /= length;
-            dirY /= length;
-            dirZ /= length;
-        }
-
-        double[] normal = new double[3];
-        if (Math.abs(dirY) < 0.999D) {
-            normal[0] = -dirZ;
-            normal[1] = 0;
-            normal[2] = dirX;
-        } else {
-            normal[0] = 0;
-            normal[1] = dirZ;
-            normal[2] = -dirY;
-        }
-        normalize(normal);
-
-        double[] tangent = new double[3];
-        tangent[0] = dirY * normal[2] - dirZ * normal[1];
-        tangent[1] = dirZ * normal[0] - dirX * normal[2];
-        tangent[2] = dirX * normal[1] - dirY * normal[0];
-        normalize(tangent);
-
-        // 中心粒子
-        add(target, originX, originY, originZ,
-                originX + dirX * radius, originY + dirY * radius, originZ + dirZ * radius,
-                dirX, dirY, dirZ);
-
-        double[] hexagonAngles = {0, Math.PI / 3, 2 * Math.PI / 3, Math.PI, 4 * Math.PI / 3, 5 * Math.PI / 3};
-        for (int circle = 0; circle < 3; circle++) {
-            double interval = 0.29 * Math.pow(0.92, circle);
-            double localRadius = interval * (circle + 1);
-            double offsetAngle = circle * Math.PI / 6;
-            double shrink = circle == 2 ? 0.86 : 1.0;
-
-            for (double hexAngle : hexagonAngles) {
-                double angle = hexAngle + offsetAngle;
-                double cos = Math.cos(angle);
-                double sin = Math.sin(angle);
-                double px = dirX + localRadius * shrink * (normal[0] * cos + tangent[0] * sin);
-                double py = dirY + localRadius * shrink * (normal[1] * cos + tangent[1] * sin);
-                double pz = dirZ + localRadius * shrink * (normal[2] * cos + tangent[2] * sin);
-                double len = Math.sqrt(px * px + py * py + pz * pz);
-                px /= len;
-                py /= len;
-                pz /= len;
-                add(target, originX, originY, originZ,
-                        originX + px * radius, originY + py * radius, originZ + pz * radius,
-                        px, py, pz);
-            }
-        }
-    }
-
-    private static void add(Entity target, double originX, double originY, double originZ,
-                            double px, double py, double pz,
-                            double dirX, double dirY, double dirZ) {
-        ShieldParticleRenderManager.getInstance().addParticle(target.getId(),
-                originX - target.getX(), originY - target.getY(), originZ - target.getZ(),
-                px - originX, py - originY, pz - originZ,
-                dirX, dirY, dirZ);
-    }
-
-    private static void normalize(double[] v) {
-        double len = Math.sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
-        if (len > 1.0E-6D) {
-            v[0] /= len;
-            v[1] /= len;
-            v[2] /= len;
-        }
+        Vec3 origin = target.position().add(0, 0.95, 0);
+        Vec3 direction = mc.gameRenderer.getMainCamera().getPosition().subtract(origin);
+        if (direction.lengthSqr() < 1e-8) direction = new Vec3(0, 0, 1);
+        Vec3 ringAxis = direction;
+        com.gytrinket.gytrinket.core.shield.ShieldRingLayout.visit(ringAxis, false, false, (point, delay) ->
+                ShieldParticleRenderManager.getInstance().addParticle(target.getId(), 0, 0.95, 0,
+                        point.x, point.y, point.z, point.x, point.y, point.z, 0, 0, ringAxis));
     }
 
     // ===================== 摄像机 =====================

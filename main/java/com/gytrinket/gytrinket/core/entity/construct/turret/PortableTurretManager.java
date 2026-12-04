@@ -1,0 +1,123 @@
+package com.gytrinket.gytrinket.core.entity.construct.turret;
+
+import com.gytrinket.gytrinket.event.PlayerAttributesCalculatedEvent;
+import com.gytrinket.gytrinket.gytrinket;
+import net.minecraftforge.eventbus.api.SubscribeEvent;
+import net.minecraftforge.fml.common.Mod.EventBusSubscriber;
+import net.minecraftforge.event.server.ServerStoppingEvent;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+
+/**
+ * 便携炮台独立追踪器。
+ * <p>
+ * 与 {@link com.gytrinket.gytrinket.core.entity.construct.ConstructManager} 完全隔离：
+ * <ul>
+ *   <li>不计入构造体数量与上限；</li>
+ *   <li>不会被缔造机身自动/手动销毁；</li>
+ *   <li>不会被待机阵列收纳或受阵列模式影响；</li>
+ *   <li>仍可实时同步归属玩家的模块属性增益与炮台变种状态（战争机器 / 据点防守）。</li>
+ * </ul>
+ */
+@EventBusSubscriber(modid = gytrinket.MODID)
+public final class PortableTurretManager {
+
+    private static final Map<UUID, Set<TurretConstructEntity>> PORTABLE_TURRETS = new ConcurrentHashMap<>();
+
+    private PortableTurretManager() {}
+
+    public static void register(TurretConstructEntity turret) {
+        if (turret == null || !turret.isPortable() || turret.getLevel().isClientSide) {
+            return;
+        }
+        UUID ownerUUID = turret.getOwnerUUID();
+        if (ownerUUID == null) {
+            return;
+        }
+        PORTABLE_TURRETS.computeIfAbsent(ownerUUID, k -> ConcurrentHashMap.newKeySet()).add(turret);
+    }
+
+    public static void unregister(TurretConstructEntity turret) {
+        if (turret == null) {
+            return;
+        }
+        UUID ownerUUID = turret.getOwnerUUID();
+        if (ownerUUID != null) {
+            Set<TurretConstructEntity> set = PORTABLE_TURRETS.get(ownerUUID);
+            if (set != null) {
+                set.remove(turret);
+                if (set.isEmpty()) {
+                    PORTABLE_TURRETS.remove(ownerUUID, set);
+                }
+            }
+        } else {
+            for (Set<TurretConstructEntity> set : PORTABLE_TURRETS.values()) {
+                set.remove(turret);
+            }
+        }
+    }
+
+    public static List<TurretConstructEntity> getLivePortableTurrets(UUID ownerUUID) {
+        Set<TurretConstructEntity> set = PORTABLE_TURRETS.get(ownerUUID);
+        if (set == null || set.isEmpty()) {
+            return Collections.emptyList();
+        }
+        List<TurretConstructEntity> alive = new ArrayList<>();
+        set.removeIf(t -> t == null || t.isRemoved() || !t.isPortable());
+        for (TurretConstructEntity t : set) {
+            if (t.isAlive() && !t.isDeadOrDying()) {
+                alive.add(t);
+            }
+        }
+        if (set.isEmpty()) {
+            PORTABLE_TURRETS.remove(ownerUUID, set);
+        }
+        return alive;
+    }
+
+    public static void syncVariantFlags(UUID ownerUUID, int flags) {
+        for (TurretConstructEntity turret : getLivePortableTurrets(ownerUUID)) {
+            turret.setVariantFlags(flags);
+        }
+    }
+
+    public static void refreshAttributesForOwner(UUID ownerUUID) {
+        int variantFlags = TurretVariantManager.getVariantFlags(ownerUUID);
+        for (TurretConstructEntity turret : getLivePortableTurrets(ownerUUID)) {
+            turret.setVariantFlags(variantFlags);
+            turret.refreshConstructAttributes();
+        }
+    }
+
+    /**
+     * 在玩家属性重算完毕后刷新其全部便携炮台的模块增益（优先级 LOW，确保动态属性已写入）。
+     */
+    public static void onPlayerAttributesCalculated(PlayerAttributesCalculatedEvent event) {
+        refreshAttributesForOwner(event.getPlayerUUID());
+    }
+
+    @SubscribeEvent
+    public static void onTurretJoin(net.minecraftforge.event.entity.EntityJoinLevelEvent event) {
+        if (event.getEntity() instanceof TurretConstructEntity turret) register(turret);
+    }
+
+    @SubscribeEvent
+    public static void onTurretLeave(net.minecraftforge.event.entity.EntityLeaveLevelEvent event) {
+        if (!event.getLevel().isClientSide() && event.getEntity() instanceof TurretConstructEntity turret) unregister(turret);
+    }
+
+    @SubscribeEvent
+    public static void onServerStopping(ServerStoppingEvent event) {
+        clearAll();
+    }
+
+    public static void clearAll() {
+        PORTABLE_TURRETS.clear();
+    }
+}

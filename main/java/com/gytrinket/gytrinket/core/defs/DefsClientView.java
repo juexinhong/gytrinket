@@ -209,6 +209,13 @@ public final class DefsClientView {
             ParamValue pv = params == null ? null : params.get(paramKey);
             if (pv != null) return pv.value();
         }
+        // 服务端同步的权威 item_definitions.values（专用服务器客户端没有本地数据包）
+        Map<String, Map<String, ParamValue>> synced = CLIENT_ITEM_MECHANIC_VALUES.get(itemId);
+        if (synced != null) {
+            Map<String, ParamValue> params = synced.get(mechanicSet);
+            ParamValue pv = params == null ? null : params.get(paramKey);
+            return pv != null ? pv.value() : fallback;
+        }
         // 权威 item_definitions（客户端本地数据包缓存；UI 未覆盖时用它显示"实际数值"）
         DefsLoader.ensureClientLoaded();
         ItemDefinition def = DefsManager.ITEM_DEFINITIONS.get(itemId);
@@ -435,6 +442,26 @@ public final class DefsClientView {
 
     /** 客户端：服务端同步的物品->生效机制集合（绕过客户端无数据包的限制） */
     static final Map<String, Set<String>> CLIENT_EFFECTIVE_SETS = new ConcurrentHashMap<>();
+
+    /**
+     * 客户端：服务端同步的物品机制数值（item_definitions.values 的生效快照）。
+     * 专用服务器客户端没有本地数据包定义，tooltip/客户端模拟必须读这份同步值；
+     * 单人/集成服务器下同时存在本地 ITEM_DEFINITIONS，作为未收到同步时的回退。
+     */
+    private static final Map<String, Map<String, Map<String, ParamValue>>> CLIENT_ITEM_MECHANIC_VALUES = new ConcurrentHashMap<>();
+
+    /** 客户端：接收服务端同步的物品机制数值快照（item_definitions.values 的合并结果） */
+    public static void applyClientItemMechanicValues(Map<String, Map<String, Map<String, ParamValue>>> itemValues) {
+        CLIENT_ITEM_MECHANIC_VALUES.clear();
+        if (itemValues == null) {
+            return;
+        }
+        for (var e : itemValues.entrySet()) {
+            if (e.getKey() != null && e.getValue() != null) {
+                CLIENT_ITEM_MECHANIC_VALUES.put(e.getKey(), e.getValue());
+            }
+        }
+    }
 
     /** 客户端：接收服务端完整定义同步（护盾类型/特殊机制/提示规则/覆盖层/类型参数默认值），替代客户端数据包读取 */
     public static void applyClientSync(Map<String, Boolean> shieldTypes,

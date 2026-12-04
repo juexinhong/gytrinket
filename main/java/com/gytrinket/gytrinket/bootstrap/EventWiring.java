@@ -12,6 +12,7 @@ import com.gytrinket.gytrinket.event.PlayerAttributesUpdateEvent;
 import com.gytrinket.gytrinket.event.PlayerLightPointStoreChangedEvent;
 import com.gytrinket.gytrinket.event.ShieldBreakEvent;
 import com.gytrinket.gytrinket.event.ShieldCooldownCompleteEvent;
+import com.gytrinket.gytrinket.event.ShieldInstanceBreakEvent;
 
 /**
  * 内部事件监听器接线表（P5-3）。
@@ -56,6 +57,11 @@ public final class EventWiring {
                 com.gytrinket.gytrinket.core.shield.type.WarpShieldType::onShieldBreak);
         bus.on(ShieldBreakEvent.class, GyBus.NORMAL,
                 com.gytrinket.gytrinket.core.special_effect.explosive_shield.ExplosiveShieldEffect::onShieldBreak);
+        // 破裂粒子：玩家级破盾与单实例破盾共用同一个播放入口（二选一发出，不会重复）
+        bus.on(ShieldBreakEvent.class, GyBus.NORMAL,
+                com.gytrinket.gytrinket.event.ShieldBreakParticleEvent::onShieldBreak);
+        bus.on(ShieldInstanceBreakEvent.class, GyBus.NORMAL,
+                com.gytrinket.gytrinket.event.ShieldBreakParticleEvent::onShieldInstanceBreak);
 
         // 动态属性变化
         bus.on(AttributeDynamicChangeEvent.class, GyBus.NORMAL,
@@ -78,6 +84,17 @@ public final class EventWiring {
         // 属性更新 Pre/Post（Pre 当前无监听器，保留 Post）
         bus.on(PlayerAttributesUpdateEvent.Post.class, GyBus.NORMAL,
                 com.gytrinket.gytrinket.network.LightPointCoreMenuSyncHandler::onPlayerAttributesPost);
+
+        bus.on(PlayerAttributesCalculatedEvent.class, GyBus.NORMAL,
+                com.gytrinket.gytrinket.core.entity.construct.turret.TurretManager::onAttributesCalculated);
+        bus.on(PlayerAttributesCalculatedEvent.class, GyBus.NORMAL,
+                com.gytrinket.gytrinket.core.entity.construct.turret.TurretVariantManager::onAttributesCalculated);
+        bus.on(PlayerAttributesCalculatedEvent.class, GyBus.NORMAL,
+                com.gytrinket.gytrinket.core.entity.construct.turret.TurretCounterArtilleryManager::onAttributesCalculated);
+        bus.on(PlayerAttributesCalculatedEvent.class, GyBus.LOW,
+                com.gytrinket.gytrinket.core.architect_fuselage.ArchitectFuselageManager::onAttributesCalculated);
+        bus.on(PlayerAttributesCalculatedEvent.class, GyBus.LOW,
+                com.gytrinket.gytrinket.core.entity.construct.turret.PortableTurretManager::onPlayerAttributesCalculated);
 
         // 属性重算完成（LOW 的两个监听器必须在 NORMAL 的动态属性提供者之后）
         bus.on(PlayerAttributesCalculatedEvent.class, GyBus.NORMAL,

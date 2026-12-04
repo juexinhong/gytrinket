@@ -15,14 +15,14 @@ import java.util.Set;
  * 约定：
  * <ul>
  *   <li>数值 id = 清单下标，字符串 id 只用于日志与查重；</li>
- *   <li>协议号 2（P5-6 起），双端版本不一致时由 Forge 拒绝握手并给出 channel 不匹配信息；</li>
- *   <li>注册数量固定为 65；新增/删除包必须同步更新基线 `docs/p5-baseline/net.json`。</li>
+ *   <li>协议号 6，双端版本不一致时由 Forge 拒绝握手并给出 channel 不匹配信息；</li>
+ *   <li>注册数量应与消息清单一致；新增/删除包必须同步更新基线 `docs/p5-baseline/net.json`。</li>
  * </ul>
  */
 public final class NetChannel {
 
-    public static final String PROTOCOL_VERSION = "4";
-    public static final int EXPECTED_MESSAGES = 66;
+    public static final String PROTOCOL_VERSION = "6";
+    public static final int EXPECTED_MESSAGES = 73;
 
     public static final SimpleChannel INSTANCE = NetworkRegistry.newSimpleChannel(
             new ResourceLocation("gytrinket", "main"),

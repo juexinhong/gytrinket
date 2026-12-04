@@ -1,11 +1,12 @@
 package com.gytrinket.gytrinket.event;
 
-import com.gytrinket.gytrinket.config.ClientConfig;
-import com.gytrinket.gytrinket.config.Config;
+import com.gytrinket.gytrinket.core.shield_transfer.ShieldTransferManager;
 import com.gytrinket.gytrinket.core.shield.ShieldManager;
 import com.gytrinket.gytrinket.gytrinket;
 import com.gytrinket.gytrinket.network.NetworkHandler;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.event.entity.player.PlayerEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
@@ -30,8 +31,6 @@ public class ShieldIdleParticleEvent {
     private static final int IDLE_INTERVAL_TICKS = 60;
     // 脚底粒子产生后，头顶粒子的延迟（刻）
     private static final int HEAD_PARTICLE_DELAY_TICKS = 20;
-    // 粒子距离原点的半径
-    private static final double RADIUS = 1.0;
     // 每个玩家的tick计数器，用于控制触发间隔
     private static final Map<UUID, Integer> tickCounters = new HashMap<>();
     // 上方粒子延迟计数器，到期时以最新玩家位置生成
@@ -53,9 +52,6 @@ public class ShieldIdleParticleEvent {
      * 供伤害系统无方向伤害时调用
      */
     public static void triggerIdleParticles(ServerPlayer player) {
-        if (!ClientConfig.isLoaded() || !ClientConfig.SHIELD_IDLE_PARTICLE_ENABLED.get()) {
-            return;
-        }
         resetIdleTimer(player.getUUID());
         generateIdleParticles(player);
     }
@@ -69,9 +65,6 @@ public class ShieldIdleParticleEvent {
             return;
         }
 
-        if (!ClientConfig.isLoaded() || !ClientConfig.SHIELD_IDLE_PARTICLE_ENABLED.get()) {
-            return;
-        }
 
         var server = ServerLifecycleHooks.getCurrentServer();
         if (server == null) {
@@ -126,190 +119,25 @@ public class ShieldIdleParticleEvent {
      * 2. 注册上方粒子延迟计数器，20刻后以最新玩家位置生成
      */
     private static void generateIdleParticles(ServerPlayer player) {
-        double originX = player.getX();
-        double originY = player.getY() + player.getBbHeight() / 2.0;
-        double originZ = player.getZ();
-
-        float yawRad = (float) Math.toRadians(player.getYRot());
-        double facingX = -Math.sin(yawRad);
-        double facingZ = Math.cos(yawRad);
-
-        double sideX = facingZ;
-        double sideZ = -facingX;
-
-        double cos45 = Math.cos(Math.PI / 4);
-        double sin45 = Math.sin(Math.PI / 4);
-
-        double lowerDirX = sideX * cos45;
-        double lowerDirY = -sin45;
-        double lowerDirZ = sideZ * cos45;
-
-        // 下方立即发射（中心向外扩展）
-        generateHexParticles(player, originX, originY, originZ, lowerDirX, lowerDirY, lowerDirZ, false, 0);
-
-        // 上方粒子延迟20刻后以最新位置生成
+        sendIdleRing(player, false);
         upperParticleCounters.put(player.getUUID(), HEAD_PARTICLE_DELAY_TICKS);
     }
 
-    /**
-     * 生成上方粒子（延迟到期后调用，使用最新玩家位置）
-     */
     private static void generateUpperParticles(ServerPlayer player) {
-        double originX = player.getX();
-        double originY = player.getY() + player.getBbHeight() / 2.0;
-        double originZ = player.getZ();
-
-        float yawRad = (float) Math.toRadians(player.getYRot());
-        double facingX = -Math.sin(yawRad);
-        double facingZ = Math.cos(yawRad);
-
-        double sideX = facingZ;
-        double sideZ = -facingX;
-
-        double cos45 = Math.cos(Math.PI / 4);
-        double sin45 = Math.sin(Math.PI / 4);
-
-        double upperDirX = -sideX * cos45;
-        double upperDirY = sin45;
-        double upperDirZ = -sideZ * cos45;
-
-        // 上方发射（外向中心收缩）
-        generateHexParticles(player, originX, originY, originZ, upperDirX, upperDirY, upperDirZ, true, 0);
+        sendIdleRing(player, true);
     }
 
-    /**
-     * 生成六边形护盾粒子
-     * <p>
-     * 算法与 ShieldParticleHandler.generateShieldParticles() 一致：
-     * - 计算方向向量的法线和切线，构建正六边形3圈粒子
-     * - 每圈6个顶点，间隔60度，相邻圈偏移30度
-     * - 第3圈有0.86的收缩因子
-     * <p>
-     * 当 reverseOrder=false 时，粒子从内圈到外圈依次生成（中心向外扩展）；
-     * 当 reverseOrder=true 时，粒子从外圈到内圈依次生成（外向中心收缩）。
-     *
-     * @param player       目标玩家
-     * @param originX      粒子原点X
-     * @param originY      粒子原点Y
-     * @param originZ      粒子原点Z
-     * @param dirX         方向向量X
-     * @param dirY         方向向量Y
-     * @param dirZ         方向向量Z
-     * @param reverseOrder 是否反向生成（外→中心）
-     * @param baseDelayTicks  基础延迟（游戏刻）
-     */
-    private static void generateHexParticles(ServerPlayer player,
-                                              double originX, double originY, double originZ,
-                                              double dirX, double dirY, double dirZ,
-                                              boolean reverseOrder, int baseDelayTicks) {
-        // 正序时中心粒子最先出现（baseDelayTicks），反序时中心粒子最后出现（延迟最大）
-        double particleX = originX + dirX * RADIUS;
-        double particleY = originY + dirY * RADIUS;
-        double particleZ = originZ + dirZ * RADIUS;
-
-        if (!reverseOrder) {
-            NetworkHandler.sendShieldParticleToPlayer(player, player, particleX, particleY, particleZ,
-                    dirX, dirY, dirZ, originX, originY, originZ, baseDelayTicks, 0);
+    private static void sendIdleRing(ServerPlayer owner, boolean inward) {
+        if (ShieldTransferManager.shouldProtectPlayer(owner)) sendIdleRingAt(owner, inward);
+        for (LivingEntity entity : ShieldTransferManager.getProtectedEntities(owner.getUUID(), owner.level)) {
+            sendIdleRingAt(entity, inward);
         }
+    }
 
-        // 计算与方向向量垂直的法线向量，用于构建六边形平面
-        double[] normal = new double[3];
-        if (Math.abs(dirY) < 0.999) {
-            normal[0] = -dirZ;
-            normal[1] = 0;
-            normal[2] = dirX;
-        } else {
-            // 方向接近垂直时，使用特殊处理避免退化
-            normal[0] = 0;
-            normal[1] = dirZ;
-            normal[2] = -dirY;
-        }
-
-        // 归一化法线向量
-        double normalLength = Math.sqrt(normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]);
-        if (normalLength > 0) {
-            normal[0] /= normalLength;
-            normal[1] /= normalLength;
-            normal[2] /= normalLength;
-        }
-
-        // 计算切线向量 = 方向向量 × 法线向量
-        double[] tangent = new double[3];
-        tangent[0] = dirY * normal[2] - dirZ * normal[1];
-        tangent[1] = dirZ * normal[0] - dirX * normal[2];
-        tangent[2] = dirX * normal[1] - dirY * normal[0];
-
-        // 归一化切线向量
-        double tangentLength = Math.sqrt(tangent[0] * tangent[0] + tangent[1] * tangent[1] + tangent[2] * tangent[2]);
-        if (tangentLength > 0) {
-            tangent[0] /= tangentLength;
-            tangent[1] /= tangentLength;
-            tangent[2] /= tangentLength;
-        }
-
-        // 正六边形6个顶点角度
-        double[] hexagonAngles = {0, Math.PI / 3, 2 * Math.PI / 3, Math.PI, 4 * Math.PI / 3, 5 * Math.PI / 3};
-
-        // 根据是否反向决定圈的生成顺序
-        // 正序：0→1→2（内→外，中心向外扩展）
-        // 反序：2→1→0（外→内，外向中心收缩）
-        int[] circleOrder = reverseOrder ? new int[]{2, 1, 0} : new int[]{0, 1, 2};
-
-        for (int idx = 0; idx < circleOrder.length; idx++) {
-            int circle = circleOrder[idx];
-            // 每圈的间隔半径，随圈数递减（0.29 * 0.92^circle）
-            double localCurrentInterval = 0.29 * Math.pow(0.92, circle);
-            // 当前圈的实际半径 = 间隔 × (圈数+1)
-            double localCurrentRadius = localCurrentInterval * (circle + 1);
-            // 每圈偏移30度，使六边形交错排列
-            double offsetAngle = circle * Math.PI / 6;
-
-            // 计算延迟：错开 = 按出场顺序 2/4/6 刻；否则中心 0、内圈 2、外两圈同时 4
-            int delayTicks;
-            if (Config.SHIELD_RING_STAGGER.get()) {
-                delayTicks = (idx + 1) * 2;
-            } else if (reverseOrder) {
-                delayTicks = idx == 0 ? 2 : 4;
-            } else {
-                delayTicks = circle == 0 ? 2 : 4;
-            }
-
-            for (double hexAngle : hexagonAngles) {
-                double angle = hexAngle + offsetAngle;
-                // 第3圈收缩因子0.86
-                double shrinkFactor = 1.0;
-                if (circle == 2) {
-                    shrinkFactor = 0.86;
-                }
-
-                // 计算粒子点方向 = 主方向 + 半径偏移 × (法线·cos + 切线·sin)
-                double[] pointDir = new double[3];
-                pointDir[0] = dirX + localCurrentRadius * shrinkFactor * (normal[0] * Math.cos(angle) + tangent[0] * Math.sin(angle));
-                pointDir[1] = dirY + localCurrentRadius * shrinkFactor * (normal[1] * Math.cos(angle) + tangent[1] * Math.sin(angle));
-                pointDir[2] = dirZ + localCurrentRadius * shrinkFactor * (normal[2] * Math.cos(angle) + tangent[2] * Math.sin(angle));
-
-                // 归一化点方向
-                double pointDirLength = Math.sqrt(pointDir[0] * pointDir[0] + pointDir[1] * pointDir[1] + pointDir[2] * pointDir[2]);
-                if (pointDirLength > 0) {
-                    pointDir[0] /= pointDirLength;
-                    pointDir[1] /= pointDirLength;
-                    pointDir[2] /= pointDirLength;
-                }
-
-                // 计算粒子世界坐标 = 原点 + 方向 × 半径
-                double pointX = originX + pointDir[0] * RADIUS;
-                double pointY = originY + pointDir[1] * RADIUS;
-                double pointZ = originZ + pointDir[2] * RADIUS;
-
-                NetworkHandler.sendShieldParticleToPlayer(player, player, pointX, pointY, pointZ,
-                        pointDir[0], pointDir[1], pointDir[2], originX, originY, originZ, baseDelayTicks + delayTicks, 0);
-            }
-        }
-
-        // 反序时中心粒子最后出现（3圈后，延迟6tick）
-        if (reverseOrder) {
-            NetworkHandler.sendShieldParticleToPlayer(player, player, particleX, particleY, particleZ,
-                    dirX, dirY, dirZ, originX, originY, originZ, baseDelayTicks + 6, 0);
-        }
+    private static void sendIdleRingAt(LivingEntity anchor, boolean inward) {
+        double yaw = Math.toRadians(anchor.getYRot());
+        double side = (inward ? -1 : 1) * Math.sqrt(0.5);
+        var direction = new Vec3(side * Math.cos(yaw), -side, side * Math.sin(yaw));
+        NetworkHandler.sendShieldRing(anchor, anchor.getBbHeight() / 2.0, direction, 0, inward);
     }
 }

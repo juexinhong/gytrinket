@@ -2,6 +2,7 @@ package com.gytrinket.gytrinket.event;
 
 import com.gytrinket.gytrinket.core.attribute.AttributeManager;
 import com.gytrinket.gytrinket.config.Config;
+import com.gytrinket.gytrinket.core.shield.type.ShieldTypeManager;
 import com.gytrinket.gytrinket.gytrinket;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
@@ -41,6 +42,8 @@ import java.util.UUID;
  * 覆盖范围：所有继承 AbstractArrow 的弹射物（原版弓箭/弩/三叉戟 + 继承该类的模组弹射物）。
  * 不覆盖 ThrowableProjectile（雪球/末影珍珠等，无伤害或固定伤害）和完全自定义弹射物。
  * 另：弹射物黑名单（{@link Config#isProjectileBlacklisted}，末影珍珠等）一律跳过，不受充能攻击增幅。
+ * 反射护盾反弹的弹射物同理跳过：其伤害已由护盾效果属性（shield_effect）增幅，
+ * 再叠加玩家伤害属性会双重增幅（见 {@link ShieldTypeManager#isReflectedProjectile}）。
  */
 @Mod.EventBusSubscriber(modid = gytrinket.MODID)
 public class ProjectileDamageHandler {
@@ -57,6 +60,12 @@ public class ProjectileDamageHandler {
 
         // 弹射物黑名单（末影珍珠等）：不被充能攻击增幅
         if (Config.isProjectileBlacklisted(arrow)) {
+            return;
+        }
+
+        // 反射护盾反弹的弹射物：伤害已由护盾效果属性（shield_effect）增幅，
+        // 不再叠加玩家伤害属性（attack_damage 系列）与充能增幅，避免双重增幅
+        if (ShieldTypeManager.isReflectedProjectile(arrow)) {
             return;
         }
 

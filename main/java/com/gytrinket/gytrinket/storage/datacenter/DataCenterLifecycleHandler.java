@@ -12,6 +12,7 @@ import com.gytrinket.gytrinket.core.entity.construct.wingman.InterceptorWeaponMa
 import com.gytrinket.gytrinket.core.entity.construct.wingman.attack_mode.InterceptorAttackModeManager;
 import com.gytrinket.gytrinket.core.entity.construct.wingman.WingmanConstructData;
 import com.gytrinket.gytrinket.core.level.ModLevelDataSlot;
+import com.gytrinket.gytrinket.core.modifier.player.health.PlayerHealthManager;
 import com.gytrinket.gytrinket.core.shield.ShieldData;
 import com.gytrinket.gytrinket.core.shield.ShieldManager;
 import com.gytrinket.gytrinket.core.shield_transfer.ShieldTransferManager;
@@ -98,8 +99,9 @@ public class DataCenterLifecycleHandler {
         // Phase 3: 恢复当前血量（属性重算后 maxHealth 已恢复，此时可以安全设置）
         Double savedHealth = PlayerDataCenter.getData(player.getUUID(), "health");
         if (savedHealth != null && savedHealth > 0) {
-            float maxHealth = serverPlayer.getMaxHealth();
-            float restoredHealth = (float) Math.min(savedHealth, maxHealth);
+            // 恢复血量同样受生命锁定软上限约束（最大生命本身不变）
+            float healthCap = PlayerHealthManager.getPlayerHealthCap(serverPlayer);
+            float restoredHealth = (float) Math.min(savedHealth, healthCap);
             serverPlayer.setHealth(restoredHealth);
         }
 

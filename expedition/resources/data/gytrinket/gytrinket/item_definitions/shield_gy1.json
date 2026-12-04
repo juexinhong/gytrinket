@@ -1,0 +1,15 @@
+{
+  "items": {
+    "gytrinket:shield_gy1": {
+      "shieldValues": {
+        "shield_base": 14.0,
+        "shield_cooldown_time": 9.0,
+        "shield_hit_cooldown_extend": 20.0,
+        "shield_hit_cooldown_extend_multiplier": 0.0
+      },
+      "shieldTypes": [
+        "none"
+      ]
+    }
+  }
+}

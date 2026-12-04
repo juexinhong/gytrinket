@@ -1,0 +1,46 @@
+{
+  "items": {
+    "gytrinket:turret_war_machine_module": {
+      "mechanic": true,
+      "sets": [
+        "turret_war_machine_items"
+      ],
+      "values": {
+        "turret_war_machine_items": {
+          "fire_rate_per_level": {
+            "value": 0.02,
+            "stackable": false
+          },
+          "rotation_speed_per_level": {
+            "value": 0.02,
+            "stackable": false
+          },
+          "missile_interval_ticks": {
+            "value": 80.0,
+            "stackable": false
+          },
+          "missile_base_pairs": {
+            "value": 1.0,
+            "stackable": false
+          },
+          "missile_levels_per_pair": {
+            "value": 4.0,
+            "stackable": false
+          },
+          "missile_max_pairs": {
+            "value": 15.0,
+            "stackable": false
+          },
+          "missile_damage_ratio": {
+            "value": 1.0,
+            "stackable": false
+          },
+          "missile_blast_radius": {
+            "value": 2.2,
+            "stackable": false
+          }
+        }
+      }
+    }
+  }
+}

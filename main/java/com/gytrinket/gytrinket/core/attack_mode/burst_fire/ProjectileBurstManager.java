@@ -2,6 +2,7 @@ package com.gytrinket.gytrinket.core.attack_mode.burst_fire;
 
 import com.gytrinket.gytrinket.config.Config;
 import com.gytrinket.gytrinket.core.modifier.player.knockback.KnockbackManager;
+import com.gytrinket.gytrinket.core.projectile.ProjectileSnapshot;
 import com.gytrinket.gytrinket.core.shield.type.ShieldTypeManager;
 import com.gytrinket.gytrinket.gytrinket;
 import net.minecraft.nbt.CompoundTag;
@@ -31,12 +32,8 @@ import net.minecraftforge.eventbus.api.EventPriority;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 
-import java.lang.reflect.Field;
-import java.lang.reflect.Modifier;
 import java.util.ArrayList;
-import java.util.Collection;
 import java.util.Iterator;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -142,8 +139,8 @@ public class ProjectileBurstManager {
             return;
         }
 
-        // 反射护盾弹出的弹射物不参与点射复制（被动反弹行为，非玩家主动射击）
-        if (ShieldTypeManager.isReflectedProjectile(projectile.getId())) {
+        // 反射护盾弹出的弹射物不参与点射复制（被动反弹行为，非玩家主动射击；内存表 + 永久标记判定）
+        if (ShieldTypeManager.isReflectedProjectile(projectile)) {
             return;
         }
 
@@ -167,14 +164,9 @@ public class ProjectileBurstManager {
         }
 
         // 记录模板：完整 NBT 快照（含弹射物类型与初始数据）
-        CompoundTag template = new CompoundTag();
-        template.putString("id", EntityType.getKey(projectile.getType()).toString());
-        projectile.saveWithoutId(template);
-        // 移除 UUID：复制体必须使用新 UUID，否则与原弹射物冲突，
-        // addFreshEntity 会因 UUID 已存在而静默失败（实体加入世界失败，客户端不可见）
-        template.remove("UUID");
+        CompoundTag template = ProjectileSnapshot.captureTemplate(projectile);
         // 自定义字段快照：noSave 类弹射物（TACZ 动能子弹等）的弹道参数不入 NBT，必须反射记录
-        Map<String, Object> fieldSnapshot = captureCustomFieldSnapshot(projectile);
+        Map<String, Object> fieldSnapshot = ProjectileSnapshot.captureFields(projectile);
         float launchSpeed = (float) projectile.getDeltaMovement().length();
 
         // 冷却物品：弹射物对应物品优先（三叉戟掷出后离手/自带物品的弹射物），否则取主手物品
@@ -375,7 +367,7 @@ public class ProjectileBurstManager {
         }
 
         // 回填自定义字段快照（noSave 类弹射物的弹道参数不入 NBT，NBT 还原后缺失，必须反射回填）
-        applyCustomFieldSnapshot(copy, state.fieldSnapshot);
+        ProjectileSnapshot.applyFields(copy, state.fieldSnapshot);
 
         // 打上复制体标记，防止复制体加入世界时再次触发点射
         projectileCopy.getPersistentData().putBoolean(TAG_BURST_COPY, true);
@@ -390,76 +382,6 @@ public class ProjectileBurstManager {
         projectileCopy.setPos(player.getEyePosition().x, player.getEyePosition().y, player.getEyePosition().z);
         projectileCopy.shootFromRotation(player, player.getXRot(), player.getYRot(), 0.0F, state.launchSpeed, 1.0F);
         level.addFreshEntity(projectileCopy);
-    }
-
-    /**
-     * 捕获弹射物实际类自定义字段快照（从实际类向上遍历，直到原版父类为止）
-     * <p>
-     * 部分模组弹射物（如 TACZ 动能子弹）实体类型声明 noSave 且未实现 NBT 存取，
-     * 弹道参数（弹药/枪械ID、伤害序列、爆炸配置等）只存在于内存字段，
-     * NBT 快照还原出的实体这些字段全部缺失，加入世界生成客户端同步包时崩溃。
-     */
-    private static Map<String, Object> captureCustomFieldSnapshot(Entity entity) {
-        Map<String, Object> snapshot = new LinkedHashMap<>();
-        for (Class<?> clazz = entity.getClass(); clazz != null && !clazz.getName().startsWith("net.minecraft."); clazz = clazz.getSuperclass()) {
-            for (Field field : clazz.getDeclaredFields()) {
-                if (Modifier.isStatic(field.getModifiers())) {
-                    continue;
-                }
-                try {
-                    field.setAccessible(true);
-                    snapshot.put(field.getName(), field.get(entity));
-                } catch (Throwable ignored) {
-                    // 单字段读取失败不影响其余字段
-                }
-            }
-        }
-        return snapshot;
-    }
-
-    /**
-     * 将自定义字段快照回填到复制体
-     * <p>
-     * 集合类型字段做拷贝（如 TACZ 子弹的距离伤害序列命中时会逐段消费，
-     * 复制体与原弹射物共享同一集合会互相污染伤害衰减），其余引用类型直接共享。
-     */
-    private static void applyCustomFieldSnapshot(Entity target, Map<String, Object> snapshot) {
-        if (snapshot == null || snapshot.isEmpty()) {
-            return;
-        }
-        for (Class<?> clazz = target.getClass(); clazz != null && !clazz.getName().startsWith("net.minecraft."); clazz = clazz.getSuperclass()) {
-            for (Field field : clazz.getDeclaredFields()) {
-                if (Modifier.isStatic(field.getModifiers()) || Modifier.isFinal(field.getModifiers())) {
-                    continue;
-                }
-                if (!snapshot.containsKey(field.getName())) {
-                    continue;
-                }
-                Object value = snapshot.get(field.getName());
-                if (value instanceof Collection<?> collection) {
-                    value = copyCollection(collection);
-                }
-                try {
-                    field.setAccessible(true);
-                    field.set(target, value);
-                } catch (Throwable ignored) {
-                    // 单字段写入失败不影响其余字段
-                }
-            }
-        }
-    }
-
-    /**
-     * 按原集合的具体类型浅拷贝集合（LinkedList/ArrayList/HashSet 等），无法拷贝时共享引用（只读集合安全）
-     */
-    private static Collection<?> copyCollection(Collection<?> source) {
-        try {
-            @SuppressWarnings("unchecked")
-            Class<? extends Collection<?>> type = (Class<? extends Collection<?>>) source.getClass();
-            return type.getConstructor(Collection.class).newInstance(source);
-        } catch (Throwable ignored) {
-            return source;
-        }
     }
 
     /**

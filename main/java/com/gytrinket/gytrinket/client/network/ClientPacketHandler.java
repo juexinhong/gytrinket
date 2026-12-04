@@ -7,7 +7,7 @@ import com.gytrinket.gytrinket.client.screen.ConfigPanelScreen;
 import com.gytrinket.gytrinket.client.screen.PlayerPanelScreen;
 import com.gytrinket.gytrinket.client.screen.UpgradeSelectScreen;
 import com.gytrinket.gytrinket.client.screen.UpgradeTargetScreen;
-import com.gytrinket.gytrinket.core.attribute.AttributeManager;
+import com.gytrinket.gytrinket.client.ClientItemAttributes;
 import com.gytrinket.gytrinket.network.NetworkHandler;
 import com.gytrinket.gytrinket.network.packet.*;
 import net.minecraft.client.Minecraft;
@@ -92,7 +92,7 @@ public final class ClientPacketHandler {
     }
 
     public static void handleResponseConfigData(ResponseConfigDataMessage msg) {
-        syncLocalAttributeManager(msg.itemConfigData);
+        syncItemAttributes(msg.itemConfigData);
 
         Minecraft mc = Minecraft.getInstance();
         Screen currentScreen = mc.screen;
@@ -126,8 +126,8 @@ public final class ClientPacketHandler {
         return screen;
     }
 
-    private static void syncLocalAttributeManager(ListTag itemConfigData) {
-        AttributeManager.clearAllItemAttributes();
+    private static void syncItemAttributes(ListTag itemConfigData) {
+        Map<String, Map<String, Double>> items = new HashMap<>();
 
         for (int i = 0; i < itemConfigData.size(); i++) {
             CompoundTag itemTag = itemConfigData.getCompound(i);
@@ -139,8 +139,9 @@ public final class ClientPacketHandler {
                 attrs.put(attrTag.getString("name"), attrTag.getDouble("value"));
             }
             if (!attrs.isEmpty()) {
-                AttributeManager.registerItemAttributes(itemId, attrs);
+                items.put(itemId, attrs);
             }
         }
+        ClientItemAttributes.replace(items);
     }
 }

@@ -1,9 +1,4 @@
 {
-    "blend": {
-        "func": "add",
-        "srcrgb": "one",
-        "dstrgb": "oneminussrcalpha"
-    },
     "vertex": "gytrinket:gytrinket_bullet_trail",
     "fragment": "gytrinket:gytrinket_bullet_trail",
     "samplers": [

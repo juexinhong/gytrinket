@@ -1,9 +1,4 @@
 {
-    "blend": {
-        "func": "add",
-        "srcrgb": "srcalpha",
-        "dstrgb": "oneminussrcalpha"
-    },
     "vertex": "gytrinket:shield_glass_legacy",
     "fragment": "gytrinket:shield_glass_legacy",
     "samplers": [

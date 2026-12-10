@@ -1,9 +1,4 @@
 {
-    "blend": {
-        "func": "add",
-        "srcrgb": "one",
-        "dstrgb": "zero"
-    },
     "vertex": "gytrinket:island_sky",
     "fragment": "gytrinket:island_sky",
     "samplers": [

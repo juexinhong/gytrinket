@@ -231,4 +231,18 @@ public final class ModDamageTypes {
     public static DamageSource getExecuteDamageSource(Level level, Player player) {
         return new GyDamageSource(EXECUTE_DAMAGE, player, player);
     }
+
+    public static final GyDamageType GLAUCUS_AOE_DAMAGE = new GyDamageType("glaucus_aoe_damage")
+            .exhaustion(0.0F).withBypassesCooldown().withNoImpact().withNoHurtEffect();
+    public static final GyDamageType GLAUCUS_DART_DAMAGE = new GyDamageType("glaucus_dart_damage")
+            .exhaustion(0.1F).withBypassesCooldown().withNoImpact().withNoHurtEffect();
+
+    public static DamageSource getGlaucusAoeDamageSource(Level level, @Nullable Entity directEntity, @Nullable Entity causingEntity) {
+        return new GyDamageSource(GLAUCUS_AOE_DAMAGE, directEntity, causingEntity);
+    }
+
+    public static DamageSource getGlaucusDartDamageSource(Level level, Entity projectile, @Nullable Entity owner) {
+        return new GyDamageSource(GLAUCUS_DART_DAMAGE, projectile, owner).setProjectile();
+    }
+
 }

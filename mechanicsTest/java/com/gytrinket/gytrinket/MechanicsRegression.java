@@ -1,5 +1,31 @@
 package com.gytrinket.gytrinket;
 
+import com.gytrinket.gytrinket.core.entity.construct.turret.PortableTurretRedstone;
+import com.gytrinket.gytrinket.core.entity.construct.drone.behavior.PursuitBehavior;
+import com.gytrinket.gytrinket.core.entity.construct.drone.DroneArrayParams;
+import com.gytrinket.gytrinket.core.entity.boss.glaucus.GlaucusBossBarHudEvent;
+import com.gytrinket.gytrinket.core.entity.boss.glaucus.GlaucusBossRenderer;
+import com.gytrinket.gytrinket.core.entity.boss.glaucus.GlaucusKinematics;
+import com.gytrinket.gytrinket.core.entity.boss.glaucus.GlaucusMaelstromEntity;
+import com.gytrinket.gytrinket.core.entity.boss.glaucus.GlaucusProjectileEntity;
+import com.gytrinket.gytrinket.core.entity.boss.glaucus.GlaucusVenomSpitEntity;
+import com.gytrinket.gytrinket.core.world.terrain.GlaucusLairLayout;
+import com.gytrinket.gytrinket.core.entity.construct.ConstructAnimationMath;
+import com.gytrinket.gytrinket.core.entity.construct.drone.client.renderer.TrailType;
+import com.gytrinket.gytrinket.core.entity.construct.drone.behavior.CounterPulseBehavior;
+import com.gytrinket.gytrinket.core.ghost_fuselage.GhostFuselageManager;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.projectile.Projectile;
+import com.gytrinket.gytrinket.core.attack_mode.GrudgeManager;
+import com.gytrinket.gytrinket.core.attack_mode.assault.AssaultManager;
+import com.gytrinket.gytrinket.core.attack_mode.charged_attack.ChargedAttackManager;
+import com.gytrinket.gytrinket.core.attack_mode.charged_attack.ChargedAttackSweepHandler;
+import com.gytrinket.gytrinket.core.damage.AdaptiveArmorManager;
+import com.gytrinket.gytrinket.core.defs.MechanicValueDefs;
+import com.gytrinket.gytrinket.core.entity.construct.wingman.attack_mode.InterceptorChargedHandler;
+import com.gytrinket.gytrinket.core.entity.construct.drone.behavior.BoidCalculator;
+import com.gytrinket.gytrinket.core.entity.construct.drone.behavior.PursuitFlight;
+import com.gytrinket.gytrinket.core.entity.construct.swarm.SwarmFlight;
 import com.gytrinket.gytrinket.core.entity.construct.turret.PortableTurretRepairMath;
 import com.gytrinket.gytrinket.core.entity.construct.turret.TurretAimMath;
 import com.gytrinket.gytrinket.core.entity.construct.turret.TurretAnimationPose;
@@ -25,11 +51,24 @@ public final class MechanicsRegression {
         droneBeamCollision();
 
         portableTurretPackMath();
+        equal(0, PortableTurretRedstone.comparatorOutput(9));
+        equal(1, PortableTurretRedstone.comparatorOutput(10));
+        equal(14, PortableTurretRedstone.comparatorOutput(674));
+        equal(15, PortableTurretRedstone.comparatorOutput(675));
+        chargedAttackNovaDrift();
+        adaptiveArmorNovaDrift();
+        swarmFlight();
+        pursuitFormation();
 
         LightningRegression.run();
         com.gytrinket.shared.client.SharedFrameworkRegression.run();
         attributes();
         displayedAttributes();
+        glaucusKinematicsAnd3DNavigation();
+        glaucusNovaDriftBehaviors();
+        constructSpawnAndDeathAnimations();
+        ghostFuselageNovaDrift();
+        counterPulseNovaDrift();
         networkPackets();
         shieldCells();
         amplifierAnchorsAndShaders();
@@ -37,6 +76,344 @@ public final class MechanicsRegression {
         BattlefieldTerrain terrain = new BattlefieldTerrain(42);
         if (!terrain.sample(-132, 110).equals(new BattlefieldTerrain.Sample(32, 0, 0, 0, 1))) {
             throw new AssertionError("central town platform changed");
+        }
+    }
+
+    private static void chargedAttackNovaDrift() {
+        // 1. Player charging curve vs exact Nova Drift 60 FPS recurrence (chargeWeapons)
+        double mcCharge1x = 0.0;
+        double ndCharge1x = 0.0;
+        for (int tick = 1; tick <= 200; tick++) {
+            mcCharge1x = ChargedAttackManager.stepChargeTick(mcCharge1x, 1.0);
+            for (int f = 0; f < 3; f++) {
+                ndCharge1x += Math.max(0.014 * 1.0 * ndCharge1x * (1.0 - ndCharge1x / 2.5) + 0.006, 0.00125 * 1.0);
+            }
+            equal(ndCharge1x, mcCharge1x);
+            if (tick == 20 && Math.abs(mcCharge1x - 0.5284) > 0.002) {
+                throw new AssertionError("1s charge at 1x ROF diverged from Nova Drift: " + mcCharge1x);
+            }
+            if (tick == 40 && Math.abs(mcCharge1x - 1.3563) > 0.002) {
+                throw new AssertionError("2s charge at 1x ROF diverged from Nova Drift: " + mcCharge1x);
+            }
+            if (tick == 60 && Math.abs(mcCharge1x - 2.1355) > 0.002) {
+                throw new AssertionError("3s charge at 1x ROF diverged from Nova Drift: " + mcCharge1x);
+            }
+            if (tick == 100 && Math.abs(mcCharge1x - 2.7703) > 0.002) {
+                throw new AssertionError("5s charge at 1x ROF diverged from Nova Drift: " + mcCharge1x);
+            }
+        }
+
+        // Higher ROF multiplier (2.0x) accelerates early curve and post-knee floor creep
+        double mcCharge2x = 0.0;
+        for (int tick = 0; tick < 40; tick++) {
+            mcCharge2x = ChargedAttackManager.stepChargeTick(mcCharge2x, 2.0);
+        }
+        if (Math.abs(mcCharge2x - 2.062) > 0.01) {
+            throw new AssertionError("2s charge at 2x ROF diverged from Nova Drift: " + mcCharge2x);
+        }
+        // Past diminishing-returns knee (charge >= 3.0), per-frame creep equals floor 0.00125 * rate
+        equal(3.0 + 0.00125 * 2.0, ChargedAttackManager.stepChargeFrame60(3.0, 2.0));
+
+        // 2. Damage & secondary scaling
+        equal(3.5, ChargedAttackManager.computeDamageMultiplier(2.5));
+        equal(1.5, ChargedAttackSweepHandler.getSweepRangeMultiplier(2.5));
+
+        // 3. Release decay (0.975 per 60fps frame, zeroing below 0.005)
+        double afterOneTick = ChargedAttackManager.stepReleaseDecayTick(2.0);
+        equal(2.0 * 0.975 * 0.975 * 0.975, afterOneTick);
+        equal(0.0, ChargedAttackManager.stepReleaseDecayFrame60(0.005));
+        double decayed = 2.0;
+        for (int tick = 0; tick < 100; tick++) {
+            decayed = ChargedAttackManager.stepReleaseDecayTick(decayed);
+        }
+        equal(0.0, decayed);
+
+        // 4. Grudge / Rancor direct stored charge pool & decay
+        equal((4.0 * 0.0875) / 1.2, GrudgeManager.computeRancorGain(4.0, 0.0875, 0.5));
+        equal((4.0 * 0.0875) / 2.4, GrudgeManager.computeRancorGain(4.0, 0.0875, 2.4));
+        equal(0.999 - 0.00166666, GrudgeManager.stepRancorDecayFrame60(1.0, 0.001, 0.00166666));
+        double mcRancor = 1.0;
+        double ndRancor = 1.0;
+        for (int tick = 0; tick < 60; tick++) {
+            mcRancor = GrudgeManager.stepRancorDecayTick(
+                    mcRancor, GrudgeManager.DEFAULT_FADE_PERCENT_PER_TICK, GrudgeManager.DEFAULT_FADE_BASE_PER_TICK);
+            for (int f = 0; f < 3; f++) {
+                ndRancor = Math.max(0.0, ndRancor * 0.999 - 0.00166666);
+            }
+        }
+        if (Math.abs(mcRancor - ndRancor) > 2e-4) {
+            throw new AssertionError("3s Rancor decay diverged from Nova Drift: mc=" + mcRancor + ", nd=" + ndRancor);
+        }
+        equal(0.0875, MechanicValueDefs.defaultValueOf("grudge_items", "conversion_ratio", -1.0));
+        equal(0.005, MechanicValueDefs.defaultValueOf("grudge_items", "fade_base", -1.0));
+        equal(0.003, MechanicValueDefs.defaultValueOf("grudge_items", "fade_percent", -1.0));
+
+        // 5. Ally Interceptor charging curve (oConstructAlly) & 1 + 1.15 * charge damage scaling
+        double allyCharge = 0.0;
+        double allyRate = InterceptorChargedHandler.initialChargeRate(1.0);
+        equal(0.025, allyRate);
+        double ndAllyCharge = 0.0;
+        double ndAllyRate = 0.025;
+        for (int tick = 0; tick < 60; tick++) {
+            double[] next = InterceptorChargedHandler.stepAllyChargeTick(allyCharge, allyRate);
+            allyCharge = next[0];
+            allyRate = next[1];
+            for (int f = 0; f < 3; f++) {
+                ndAllyCharge += ndAllyRate;
+                ndAllyRate += (0.0015 - ndAllyRate) / 50.0;
+            }
+        }
+        equal(ndAllyCharge, allyCharge);
+        equal(ndAllyRate, allyRate);
+        equal(1.0 + 1.15 * allyCharge, InterceptorChargedHandler.computeAllyDamageMultiplier(allyCharge));
+
+        // 6. Assault / Siege Weaponry time-driven ROF curve & 1/5-scaled exponential self-damage
+        int siegeFrames = 0;
+        double siegeRamp = 1.0;
+        double totalMcSelfDmg = 0.0;
+        int ndFrames = 0;
+        double ndBurn = 0.0;
+        double ndBurnRamp = 1.0;
+        double totalNdSelfDmg = 0.0;
+        for (int tick = 1; tick <= 200; tick++) {
+            var next = AssaultManager.stepSiegeTick(
+                    siegeFrames, siegeRamp,
+                    AssaultManager.ND_SIEGE_ROF_SCALE,
+                    AssaultManager.DEFAULT_BASE_SELF_DAMAGE_PER_SECOND,
+                    AssaultManager.ND_SIEGE_BURN_RAMP_PER_FRAME60);
+            siegeFrames = next.elapsedFrames();
+            siegeRamp = next.burnRamp();
+            double speedMult = next.speedMultiplier();
+            totalMcSelfDmg += next.selfDamage();
+
+            double ndSpeedMult = 1.0;
+            for (int f = 0; f < 3; f++) {
+                ndFrames++;
+                ndSpeedMult = 1.0 + 1.9 * Math.atan(ndFrames * 0.004166);
+                if (ndBurn == 0.0) {
+                    ndBurn = 0.02;
+                    ndBurnRamp = 1.0;
+                } else {
+                    ndBurnRamp *= 1.006;
+                    ndBurn = 0.02 * ndBurnRamp;
+                }
+                totalNdSelfDmg += ndBurn;
+            }
+            equal(ndSpeedMult, speedMult);
+            equal(totalNdSelfDmg / 5.0, totalMcSelfDmg);
+            if (tick == 20 && Math.abs(speedMult - 1.4654) > 0.002) {
+                throw new AssertionError("1s Siege speed diverged: " + speedMult);
+            }
+            if (tick == 80 && Math.abs(speedMult - 2.4921) > 0.002) {
+                throw new AssertionError("4s Siege speed diverged: " + speedMult);
+            }
+        }
+        // Asymptotic cap stays below 1 + 1.9 * pi / 2 (~3.9845)
+        double farSpeed = AssaultManager.computeSpeedMultiplier(1_000_000, AssaultManager.ND_SIEGE_ROF_SCALE);
+        if (farSpeed >= 3.985 || farSpeed < 3.98) {
+            throw new AssertionError("Siege asymptotic cap mismatch: " + farSpeed);
+        }
+        // Siege + Charged Attack synergy accelerates charge strictly faster than unboosted charge
+        double chargePlain = 0.0;
+        double chargeWithSiege = 0.0;
+        int sf = 0;
+        double sr = 1.0;
+        for (int tick = 0; tick < 40; tick++) {
+            var sNext = AssaultManager.stepSiegeTick(sf, sr, 1.9, 0.24, 1.006);
+            sf = sNext.elapsedFrames();
+            sr = sNext.burnRamp();
+            chargePlain = ChargedAttackManager.stepChargeTick(chargePlain, 1.0);
+            chargeWithSiege = ChargedAttackManager.stepChargeTick(chargeWithSiege, sNext.speedMultiplier());
+        }
+        if (chargeWithSiege <= chargePlain + 0.3) {
+            throw new AssertionError("Siege must accelerate Charged Attack substantially: plain=" + chargePlain + ", siege=" + chargeWithSiege);
+        }
+        // Ally Interceptor Charged + Siege synergy
+        double[] allyNoSiege = InterceptorChargedHandler.stepAllyChargeTick(0.0, 0.025, 1.0);
+        double[] allyWithSiege = InterceptorChargedHandler.stepAllyChargeTick(0.0, 0.025, 2.0);
+        equal(allyNoSiege[0] * 2.0, allyWithSiege[0]);
+        // Default registered values for assault_items
+        equal(1.9, MechanicValueDefs.defaultValueOf("assault_items", "speed_scale", -1.0));
+        equal(0.24, MechanicValueDefs.defaultValueOf("assault_items", "base_self_damage_per_second", -1.0));
+        equal(1.006, MechanicValueDefs.defaultValueOf("assault_items", "burn_ramp_per_frame60", -1.0));
+        equal(-0.6, MechanicValueDefs.defaultValueOf("assault_items", "move_speed_penalty", 0.0));
+
+        // 7. Burst + Assault packaged cycle self-damage matches exact continuous ramp integral
+        int[] burstCycles = {40, 30, 25};
+        int pkgFrames = 0;
+        double pkgRamp = 1.0;
+        double totalPackagedDmg = 0.0;
+        int contFrames = 0;
+        double contRamp = 1.0;
+        double totalContinuousDmg = 0.0;
+        for (int cycleTicks : burstCycles) {
+            totalPackagedDmg += AssaultManager.computePackagedCycleSelfDamage(
+                    pkgFrames, pkgRamp, cycleTicks,
+                    AssaultManager.DEFAULT_BASE_SELF_DAMAGE_PER_SECOND,
+                    AssaultManager.ND_SIEGE_BURN_RAMP_PER_FRAME60);
+            for (int t = 0; t < cycleTicks; t++) {
+                var stepPkg = AssaultManager.stepSiegeTick(
+                        pkgFrames, pkgRamp,
+                        AssaultManager.ND_SIEGE_ROF_SCALE,
+                        AssaultManager.DEFAULT_BASE_SELF_DAMAGE_PER_SECOND,
+                        AssaultManager.ND_SIEGE_BURN_RAMP_PER_FRAME60);
+                pkgFrames = stepPkg.elapsedFrames();
+                pkgRamp = stepPkg.burnRamp();
+
+                var stepCont = AssaultManager.stepSiegeTick(
+                        contFrames, contRamp,
+                        AssaultManager.ND_SIEGE_ROF_SCALE,
+                        AssaultManager.DEFAULT_BASE_SELF_DAMAGE_PER_SECOND,
+                        AssaultManager.ND_SIEGE_BURN_RAMP_PER_FRAME60);
+                contFrames = stepCont.elapsedFrames();
+                contRamp = stepCont.burnRamp();
+                totalContinuousDmg += stepCont.selfDamage();
+            }
+        }
+        equal(contFrames, pkgFrames);
+        equal(contRamp, pkgRamp);
+        equal(totalContinuousDmg, totalPackagedDmg);
+        equal(0.0, AssaultManager.computePackagedCycleSelfDamage(0, 1.0, 0, 0.24, 1.006));
+        equal(0.48, AssaultManager.computePackagedCycleSelfDamage(0, 1.0, 40, 0.24, 1.0));
+        equal(Float.MAX_VALUE, AssaultManager.computePackagedCycleSelfDamage(0, 1.0, Integer.MAX_VALUE, 0.24, 1.006));
+    }
+
+    private static void adaptiveArmorNovaDrift() {
+        // 1. Compounding damage reduction formula: 1 - (1 - 0.01)^stacks = 1 - 0.99^stacks
+        equal(0.0, AdaptiveArmorManager.computeDamageReduction(0));
+        equal(0.0, AdaptiveArmorManager.computeDamageReduction(-5));
+        equal(0.01, AdaptiveArmorManager.computeDamageReduction(1));
+        equal(1.0 - Math.pow(0.99, 10), AdaptiveArmorManager.computeDamageReduction(10));
+        equal(1.0 - Math.pow(0.99, 25), AdaptiveArmorManager.computeDamageReduction(25));
+        equal(1.0 - Math.pow(0.99, 50), AdaptiveArmorManager.computeDamageReduction(50));
+        if (Math.abs(AdaptiveArmorManager.computeDamageReduction(50) - 0.39499393286246365) > 1e-9) {
+            throw new AssertionError("50-stack reduction mismatch");
+        }
+
+        // 2. Bond / Channeling linear bonus: +1% per stack (+50% at 50 stacks)
+        equal(0.0, AdaptiveArmorManager.computeBondBonus(0));
+        equal(0.01, AdaptiveArmorManager.computeBondBonus(1));
+        equal(0.25, AdaptiveArmorManager.computeBondBonus(25));
+        equal(0.50, AdaptiveArmorManager.computeBondBonus(50));
+
+        // 3. 1:5 MC damage scaling (0.875 = 5 * 0.175) & fractional accumulator carryover
+        double lpd = AdaptiveArmorManager.DEFAULT_LAYERS_PER_DAMAGE;
+        int cap = AdaptiveArmorManager.ND_MAX_STACKS;
+        equal(0.875, lpd);
+        equal(50.0, cap);
+
+        // 4 MC damage (20 ND) -> 3.5 -> spawns 3 stacks, keeps 0.5 fraction
+        double[] hit1 = AdaptiveArmorManager.computeSpawnedStacks(0, 0.0, 4.0, lpd, cap, true);
+        equal(3.0, hit1[0]);
+        equal(0.5, hit1[1]);
+        // Next 4 MC damage (20 ND) -> 0.5 + 3.5 = 4.0 -> spawns 4 stacks, keeps 0.0 fraction
+        double[] hit2 = AdaptiveArmorManager.computeSpawnedStacks(3, hit1[1], 4.0, lpd, cap, true);
+        equal(4.0, hit2[0]);
+        equal(0.0, hit2[1]);
+        // Full 20 MC HP bar (= 100 ND hull) -> 17.5 -> 17 stacks + 0.5 fraction
+        double[] fullBar = AdaptiveArmorManager.computeSpawnedStacks(0, 0.0, 20.0, lpd, cap, true);
+        equal(17.0, fullBar[0]);
+        equal(0.5, fullBar[1]);
+
+        // 4. Direct hit minimum-1 guarantee vs DOT/self-damage fractional-only accumulation
+        double[] tinyDirect = AdaptiveArmorManager.computeSpawnedStacks(0, 0.0, 0.5, lpd, cap, true);
+        equal(1.0, tinyDirect[0]);
+        equal(0.0, tinyDirect[1]);
+
+        int dotStacks = 0;
+        double dotFrac = 0.0;
+        // 100 ticks of 0.012 MC self-damage = 1.2 MC damage -> 1.05 stacks -> exactly 1 stack + 0.05 fraction
+        for (int t = 0; t < 100; t++) {
+            double[] step = AdaptiveArmorManager.computeSpawnedStacks(dotStacks, dotFrac, 0.012, lpd, cap, false);
+            dotStacks += (int) step[0];
+            dotFrac = step[1];
+        }
+        equal(1.0, dotStacks);
+        equal(0.05, dotFrac);
+
+        // 5. Hard total active stack cap at 50
+        double[] nearCap = AdaptiveArmorManager.computeSpawnedStacks(48, 0.5, 10.0, lpd, cap, true);
+        equal(2.0, nearCap[0]);
+        equal(0.0, nearCap[1]);
+        double[] atCap = AdaptiveArmorManager.computeSpawnedStacks(50, 0.25, 10.0, lpd, cap, true);
+        equal(0.0, atCap[0]);
+        equal(0.25, atCap[1]);
+    }
+
+    private static void swarmFlight() {
+        int count = 40;
+        List<Vec3> positions = new ArrayList<>(count);
+        List<Vec3> velocities = new ArrayList<>(count);
+        for (int i = 0; i < count; i++) {
+            positions.add(Vec3.ZERO);
+            velocities.add(Vec3.ZERO);
+        }
+
+        Vec3 targetVelocity = new Vec3(0.18D, 0.0D, 0.0D);
+        for (int tick = 0; tick < 240; tick++) {
+            Vec3 target = new Vec3(12.0D + targetVelocity.x * tick, 1.25D, 0.0D);
+            SwarmFlight.Member[] members = SwarmFlight.plan(positions);
+            for (int i = 0; i < count; i++) {
+                SwarmFlight.Member member = members[i];
+                Vec3 velocity = SwarmFlight.steer(positions.get(i), velocities.get(i).multiply(0.91D, 0.98D, 0.91D),
+                        target, targetVelocity, member.slot().offset(tick, 2.9D, 0.64D), member.separation(), 0.25D);
+                positions.set(i, positions.get(i).add(velocity));
+                velocities.set(i, velocity);
+            }
+
+            if (tick >= 160) {
+                for (int i = 0; i < count; i++) {
+                    Vec3 position = positions.get(i);
+                    if (position.distanceToSqr(target) >= 16.0D) {
+                        throw new AssertionError("An orbiting swarm member fell outside attack range");
+                    }
+                    for (int j = i + 1; j < count; j++) {
+                        if (position.distanceToSqr(positions.get(j)) < 0.55D * 0.55D) {
+                            throw new AssertionError("Two orbiting swarm members clumped together at tick " + tick);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private static void pursuitFormation() {
+        int count = 12;
+        List<Vec3> positions = new ArrayList<>(count);
+        List<Vec3> velocities = new ArrayList<>(count);
+        for (int i = 0; i < count; i++) {
+            positions.add(Vec3.ZERO);
+            velocities.add(Vec3.ZERO);
+        }
+
+        Vec3 owner = Vec3.ZERO;
+        Vec3 heading = new Vec3(0.0D, 0.0D, 1.0D);
+        Vec3[] offsets = new Vec3[count];
+        for (int tick = 0; tick < 160; tick++) {
+            Vec3 ownerMotion = tick < 75 ? new Vec3(0.27D, 0.0D, 0.0D) : Vec3.ZERO;
+            owner = owner.add(ownerMotion);
+            heading = PursuitFlight.followHeading(heading, ownerMotion);
+            for (int i = 0; i < count; i++) {
+                offsets[i] = new PursuitFlight.Slot(i, count).followOffset(heading);
+            }
+            Vec3[] separation = BoidCalculator.groupSeparation(positions, offsets, 1.5D);
+            for (int i = 0; i < count; i++) {
+                Vec3 velocity = PursuitFlight.steer(velocities.get(i).scale(0.91D), positions.get(i),
+                        owner.add(offsets[i]), ownerMotion, separation[i], 0.30D);
+                positions.set(i, positions.get(i).add(velocity));
+                velocities.set(i, velocity);
+            }
+        }
+
+        for (int i = 0; i < count; i++) {
+            if (positions.get(i).distanceToSqr(owner.add(offsets[i])) > 0.04D || velocities.get(i).lengthSqr() > 1.0E-5D) {
+                throw new AssertionError("A pursuit drone did not settle into its stationary follow position");
+            }
+            for (int j = i + 1; j < count; j++) {
+                if (positions.get(i).distanceToSqr(positions.get(j)) < 1.1D * 1.1D) {
+                    throw new AssertionError("Pursuit drones clumped together during follow");
+                }
+            }
         }
     }
 
@@ -270,4 +647,529 @@ public final class MechanicsRegression {
         }
     }
 
+
+    private static void glaucusKinematicsAnd3DNavigation() {
+        // 1. 校验《新星漂移》蓝龙 28 节缩放曲线与峰值位置（seg_7 = 1.000，尾尖 ~0.103）
+        float peak = GlaucusKinematics.segmentRelScale(7);
+        float first = GlaucusKinematics.segmentRelScale(0);
+        float tail = GlaucusKinematics.segmentRelScale(GlaucusKinematics.SEGMENT_COUNT - 1);
+        if (Math.abs(peak - 1.0F) > 1.0E-4F || first < 0.72F || first > 0.76F || tail < 0.09F || tail > 0.12F) {
+            throw new AssertionError("Glaucus segment scale curve drifted: first=" + first + ", peak=" + peak + ", tail=" + tail);
+        }
+        // 2. 校验悬浮鳍刺留隙（安装半径必须显著大于圆盘外甲半径）
+        if (GlaucusKinematics.FIN_FINGER_MOUNT_RADIUS_UNITS - GlaucusKinematics.FIN_DISC_OUTER_RADIUS_UNITS < 2.5F) {
+            throw new AssertionError("Glaucus fin fingers should maintain a visible floating gap outside the fin disc");
+        }
+        // 3. 校验三维跟随链在螺旋上升/盘旋运动中严格保持节距与俯仰/滚转限幅
+        GlaucusKinematics.NodePose[] segs = new GlaucusKinematics.NodePose[GlaucusKinematics.SEGMENT_COUNT];
+        GlaucusKinematics.initChain(segs, 0.0D, 80.0D, 0.0D, 0.0F);
+        Vec3 headPos = new Vec3(0.0D, 80.0D, 0.0D);
+        Vec3 vel = new Vec3(0.0D, 0.0D, 0.6D);
+        for (int tick = 1; tick <= 120; tick++) {
+            double ang = tick * 0.16D;
+            Vec3 goal = new Vec3(Math.cos(ang) * 14.0D, 84.0D + Math.sin(tick * 0.12D) * 5.0D, Math.sin(ang) * 14.0D);
+            vel = GlaucusKinematics.steerVelocity3D(vel, goal.subtract(headPos), 0.72D, 8.0D, 5.5D, 0.22D);
+            headPos = headPos.add(vel);
+            float yaw = GlaucusKinematics.yawFromVector(vel);
+            float pitch = GlaucusKinematics.pitchFromVector(vel);
+            GlaucusKinematics.stepChain(segs, headPos.x, headPos.y, headPos.z, yaw, pitch, 0.0F, tick, 1.0F);
+            for (int i = 0; i < segs.length; i++) {
+                Vec3 prev = (i == 0) ? headPos : segs[i - 1].pos();
+                double expected = (i == 0) ? GlaucusKinematics.headToFirstSegmentBlocks() : GlaucusKinematics.segmentStepBlocks(i);
+                double actual = segs[i].pos().distanceTo(prev);
+                if (Math.abs(actual - expected) > 1.0E-3D) {
+                    throw new AssertionError("Glaucus chain spacing broke at seg " + i + ": actual=" + actual + " expected=" + expected);
+                }
+                if (Math.abs(segs[i].pitch) > GlaucusKinematics.MAX_PITCH_DEG + 0.01F
+                        || Math.abs(segs[i].roll) > GlaucusKinematics.MAX_ROLL_DEG + 0.01F) {
+                    throw new AssertionError("Glaucus segment attitude exceeded 3D limits at seg " + i);
+                }
+            }
+        }
+        // 4. 校验三维离地安全高度（目标贴地时仍保证最小安全净空）
+        double safeY = GlaucusKinematics.desiredCombatAltitude(64.0D, 68.0D, 64.0D, 4.0D, 4.5D);
+        if (safeY < 72.5D - 1.0E-6D) {
+            throw new AssertionError("Glaucus combat altitude failed to keep ground clearance: " + safeY);
+        }
+    }
+
+    private static void glaucusNovaDriftBehaviors() {
+        equal(3, GlaucusKinematics.BODY_COLLISION_DAMAGE);
+        equal(4, GlaucusKinematics.FIN_COLLISION_DAMAGE);
+
+        // 1. 涡流原版递减衰减曲线：释放后应持续 ~995 tick (~49.75s) 且严格单调缩小直至消散
+        double mScale = 1.0D;
+        double mRate = GlaucusKinematics.MAELSTROM_INITIAL_DECAY_RATE;
+        double mAmount = GlaucusKinematics.MAELSTROM_INITIAL_DECAY_AMOUNT;
+        int mTicks = 0;
+        while (mScale > GlaucusKinematics.MAELSTROM_MIN_SCALE_THRESHOLD && mTicks < 2000) {
+            double prevScale = mScale;
+            double[] next = GlaucusKinematics.stepMaelstromDecayOneTick(mScale, mRate, mAmount);
+            mScale = next[0];
+            mRate = next[1];
+            mAmount = next[2];
+            if (mScale >= prevScale) {
+                throw new AssertionError("Glaucus maelstrom scale must strictly shrink at tick " + mTicks);
+            }
+            mTicks++;
+        }
+        if (mTicks < 950 || mTicks > 1050) {
+            throw new AssertionError("Glaucus maelstrom post-release lifetime drifted from ~995 ticks: " + mTicks);
+        }
+
+        // 2. 半追踪飞镖三段式曲线：先慢后快 + 0..14 tick 无追踪 -> 15..29 渐增追踪 -> >=30 衰减至 0 且指数加速
+        double bSpeed = GlaucusKinematics.BARRAGE_INITIAL_SPEED;
+        double bRot = 0.0D;
+        double speedAtTick14 = 0.0D;
+        double speedAtTick30 = 0.0D;
+        double speedAtTick85 = 0.0D;
+        double peakTurnTick29 = 0.0D;
+        double turnAtTick70 = -1.0D;
+        for (int t = 0; t < 90; t++) {
+            double[] step = GlaucusKinematics.stepBarrageDynamicsOneTick(t, bSpeed, bRot);
+            bSpeed = step[0];
+            bRot = step[1];
+            double turn = step[2];
+            if (t < 15 && turn != 0.0D) {
+                throw new AssertionError("Barrage dart should not home during stage 1 (tick " + t + "), turn=" + turn);
+            }
+            if (t == 14) {
+                speedAtTick14 = bSpeed;
+            } else if (t == 29) {
+                peakTurnTick29 = turn;
+            } else if (t == 30) {
+                speedAtTick30 = bSpeed;
+            } else if (t == 70) {
+                turnAtTick70 = turn;
+            } else if (t == 85) {
+                speedAtTick85 = bSpeed;
+            }
+        }
+        if (peakTurnTick29 < 7.5D || turnAtTick70 > 1.0E-6D) {
+            throw new AssertionError("Barrage dart must ramp homing then decay to 0 (semi-homing): peak=" + peakTurnTick29 + ", t70=" + turnAtTick70);
+        }
+        if (!(speedAtTick14 < 0.35D && speedAtTick30 < 0.35D && speedAtTick85 > 1.25D)) {
+            throw new AssertionError("Barrage dart must accelerate from slow to fast: t14=" + speedAtTick14 + ", t30=" + speedAtTick30 + ", t85=" + speedAtTick85);
+        }
+
+        // 3. 蛇形火焰弹正弦摆动与 Rodrigues 旋转保长度
+        double phase = 0.0D;
+        boolean sawPos = false;
+        boolean sawNeg = false;
+        Vec3 spitDir = new Vec3(0.0D, 0.0D, 1.0D);
+        Vec3 upAxis = new Vec3(0.0D, 1.0D, 0.0D);
+        for (int t = 0; t < 25; t++) {
+            double[] serp = GlaucusKinematics.stepSpitSerpentineOneTick(phase, 0.0333D, 2.0D);
+            phase = serp[0];
+            if (serp[1] > 0.5D) sawPos = true;
+            if (serp[1] < -0.5D) sawNeg = true;
+            spitDir = GlaucusKinematics.rotateAroundAxis(spitDir, upAxis, Math.toRadians(serp[1]));
+            if (Math.abs(spitDir.length() - 1.0D) > 1.0E-6D) {
+                throw new AssertionError("Serpentine rotation did not preserve vector norm");
+            }
+        }
+        if (!sawPos || !sawNeg) {
+            throw new AssertionError("Venom spit serpentine wave must oscillate in both directions");
+        }
+
+        // 4. 蓝龙原版四阶段循环、28 节 Barrage 覆盖、Venom 减速发射恢复、Conglobulate 螺旋外扩
+        if (GlaucusKinematics.nextCombatPhase(GlaucusKinematics.PHASE_MAELSTROM) != GlaucusKinematics.PHASE_BARRAGE
+                || GlaucusKinematics.nextCombatPhase(GlaucusKinematics.PHASE_BARRAGE) != GlaucusKinematics.PHASE_VENOM
+                || GlaucusKinematics.nextCombatPhase(GlaucusKinematics.PHASE_VENOM) != GlaucusKinematics.PHASE_CONGLOBULATE
+                || GlaucusKinematics.nextCombatPhase(GlaucusKinematics.PHASE_CONGLOBULATE) != GlaucusKinematics.PHASE_MAELSTROM) {
+            throw new AssertionError("Glaucus 4-phase cycle order drifted");
+        }
+        int prevFire = -1;
+        for (int i = 0; i < GlaucusKinematics.SEGMENT_COUNT; i++) {
+            int fireTick = GlaucusKinematics.barrageFireTick(i);
+            if (fireTick <= prevFire || fireTick >= GlaucusKinematics.BARRAGE_DURATION_TICKS) {
+                throw new AssertionError("Barrage fire timing invalid for segment " + i + ": " + fireTick);
+            }
+            prevFire = fireTick;
+        }
+        double vApproach = GlaucusKinematics.computeVenomTargetSpeed(5);
+        double vFire = GlaucusKinematics.computeVenomTargetSpeed(GlaucusKinematics.VENOM_INITIAL_APPROACH_TICKS + GlaucusKinematics.VENOM_FIRE_SUB_START);
+        double vResume = GlaucusKinematics.computeVenomTargetSpeed(GlaucusKinematics.VENOM_INITIAL_APPROACH_TICKS + GlaucusKinematics.VENOM_CYCLE_TICKS - 1);
+        if (!(vApproach > 0.45D && vFire < 0.15D && vResume > 0.45D)) {
+            throw new AssertionError("Venom must slow down to fire then resume moving: approach=" + vApproach + ", fire=" + vFire + ", resume=" + vResume);
+        }
+        int fireStart = GlaucusKinematics.VENOM_INITIAL_APPROACH_TICKS + GlaucusKinematics.VENOM_FIRE_SUB_START;
+        if (GlaucusKinematics.isVenomFiringAt(fireStart - 1)
+                || !GlaucusKinematics.isVenomFiringAt(fireStart)
+                || !GlaucusKinematics.isVenomFiringAt(fireStart + 2)
+                || GlaucusKinematics.isVenomFiringAt(fireStart + 3)
+                || GlaucusKinematics.isVenomFiringAt(fireStart + 4 * GlaucusKinematics.VENOM_CYCLE_TICKS)) {
+            throw new AssertionError("Venom's mouth effect must match its three-tick firing window and four volleys");
+        }
+        float orbPre = GlaucusKinematics.computeVenomMouthOrbIntensity(fireStart - 6.0F);
+        float orbPeak = GlaucusKinematics.computeVenomMouthOrbIntensity(fireStart + 1.0F);
+        float orbPost = GlaucusKinematics.computeVenomMouthOrbIntensity(fireStart + 7.0F);
+        float orbOff = GlaucusKinematics.computeVenomMouthOrbIntensity(fireStart + 14.0F);
+        if (!(orbPre > 0.15F && orbPre < 0.85F && Math.abs(orbPeak - 1.0F) < 1.0E-4F
+                && orbPost > 0.15F && orbPost < 0.85F && orbOff == 0.0F)) {
+            throw new AssertionError("Venom mouth orb must smoothly fade in and out: pre=" + orbPre
+                    + ", peak=" + orbPeak + ", post=" + orbPost + ", off=" + orbOff);
+        }
+        double[] cStart = GlaucusKinematics.computeConglobulateKinematics(0);
+        double[] cEnd = GlaucusKinematics.computeConglobulateKinematics(GlaucusKinematics.CONGLOBULATE_ROT_RAMP_TICKS);
+        double startRadius = cStart[0] / Math.toRadians(cStart[1]);
+        double endRadius = cEnd[0] / Math.toRadians(cEnd[1]);
+        if (!(cEnd[0] > cStart[0] * 1.9D && cEnd[1] < cStart[1] * 0.25D && endRadius > startRadius * 8.0D)) {
+            throw new AssertionError("Conglobulate swirl must ramp speed up and turn rate down to unwind spiral");
+        }
+
+        // 蓝龙整体缩放、固定部位撞击伤害、冷却与冷色光带拖尾。
+        if (Math.abs(GlaucusKinematics.WORLD_SCALE - 1.38F) > 1.0E-4F) {
+            throw new AssertionError("Glaucus WORLD_SCALE expected 1.38F, got " + GlaucusKinematics.WORLD_SCALE);
+        }
+        if (GlaucusKinematics.computeCollisionCooldownTicks(0.50D) != 10
+                || GlaucusKinematics.computeCollisionCooldownTicks(1.10D) != 8) {
+            throw new AssertionError("Glaucus collision cooldown expected 10 (normal) and 8 (fast)");
+        }
+        if (!(TrailType.GLAUCUS_BARRAGE_DART.b > TrailType.GLAUCUS_BARRAGE_DART.r
+                && TrailType.GLAUCUS_VENOM_SPIT.b > TrailType.GLAUCUS_VENOM_SPIT.r)) {
+            throw new AssertionError("Glaucus trail types must use Nova Drift cool cyan/blue palette");
+        }
+
+        // 5. 校验蓝龙各部位受击倍率（仅头部范围 1.0，鳍盘单体 1.0 / 范围 0.30，体节 0.88^(i+1) 单体 / 0.30*0.88^(i+1) 范围，鳍刺继承宿主节段）
+        float headSingle = GlaucusKinematics.damageMultiplierForPart(GlaucusKinematics.PartKind.HEAD, -1, false);
+        float headArea = GlaucusKinematics.damageMultiplierForPart(GlaucusKinematics.PartKind.HEAD, -1, true);
+        float palmSingle = GlaucusKinematics.damageMultiplierForPart(GlaucusKinematics.PartKind.FIN_PALM, GlaucusKinematics.FORE_FIN_SEGMENT, false);
+        float palmArea = GlaucusKinematics.damageMultiplierForPart(GlaucusKinematics.PartKind.FIN_PALM, GlaucusKinematics.HIND_FIN_SEGMENT, true);
+        float seg0Single = GlaucusKinematics.damageMultiplierForPart(GlaucusKinematics.PartKind.SEGMENT, 0, false);
+        float seg0Area = GlaucusKinematics.damageMultiplierForPart(GlaucusKinematics.PartKind.SEGMENT, 0, true);
+        float segTailSingle = GlaucusKinematics.damageMultiplierForPart(GlaucusKinematics.PartKind.SEGMENT, 27, false);
+        float foreFingerSingle = GlaucusKinematics.damageMultiplierForPart(GlaucusKinematics.PartKind.FIN_FINGER, GlaucusKinematics.FORE_FIN_SEGMENT, false);
+        float hindFingerArea = GlaucusKinematics.damageMultiplierForPart(GlaucusKinematics.PartKind.FIN_FINGER, GlaucusKinematics.HIND_FIN_SEGMENT, true);
+        if (Math.abs(headSingle - 1.0F) > 1.0E-4F || Math.abs(headArea - 1.0F) > 1.0E-4F
+                || Math.abs(palmSingle - 1.0F) > 1.0E-4F || Math.abs(palmArea - (float) GlaucusKinematics.SEGMENT_AREA_DAMAGE_RATIO) > 1.0E-4F
+                || Math.abs(seg0Single - 0.88F) > 1.0E-4F || Math.abs(seg0Area - 0.88F * 0.30F) > 1.0E-4F
+                || Math.abs(segTailSingle - (float) Math.pow(0.88D, 28)) > 1.0E-4F
+                || Math.abs(foreFingerSingle - (float) Math.pow(0.88D, 3)) > 1.0E-4F
+                || Math.abs(hindFingerArea - (float) (0.30D * Math.pow(0.88D, 9))) > 1.0E-4F) {
+            throw new AssertionError("Glaucus part damage multipliers drifted from expected formula");
+        }
+
+        // 5b. 校验同刻范围伤害保护与动态多部件判定（仅在本刻将同源多部件伤害视为范围伤害）
+        GlaucusKinematics.AreaDamageGuard guard = new GlaucusKinematics.AreaDamageGuard();
+        var expFirst = guard.evaluateHit(10, "explosion", 101, true);
+        guard.recordHurtApplied(10, "explosion", true);
+        var expSecond = guard.evaluateHit(10, "explosion", 102, true);
+        var expNextTick = guard.evaluateHit(11, "explosion", 101, true);
+        if (expFirst.blocked() || !expFirst.areaDamage() || !expSecond.blocked() || !expSecond.areaDamage()
+                || expNextTick.blocked() || !expNextTick.areaDamage()) {
+            throw new AssertionError("Static area damage guard failed");
+        }
+        var samePart1 = guard.evaluateHit(20, "single_src", 201, false);
+        guard.recordHurtApplied(20, "single_src", true);
+        var samePart2 = guard.evaluateHit(20, "single_src", 201, false);
+        if (samePart1.blocked() || samePart1.areaDamage() || samePart2.blocked() || samePart2.areaDamage()) {
+            throw new AssertionError("Repeated hits on the same part must stay single-target");
+        }
+        var multiPartBlocked = guard.evaluateHit(20, "single_src", 202, false);
+        var nextTickReset = guard.evaluateHit(21, "single_src", 201, false);
+        if (!multiPartBlocked.blocked() || !multiPartBlocked.areaDamage()
+                || nextTickReset.blocked() || nextTickReset.areaDamage()) {
+            throw new AssertionError("Same-tick multi-part promotion must apply only on that tick");
+        }
+        var failedFirst = guard.evaluateHit(30, "aoe_src", 301, false);
+        guard.recordHurtApplied(30, "aoe_src", false);
+        var promotedSecond = guard.evaluateHit(30, "aoe_src", 302, false);
+        guard.recordHurtApplied(30, "aoe_src", true);
+        var blockedThird = guard.evaluateHit(30, "aoe_src", 303, false);
+        if (failedFirst.areaDamage() || promotedSecond.blocked() || !promotedSecond.areaDamage() || !blockedThird.blocked()) {
+            throw new AssertionError("Promoted area source should scale unapplied second hit as area and block third");
+        }
+
+        // 6. 校验涡流释放方向严格遵循蓝龙朝向，且牵引力不会把地面生物拉离地面或锁死创造飞行
+        Vec3 facing = new Vec3(0.6D, -0.2D, 0.8D).normalize();
+        Vec3 launchVel = GlaucusKinematics.computeMaelstromLaunchVelocity(facing, 0.30D);
+        if (launchVel.normalize().dot(facing) < 0.9999D || Math.abs(launchVel.length() - 0.30D) > 1.0E-5D) {
+            throw new AssertionError("Maelstrom launch velocity must strictly align with Glaucus facing: " + launchVel);
+        }
+        Vec3 groundedPull = GlaucusKinematics.computeMaelstromPullImpulse(
+                new Vec3(0.0D, 84.0D, 0.0D), new Vec3(2.0D, 80.0D, 0.0D), 4.8F, 1.0F, true, false);
+        if (groundedPull.y > 0.0D || groundedPull.x >= 0.0D) {
+            throw new AssertionError("Grounded vortex pull must not lift entity off ground: " + groundedPull);
+        }
+        Vec3 flyingPull = GlaucusKinematics.computeMaelstromPullImpulse(
+                new Vec3(0.0D, 84.0D, 0.0D), new Vec3(0.5D, 84.0D, 0.0D), 4.8F, 1.0F, false, true);
+        if (!(flyingPull.length() > 0.005D && flyingPull.length() < 0.035D)) {
+            throw new AssertionError("Creative flying pull must remain cleanly escapable (< 0.05 flight accel): " + flyingPull.length());
+        }
+
+        // 7. 校验蓝龙鳍姿态仅响应战斗动作（待机静止不乱摆、涡流蓄力微收/释放微张、毒液减速微张/追击微收、高速螺旋后掠收缩）
+        GlaucusKinematics.FinPosture idleA = GlaucusKinematics.computeTargetFinPosture(-1, 10.0F, false);
+        GlaucusKinematics.FinPosture idleB = GlaucusKinematics.computeTargetFinPosture(-1, 85.0F, false);
+        if (!idleA.equals(GlaucusKinematics.FinPosture.NEUTRAL) || !idleB.equals(GlaucusKinematics.FinPosture.NEUTRAL)) {
+            throw new AssertionError("Idle Glaucus fins must stay calm without periodic flapping: " + idleA + ", " + idleB);
+        }
+        GlaucusKinematics.FinPosture maelCharge = GlaucusKinematics.computeTargetFinPosture(
+                GlaucusKinematics.PHASE_MAELSTROM, 110.0F, false);
+        GlaucusKinematics.FinPosture maelRelease = GlaucusKinematics.computeTargetFinPosture(
+                GlaucusKinematics.PHASE_MAELSTROM, 134.0F, false);
+        if (!(maelCharge.sweepDeltaDeg() > 5.0F && maelCharge.fingerSpread() < 0.94F
+                && maelRelease.sweepDeltaDeg() < -4.0F && maelRelease.fingerSpread() > 1.06F)) {
+            throw new AssertionError("Maelstrom fins should subtly contract on charge and flare on release: charge="
+                    + maelCharge + ", release=" + maelRelease);
+        }
+        GlaucusKinematics.FinPosture venomFire = GlaucusKinematics.computeTargetFinPosture(
+                GlaucusKinematics.PHASE_VENOM, fireStart + 1.0F, false);
+        GlaucusKinematics.FinPosture venomChase = GlaucusKinematics.computeTargetFinPosture(
+                GlaucusKinematics.PHASE_VENOM, fireStart + 15.0F, false);
+        if (!(venomFire.sweepDeltaDeg() < -5.0F && venomFire.fingerSpread() > 1.06F
+                && venomChase.sweepDeltaDeg() > 3.0F && venomChase.fingerSpread() < 0.95F)) {
+            throw new AssertionError("Venom fins should flare while braking/spitting and tuck while chasing: fire="
+                    + venomFire + ", chase=" + venomChase);
+        }
+        GlaucusKinematics.FinPosture congloFast = GlaucusKinematics.computeTargetFinPosture(
+                GlaucusKinematics.PHASE_CONGLOBULATE, GlaucusKinematics.CONGLOBULATE_SPEED_RAMP_TICKS, false);
+        if (!(congloFast.sweepDeltaDeg() > 12.0F && congloFast.fingerSpread() <= 0.82F)) {
+            throw new AssertionError("Conglobulate high-speed swirl must sweep back and contract fins: " + congloFast);
+        }
+        GlaucusKinematics.FinPosture barragePeak = GlaucusKinematics.computeTargetFinPosture(
+                GlaucusKinematics.PHASE_BARRAGE, GlaucusKinematics.barrageFireTick(GlaucusKinematics.FORE_FIN_SEGMENT), false);
+        GlaucusKinematics.FinPosture barrageSettled = GlaucusKinematics.computeTargetFinPosture(
+                GlaucusKinematics.PHASE_BARRAGE, GlaucusKinematics.barrageFireTick(GlaucusKinematics.FORE_FIN_SEGMENT) + 30.0F, false);
+        if (!(barragePeak.fingerSpread() > 1.06F && Math.abs(barrageSettled.fingerSpread() - 1.0F) < 1.0E-4F)) {
+            throw new AssertionError("Barrage fins should subtly open on wave pass then settle: peak="
+                    + barragePeak + ", settled=" + barrageSettled);
+        }
+
+        // 8. 校验蓝龙漩涡与蛇形火焰弹均不是 Projectile（避免被炮火反制/反射护盾抵消），而半追踪飞镖仍为 Projectile
+        if (!Entity.class.isAssignableFrom(GlaucusMaelstromEntity.class)
+                || Projectile.class.isAssignableFrom(GlaucusMaelstromEntity.class)) {
+            throw new AssertionError("GlaucusMaelstromEntity must be a non-Projectile Entity");
+        }
+        if (!Entity.class.isAssignableFrom(GlaucusVenomSpitEntity.class)
+                || Projectile.class.isAssignableFrom(GlaucusVenomSpitEntity.class)) {
+            throw new AssertionError("GlaucusVenomSpitEntity must be a non-Projectile Entity");
+        }
+        if (!Projectile.class.isAssignableFrom(GlaucusProjectileEntity.class)) {
+            throw new AssertionError("GlaucusProjectileEntity (barrage dart) must remain a Projectile");
+        }
+
+        // 9. 校验发光层亮度 12、纯白无装饰血条常量、入场流线鳍姿与孤岛蓝龙巢穴范围/避让城镇规则
+        if (GlaucusBossRenderer.EMISSIVE_LIGHT_LEVEL != 12) {
+            throw new AssertionError("Glaucus emissive light level expected 12, got " + GlaucusBossRenderer.EMISSIVE_LIGHT_LEVEL);
+        }
+        if (GlaucusBossBarHudEvent.BAR_COLOR_ARGB != 0xFFFFFFFF) {
+            throw new AssertionError("Glaucus boss bar color must be pure opaque white");
+        }
+        GlaucusKinematics.FinPosture entranceFin = GlaucusKinematics.computeTargetFinPosture(
+                GlaucusKinematics.PHASE_ENTRANCE, 10.0F, false);
+        if (!(entranceFin.sweepDeltaDeg() > 10.0F && entranceFin.fingerSpread() < 0.90F)) {
+            throw new AssertionError("Entrance dive posture should sweep fins back: " + entranceFin);
+        }
+        if (GlaucusLairLayout.ARENA_RADIUS != 100
+                || GlaucusLairLayout.OUTER_EXTENT > 112
+                || GlaucusLairLayout.isValidSite(0, 0)
+                || GlaucusLairLayout.isValidSite(250, 250)
+                || !GlaucusLairLayout.isValidSite(450, 0)) {
+            throw new AssertionError("Glaucus lair arena geometry or site validation drifted");
+        }
+    }
+
+    private static void constructSpawnAndDeathAnimations() {
+        // 1. 工业直线执行器梯形速度曲线：严格单调 [0, 1]，绝无果冻过冲或回弹
+        equal(0.0, ConstructAnimationMath.computeSpawnProgress(0.0F));
+        equal(1.0, ConstructAnimationMath.computeSpawnProgress(ConstructAnimationMath.SPAWN_ANIM_DURATION_TICKS));
+        float prevRail = -1.0F;
+        float prevLatch = -1.0F;
+        for (int step = 0; step <= 40; step++) {
+            float u = step / 40.0F;
+            float rail = ConstructAnimationMath.mechanicalRail(u);
+            float latch = ConstructAnimationMath.interlockLatch(u);
+            if (rail < prevRail - 1.0E-6F || rail < 0.0F || rail > 1.0F) {
+                throw new AssertionError("mechanicalRail must be strictly monotonic in [0,1] with zero overshoot: u=" + u + ", val=" + rail);
+            }
+            if (latch < prevLatch - 1.0E-6F || latch < 0.0F || latch > 1.0F) {
+                throw new AssertionError("interlockLatch must be strictly monotonic in [0,1] with zero overshoot: u=" + u + ", val=" + latch);
+            }
+            prevRail = rail;
+            prevLatch = latch;
+        }
+        for (ConstructAnimationMath.SpawnStyle style : ConstructAnimationMath.SpawnStyle.values()) {
+            var end = ConstructAnimationMath.computeChassisSpawnPose(1.0F, style);
+            if (!end.equals(ConstructAnimationMath.ChassisSpawnPose.IDENTITY)) {
+                throw new AssertionError("Spawn chassis pose did not converge to identity for " + style + ": " + end);
+            }
+        }
+
+        // 2. 飞行构造体刚体双轴滑轨 + 垂直卡槽咬合：核心保持静止基准，外围件两段位移推进且终态归零
+        var coreChunk = ConstructAnimationMath.computeSpawnChunkPose(0.2F, ConstructAnimationMath.SpawnStyle.DRONE, 0.02F, 0.0F, 0.01F, 0.05F, 0);
+        if (!coreChunk.equals(ConstructAnimationMath.SpawnChunkPose.IDENTITY)) {
+            throw new AssertionError("Core anchor chunk must remain rigid and stationary during deployment: " + coreChunk);
+        }
+        var droneArmStart = ConstructAnimationMath.computeSpawnChunkPose(0.0F, ConstructAnimationMath.SpawnStyle.DRONE, 0.50F, 0.0F, 0.0F, 0.85F, 1);
+        var droneArmMid = ConstructAnimationMath.computeSpawnChunkPose(0.55F, ConstructAnimationMath.SpawnStyle.DRONE, 0.50F, 0.0F, 0.0F, 0.85F, 1);
+        var droneArmEnd = ConstructAnimationMath.computeSpawnChunkPose(1.0F, ConstructAnimationMath.SpawnStyle.DRONE, 0.50F, 0.0F, 0.0F, 0.85F, 1);
+        // 阶段 1 结束（t=0.55）时主轨 X 已推到位（offsetX==0），但正交卡槽 Z 咬合尚未完成（offsetZ!=0），体现两段啮合
+        if (!(droneArmStart.offsetX() < -0.30F && Math.abs(droneArmMid.offsetX()) < 1.0E-5F && Math.abs(droneArmMid.offsetZ()) > 0.05F)) {
+            throw new AssertionError("Drone arm must complete primary X rail first, then interlock along Z: start=" + droneArmStart + ", mid=" + droneArmMid);
+        }
+        if (!droneArmEnd.equals(ConstructAnimationMath.SpawnChunkPose.IDENTITY)) {
+            throw new AssertionError("Spawn chunk pose must converge to identity at progress=1: " + droneArmEnd);
+        }
+
+        // 3. 炮台四阶段纯刚体机械传动：四足先滑出着地 → 转盘升起旋锁 → 侧翼双轨咬合 → 左管先于右管前推锁死
+        var turretStart = ConstructAnimationMath.computeTurretSpawnPose(0.0F);
+        var turretAfterLegs = ConstructAnimationMath.computeTurretSpawnPose(0.35F);
+        var turretBarrelTrack = ConstructAnimationMath.computeTurretSpawnPose(0.84F);
+        var turretEnd = ConstructAnimationMath.computeTurretSpawnPose(1.0F);
+        if (!(turretStart.legRetractDiagPx() > 3.0F && turretStart.yawOffsetY() > 4.5F && turretStart.leftBarrelOffsetZ() > 9.0F)) {
+            throw new AssertionError("Turret should start compactly retracted along rigid rails: " + turretStart);
+        }
+        if (!(Math.abs(turretAfterLegs.legRetractDiagPx()) < 1.0E-5F && Math.abs(turretAfterLegs.legDropOffsetY()) < 1.0E-5F && turretAfterLegs.yawOffsetY() > 1.5F)) {
+            throw new AssertionError("Turret legs must finish locking to ground before turntable completes lift: " + turretAfterLegs);
+        }
+        if (!(Math.abs(turretBarrelTrack.barrelTrackOffsetX()) < 1.0E-5F && turretBarrelTrack.leftBarrelOffsetZ() < turretBarrelTrack.rightBarrelOffsetZ())) {
+            throw new AssertionError("Turret barrels must lock onto track before staggered forward slide: " + turretBarrelTrack);
+        }
+        if (!turretEnd.equals(ConstructAnimationMath.TurretSpawnPose.IDENTITY)) {
+            throw new AssertionError("Turret spawn pose must converge to identity at progress=1: " + turretEnd);
+        }
+
+        // 4. 死亡碎裂消散动画：t=0 精确无跳变恒等，中段碎裂外飞+翻滚+重力下坠(+Y)，末段断电熄灭并完全透明
+        equal(0.0, ConstructAnimationMath.computeDeathProgress(0, 0.5F));
+        equal(1.0, ConstructAnimationMath.computeDeathProgress(21, 0.0F));
+
+        var gFlash = ConstructAnimationMath.computeDeathGlobal(0.09F, 42L);
+        var gCool = ConstructAnimationMath.computeDeathGlobal(0.30F, 42L);
+        var gDark = ConstructAnimationMath.computeDeathGlobal(0.65F, 42L);
+        if (!(gFlash.whiteOverlay() > 0.80F && gCool.whiteOverlay() == 0.0F && gDark.glowIntensity() == 0.0F)) {
+            throw new AssertionError("Death global flash/power-down curve invalid: flash=" + gFlash
+                    + ", cool=" + gCool + ", dark=" + gDark);
+        }
+
+        var dStart = ConstructAnimationMath.computeDeathChunk(0.0F, 1.0F, 0.0F, 0.0F, 1.2F, 0.2F, 0.44F, 2.5F, 2.0F, -2.5F, 0.05F, 1.0F);
+        var dLightMid = ConstructAnimationMath.computeDeathChunk(0.60F, 1.0F, 0.0F, 0.0F, 1.2F, 0.2F, 0.44F, 2.5F, 2.0F, -2.5F, 0.05F, 0.2F);
+        var dHeavyMid = ConstructAnimationMath.computeDeathChunk(0.60F, 1.0F, 0.0F, 0.0F, 1.2F, 0.2F, 1.55F, 2.5F, 2.0F, -2.5F, 0.05F, 0.2F);
+        var dEnd = ConstructAnimationMath.computeDeathChunk(1.0F, 1.0F, 0.0F, 0.0F, 1.2F, 0.2F, 0.44F, 2.5F, 2.0F, -2.5F, 0.05F, 0.0F);
+        if (!dStart.equals(ConstructAnimationMath.DeathChunkSample.IDENTITY)) {
+            throw new AssertionError("Death chunk must be exact identity at progress=0: " + dStart);
+        }
+        if (!(dLightMid.dispX() > 0.85F && Math.abs(dLightMid.rotXRad()) > 1.0F)) {
+            throw new AssertionError("Death chunk should separate outward and tumble mid-animation: " + dLightMid);
+        }
+        if (!(dHeavyMid.dispY() > dLightMid.dispY() + 0.10F)) {
+            throw new AssertionError("Heavier gravity should pull shattered chunks further downward (+Y in model space)");
+        }
+        if (!(dEnd.alpha() == 0.0F && dEnd.glowAlpha() == 0.0F && dEnd.scale() < 0.25F)) {
+            throw new AssertionError("Death chunk must fully vanish at progress=1: " + dEnd);
+        }
+
+        // 5. 无人机 / 僚机开火后坐力包络校验
+        equal(0.0, ConstructAnimationMath.computeAttackRecoilFactor(-1.0F, 0.7F, 4.2F));
+        equal(1.0, ConstructAnimationMath.computeAttackRecoilFactor(
+                ConstructAnimationMath.DRONE_ATTACK_RECOIL_PEAK_TICKS,
+                ConstructAnimationMath.DRONE_ATTACK_RECOIL_PEAK_TICKS,
+                ConstructAnimationMath.DRONE_ATTACK_RECOIL_DURATION_TICKS));
+        equal(0.0, ConstructAnimationMath.computeAttackRecoilFactor(
+                ConstructAnimationMath.WINGMAN_ATTACK_RECOIL_DURATION_TICKS,
+                ConstructAnimationMath.WINGMAN_ATTACK_RECOIL_PEAK_TICKS,
+                ConstructAnimationMath.WINGMAN_ATTACK_RECOIL_DURATION_TICKS));
+        float midRecoil = ConstructAnimationMath.computeAttackRecoilFactor(
+                2.5F,
+                ConstructAnimationMath.WINGMAN_ATTACK_RECOIL_PEAK_TICKS,
+                ConstructAnimationMath.WINGMAN_ATTACK_RECOIL_DURATION_TICKS);
+        if (!(midRecoil > 0.2F && midRecoil < 0.8F)) {
+            throw new AssertionError("Wingman attack recoil should decay smoothly mid-cycle: " + midRecoil);
+        }
+
+        // 6. 蓝龙自头向尾 0.3 秒（6 tick）逐节碎裂时序校验
+        equal(6, GlaucusKinematics.DEATH_NODE_INTERVAL_TICKS);
+        equal(29, GlaucusKinematics.DEATH_NODE_COUNT);
+        equal(0, GlaucusKinematics.deathNodeStartTick(0));
+        equal(6, GlaucusKinematics.deathNodeStartTick(1));
+        equal(168, GlaucusKinematics.deathNodeStartTick(GlaucusKinematics.DEATH_NODE_COUNT - 1));
+        equal(186, GlaucusKinematics.DEATH_TOTAL_TICKS);
+        if (!(GlaucusKinematics.computeDeathNodeProgress(3.0F, 0) > 0.0F
+                && GlaucusKinematics.computeDeathNodeProgress(3.0F, 1) < 0.0F
+                && GlaucusKinematics.computeDeathNodePreCrackGlow(3.0F, 1) > 0.2F)) {
+            throw new AssertionError("Glaucus head should shatter first while segment 0 pre-cracks before 0.3s");
+        }
+        if (!(GlaucusKinematics.computeDeathNodeProgress(GlaucusKinematics.DEATH_TOTAL_TICKS, GlaucusKinematics.DEATH_NODE_COUNT - 1) >= 1.0F)) {
+            throw new AssertionError("Glaucus tail tip must be fully vanished at DEATH_TOTAL_TICKS");
+        }
+
+        // 7. 无人机追击阵列 30 格索敌范围与 45 格强制召回距离校验
+        equal(3.75, DroneArrayParams.defaultTargetRangeMultiplier(DroneArrayParams.SET_PURSUIT));
+        equal(3.75, MechanicValueDefs.defaultValueOf(DroneArrayParams.SET_PURSUIT, DroneArrayParams.KEY_TARGET_RANGE, 0.0));
+        equal(30.0, MechanicValueDefs.defaultValueOf("drone_module_items", "target_range", 8.0)
+                * DroneArrayParams.defaultTargetRangeMultiplier(DroneArrayParams.SET_PURSUIT));
+        equal(2.5, DroneArrayParams.defaultRangeMultiplier(DroneArrayParams.SET_PURSUIT));
+        equal(45.0, PursuitBehavior.FORCE_RECALL_DISTANCE);
+        if (PursuitBehavior.shouldForceRecall(44.9D * 44.9D) || !PursuitBehavior.shouldForceRecall(45.1D * 45.1D)) {
+            throw new AssertionError("Pursuit force recall threshold must be exactly 45 blocks");
+        }
+    }
+
+    private static void ghostFuselageNovaDrift() {
+        // 1. 保持原模组完全隐身阈值（95%/90% 滞回）与 2 秒（40 tick）入隐时间
+        equal(0.95, GhostFuselageManager.STEALTH_ENTER_THRESHOLD);
+        equal(0.90, GhostFuselageManager.STEALTH_EXIT_THRESHOLD);
+        equal(40.0, MechanicValueDefs.defaultValueOf("ghost_fuselage_items", "full_stealth_ticks", 0));
+        equal(0.075, MechanicValueDefs.defaultValueOf("ghost_fuselage_items", "decay_rate", 0));
+        equal(0.005, MechanicValueDefs.defaultValueOf("ghost_fuselage_items", "stealth_speed_bonus_per_level", 0));
+        equal(0.005, MechanicValueDefs.defaultValueOf("ghost_fuselage_items", "max_bonus_per_level", 0));
+        equal(3.0, MechanicValueDefs.defaultValueOf("ghost_fuselage_items", "base_max_damage_bonus", 0));
+        equal(20.0, GhostFuselageManager.PROJECTILE_FIRING_TICKS);
+
+        // 2. 0 -> 100% 在 0 级下需 40 tick（2.0 秒）
+        double p = 0.0;
+        for (int t = 0; t < 40; t++) {
+            p = GhostFuselageManager.stepStealthProgress(p, false, 0.075, 40, 0, 0.005);
+        }
+        equal(1.0, p);
+
+        // 3. 消退机制对齐原版：线性 0.075/tick（约 13.33 tick 从 1.0 到 0），不强制归零、停止即续涨
+        double after5TicksDecay = 1.0;
+        for (int t = 0; t < 5; t++) {
+            after5TicksDecay = GhostFuselageManager.stepStealthProgress(after5TicksDecay, true, 0.075, 40, 0, 0.005);
+        }
+        equal(0.625, after5TicksDecay);
+        double resumed = GhostFuselageManager.stepStealthProgress(after5TicksDecay, false, 0.075, 40, 0, 0.005);
+        equal(0.65, resumed);
+
+        // 持续消退 14 tick 归零并钳制在 0
+        double fullDecay = 1.0;
+        for (int t = 0; t < 14; t++) {
+            fullDecay = GhostFuselageManager.stepStealthProgress(fullDecay, true, 0.075, 40, 0, 0.005);
+        }
+        equal(0.0, fullDecay);
+
+        // 4. 等级成长对齐原版加算公式，但数值保持砍半（0.5%/级）：
+        // 100 级：隐身速度 ×1.50，满隐身伤害加成 = 3.0 + 100 * 0.005 = 3.5（而非乘算 3.0 * 1.5 = 4.5）
+        double lvl100Gain = GhostFuselageManager.stepStealthProgress(0.0, false, 0.075, 40, 100, 0.005);
+        equal(0.025 * 1.5, lvl100Gain);
+        equal(3.0, GhostFuselageManager.computeDamageBonus(1.0, 0, 3.0, 0.005));
+        equal(3.5, GhostFuselageManager.computeDamageBonus(1.0, 100, 3.0, 0.005));
+        equal(1.75, GhostFuselageManager.computeDamageBonus(0.5, 100, 3.0, 0.005));
+    }
+
+    private static void counterPulseNovaDrift() {
+        // 1. 基础参数（原版 100 伤害按 1/100 换算为 1.0；基础冷却 3 秒 = 60 tick）
+        equal(1.0, MechanicValueDefs.defaultValueOf("counter_pulse_items", "explosion_damage", 0));
+        equal(60.0, MechanicValueDefs.defaultValueOf("counter_pulse_items", "cooldown", 0));
+        equal(1.3, MechanicValueDefs.defaultValueOf("counter_pulse_items", "explosion_radius", 0));
+        equal(1.0, CounterPulseBehavior.DAMAGE_TRIGGER_MULTIPLIER);
+
+        // 2. 充能曲线精确对齐原版 inverseFunction(time, 3.2, 0.08, 0.75, 0.01)
+        // t = 0s -> 0.75
+        equal(0.75, CounterPulseBehavior.computeChargeMultiplier(0));
+        // t = 3s (60 tick): 0.75 + 2.45 * (0.24 / 1.24) + 0.03
+        equal(0.75 + 2.45 * (0.24 / 1.24) + 0.03, CounterPulseBehavior.computeChargeMultiplier(60));
+        // t = 10s (200 tick): 0.75 + 2.45 * (0.8 / 1.8) + 0.10
+        equal(0.75 + 2.45 * (0.8 / 1.8) + 0.10, CounterPulseBehavior.computeChargeMultiplier(200));
+        // t = 30s (600 tick): 0.75 + 2.45 * (2.4 / 3.4) + 0.30
+        equal(0.75 + 2.45 * (2.4 / 3.4) + 0.30, CounterPulseBehavior.computeChargeMultiplier(600));
+        // t = 60s (1200 tick): 0.75 + 2.45 * (4.8 / 5.8) + 0.60
+        equal(0.75 + 2.45 * (4.8 / 5.8) + 0.60, CounterPulseBehavior.computeChargeMultiplier(1200));
+
+        // 3. 索敌半径倍率：charge >= 1 时对齐原版 mean(1, 1, charge) = (2 + charge)/3；charge < 1 时钳制不超过实际爆炸倍率
+        equal(0.75, CounterPulseBehavior.computeDetectRadiusMultiplier(0.75));
+        equal(1.0, CounterPulseBehavior.computeDetectRadiusMultiplier(1.0));
+        equal((2.0 + 2.5) / 3.0, CounterPulseBehavior.computeDetectRadiusMultiplier(2.5));
+    }
 }

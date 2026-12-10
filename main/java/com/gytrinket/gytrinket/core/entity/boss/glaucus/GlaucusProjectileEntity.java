@@ -1,0 +1,227 @@
+package com.gytrinket.gytrinket.core.entity.boss.glaucus;
+
+import com.gytrinket.gytrinket.core.damage.ModDamageTypes;
+import com.gytrinket.gytrinket.core.entity.construct.drone.ModEntities;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.network.syncher.EntityDataAccessor;
+import net.minecraft.network.syncher.EntityDataSerializers;
+import net.minecraft.network.syncher.SynchedEntityData;
+import net.minecraft.util.Mth;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityDimensions;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.Pose;
+import net.minecraft.world.entity.projectile.ProjectileUtil;
+import net.minecraft.world.level.ClipContext;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.EntityHitResult;
+import net.minecraft.world.phys.HitResult;
+import net.minecraft.world.phys.Vec3;
+
+/**
+ * 蓝龙半追踪飞镖弹射物（对应《新星漂移》{@code oGlaucusProjectile}）：
+ * <p>
+ * 三段式半追踪先慢后快飞镖——初段 0.75s 无追踪低速展开，中段 0.75s~1.5s 渐增转向率温和追踪，
+ * 1.5s 后转向率迅速衰减至 0，同时速度按原版每帧 {@code *1.01} 指数加速。命中时结算一次静默弹射伤害。
+ * 该实体保持为 {@code Projectile} 子类，可正常被炮火反制拦截与反射护盾反弹。
+ */
+public class GlaucusProjectileEntity extends GlaucusVisualProjectile {
+
+    private static final EntityDataAccessor<Float> DATA_SCALE =
+            SynchedEntityData.defineId(GlaucusProjectileEntity.class, EntityDataSerializers.FLOAT);
+
+    public static final int BARRAGE_MAX_LIFE_TICKS = 134; // ~6.7s (原版 alarm[2]=400)
+    public static final float BARRAGE_SIZE_MULTIPLIER = 0.60F;
+    private static final float BARRAGE_DAMAGE_MULTIPLIER = 0.40F;
+    private static final float BARRAGE_HIT_MARGIN = 0.30F * BARRAGE_SIZE_MULTIPLIER;
+
+    // Keep the unscaled base in NBT so existing darts also use the current damage multiplier.
+    private float baseDamage = 6.5F;
+    private int maxLifeTicks = BARRAGE_MAX_LIFE_TICKS;
+    private boolean legacyVenomSpit;
+
+    // Barrage 三段式动态状态
+    private double barrageSpeed = GlaucusKinematics.BARRAGE_INITIAL_SPEED;
+    private double barrageRotDegPerFrame = 0.0D;
+
+    public GlaucusProjectileEntity(EntityType<? extends GlaucusProjectileEntity> type, Level level) {
+        super(type, level);
+        this.refreshDimensions();
+    }
+
+    public static GlaucusProjectileEntity createBarrageDart(Level level, GlaucusBossEntity owner,
+                                                            Vec3 spawnPos, Vec3 initialDir) {
+        GlaucusProjectileEntity proj = new GlaucusProjectileEntity(ModEntities.GLAUCUS_PROJECTILE.get(), level);
+        proj.setOwner(owner);
+        proj.setPos(spawnPos.x, spawnPos.y, spawnPos.z);
+        Vec3 dir = initialDir.lengthSqr() > 1.0E-6D ? initialDir.normalize() : new Vec3(0.0D, 0.0D, 1.0D);
+        proj.setDeltaMovement(dir.scale(GlaucusKinematics.BARRAGE_INITIAL_SPEED));
+        return proj;
+    }
+
+    @Override
+    protected void defineSynchedData() {
+        this.entityData.define(DATA_SCALE, 1.0F);
+    }
+
+    @Override
+    public EntityDimensions getDimensions(Pose pose) {
+        return super.getDimensions(pose).scale(BARRAGE_SIZE_MULTIPLIER);
+    }
+
+    public float getVisualScale() {
+        return this.entityData.get(DATA_SCALE);
+    }
+
+    public void setVisualScale(float scale) {
+        this.entityData.set(DATA_SCALE, Mth.clamp(scale, 0.01F, 2.5F));
+    }
+
+    public float getRenderScale(float partialTick) {
+        return interpolateVisualSize(partialTick, getVisualScale()) * BARRAGE_SIZE_MULTIPLIER;
+    }
+
+    @Override
+    public void tick() {
+        super.tick();
+        if (this.level.isClientSide) {
+            tickClientFlight(getVisualScale(), true);
+            return;
+        }
+        if (this.legacyVenomSpit || this.tickCount > this.maxLifeTicks) {
+            this.discard();
+            return;
+        }
+        tickBarrageDart();
+    }
+
+    private void tickBarrageDart() {
+        Vec3 vel = stepBarrageVelocity(this.getDeltaMovement());
+        this.setDeltaMovement(vel);
+        Vec3 start = this.position();
+        Vec3 end = start.add(vel);
+        BlockHitResult blockHit = clipBlocks(start, end);
+        Vec3 reach = blockHit.getLocation();
+        EntityHitResult entityHit = ProjectileUtil.getEntityHitResult(this.level, this, start, reach,
+                new AABB(start, reach).inflate(BARRAGE_HIT_MARGIN), this::canHitEntity, BARRAGE_HIT_MARGIN);
+        if (entityHit != null) {
+            this.onHit(entityHit);
+        } else if (blockHit.getType() != HitResult.Type.MISS) {
+            this.onHit(blockHit);
+        }
+        if (!this.isRemoved()) {
+            moveAlong(vel);
+        }
+    }
+
+    private Vec3 stepBarrageVelocity(Vec3 velocity) {
+        double[] stepped = GlaucusKinematics.stepBarrageDynamicsOneTick(
+                this.tickCount - 1, this.barrageSpeed, this.barrageRotDegPerFrame);
+        this.barrageSpeed = stepped[0];
+        this.barrageRotDegPerFrame = stepped[1];
+        double turnDeg = stepped[2];
+        if (turnDeg > 1.0E-4D) {
+            LivingEntity target = this.getOwner() instanceof GlaucusBossEntity boss ? boss.getCombatTarget() : null;
+            if (target != null) {
+                Vec3 aim = target.getBoundingBox().getCenter().subtract(this.position());
+                if (aim.lengthSqr() > 0.16D) {
+                    return GlaucusKinematics.steerVelocity3D(
+                            velocity, aim, this.barrageSpeed, turnDeg, turnDeg * 0.85D, 1.0D);
+                }
+            }
+        }
+        return velocity.lengthSqr() > 1.0E-6D ? velocity.normalize().scale(this.barrageSpeed) : velocity;
+    }
+
+    private BlockHitResult clipBlocks(Vec3 start, Vec3 end) {
+        return this.level.clip(new ClipContext(start, end, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, this));
+    }
+
+    private void moveAlong(Vec3 velocity) {
+        this.setPos(this.getX() + velocity.x, this.getY() + velocity.y, this.getZ() + velocity.z);
+        this.updateRotation();
+    }
+
+    @Override
+    protected boolean canHitEntity(Entity entity) {
+        if (!super.canHitEntity(entity)) {
+            return false;
+        }
+        Entity owner = this.getOwner();
+        if (owner != null && (entity == owner || entity.is(owner))) {
+            return false;
+        }
+        if (entity instanceof GlaucusPartEntity part && part.getParent() == owner) {
+            return false;
+        }
+        return !(entity instanceof GlaucusProjectileEntity)
+                && !(entity instanceof GlaucusMaelstromEntity)
+                && !(entity instanceof GlaucusVenomSpitEntity);
+    }
+
+    @Override
+    protected void onHitEntity(EntityHitResult result) {
+        super.onHitEntity(result);
+        if (this.level.isClientSide) {
+            return;
+        }
+        Entity hit = result.getEntity();
+        Entity owner = this.getOwner();
+        LivingEntity livingOwner = owner instanceof LivingEntity l ? l : null;
+        hit.hurt(ModDamageTypes.getGlaucusDartDamageSource(this.level, this, livingOwner),
+                this.baseDamage * BARRAGE_DAMAGE_MULTIPLIER);
+        this.discard();
+    }
+
+    @Override
+    protected void onHitBlock(BlockHitResult result) {
+        super.onHitBlock(result);
+        if (!this.level.isClientSide) {
+            this.discard();
+        }
+    }
+
+    @Override
+    public boolean isNoGravity() {
+        return true;
+    }
+
+    @Override
+    protected void addAdditionalSaveData(CompoundTag tag) {
+        super.addAdditionalSaveData(tag);
+        tag.putFloat("Scale", getVisualScale());
+        tag.putFloat("Damage", this.baseDamage);
+        tag.putInt("MaxLife", this.maxLifeTicks);
+        tag.putDouble("BarrageSpeed", this.barrageSpeed);
+        tag.putDouble("BarrageRot", this.barrageRotDegPerFrame);
+    }
+
+    @Override
+    protected void readAdditionalSaveData(CompoundTag tag) {
+        super.readAdditionalSaveData(tag);
+        // Cleanly discard any legacy venom spit saved before venom spit was split out of GlaucusProjectileEntity.
+        this.legacyVenomSpit = tag.contains("Kind") && tag.getInt("Kind") == 1;
+        if (tag.contains("Scale")) {
+            setVisualScale(tag.getFloat("Scale"));
+        }
+        if (tag.contains("Damage")) {
+            this.baseDamage = tag.getFloat("Damage");
+        }
+        if (tag.contains("MaxLife")) {
+            this.maxLifeTicks = tag.getInt("MaxLife");
+        }
+        if (tag.contains("BarrageSpeed")) {
+            this.barrageSpeed = tag.getDouble("BarrageSpeed");
+        }
+        if (tag.contains("BarrageRot")) {
+            this.barrageRotDegPerFrame = tag.getDouble("BarrageRot");
+        }
+    }
+
+    public float getLifeRatio(float partialTick) {
+        return Mth.clamp((this.tickCount + partialTick) / (float) Math.max(1, this.maxLifeTicks), 0.0F, 1.0F);
+    }
+}

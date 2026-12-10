@@ -8,6 +8,8 @@ import net.minecraft.world.level.levelgen.structure.StructureType;
 import net.minecraft.world.level.levelgen.structure.pieces.StructurePieceType;
 import net.minecraftforge.eventbus.api.IEventBus;
 import net.minecraftforge.registries.DeferredRegister;
+
+import java.util.function.Supplier;
 import net.minecraftforge.registries.RegistryObject;
 
 /**
@@ -55,6 +57,12 @@ public final class ModWorldgen {
             }
         });
     }
+
+    public static final Supplier<StructureType<GlaucusLairStructure>> GLAUCUS_LAIR =
+            STRUCTURE_TYPES.register("glaucus_lair", () -> () -> GlaucusLairStructure.CODEC);
+    public static final Supplier<StructurePieceType> GLAUCUS_LAIR_PIECE =
+            STRUCTURE_PIECE_TYPES.register("glaucus_lair",
+                    () -> (StructurePieceType) (context, tag) -> new GlaucusLairPiece(tag));
 
     public static void register(IEventBus modEventBus) {
         STRUCTURE_TYPES.register(modEventBus);

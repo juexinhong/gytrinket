@@ -214,6 +214,7 @@ public final class IslandSky {
 
         VertexBuffer buffer = quadBuffer();
         buffer.bind();
+        IslandSkyNoise.bind(shader, buffer);
         buffer.drawWithShader(modelView, projection, shader);
         VertexBuffer.unbind();
 

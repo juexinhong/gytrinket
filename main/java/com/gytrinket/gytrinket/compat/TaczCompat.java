@@ -35,9 +35,7 @@ import java.util.function.Consumer;
  *       按普通弹射物「按类型新建」会得到一颗空子弹。</li>
  * </ul>
  * <p>
- * 1.19.2 工程当前没有可用的 TACZ jar，因此这里**不直接引用 TACZ 类型**，全部通过反射调用：
- * TACZ 未安装时 {@link #init()} 立即返回，类加载不会触碰任何 TACZ 类；安装后自动启用。
- * 反射只在初始化与每次枪击/点射/反射时发生，不在 tick 热路径。
+ * 基础射速与反射联动保留运行时 API 查询，兼容 1.19.2 的 TaCZ 补丁版本。
  */
 public final class TaczCompat {
 
@@ -82,8 +80,9 @@ public final class TaczCompat {
 
             registerCancelable(Class.forName("com.tacz.guns.api.event.common.GunShootEvent"));
             registerCancelable(Class.forName("com.tacz.guns.api.event.common.GunFireEvent"));
+            MinecraftForge.EVENT_BUS.addListener(EventPriority.LOWEST, false, net.minecraftforge.event.entity.EntityJoinLevelEvent.class, TaczCombat.Guns::onBulletSpawn);
             available = true;
-            gytrinket.LOGGER.info("[tacz] 1.19.2 联动已启用（反射模式：点射冷却拦截 + 枪械射速）");
+            gytrinket.LOGGER.info("[tacz] 1.19.2 联动已启用");
         } catch (Throwable throwable) {
             available = false;
             gytrinket.LOGGER.warn("[tacz] 1.19.2 联动初始化失败，已降级为无联动", throwable);
@@ -143,7 +142,7 @@ public final class TaczCompat {
     /**
      * 是否为 TACZ 动能子弹（{@code com.tacz.guns.entity.EntityKineticBullet}）。
      * <p>
-     * 1.19.2 工程没有 TACZ 编译期依赖，因此按类名沿继承链匹配，不加载 TACZ 类型；
+     * 按类名沿继承链匹配；
      * TACZ 未安装时直接返回 false。
      */
     public static boolean isTaczBullet(Entity entity) {
@@ -180,7 +179,7 @@ public final class TaczCompat {
             return null;
         }
         try {
-            Entity copy = ProjectileSnapshot.copy(original, level);
+            Entity copy = ProjectileSnapshot.capture(original).restore(level);
             return copy instanceof Projectile projectile ? projectile : null;
         } catch (Throwable throwable) {
             warnOnce("反射护盾克隆 TACZ 子弹失败（本次不反弹）", throwable);
@@ -243,6 +242,8 @@ public final class TaczCompat {
             ItemStack stack = (ItemStack) eventClass.getMethod("getGunItemStack").invoke(event);
             if (shouldBlockGunAction(shooter, stack)) {
                 forgeEvent.setCanceled(true);
+            } else if (eventClass.getSimpleName().equals("GunFireEvent")) {
+                TaczCombat.Guns.beginShot(shooter, stack);
             }
         } catch (Throwable throwable) {
             warnOnce("处理 TACZ 射击事件失败", throwable);

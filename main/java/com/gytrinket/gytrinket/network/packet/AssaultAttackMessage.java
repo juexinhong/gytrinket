@@ -1,6 +1,5 @@
 package com.gytrinket.gytrinket.network.packet;
 
-import com.gytrinket.gytrinket.core.attack_mode.assault.AssaultManager;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraftforge.network.NetworkEvent;
 
@@ -15,12 +14,7 @@ public class AssaultAttackMessage {
 
     public void handle(Supplier<NetworkEvent.Context> contextSupplier) {
         NetworkEvent.Context context = contextSupplier.get();
-        context.enqueueWork(() -> {
-            var player = context.getSender();
-            if (player != null) {
-                AssaultManager.triggerAssault(player);
-            }
-        });
+        // 兼容旧客户端。服务端攻击事件驱动强袭。
         context.setPacketHandled(true);
     }
 }

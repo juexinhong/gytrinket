@@ -1,5 +1,4 @@
 package com.gytrinket.gytrinket.core.attack_mode;
-import com.gytrinket.gytrinket.core.defs.DefsQueries;
 
 import com.gytrinket.gytrinket.config.Config;
 import com.gytrinket.gytrinket.core.defs.MechanicValueDefs;
@@ -9,6 +8,7 @@ import com.gytrinket.gytrinket.core.shield.ChargedShieldManager;
 import com.gytrinket.gytrinket.core.attack_mode.GrudgeManager;
 import com.gytrinket.gytrinket.core.modifier.ModifierHelper;
 import com.gytrinket.gytrinket.core.defs.DefsManager;
+import com.gytrinket.gytrinket.core.defs.DefsQueries;
 import com.gytrinket.gytrinket.gytrinket;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.ai.attributes.AttributeInstance;
@@ -87,7 +87,7 @@ public class AttackSpeedPenaltyManager {
 
         // 计算当前惩罚状态
         PenaltyState currentState = new PenaltyState();
-        currentState.assault = AssaultManager.hasAssault(player) && AssaultManager.getAssaultStacks(player) > 0;
+        currentState.assault = AssaultManager.hasAssault(player) && AssaultManager.isActive(player);
         currentState.charged = ChargedAttackManager.hasChargedAttack(player) && ChargedAttackManager.isCharging(player);
         currentState.chargedShield = currentState.charged && ChargedShieldManager.hasChargedShield(player);
         currentState.grudge = currentState.charged && GrudgeManager.hasGrudge(player);

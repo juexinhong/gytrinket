@@ -2,28 +2,16 @@
   "type": "minecraft:crafting_shaped",
   "category": "misc",
   "pattern": [
-    "FBF",
-    "CTC",
-    "RDR"
+    " G ",
+    "GPG",
+    " G "
   ],
   "key": {
-    "F": {
-      "item": "minecraft:fire_charge"
+    "G": {
+      "item": "minecraft:gold_ingot"
     },
-    "B": {
-      "item": "minecraft:blaze_rod"
-    },
-    "C": {
-      "item": "minecraft:copper_block"
-    },
-    "T": {
+    "P": {
       "item": "gytrinket:turret_part"
-    },
-    "R": {
-      "item": "minecraft:redstone_block"
-    },
-    "D": {
-      "item": "minecraft:dispenser"
     }
   },
   "result": {

@@ -20,15 +20,29 @@ void main() {
     if (baseAlpha <= 0.001) discard;
 
     vec3 baseTint = vColor.rgb;
-    // 同色系高区分度配色：
-    // - 中心芯线：纯净高亮淡柠檬白
-    // - 光带主体：高明度明黄/柠檬金（边界锐利清晰，毫不含糊）
-    // - 外层泛光：明显向暖色偏移的炽橙/橘红（紧贴主体外缘克制收拢，与明黄主体形成清晰层次而不糊边）
-    vec3 coreWhite = vec3(1.00, 1.00, 0.90);
-    vec3 bodyHead  = mix(baseTint, vec3(1.00, 0.97, 0.44), 0.42);
-    vec3 bodyTail  = vec3(min(1.0, baseTint.r * 1.02), baseTint.g * 0.80, baseTint.b * 0.24);
-    vec3 glowNear  = vec3(1.00, baseTint.g * 0.38, baseTint.b * 0.05);
-    vec3 glowFar   = vec3(0.96, baseTint.g * 0.20, baseTint.b * 0.02);
+    bool isCool = baseTint.b > baseTint.r;
+    bool isVioletBlue = isCool && baseTint.r > baseTint.g;
+    // 暖色系（无人机/爆破弹/导弹）保持原有明黄-炽橙渐变；
+    // 紫蓝冷色系（蓝龙半追踪飞镖 sGlaucusProjectile）：紫粉白炽内芯-电青主体-钴靛尾迹-皇家紫光晕；
+    // 碧青冷色系（蓝龙蛇形火焰 sVenomStrikeBlue）：薄荷青内芯-碧青主体-蔚蓝尾迹-电光蓝光晕
+    vec3 coreWhite = isVioletBlue
+            ? vec3(0.99, 0.84, 1.00)
+            : (isCool ? vec3(0.76, 1.00, 0.94) : vec3(1.00, 1.00, 0.90));
+    vec3 bodyHead  = isVioletBlue
+            ? vec3(0.28, 0.78, 1.00)
+            : (isCool ? vec3(0.28, 0.88, 0.96) : mix(baseTint, vec3(1.00, 0.97, 0.44), 0.42));
+    vec3 bodyTail  = isVioletBlue
+            ? vec3(0.18, 0.24, 0.88)
+            : (isCool ? vec3(0.08, 0.48, 0.98) : vec3(min(1.0, baseTint.r * 1.02), baseTint.g * 0.80, baseTint.b * 0.24));
+    vec3 glowNear  = isVioletBlue
+            ? vec3(0.46, 0.08, 0.84)
+            : (isCool ? vec3(0.04, 0.42, 1.00) : vec3(1.00, baseTint.g * 0.38, baseTint.b * 0.05));
+    vec3 glowFar   = isVioletBlue
+            ? vec3(0.26, 0.04, 0.72)
+            : (isCool ? vec3(0.00, 0.22, 0.96) : vec3(0.96, baseTint.g * 0.20, baseTint.b * 0.02));
+    vec3 edgeTint  = isVioletBlue
+            ? vec3(0.68, 0.82, 1.00)
+            : (isCool ? vec3(0.62, 0.98, 0.96) : vec3(1.00, 0.98, 0.56));
 
     // 哨兵分支：u < -1.2 => 仅在正面/背面沿弹道直视时平滑淡入的弹头补全辉光珠
     if (vUv.x < -1.2) {
@@ -83,10 +97,10 @@ void main() {
     float dOut = clamp((radial - bodyEdge) / max(1.0 - bodyEdge, 0.01), 0.0, 1.0);
     float outerHalo = pow(1.0 - dOut, 2.75) * (1.0 - bodyMask) * pow(along, 0.55);
 
-    // 明黄主体梯度 + 轻度外沿提亮以强化边界精致感
+    // 主体梯度 + 轻度外沿提亮以强化边界精致感
     float edgeHighlight = smoothstep(bodyEdge - 0.12, bodyEdge - 0.02, radial) * bodyMask;
     vec3 bodyGrad = mix(bodyTail, bodyHead, smoothstep(0.0, 0.85, along));
-    bodyGrad = mix(bodyGrad, vec3(1.00, 0.98, 0.56), edgeHighlight * 0.20 * along);
+    bodyGrad = mix(bodyGrad, edgeTint, edgeHighlight * 0.20 * along);
     vec3 coreCol  = mix(bodyHead, coreWhite, smoothstep(0.15, 0.82, along));
     vec3 glowCol  = mix(glowFar, glowNear, smoothstep(0.0, 0.85, along));
 

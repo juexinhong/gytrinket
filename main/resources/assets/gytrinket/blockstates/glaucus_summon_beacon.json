@@ -1,0 +1,10 @@
+{
+  "variants": {
+    "active=false": {
+      "model": "gytrinket:block/glaucus_summon_beacon"
+    },
+    "active=true": {
+      "model": "gytrinket:block/glaucus_summon_beacon_active"
+    }
+  }
+}

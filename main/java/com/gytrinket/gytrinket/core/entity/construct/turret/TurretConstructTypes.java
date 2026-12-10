@@ -67,21 +67,13 @@ public class TurretConstructTypes {
 
             TurretConstructEntity turretEntity = new TurretConstructEntity(ModEntities.TURRET_CONSTRUCT.get(), level);
 
-            String currentDimension = player.getLevel().dimension().location().toString();
-            if (turretData.hasPosition() && turretData.getDimension().equals(currentDimension)) {
-                turretEntity.setPos(turretData.getPosX(), turretData.getPosY(), turretData.getPosZ());
+            Vec3 savedPosition = new Vec3(turretData.getPosX(), turretData.getPosY(), turretData.getPosZ());
+            String currentDimension = level.dimension().location().toString();
+            if (turretData.hasPosition() && currentDimension.equals(turretData.getDimension())
+                    && player.position().distanceToSqr(savedPosition) <= 40.0D * 40.0D) {
+                turretEntity.setPos(savedPosition.x, savedPosition.y, savedPosition.z);
             } else {
-                // 待机期间新构建完成的炮台（无旧坐标）或跨维度恢复：部署在玩家身前略上方并对齐玩家朝向
-                float ownerYaw = player.getYRot();
-                double yawRad = Math.toRadians(ownerYaw);
-                Vec3 forward = new Vec3(-Math.sin(yawRad), 0.0, Math.cos(yawRad));
-                Vec3 spawnPos = player.position().add(forward.scale(1.2)).add(0.0, 1.0, 0.0);
-                turretEntity.setPos(spawnPos.x, spawnPos.y, spawnPos.z);
-                turretEntity.setYRot(ownerYaw);
-                turretEntity.setXRot(0.0F);
-                turretEntity.setYHeadRot(ownerYaw);
-                turretEntity.yBodyRot = ownerYaw;
-                turretEntity.yHeadRot = ownerYaw;
+                TurretConstruct.placeAtBuildPosition(turretEntity, player);
             }
 
             turretEntity.setOwnerUUID(player.getUUID());
@@ -95,6 +87,7 @@ public class TurretConstructTypes {
             float newMaxHealth = turretEntity.getMaxHealth();
             turretEntity.setHealth(newMaxHealth * healthRatio);
 
+            turretEntity.startDeploymentFall();
             level.addFreshEntity(turretEntity);
             turretData.setEntityUUID(turretEntity.getUUID());
             return turretEntity;

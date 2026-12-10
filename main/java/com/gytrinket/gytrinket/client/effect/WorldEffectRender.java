@@ -8,6 +8,7 @@ import com.gytrinket.gytrinket.client.effect.dronebeam.DroneBeamVisualManager;
 import com.gytrinket.gytrinket.client.explosion.SimulatedExplosionFXRenderer;
 import net.minecraft.client.renderer.culling.Frustum;
 import com.mojang.blaze3d.pipeline.RenderTarget;
+import com.gytrinket.gytrinket.core.entity.boss.glaucus.GlaucusVfxVolumetricRenderer;
 import com.mojang.blaze3d.platform.GlStateManager;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.BufferBuilder;
@@ -52,7 +53,8 @@ public final class WorldEffectRender {
         long now = System.nanoTime();
         boolean beam = DroneBeamVisualManager.hasBeams(time);
         boolean explosion = SimulatedExplosionFXRenderer.hasEffects(now);
-        if (!energy && !reflect && !trails && !beam && !explosion) return;
+        boolean glaucus = GlaucusVfxVolumetricRenderer.hasEffects(mc);
+        if (!energy && !reflect && !trails && !beam && !explosion && !glaucus) return;
 
         Camera camera = event.getCamera();
         var left = camera.getLeftVector();
@@ -61,7 +63,7 @@ public final class WorldEffectRender {
         Frame frame = new Frame(event.getProjectionMatrix().copy(), event.getPoseStack().last().pose().copy(),
                 camera.getPosition(), new Vec3(-left.x(), -left.y(), -left.z()).normalize(),
                 new Vec3(up.x(), up.y(), up.z()).normalize(), time, event.getPartialTick(),
-                energy, reflect, trails, beam, explosion, event.getFrustum(), now);
+                energy, reflect, trails, beam, explosion, glaucus, event.getFrustum(), now);
         if (shaders) deferred = frame;
         else render(frame, false);
     }
@@ -99,6 +101,7 @@ public final class WorldEffectRender {
             boolean depthWrite = GL11.glGetBoolean(GL11.GL_DEPTH_WRITEMASK);
             boolean blend = GL11.glIsEnabled(GL11.GL_BLEND);
             boolean cull = GL11.glIsEnabled(GL11.GL_CULL_FACE);
+            boolean scissor = GL11.glIsEnabled(GL11.GL_SCISSOR_TEST);
             int face = GL11.glGetInteger(GL11.GL_CULL_FACE_MODE);
             int blendRgb = GL11.glGetInteger(GL20.GL_BLEND_EQUATION_RGB);
             int blendAlpha = GL11.glGetInteger(GL20.GL_BLEND_EQUATION_ALPHA);
@@ -111,17 +114,15 @@ public final class WorldEffectRender {
             int texture0 = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
 
             try {
-                int sceneDepth = shaders ? ShaderModCompat.getIrisDepthTexture() : -1;
-                if (sceneDepth == main.getDepthTextureId()) sceneDepth = -1;
-                if (sceneDepth <= 0 && (frame.energy() || frame.reflect() || frame.beam() || frame.explosion())) {
-                    sceneDepth = VolumetricDepthHelper.copySceneDepth(main, main);
-                }
+                if (scissor) RenderSystem.disableScissor();
+                int sceneDepth = resolveSceneDepth(frame, main, shaders);
                 main.bindWrite(true);
                 RenderSystem.colorMask(true, true, true, true);
                 if (frame.energy()) EnergyWaveVisualManager.render(frame, main, sceneDepth);
                 if (frame.reflect()) ReflectShieldVisualManager.render(frame, main, sceneDepth);
                 if (frame.beam()) DroneBeamVisualManager.render(frame, main, sceneDepth);
                 if (frame.explosion()) SimulatedExplosionFXRenderer.render(frame, main, sceneDepth);
+                if (frame.glaucus()) GlaucusVfxVolumetricRenderer.render(frame, main, sceneDepth);
                 if (frame.trails()) DroneBulletTrailManager.render(frame, main, shaders ? sceneDepth : -1);
             } finally {
                 GlStateManager._glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, read);
@@ -135,11 +136,33 @@ public final class WorldEffectRender {
                 if (depth) RenderSystem.enableDepthTest(); else RenderSystem.disableDepthTest();
                 GL11.glCullFace(face);
                 if (cull) RenderSystem.enableCull(); else RenderSystem.disableCull();
+                if (scissor) GlStateManager._enableScissorTest(); else RenderSystem.disableScissor();
                 GL20.glBlendEquationSeparate(blendRgb, blendAlpha);
                 GlStateManager._blendFuncSeparate(sourceRgb, destRgb, sourceAlpha, destAlpha);
                 if (blend) RenderSystem.enableBlend(); else RenderSystem.disableBlend();
             }
         }
+    }
+
+    private static int resolveSceneDepth(Frame frame, RenderTarget main, boolean shaders) {
+        int sceneDepth = -1;
+        if (shaders) {
+            int mainDepth = main.getDepthTextureId();
+            // 优先使用 Iris/Oculus 的独立 depthtex2（不含手持，与 1.21.1 对齐），避免与主 FBO 产生反馈循环
+            int noHand = ShaderModCompat.getIrisNoHandDepthTexture();
+            if (noHand > 0 && noHand != mainDepth) {
+                sceneDepth = noHand;
+            } else {
+                int irisDepth = ShaderModCompat.getIrisDepthTexture();
+                if (irisDepth > 0 && irisDepth != mainDepth) {
+                    sceneDepth = irisDepth;
+                }
+            }
+        }
+        if (sceneDepth <= 0 && (frame.energy() || frame.reflect() || frame.beam() || frame.explosion() || frame.glaucus())) {
+            sceneDepth = VolumetricDepthHelper.copySceneDepth(main, main);
+        }
+        return sceneDepth;
     }
 
     public static void setupShader(ShaderInstance shader, Frame frame, RenderTarget target, int depthTexture) {
@@ -186,6 +209,6 @@ public final class WorldEffectRender {
     }
 
     public record Frame(Matrix4f projection, Matrix4f view, Vec3 camera, Vec3 right, Vec3 up,
-                        long time, float partialTick, boolean energy, boolean reflect, boolean trails, boolean beam, boolean explosion,
+                        long time, float partialTick, boolean energy, boolean reflect, boolean trails, boolean beam, boolean explosion, boolean glaucus,
                         Frustum frustum, long nowNanos) {}
 }

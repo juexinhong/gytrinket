@@ -1,8 +1,8 @@
 package com.gytrinket.gytrinket.core.damage;
-import com.gytrinket.gytrinket.core.defs.DefsQueries;
 
 import com.gytrinket.gytrinket.config.Config;
 import com.gytrinket.gytrinket.core.defs.DefsManager;
+import com.gytrinket.gytrinket.core.defs.DefsQueries;
 import com.gytrinket.gytrinket.core.shield.ShieldInstance;
 import com.gytrinket.gytrinket.core.shield.ShieldManager;
 import com.gytrinket.gytrinket.core.shield.type.ShieldTypeManager;
@@ -40,7 +40,10 @@ public class ShieldHandler implements DamageHandler {
         UUID shieldOwnerUUID = shieldOwner.getUUID();
         LivingEntity attackedEntity = context.getAttackedEntity();
 
-        if (InvincibilityMarkerManager.hasMarker(attackedEntity)) {
+        boolean isSilentGlaucusDamage = ModDamageTypes.is(context.getSource(), ModDamageTypes.GLAUCUS_AOE_DAMAGE)
+                || ModDamageTypes.is(context.getSource(), ModDamageTypes.GLAUCUS_DART_DAMAGE);
+
+        if (!isSilentGlaucusDamage && InvincibilityMarkerManager.hasMarker(attackedEntity)) {
             context.setCanceled(true);
             return;
         }
@@ -109,12 +112,13 @@ public class ShieldHandler implements DamageHandler {
             }
         }
 
+        context.recordShieldDamage(oldTotal - ShieldManager.getCurrentShield(shieldOwnerUUID));
         ShieldManager.afterInstanceMutation(shieldOwnerUUID, oldTotal);
 
         if (remaining <= 0) {
             context.setCanceled(true);
             // 当承受护盾自伤或协议护盾自伤时，不施加无敌标记
-            if (!isShieldSelfDamage) {
+            if (!isShieldSelfDamage && !isSilentGlaucusDamage) {
                 InvincibilityMarkerManager.addMarker(attackedEntity, Config.SHIELD_BLOCK_INVULNERABLE_TICKS.get());
             }
         } else if (allHitPierce) {
@@ -124,7 +128,7 @@ public class ShieldHandler implements DamageHandler {
             context.setCurrentDamage((float) remaining);
         } else {
             context.setCanceled(true);
-            if (!isShieldSelfDamage) {
+            if (!isShieldSelfDamage && !isSilentGlaucusDamage) {
                 InvincibilityMarkerManager.addMarker(attackedEntity, Config.SHIELD_BLOCK_INVULNERABLE_TICKS.get());
             }
         }
@@ -134,7 +138,7 @@ public class ShieldHandler implements DamageHandler {
         }
 
         // 播放护盾受击音效
-        if (!isShieldSelfDamage) {
+        if (!isShieldSelfDamage && !isSilentGlaucusDamage) {
             playShieldHitSound(attackedEntity);
         }
     }

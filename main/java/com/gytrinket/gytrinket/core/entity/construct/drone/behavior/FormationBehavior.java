@@ -6,9 +6,11 @@ import com.gytrinket.gytrinket.core.entity.construct.drone.DroneArrayParams;
 import com.gytrinket.gytrinket.core.entity.construct.drone.DroneConstructEntity;
 import com.gytrinket.gytrinket.core.entity.construct.drone.DroneBeamManager;
 import com.gytrinket.gytrinket.core.entity.construct.drone.DroneConstructTypes;
-import com.gytrinket.gytrinket.core.entity.construct.drone.ModEntities;
+import com.gytrinket.gytrinket.core.entity.construct.HostileTargetManager;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
@@ -206,12 +208,14 @@ public class FormationBehavior implements IDroneBehavior {
         );
 
         List<LivingEntity> targets = drone.getLevel().getEntitiesOfClass(LivingEntity.class, searchAABB);
+        HostileTargetManager.includeMarkedTargets(drone.getLevel(), owner.getUUID(), targets,
+                target -> owner instanceof Player player && HostileTargetManager.shouldAttackPlayer(target, player));
         List<LivingEntity> validTargets = new ArrayList<>();
 
         for (LivingEntity target : targets) {
             if (target == owner) continue;
             if (target.isDeadOrDying()) continue;
-            if (target instanceof net.minecraft.world.entity.player.Player && !((net.minecraft.world.entity.player.Player) target).isCreative()) {
+            if (target instanceof Player player && !player.isCreative()) {
                 continue;
             }
             if (target instanceof DroneConstructEntity droneEntity) {
@@ -380,6 +384,7 @@ public class FormationBehavior implements IDroneBehavior {
 
             if (level instanceof net.minecraft.server.level.ServerLevel serverLevel) {
                 DroneBeamManager.fireBeam(serverLevel, drone, pos, direction, beamDamage, ownerUUID);
+            drone.triggerAttackAnimation();
             }
         }
     }

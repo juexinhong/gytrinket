@@ -22,6 +22,8 @@ public class DamageContext {
     private float currentDamage;
 
     private boolean canceled;
+    private double shieldDamageTaken;
+    private double protocolHealthDamageTaken;
 
     public DamageContext(DamageSource source, @Nullable LivingEntity attacker, Player player, float originalDamage) {
         this.source = source;
@@ -84,6 +86,22 @@ public class DamageContext {
         this.canceled = canceled;
     }
 
+    public void recordShieldDamage(double amount) {
+        shieldDamageTaken += Math.max(0.0, amount);
+    }
+
+    public void recordProtocolHealthDamage(double amount) {
+        protocolHealthDamageTaken += Math.max(0.0, amount);
+    }
+
+    public double getShieldDamageTaken() {
+        return shieldDamageTaken;
+    }
+
+    public double getProtocolHealthDamageTaken() {
+        return protocolHealthDamageTaken;
+    }
+
     public boolean isShieldTransferred() {
         return attackedEntity != shieldOwner;
     }
@@ -123,5 +141,12 @@ public class DamageContext {
      */
     public boolean isProtocolSelfDamage() {
         return isDamageType(ModDamageTypes.PROTOCOL_PLAYER_SELF_DAMAGE) || isDamageType(ModDamageTypes.PROTOCOL_SHIELD_SELF_DAMAGE);
+    }
+
+    /**
+     * 判断是否为构造体自伤类型（CONSTRUCT_SELF_DAMAGE，如炮台持续流失、炉心融解）
+     */
+    public boolean isConstructSelfDamage() {
+        return isDamageType(ModDamageTypes.CONSTRUCT_SELF_DAMAGE);
     }
 }

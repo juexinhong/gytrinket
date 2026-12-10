@@ -40,7 +40,7 @@ public final class PlayerTickDispatcher {
         endHandlers = new Handler[]{
                 com.gytrinket.gytrinket.core.attack_cooldown.AttackCooldownEfficiencyModifier::onPlayerTick,
                 com.gytrinket.gytrinket.core.attack_mode.AttackSpeedPenaltyManager::onPlayerTick,
-                com.gytrinket.gytrinket.core.attack_mode.AttackModeManager::onPlayerTick,
+                com.gytrinket.gytrinket.core.attack_mode.AttackModeManager::onAssaultTick,
                 com.gytrinket.gytrinket.core.attack_mode.burst_fire.BurstFireManager::onPlayerTick,
                 com.gytrinket.gytrinket.core.attack_mode.burst_fire.ProjectileBurstManager::onPlayerTick,
                 com.gytrinket.gytrinket.core.attack_mode.charged_attack.ChargedAttackManager::onPlayerTick,
@@ -53,7 +53,8 @@ public final class PlayerTickDispatcher {
                 com.gytrinket.gytrinket.core.shield.cooldown.ShieldCooldownManager::onPlayerTick,
                 com.gytrinket.gytrinket.core.shield.NaturalRecoveryManager::onPlayerTick,
                 com.gytrinket.gytrinket.core.special_effect.weaponized_shield.WeaponizedShieldManager::onPlayerTick,
-                com.gytrinket.gytrinket.core.world.IslandTeleporter::onPlayerTick
+                com.gytrinket.gytrinket.core.world.IslandTeleporter::onPlayerTick,
+                com.gytrinket.gytrinket.core.attack_mode.AttackModeManager::onAttackTickFinished
         };
         MinecraftForge.EVENT_BUS.register(PlayerTickDispatcher.class);
         com.gytrinket.gytrinket.gytrinket.LOGGER.info(

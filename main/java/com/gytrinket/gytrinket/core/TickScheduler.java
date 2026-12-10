@@ -7,6 +7,7 @@ import com.gytrinket.gytrinket.core.entity.construct.drone.CommanderManager;
 import com.gytrinket.gytrinket.core.entity.construct.drone.behavior.FormationBehavior;
 import com.gytrinket.gytrinket.core.entity.construct.wingman.WingmanManager;
 import com.gytrinket.gytrinket.core.entity.construct.swarm.SwarmManager;
+import com.gytrinket.gytrinket.core.entity.construct.turret.TurretManager;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.MinecraftServer;
 import net.minecraftforge.event.TickEvent;
@@ -77,7 +78,10 @@ public class TickScheduler {
                         // 4. 驱动蜂群实例构建循环（每实例物品独立构建，参数为物品级）
                         SwarmManager.getInstance().tickBuilds(player);
 
-                        // 5. 指挥官任命逻辑
+                        // 5. 驱动炮台实例构建循环（每实例物品独立构建，参数为物品级）
+                        TurretManager.getInstance().tickBuilds(player);
+
+                        // 6. 指挥官任命逻辑
                         CommanderManager.getInstance().tick(player);
                     }
                 }

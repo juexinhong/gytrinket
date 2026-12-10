@@ -1,13 +1,13 @@
 package com.gytrinket.gytrinket.core.entity.construct.drone.behavior;
 
-import com.gytrinket.gytrinket.config.Config;
-import com.gytrinket.gytrinket.core.defs.MechanicValueDefs;
 import com.gytrinket.gytrinket.core.entity.construct.ConstructGroupCache;
+import com.gytrinket.gytrinket.core.entity.construct.ConstructManager;
 import com.gytrinket.gytrinket.core.entity.construct.drone.DroneArrayType;
 import com.gytrinket.gytrinket.core.entity.construct.drone.DroneArrayParams;
 import com.gytrinket.gytrinket.core.entity.construct.drone.DroneBullet;
 import com.gytrinket.gytrinket.core.entity.construct.drone.DroneConstructEntity;
 import com.gytrinket.gytrinket.core.entity.construct.drone.DroneConstructTypes;
+import com.gytrinket.gytrinket.core.entity.construct.HostileTargetManager;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.ai.attributes.Attributes;
@@ -18,152 +18,42 @@ import java.util.*;
 
 import org.jetbrains.annotations.Nullable;
 
-/**
- * 追击阵列行为处理器
- * <p>
- * 追击阵列的无人机具有以下特性：
- * - 20格索敌范围和20格攻击范围
- * - 优先攻击距离玩家6格范围内的敌人（优先攻击目标）
- * - 有目标时：根据距离执行追击/接近/悬停/远离，高度保持在目标身高的50%-70%
- * - 无目标时：跟随玩家并保持在玩家头上1格的位置
- * - 无人机之间使用Boid鸟群算法保持适当间距（不会太挤也不会太松）
- */
+/** 追击阵列靠近目标侧翼，待机时在玩家后上方分排跟随。 */
 public class PursuitBehavior implements IDroneBehavior {
-    /** 基础移动速度（格/刻），7格/秒 = 0.35格/刻 */
-    private static final float MOVE_SPEED = 0.3f;
-    /** 远离速度（用于近距离撤离），3格/秒 = 0.15格/刻 */
-    private static final float LEAVE_SPEED = 0.1f;
-    /** 待机跟随触发距离 */
-    private static final float STANDBY_RANGE = 8.0f;
-    /** 优先攻击目标检测范围（玩家周围） */
-    private static final float PRIORITY_RANGE = 6.0f;
-    /** 高度调整速度（格/刻） */
-    private static final float HEIGHT_ADJUST_SPEED = 0.1f;
-    private static final long PRIORITY_TARGET_DURATION = 60L;
-    /** 目标记忆持续时间（tick），3秒=60tick */
+    private static final double MOVE_SPEED = 0.30D;
+    private static final float PRIORITY_RANGE = 6.0F;
+    private static final int TARGET_REFRESH_INTERVAL = 4;
     private static final long TARGET_MEMORY_DURATION = 60L;
+    /** 追击阵列默认索敌范围（格） */
+    public static final float DEFAULT_PURSUIT_TARGET_RANGE = 30.0F;
+    /** 追击阵列强制召回/传送距离（格）：超出此距离立即召回至玩家身旁待机位 */
+    public static final double FORCE_RECALL_DISTANCE = 45.0D;
+    private static final double FORCE_RECALL_DISTANCE_SQUARED = FORCE_RECALL_DISTANCE * FORCE_RECALL_DISTANCE;
 
-    // Boid参数
-    private static final double BOID_COMFORT_RANGE = 2.0;        // 舒适区：此距离内不产生力，避免振荡
-    private static final double BOID_SEPARATION_RANGE = 3.0;    // 分离检测外边界
-    private static final double BOID_SEPARATION_STRENGTH = 0.06;
-    private static final double BOID_COHESION_RANGE = 8.0;      // 聚合检测外边界
-    private static final double BOID_COHESION_STRENGTH = 0.015;
-    private static final double BOID_ALIGNMENT_RANGE = 5.0;
-    private static final double BOID_ALIGNMENT_STRENGTH = 0.02;
-    private static final double VELOCITY_DAMPING = 0.8;          // 速度阻尼：每tick保留80%速度，防止过冲
+    private final Map<Entity, TargetMemory> targets = new WeakHashMap<>();
+    /** 每位玩家共享的追击待机索敌结果：待机追击无人机统一以玩家为中心检查一次并传递给全部待机无人机 */
+    private final Map<LivingEntity, SharedStandbyScan> standbyScans = new WeakHashMap<>();
 
-    /** 存储每个玩家的优先攻击目标信息 */
-    private final Map<UUID, PriorityTargetInfo> priorityTargetMap = new HashMap<>();
+    public record TargetMemory(LivingEntity target, long expiresAt, boolean attackable) {}
 
-    /** 存储每个无人机的目标记忆，避免索敌边缘抖动 */
-    private final Map<UUID, TargetMemory> targetMemoryMap = new HashMap<>();
+    private record SharedStandbyScan(Level level, long scanTick, float range, @Nullable LivingEntity target) {}
 
-    /**
-     * 获取无人机的记忆目标（用于转向逻辑）
-     * 即使目标离开攻击范围，记忆仍有效时返回该目标
-     */
+    public static boolean shouldForceRecall(double distanceSquared) {
+        return distanceSquared > FORCE_RECALL_DISTANCE_SQUARED;
+    }
+
     @Nullable
-    public LivingEntity getMemoryTarget(Entity drone) {
-        TargetMemory memory = targetMemoryMap.get(drone.getUUID());
-        if (memory != null && memory.endTick > drone.getLevel().getGameTime() && memory.target.isAlive()) {
-            return memory.target;
+    public TargetMemory getTrackedTarget(Entity drone) {
+        TargetMemory memory = targets.get(drone);
+        if (memory == null) {
+            return null;
         }
-        return null;
-    }
-
-    /**
-     * 目标记忆内部类
-     * 当目标离开索敌范围后，保留3秒记忆，避免追击/待机频繁切换
-     */
-    private static class TargetMemory {
-        LivingEntity target;
-        long endTick;
-
-        TargetMemory(LivingEntity target, long endTick) {
-            this.target = target;
-            this.endTick = endTick;
+        if (!memory.target().isAlive() || memory.target().getLevel() != drone.getLevel()
+                || memory.expiresAt() <= drone.getLevel().getGameTime()) {
+            targets.remove(drone);
+            return null;
         }
-    }
-
-    /**
-     * 优先攻击目标信息内部类
-     */
-    private static class PriorityTargetInfo {
-        /** 目标实体 */
-        LivingEntity target;
-        /** 目标有效期结束时刻 */
-        long endTick;
-
-        PriorityTargetInfo(LivingEntity target, long endTick) {
-            this.target = target;
-            this.endTick = endTick;
-        }
-    }
-
-    /**
-     * 收集同一玩家的其他无人机位置和速度信息
-     */
-    private void collectNeighborData(Entity drone, LivingEntity owner,
-                                      List<Vec3> neighborPositions, List<Vec3> neighborVelocities) {
-        ConstructGroupCache.NeighborData neighborData = ConstructGroupCache.getInstance().getNeighborData(
-            owner.getUUID(), DroneConstructTypes.DRONE, drone.getUUID(), drone.getLevel(), drone.position());
-        neighborPositions.addAll(neighborData.positions);
-        neighborVelocities.addAll(neighborData.velocities);
-    }
-
-    /**
-     * 仅计算Boid集群力（分离+聚合+对齐），不包含seek
-     * seek由原有移动逻辑处理
-     */
-    private Vec3 calculateBoidFlockForce(Entity drone, LivingEntity owner) {
-        List<Vec3> neighborPositions = new ArrayList<>();
-        List<Vec3> neighborVelocities = new ArrayList<>();
-        collectNeighborData(drone, owner, neighborPositions, neighborVelocities);
-
-        Vec3 dronePos = drone.position();
-        Vec3 droneVelocity = drone.getDeltaMovement();
-
-        Vec3 separation = BoidCalculator.separation(dronePos, neighborPositions, BOID_COMFORT_RANGE, BOID_SEPARATION_RANGE, BOID_SEPARATION_STRENGTH);
-        Vec3 cohesion = BoidCalculator.cohesion(dronePos, neighborPositions, BOID_COMFORT_RANGE, BOID_COHESION_RANGE, BOID_COHESION_STRENGTH);
-        Vec3 alignment = BoidCalculator.alignment(droneVelocity, neighborVelocities, BOID_ALIGNMENT_RANGE, BOID_ALIGNMENT_STRENGTH);
-
-        return separation.add(cohesion).add(alignment);
-    }
-
-    private static List<List<Vec3>> clusterPositions(List<Vec3> positions, double threshold) {
-        List<List<Vec3>> clusters = new ArrayList<>();
-        int[] parent = new int[positions.size()];
-        for (int i = 0; i < parent.length; i++) {
-            parent[i] = i;
-        }
-        for (int i = 0; i < positions.size(); i++) {
-            for (int j = i + 1; j < positions.size(); j++) {
-                double dist = positions.get(i).distanceTo(positions.get(j));
-                if (dist <= threshold) {
-                    int rootI = findRoot(parent, i);
-                    int rootJ = findRoot(parent, j);
-                    if (rootI != rootJ) {
-                        parent[rootI] = rootJ;
-                    }
-                }
-            }
-        }
-        Map<Integer, List<Vec3>> clusterMap = new HashMap<>();
-        for (int i = 0; i < positions.size(); i++) {
-            int root = findRoot(parent, i);
-            clusterMap.computeIfAbsent(root, k -> new ArrayList<>()).add(positions.get(i));
-        }
-        clusters.addAll(clusterMap.values());
-        return clusters;
-    }
-
-    private static int findRoot(int[] parent, int i) {
-        while (parent[i] != i) {
-            parent[i] = parent[parent[i]];
-            i = parent[i];
-        }
-        return i;
+        return memory;
     }
 
     @Override
@@ -171,10 +61,6 @@ public class PursuitBehavior implements IDroneBehavior {
         return Set.of(DroneArrayType.Tags.ARRAY, DroneArrayType.Tags.PURSUIT);
     }
 
-    /**
-     * 更新无人机位置
-     * 根据是否有攻击目标选择追击模式或待机模式
-     */
     @Override
     public Vec3 updatePosition(Entity drone, LivingEntity owner, float orbitAngle, float deltaTime) {
         Level level = drone.getLevel();
@@ -182,318 +68,139 @@ public class PursuitBehavior implements IDroneBehavior {
             return drone.position();
         }
 
-        LivingEntity target = findTarget(drone, owner);
-        LivingEntity priorityTarget = findPriorityTarget(drone, owner);
+        ConstructGroupCache cache = ConstructGroupCache.getInstance();
+        PursuitFlight.Member flight = cache.getPursuitFlight(owner, drone);
+        Vec3 followDestination = owner.position().add(flight.slot().followOffset(flight.heading()));
 
-        if (target != null) {
-            return pursuitMovement(drone, owner, target, priorityTarget, deltaTime);
-        } else {
-            return standbyMovement(drone, owner, deltaTime);
-        }
-    }
-
-    /**
-     * 在无人机周围搜索最近的敌人目标
-     * 带目标记忆：目标离开索敌范围后保留3秒，避免追击/待机频繁切换
-     */
-    private LivingEntity findTarget(Entity drone, LivingEntity owner) {
-        Level level = drone.getLevel();
-        long currentTick = level.getGameTime();
-        UUID droneUUID = drone.getUUID();
-
-        // 使用共享缓存索敌（有效索敌范围 = 基础索敌范围 × 追击阵列索敌范围倍率）
-        float searchRange = drone instanceof DroneConstructEntity droneEntity
-                ? droneEntity.getEffectiveTargetRange(DroneArrayParams.SET_PURSUIT) : 20.0f;
-        LivingEntity cachedTarget = ConstructGroupCache.getInstance().findNearestTarget(
-            owner.getUUID(), owner, drone.position(), searchRange);
-
-        if (cachedTarget != null) {
-            // 更新或创建目标记忆
-            TargetMemory existing = targetMemoryMap.get(droneUUID);
-            if (existing != null && existing.target == cachedTarget) {
-                existing.endTick = currentTick + TARGET_MEMORY_DURATION;
-            } else {
-                targetMemoryMap.put(droneUUID, new TargetMemory(cachedTarget, currentTick + TARGET_MEMORY_DURATION));
-            }
-            return cachedTarget;
-        }
-
-        // 索敌范围内无目标，检查记忆
-        TargetMemory memory = targetMemoryMap.get(droneUUID);
-        if (memory != null) {
-            if (memory.endTick > currentTick && memory.target.isAlive()) {
-                return memory.target;
-            } else {
-                targetMemoryMap.remove(droneUUID);
-            }
-        }
-
-        return null;
-    }
-
-    /**
-     * 查找玩家附近的优先攻击目标
-     * 优先攻击目标有效期为3秒，重复检测到相同目标时刷新有效期
-     * 切换目标时会移除旧目标的记录
-     */
-    public LivingEntity findPriorityTarget(Entity drone, LivingEntity owner) {
-        Level level = drone.getLevel();
-        long currentTick = level.getGameTime();
-        UUID ownerUUID = owner.getUUID();
-
-        LivingEntity nearest = ConstructGroupCache.getInstance().findNearestTarget(
-            ownerUUID, owner, owner.position(), PRIORITY_RANGE);
-
-        if (nearest == null) {
-            priorityTargetMap.remove(ownerUUID);
-            return null;
-        }
-
-        PriorityTargetInfo existingInfo = priorityTargetMap.get(ownerUUID);
-        if (existingInfo != null) {
-            if (existingInfo.target == nearest) {
-                existingInfo.endTick = currentTick + PRIORITY_TARGET_DURATION;
-            } else {
-                priorityTargetMap.remove(ownerUUID);
-                priorityTargetMap.put(ownerUUID, new PriorityTargetInfo(nearest, currentTick + PRIORITY_TARGET_DURATION));
-            }
-        } else {
-            priorityTargetMap.put(ownerUUID, new PriorityTargetInfo(nearest, currentTick + PRIORITY_TARGET_DURATION));
-        }
-
-        PriorityTargetInfo info = priorityTargetMap.get(ownerUUID);
-        if (info != null && info.endTick > currentTick && info.target.isAlive()) {
-            return info.target;
-        } else {
-            priorityTargetMap.remove(ownerUUID);
-            return null;
-        }
-    }
-
-    /**
-     * 检查是否存在有效的优先攻击目标
-     */
-    public boolean hasPriorityTarget(Entity drone, LivingEntity owner) {
-        UUID ownerUUID = owner.getUUID();
-        PriorityTargetInfo info = priorityTargetMap.get(ownerUUID);
-
-        if (info == null) {
-            return false;
-        }
-
-        long currentTick = drone.getLevel().getGameTime();
-        if (info.endTick <= currentTick || !info.target.isAlive()) {
-            priorityTargetMap.remove(ownerUUID);
-            return false;
-        }
-
-        return true;
-    }
-
-    /**
-     * 追击模式移动逻辑
-     * 根据与目标的距离执行不同的移动策略：
-     * - 距离>6格：向自身朝向移动，速度随距离增加（每额外1格+10%）
-     * - 距离5-6格：以慢速接近目标
-     * - 距离3-5格：保持位置，仅调整高度
-     * - 距离<3格：以慢速离开目标
-     * 高度保持在目标身高的50%-70%之间
-     * 所有状态下都叠加Boid集群力（分离+聚合+对齐）
-     */
-    private Vec3 pursuitMovement(Entity drone, LivingEntity owner, LivingEntity target, LivingEntity priorityTarget, float deltaTime) {
-        LivingEntity actualTarget = (priorityTarget != null) ? priorityTarget : target;
-
-        Vec3 dronePos = drone.position();
-        Vec3 targetPos = actualTarget.position();
-
-        double horizontalDist = Math.sqrt(
-            Math.pow(dronePos.x - targetPos.x, 2) +
-            Math.pow(dronePos.z - targetPos.z, 2)
-        );
-
-        double speed = 0;
-        Vec3 direction = Vec3.ZERO;
-        float yaw = drone.getYRot() * (float) Math.PI / 180.0f;
-        // 阵列物品级移动速度倍率（独立乘区）
-        double moveSpeedMult = DroneArrayParams.getMoveSpeedMultiplier(owner.getServer(), owner.getUUID());
-
-        if (horizontalDist > 6.0) {
-            // 远距离：向朝向方向移动，速度随距离增加（每额外1格+10%）
-            float excessDistance = (float) (horizontalDist - 6.0);
-            float speedMultiplier = 1.0f + excessDistance * 0.10f;
-            speed = MOVE_SPEED * speedMultiplier * moveSpeedMult;
-            direction = new Vec3(-Math.sin(yaw), 0, Math.cos(yaw)).normalize();
-        } else if (horizontalDist > 5.0) {
-            // 中远距离：慢速接近目标
-            speed = LEAVE_SPEED;
-            Vec3 toTarget = targetPos.subtract(dronePos).normalize();
-            direction = new Vec3(toTarget.x, 0, toTarget.z).normalize();
-        } else if (horizontalDist > 3.0) {
-            // 理想距离：不水平移动，仅调整高度
-            speed = 0;
-            direction = Vec3.ZERO;
-        } else {
-            // 过近：慢速离开目标
-            speed = LEAVE_SPEED;
-            Vec3 awayDirection = dronePos.subtract(targetPos).normalize();
-            direction = new Vec3(awayDirection.x, 0, awayDirection.z).normalize();
-        }
-
-        // 高度调整逻辑 - 只要有目标就总是触发
-        // 目标高度范围为目标身高的50%-70%，在这个范围内不需要调整
-        double targetHeightMin = targetPos.y + actualTarget.getBbHeight() * 0.5;
-        double targetHeightMax = targetPos.y + actualTarget.getBbHeight() * 0.7;
-
-        Vec3 verticalDirection = Vec3.ZERO;
-
-        if (dronePos.y >= targetHeightMin && dronePos.y <= targetHeightMax) {
-            // 在目标范围内，不调整高度
-        } else if (dronePos.y > targetHeightMax) {
-            // 需要下降，速度与高度差距成正比，每1格差距提升50%速度
-            double heightDiff = dronePos.y - targetHeightMax;
-            double speedFactor = 1.0 + heightDiff * 0.5;
-            verticalDirection = new Vec3(0, -HEIGHT_ADJUST_SPEED * speedFactor, 0);
-        } else if (dronePos.y < targetHeightMin) {
-            // 需要上升，速度与高度差距成正比，每1格差距提升50%速度
-            double heightDiff = targetHeightMin - dronePos.y;
-            double speedFactor = 1.0 + heightDiff * 0.5;
-            verticalDirection = new Vec3(0, HEIGHT_ADJUST_SPEED * speedFactor, 0);
-        }
-
-        // 合并水平和垂直方向
-        Vec3 finalMovement = direction.scale(speed);
-        if (verticalDirection != Vec3.ZERO) {
-            finalMovement = finalMovement.add(verticalDirection);
-        }
-
-        // 叠加Boid集群力（仅分离+聚合+对齐，不包含seek）
-        Vec3 boidForce = calculateBoidFlockForce(drone, owner);
-        finalMovement = finalMovement.add(boidForce);
-
-        // 限制最大速度（上限同步乘阵列移速倍率，防修正后被截断）
-        double maxSpeed = MOVE_SPEED * 2.0 * moveSpeedMult;
-        double currentSpeed = finalMovement.length();
-        if (currentSpeed > maxSpeed) {
-            finalMovement = finalMovement.normalize().scale(maxSpeed);
-        }
-
-        // 速度阻尼：防止过冲振荡
-        finalMovement = finalMovement.scale(VELOCITY_DAMPING);
-
-        drone.setDeltaMovement(finalMovement);
-
-        return dronePos.add(finalMovement);
-    }
-
-    /**
-     * 待机模式移动逻辑
-     * 无目标时的行为：
-     * - 跟随玩家并保持在玩家头上1格的位置
-     * - 距离玩家>8格时向玩家方向移动，超过20格时立即传送回玩家
-     * - 叠加Boid集群力保证无人机之间不会太挤也不会太松
-     */
-    private Vec3 standbyMovement(Entity drone, LivingEntity owner, float deltaTime) {
-        Vec3 dronePos = drone.position();
-        Vec3 ownerPos = owner.position();
-        // 阵列物品级移动速度倍率（独立乘区）
-        double moveSpeedMult = DroneArrayParams.getMoveSpeedMultiplier(owner.getServer(), owner.getUUID());
-
-        // 目标位置：玩家头上3格
-        Vec3 standbyTarget = ownerPos.add(0, 3.0, 0);
-
-        double horizontalDist = Math.sqrt(
-            Math.pow(dronePos.x - ownerPos.x, 2) +
-            Math.pow(dronePos.z - ownerPos.z, 2)
-        );
-
-        // 超过20格直接传送回玩家
-        if (horizontalDist > 20.0) {
-            drone.teleportTo(ownerPos.x, ownerPos.y + 3.0, ownerPos.z);
+        // 强制召唤距离（45 格）：无论处于待机还是追击状态，超出 45 格即清除目标并强制召回至玩家待机位
+        if (shouldForceRecall(drone.distanceToSqr(owner.position()))) {
+            targets.remove(drone);
+            drone.teleportTo(followDestination.x, followDestination.y, followDestination.z);
+            drone.setDeltaMovement(Vec3.ZERO);
             return drone.position();
         }
 
-        Vec3 toOwner = new Vec3(ownerPos.x - dronePos.x, 0, ownerPos.z - dronePos.z);
-        Vec3 horizontalDir = toOwner.lengthSqr() > 0.001 ? toOwner.normalize() : Vec3.ZERO;
-
-        // 高度调整：向玩家头上1格靠拢
-        Vec3 verticalDir = Vec3.ZERO;
-        double heightDiff = standbyTarget.y - dronePos.y;
-        if (Math.abs(heightDiff) > 0.3) {
-            double heightSpeed = HEIGHT_ADJUST_SPEED * (1.0 + Math.abs(heightDiff) * 0.5);
-            verticalDir = new Vec3(0, Math.signum(heightDiff) * heightSpeed, 0);
+        TargetMemory memory = getTrackedTarget(drone);
+        if (memory == null) {
+            // 待机行为中的追击无人机：统一以玩家为中心检查一遍，并将结果传递给所有待机追击无人机
+            memory = refreshStandbyTargetShared(drone, owner, cache);
+        } else if ((drone.tickCount + drone.getId()) % TARGET_REFRESH_INTERVAL == 0) {
+            memory = refreshCombatTarget(drone, owner, cache, memory);
         }
 
-        Vec3 finalMovement = Vec3.ZERO;
+        Vec3 destination;
+        Vec3 anchorMotion;
+        double speed = MOVE_SPEED * DroneArrayParams.getMoveSpeedMultiplier(owner.getServer(), owner.getUUID());
+        if (drone instanceof DroneConstructEntity construct) {
+            speed *= construct.getMoveSpeedMultiplier();
+        }
 
-        if (horizontalDist > STANDBY_RANGE) {
-            // 使用共享Boid缓存获取无人机位置数据来做集群中心计算
-            ConstructGroupCache cache = ConstructGroupCache.getInstance();
-            ConstructGroupCache.CachedBoidSnapshot snapshot = cache.getBoidSnapshot(
-                owner.getUUID(), DroneConstructTypes.DRONE, drone.getLevel(), owner.position());
+        if (memory == null) {
+            destination = followDestination;
+            anchorMotion = flight.ownerMotion();
+            if (shouldForceRecall(drone.distanceToSqr(destination))) {
+                drone.teleportTo(destination.x, destination.y, destination.z);
+                drone.setDeltaMovement(Vec3.ZERO);
+                return drone.position();
+            }
+        } else {
+            LivingEntity target = memory.target();
+            Vec3 towardOwner = new Vec3(owner.getX() - target.getX(), 0.0D, owner.getZ() - target.getZ()).normalize();
+            if (towardOwner.lengthSqr() == 0.0D) {
+                towardOwner = flight.heading().scale(-1.0D);
+            }
+            double attackRange = drone instanceof DroneConstructEntity construct
+                    ? construct.getEffectiveAttackRange(DroneArrayParams.SET_PURSUIT) : 20.0D;
+            destination = target.position().add(flight.slot().attackOffset(towardOwner, target.getBbHeight(), attackRange));
+            anchorMotion = target.getDeltaMovement();
+        }
 
-            List<Vec3> movingPositions = new ArrayList<>();
-            movingPositions.add(dronePos);
-            for (Vec3 otherPos : snapshot.positions) {
-                double otherDist = Math.sqrt(
-                    Math.pow(otherPos.x - ownerPos.x, 2) +
-                    Math.pow(otherPos.z - ownerPos.z, 2)
-                );
-                if (otherDist > STANDBY_RANGE) {
-                    movingPositions.add(otherPos);
+        Vec3 movement = PursuitFlight.steer(drone.getDeltaMovement(), drone.position(), destination,
+                anchorMotion, flight.separation(), Math.max(0.0D, speed));
+        drone.setDeltaMovement(movement);
+        return drone.position().add(movement);
+    }
+
+    /**
+     * 待机追击无人机统一索敌：
+     * 每刷新周期以玩家位置为中心仅检查一遍（先 6 格高优目标，再 30 格追击索敌范围），
+     * 命中后立即广播并缓存传递给该玩家所有处于追击阵列的待机无人机。
+     */
+    @Nullable
+    private TargetMemory refreshStandbyTargetShared(Entity drone, LivingEntity owner, ConstructGroupCache cache) {
+        UUID ownerId = owner.getUUID();
+        Level level = owner.getLevel();
+        long currentTick = level.getGameTime();
+        float range = drone instanceof DroneConstructEntity construct
+                ? construct.getEffectiveTargetRange(DroneArrayParams.SET_PURSUIT) : DEFAULT_PURSUIT_TARGET_RANGE;
+
+        SharedStandbyScan cached = standbyScans.get(owner);
+        boolean cacheValid = cached != null
+                && cached.level() == level
+                && cached.range() >= range
+                && (currentTick - cached.scanTick()) >= 0L
+                && (currentTick - cached.scanTick()) < TARGET_REFRESH_INTERVAL
+                && (cached.target() == null || (cached.target().isAlive() && cached.target().getLevel() == level));
+
+        LivingEntity found;
+        if (cacheValid) {
+            found = cached.target();
+        } else {
+            // 先按完整索敌半径（30 格）预热一次共享快照，使 6 格高优检查与 30 格索敌合并为单次世界查询
+            cache.getTargetSnapshot(ownerId, owner, level, Math.max(range, PRIORITY_RANGE));
+            found = cache.findNearestTarget(ownerId, owner, owner.position(), PRIORITY_RANGE, false);
+            if (found == null) {
+                found = cache.findNearestTarget(ownerId, owner, owner.position(), range);
+            }
+            standbyScans.put(owner, new SharedStandbyScan(level, currentTick, range, found));
+
+            // 发现目标时立即传递给该玩家所有处于追击阵列的待机无人机
+            if (found != null) {
+                long expiresAt = currentTick + TARGET_MEMORY_DURATION;
+                TargetMemory sharedMemory = new TargetMemory(found, expiresAt, true);
+                Map<UUID, Entity> activeDrones = ConstructManager.getInstance()
+                        .getActiveConstructEntities(ownerId, DroneConstructTypes.DRONE);
+                for (Entity candidate : activeDrones.values()) {
+                    if (candidate instanceof DroneConstructEntity d
+                            && d.getLevel() == level
+                            && d.isAlive()
+                            && !d.isExploding()
+                            && d.isPursuitArray()
+                            && getTrackedTarget(d) == null) {
+                        targets.put(d, sharedMemory);
+                    }
                 }
             }
-
-            List<List<Vec3>> clusters = clusterPositions(movingPositions, 5.0);
-
-            List<Vec3> myCluster = null;
-            for (List<Vec3> cluster : clusters) {
-                if (cluster.contains(dronePos)) {
-                    myCluster = cluster;
-                    break;
-                }
-            }
-            if (myCluster == null) {
-                myCluster = Collections.singletonList(dronePos);
-            }
-
-            Vec3 groupCenter = Vec3.ZERO;
-            for (Vec3 pos : myCluster) {
-                groupCenter = groupCenter.add(pos);
-            }
-            groupCenter = groupCenter.scale(1.0 / myCluster.size());
-
-            Vec3 centerToOwner = new Vec3(ownerPos.x - groupCenter.x, 0, ownerPos.z - groupCenter.z);
-            Vec3 moveDir = centerToOwner.lengthSqr() > 0.001 ? centerToOwner.normalize() : horizontalDir;
-
-            double speedBoost = 1.0 + (horizontalDist - STANDBY_RANGE) * 0.2;
-            finalMovement = moveDir.scale(MOVE_SPEED * speedBoost * moveSpeedMult);
-        } else if (horizontalDist > 3.0) {
-            // 中距离：慢速靠近玩家
-            finalMovement = horizontalDir.scale(LEAVE_SPEED);
-        }
-        // 距离<=3格：不水平移动
-
-        if (verticalDir != Vec3.ZERO) {
-            finalMovement = finalMovement.add(verticalDir);
         }
 
-        // 叠加Boid集群力（仅分离+聚合+对齐，不包含seek）
-        Vec3 boidForce = calculateBoidFlockForce(drone, owner);
-        finalMovement = finalMovement.add(boidForce);
-
-        // 限制最大速度（上限同步乘阵列移速倍率，防修正后被截断）
-        double maxSpeed = MOVE_SPEED * 2.0 * moveSpeedMult;
-        double currentSpeed = finalMovement.length();
-        if (currentSpeed > maxSpeed) {
-            finalMovement = finalMovement.normalize().scale(maxSpeed);
+        if (found != null) {
+            TargetMemory acquired = new TargetMemory(found, currentTick + TARGET_MEMORY_DURATION, true);
+            targets.put(drone, acquired);
+            return acquired;
         }
+        return null;
+    }
 
-        // 速度阻尼：防止过冲振荡
-        finalMovement = finalMovement.scale(VELOCITY_DAMPING);
-
-        drone.setDeltaMovement(finalMovement);
-
-        return dronePos.add(finalMovement);
+    @Nullable
+    private TargetMemory refreshCombatTarget(Entity drone, LivingEntity owner, ConstructGroupCache cache,
+                                             @Nullable TargetMemory memory) {
+        UUID ownerId = owner.getUUID();
+        float range = drone instanceof DroneConstructEntity construct
+                ? construct.getEffectiveTargetRange(DroneArrayParams.SET_PURSUIT) : DEFAULT_PURSUIT_TARGET_RANGE;
+        LivingEntity target = cache.findNearestTarget(ownerId, owner, owner.position(), PRIORITY_RANGE, false);
+        if (target == null) {
+            target = cache.findNearestTarget(ownerId, owner, drone.position(), range);
+        }
+        if (target != null) {
+            TargetMemory acquired = new TargetMemory(target, drone.getLevel().getGameTime() + TARGET_MEMORY_DURATION, true);
+            targets.put(drone, acquired);
+            return acquired;
+        }
+        if (memory != null && memory.attackable()) {
+            memory = new TargetMemory(memory.target(), memory.expiresAt(), false);
+            targets.put(drone, memory);
+        }
+        return memory;
     }
 
     @Override
@@ -522,7 +229,7 @@ public class PursuitBehavior implements IDroneBehavior {
         // 二次防御判定：有效攻击范围（基础攻击范围 × 追击阵列攻击范围倍率）
         float attackRange = drone instanceof DroneConstructEntity droneEntity
                 ? droneEntity.getEffectiveAttackRange(DroneArrayParams.SET_PURSUIT) : 20.0f;
-        if (distance > attackRange) {
+        if (distance > attackRange && !HostileTargetManager.isMarkedBy(owner.getUUID(), target)) {
             return;
         }
 
@@ -559,12 +266,14 @@ public class PursuitBehavior implements IDroneBehavior {
             bullet.setPos(dronePos.x, dronePos.y + 0.4, dronePos.z);
             bullet.shoot(direction.x, direction.y, direction.z, 1.3f, 0.0f);
             drone.getLevel().addFreshEntity(bullet);
+            droneEntity.triggerAttackAnimation();
         }
     }
 
     @Override
     public float getAttackInterval() {
-        return (float) MechanicValueDefs.defaultValueOf("drone_module_items", "attack_interval", 0.5);
+        return (float) com.gytrinket.gytrinket.core.defs.MechanicValueDefs.defaultValueOf(
+                "drone_module_items", "attack_interval", 0.5);
     }
 
     @Override
@@ -572,4 +281,3 @@ public class PursuitBehavior implements IDroneBehavior {
         return false;
     }
 }
-

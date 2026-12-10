@@ -2,6 +2,7 @@ package com.gytrinket.gytrinket.event;
 
 import com.gytrinket.gytrinket.core.attribute.AttributeManager;
 import com.gytrinket.gytrinket.config.Config;
+import com.gytrinket.gytrinket.core.attack_mode.charged_attack.ChargedAttackManager;
 import com.gytrinket.gytrinket.core.shield.type.ShieldTypeManager;
 import com.gytrinket.gytrinket.gytrinket;
 import net.minecraft.server.level.ServerPlayer;
@@ -50,7 +51,7 @@ public class ProjectileDamageHandler {
 
     @SubscribeEvent
     public static void onEntityJoinLevel(EntityJoinLevelEvent event) {
-        if (event.getLevel().isClientSide()) {
+        if (event.getLevel().isClientSide() || event.loadedFromDisk()) {
             return;
         }
 
@@ -88,14 +89,15 @@ public class ProjectileDamageHandler {
         // 应用：底数加算 + 乘区乘算（与近战伤害加成逻辑一致）
         double newBaseDamage = (originalBaseDamage + attackDamageBase) * totalMultiplier;
 
-        // 叠加充能攻击增幅：右键释放的消退期内，按当前充能值增幅（基础伤害 × (1 + 充能值)）
-        double chargeValue = com.gytrinket.gytrinket.core.attack_mode.charged_attack.ChargedAttackManager
-                .getReleasingChargeValue(playerUUID);
+        // 叠加充能攻击释放期增幅：基础伤害 × (1 + 当前充能值)，公式与近战一致
+        // 消退期间归属玩家的箭矢类弹射物加入世界时按当前充能值增幅
+        double chargeValue = ChargedAttackManager.getReleasingChargeValue(playerUUID);
         if (chargeValue > 0) {
-            newBaseDamage *= (1.0 + chargeValue);
+            newBaseDamage *= ChargedAttackManager.computeDamageMultiplier(chargeValue);
 
-            // 长按右键充能释放：每点充能值提升10%箭矢速度
-            double speedMultiplier = 1.0 + chargeValue * 0.1;
+            // 长按右键充能释放：对齐新星漂移射弹速度加成（1 + 0.2 * storedCharge）
+            double speedMultiplier = 1.0 + chargeValue
+                    * ChargedAttackManager.ND_PROJECTILE_VELOCITY_PER_CHARGE;
             arrow.setDeltaMovement(arrow.getDeltaMovement().scale(speedMultiplier));
         }
 

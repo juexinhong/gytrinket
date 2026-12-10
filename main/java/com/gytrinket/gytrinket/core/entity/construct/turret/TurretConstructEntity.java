@@ -12,6 +12,7 @@ import com.gytrinket.gytrinket.core.entity.construct.drone.DroneBullet;
 import com.gytrinket.gytrinket.core.entity.construct.drone.ModEntities;
 import com.gytrinket.gytrinket.core.level.ModLevelManager;
 import com.gytrinket.gytrinket.core.sound.ModSounds;
+import com.gytrinket.shared.combat.TurretLineOfSight;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.syncher.EntityDataAccessor;
 import net.minecraft.network.syncher.EntityDataSerializers;
@@ -42,16 +43,18 @@ import javax.annotation.Nullable;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Objects;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Predicate;
 
 /**
  * 炮台构造体实体类
  * <p>
  * 仿照新星漂移（Nova Drift）炮台机制：
  * <ul>
- *   <li>高阶构造体，开启物理碰撞，受 1/10 重力影响（0.008 格/刻²）。便携炮台固定在原位，并推开接触的生物。</li>
+ *   <li>高阶构造体，开启物理碰撞，受完整重力影响。便携炮台只随重力下落，并推开归属者以外的接触生物。</li>
  *   <li>对立体空间内敌人索敌并高速射击（基础 6.5 发/秒，单发 0.35 伤害，基础生命 30）。</li>
  *   <li>俯仰角全向无限制（{@code [-90°, +90°]}），同时支持近距贴脸目标稳定命中。</li>
  *   <li>攻速封顶为每刻 2 发（左右炮管各每刻 1 发），超出射速上限的部分按 1:1 等价转化为子弹伤害倍率（不损失 DPS）。</li>
@@ -64,7 +67,8 @@ public class TurretConstructEntity extends AbstractConstructEntity {
     public static final float MAX_PITCH_DEGREES = TurretAimMath.MAX_PITCH_DEGREES;
 
     /** 炮台重力：原版重力（0.08 格/刻²）的 1/10 */
-    public static final double TURRET_GRAVITY = 0.008D;
+    public static final double TURRET_GRAVITY = 0.08D;
+    private static final double COLLISION_PUSH_MULTIPLIER = 0.5D;
 
     /** 基础偏航旋转速度（度/刻） */
     private static final float BASE_YAW_TURN_SPEED = 16.0F;
@@ -130,6 +134,10 @@ public class TurretConstructEntity extends AbstractConstructEntity {
     /** 物品级实例参数缓存（每 20 刻或属性/实例键变更时刷新，避免每刻重复查询 DefsManager） */
     private boolean instanceParamsCached = false;
     private float cachedAttackInterval = (float) TurretInstanceParams.DEFAULT_ATTACK_INTERVAL;
+    private static final int DEPLOYMENT_FALL_TICKS = 60;
+    private static final double DEPLOYMENT_FALL_SPEED = -1.0D;
+    private int deploymentFallTicks;
+    private double portableFallSpeed;
     private float cachedAttackRange = (float) TurretInstanceParams.DEFAULT_ATTACK_RANGE;
     private float cachedDegenPerSecond = (float) TurretInstanceParams.DEFAULT_DEGEN_PER_SECOND;
     private int cachedShotsPerBurst = TurretAimMath.DEFAULT_SHOTS_PER_BURST;
@@ -179,7 +187,7 @@ public class TurretConstructEntity extends AbstractConstructEntity {
                 // 炮台完全由自身索敌逻辑控制偏航与俯仰
             }
         };
-        // 炮台开启物理碰撞与重力（实际重力由 Attributes.GRAVITY = 0.008 即 1/10 原版重力控制）
+        // 炮台开启物理碰撞与原版重力
         this.noPhysics = false;
         this.setNoGravity(false);
         this.baseMaxHealth = MechanicValueDefs.defaultValueOf(
@@ -225,6 +233,12 @@ public class TurretConstructEntity extends AbstractConstructEntity {
         return this.entityData.get(DATA_PORTABLE);
     }
 
+    private double redstoneEnergy;
+    private int lastComparatorOutput;
+    @Nullable
+    private Vec3 lastComparatorPosition;
+
+
     public void setPortable(boolean portable) {
         boolean prev = this.entityData.get(DATA_PORTABLE);
         if (prev != portable) {
@@ -234,9 +248,48 @@ public class TurretConstructEntity extends AbstractConstructEntity {
             }
         }
         if (portable) {
-            this.setNoGravity(true);
             this.setDeltaMovement(Vec3.ZERO);
             this.setPersistenceRequired();
+        } else {
+            this.redstoneEnergy = 0.0D;
+        }
+    }
+
+    public double getRedstoneEnergy() {
+        return this.redstoneEnergy;
+    }
+
+    public void setRedstoneEnergy(double energy) {
+        this.redstoneEnergy = this.isPortable() && Double.isFinite(energy)
+                ? Mth.clamp(energy, 0.0D, PortableTurretRedstone.CAPACITY) : 0.0D;
+    }
+
+    private void repairWithRedstone() {
+        float health = this.getHealth();
+        if (this.redstoneEnergy <= 0.0D || health >= this.getMaxHealth()) {
+            return;
+        }
+        double budget = Math.min(this.redstoneEnergy, 1.0D + this.redstoneEnergy * 0.01D);
+        this.heal((float) Math.min(budget, this.getMaxHealth() - health));
+        double restored = Math.max(0.0D, (double) this.getHealth() - health);
+        this.setRedstoneEnergy(this.redstoneEnergy - restored);
+    }
+
+    private void updateRedstoneComparators(int output) {
+        Vec3 position = output > 0 ? this.position() : null;
+        Vec3 previousPosition = this.lastComparatorPosition;
+        boolean moved = !Objects.equals(position, previousPosition);
+        if (!moved && output == this.lastComparatorOutput) {
+            return;
+        }
+
+        this.lastComparatorPosition = position;
+        this.lastComparatorOutput = output;
+        if (moved && previousPosition != null) {
+            PortableTurretRedstone.notifyComparators(this.getLevel(), previousPosition);
+        }
+        if (position != null) {
+            PortableTurretRedstone.notifyComparators(this.getLevel(), position);
         }
     }
 
@@ -487,7 +540,7 @@ public class TurretConstructEntity extends AbstractConstructEntity {
         return TurretAimMath.clampDirectionPitch(direction);
     }
 
-    private Vec3 getMuzzlePivot() {
+    Vec3 getMuzzlePivot() {
         // 严格对齐模型耳轴俯仰枢轴高度（9.6 px × 0.9 / 16 × scale = 0.54 × scale）
         return this.position().add(0.0D, TurretAimMath.computePivotHeight(this.getScale()), 0.0D);
     }
@@ -497,29 +550,38 @@ public class TurretConstructEntity extends AbstractConstructEntity {
     }
 
     @Nullable
-    private Vec3 resolveTargetAimPoint(Vec3 pivot, LivingEntity target) {
+    Vec3 resolveTargetAimPoint(Vec3 pivot, LivingEntity target) {
         return TurretAimMath.selectReachableAimPoint(pivot, target.getBoundingBox(), getCloseOverlapMargin());
     }
 
-    // ===== 物理移动（真实方块碰撞 + 1/10 重力 + 新星漂移式水平惯性阻尼） =====
+    // ===== 物理移动 =====
+
+    public void startDeploymentFall() {
+        this.deploymentFallTicks = DEPLOYMENT_FALL_TICKS;
+    }
 
     @Override
     public void travel(Vec3 travelVector) {
-        if (this.isPortable()) {
-            this.setDeltaMovement(Vec3.ZERO);
-            return;
-        }
         if (!this.isEffectiveAi() && !this.isControlledByLocalInstance()) {
             return;
         }
-        Vec3 vel = this.getDeltaMovement();
-
-        // 1/10 重力影响（由 Attributes.GRAVITY = 0.008 提供）
-        if (!this.isNoGravity()) {
-            vel = vel.add(0.0D, -TURRET_GRAVITY, 0.0D);
+        boolean deploying = this.deploymentFallTicks > 0;
+        if (deploying) {
+            this.deploymentFallTicks--;
+        }
+        double gravity = this.isNoGravity() ? 0.0D : TURRET_GRAVITY;
+        if (this.isPortable()) {
+            // 只有本方法能移动便携炮台，外部位移和速度均不会影响下落。
+            double downward = deploying ? DEPLOYMENT_FALL_SPEED : this.portableFallSpeed - gravity;
+            super.move(MoverType.SELF, new Vec3(0.0D, downward, 0.0D));
+            this.portableFallSpeed = deploying || this.isOnGround() ? 0.0D : downward * VERTICAL_AIR_DRAG;
+            return;
         }
 
-        // 执行原版真实物理碰撞移动（noPhysics = false），防止与方块重叠
+        Vec3 motion = this.getDeltaMovement();
+        double verticalSpeed = deploying ? DEPLOYMENT_FALL_SPEED : motion.y - gravity;
+        Vec3 vel = new Vec3(motion.x, verticalSpeed, motion.z);
+        this.setDeltaMovement(vel);
         this.move(MoverType.SELF, vel);
 
         Vec3 post = this.getDeltaMovement();
@@ -531,13 +593,13 @@ public class TurretConstructEntity extends AbstractConstructEntity {
             nz = 0.0D;
         }
         // 垂直方向着地清零，空中保留轻柔空气阻力
-        double ny = (this.isOnGround() && post.y < 0.0D) ? 0.0D : post.y * VERTICAL_AIR_DRAG;
+        double ny = (deploying || (this.isOnGround() && post.y < 0.0D)) ? 0.0D : post.y * VERTICAL_AIR_DRAG;
         this.setDeltaMovement(nx, ny, nz);
     }
 
     @Override
     public boolean causeFallDamage(float fallDistance, float multiplier, DamageSource source) {
-        // 炮台低重力着陆不受到摔落伤害
+        // 炮台着陆不受到摔落伤害
         return false;
     }
 
@@ -545,10 +607,9 @@ public class TurretConstructEntity extends AbstractConstructEntity {
 
     @Override
     public void tick() {
-        // 确保持续处于物理碰撞开启状态；便携炮台始终免疫重力并锁定零速度
         this.noPhysics = false;
+        this.setNoGravity(false);
         if (this.isPortable()) {
-            this.setNoGravity(true);
             this.setDeltaMovement(Vec3.ZERO);
         }
         super.tick();
@@ -576,6 +637,7 @@ public class TurretConstructEntity extends AbstractConstructEntity {
 
         // 死亡动画期间（含 deathTime > 0 / isDeadOrDying）严格禁止索敌与攻击
         if (!this.isAlive() || this.isDeadOrDying() || this.deathTime > 0) {
+            updateRedstoneComparators(0);
             clearCombatState();
             return;
         }
@@ -584,6 +646,7 @@ public class TurretConstructEntity extends AbstractConstructEntity {
             refreshCachedInstanceParams();
             if (this.isPortable()) {
                 PortableTurretManager.register(this);
+                repairWithRedstone();
                 UUID ownerUuid = this.getOwnerUUID();
                 if (ownerUuid != null) {
                     setVariantFlags(TurretVariantManager.getVariantFlags(ownerUuid));
@@ -595,6 +658,7 @@ public class TurretConstructEntity extends AbstractConstructEntity {
         } else if (!this.instanceParamsCached) {
             refreshCachedInstanceParams();
         }
+        updateRedstoneComparators(this.isPortable() ? PortableTurretRedstone.comparatorOutput(this.redstoneEnergy) : 0);
 
         // 新星漂移炮台机制：持续生命流失（便携炮台免疫所有构造体自伤，跳过被动流失）
         if (!this.isPortable() && this.tickCount > 0 && this.tickCount % DEGEN_INTERVAL_TICKS == 0) {
@@ -833,35 +897,31 @@ public class TurretConstructEntity extends AbstractConstructEntity {
         UUID ownerUuid = this.getOwnerUUID();
         Player ownerPlayer = owner instanceof Player p ? p : null;
 
+        Predicate<LivingEntity> canTarget = target -> isBasicValidTurretCandidate(target, owner, ownerPlayer, ownerUuid);
         boolean hadTarget = this.currentTarget != null;
-        if (hadTarget && isValidTurretTarget(currentTarget, owner, ownerPlayer, ownerUuid, pivot, maxDistSqr)) {
-            return currentTarget;
+        if (hadTarget && canTarget.test(this.currentTarget)) {
+            Vec3 aim = resolveTargetAimPoint(pivot, this.currentTarget);
+            if (aim != null && canEngageTarget(this.currentTarget, ownerUuid, pivot, aim, maxDistSqr)) {
+                return this.currentTarget;
+            }
         }
 
-        // 空闲无目标时按 4 tick 错峰全图索敌，避免多台待机炮台每刻扫描 50×50×50 区域；
-        // 刚击杀/丢失原目标时当刻立即切靶，保证战斗衔接零延迟
+        // 待机时错峰索敌，丢失目标时立即搜索下一目标。
         if (!hadTarget && ((this.tickCount + this.getId()) & 3) != 0) {
             return null;
         }
 
-        AABB searchBox = new AABB(
-                pivot.x - searchRange, pivot.y - searchRange, pivot.z - searchRange,
-                pivot.x + searchRange, pivot.y + searchRange, pivot.z + searchRange
-        );
-
-        // 先只做廉价阵营/存活过滤，再在单次遍历内计算瞄准点与距离，避免每个候选实体计算两遍 resolveTargetAimPoint
         List<LivingEntity> candidates = this.getLevel().getEntitiesOfClass(
-                LivingEntity.class, searchBox,
-                e -> isBasicValidTurretCandidate(e, owner, ownerPlayer, ownerUuid)
-        );
+                LivingEntity.class, new AABB(pivot, pivot).inflate(searchRange), canTarget);
+        HostileTargetManager.includeMarkedTargets(this.getLevel(), ownerUuid, candidates, canTarget);
 
         LivingEntity best = null;
-        double bestDistSqr = maxDistSqr;
+        double bestDistSqr = Double.POSITIVE_INFINITY;
         for (LivingEntity candidate : candidates) {
-            Vec3 aimPoint = resolveTargetAimPoint(pivot, candidate);
-            if (aimPoint == null) continue;
-            double distSqr = pivot.distanceToSqr(aimPoint);
-            if (distSqr <= bestDistSqr) {
+            Vec3 aim = resolveTargetAimPoint(pivot, candidate);
+            if (aim == null) continue;
+            double distSqr = pivot.distanceToSqr(aim);
+            if (distSqr <= bestDistSqr && canEngageTarget(candidate, ownerUuid, pivot, aim, maxDistSqr)) {
                 bestDistSqr = distSqr;
                 best = candidate;
             }
@@ -885,17 +945,10 @@ public class TurretConstructEntity extends AbstractConstructEntity {
         return ownerPlayer == null || HostileTargetManager.shouldAttackPlayer(target, ownerPlayer);
     }
 
-    private boolean isValidTurretTarget(LivingEntity target,
-                                        LivingEntity owner,
-                                        @Nullable Player ownerPlayer,
-                                        @Nullable UUID ownerUuid,
-                                        Vec3 pivot,
-                                        double maxDistSqr) {
-        if (!isBasicValidTurretCandidate(target, owner, ownerPlayer, ownerUuid)) {
-            return false;
-        }
-        Vec3 aimPoint = resolveTargetAimPoint(pivot, target);
-        return aimPoint != null && pivot.distanceToSqr(aimPoint) <= maxDistSqr;
+    private boolean canEngageTarget(LivingEntity target, @Nullable UUID ownerUuid,
+                                    Vec3 pivot, Vec3 aim, double maxDistSqr) {
+        return HostileTargetManager.isMarkedBy(ownerUuid, target)
+                || (pivot.distanceToSqr(aim) <= maxDistSqr && TurretLineOfSight.canSee(this, pivot, aim));
     }
 
     /**
@@ -1123,6 +1176,7 @@ public class TurretConstructEntity extends AbstractConstructEntity {
         }
         if (this.isPortable()) {
             tag.putBoolean("portable", true);
+            tag.putDouble("redstoneEnergy", this.redstoneEnergy);
         }
     }
 
@@ -1148,8 +1202,9 @@ public class TurretConstructEntity extends AbstractConstructEntity {
         }
         boolean portable = tag.getBoolean("portable");
         setPortable(portable);
+        setRedstoneEnergy(tag.getDouble("redstoneEnergy"));
         this.noPhysics = false;
-        this.setNoGravity(portable);
+        this.setNoGravity(false);
     }
 
     @Override
@@ -1160,7 +1215,7 @@ public class TurretConstructEntity extends AbstractConstructEntity {
         }
     }
 
-    // ===== 实体碰撞规则：便携炮台固定在原位，并推开接触的生物 =====
+    // ===== 实体碰撞规则：便携炮台免受推移，普通炮台受到一半推挤 =====
 
     @Override
     public boolean isPushable() {
@@ -1172,7 +1227,32 @@ public class TurretConstructEntity extends AbstractConstructEntity {
         if (this.isPortable()) {
             return;
         }
-        super.push(entity);
+        if (!entity.getUUID().equals(this.getOwnerUUID())) {
+            super.push(entity);
+            return;
+        }
+        // 原版碰撞会将冲量施加给双方。归属者的碰撞只对炮台施加冲量。
+        if (!this.isPushable() || this.isVehicle() || this.noPhysics || entity.noPhysics
+                || this.isPassengerOfSameVehicle(entity)) {
+            return;
+        }
+        double dx = this.getX() - entity.getX();
+        double dz = this.getZ() - entity.getZ();
+        double maxOffset = Mth.absMax(dx, dz);
+        if (maxOffset >= 0.01F) {
+            double root = Math.sqrt(maxOffset);
+            double scale = 0.05F * Math.min(1.0D, 1.0D / root) / root;
+            this.push(dx * scale, 0.0D, dz * scale);
+        }
+    }
+
+    @Override
+    protected void doPush(Entity entity) {
+        if (entity.getUUID().equals(this.getOwnerUUID())) {
+            this.push(entity);
+        } else {
+            super.doPush(entity);
+        }
     }
 
     @Override
@@ -1180,7 +1260,7 @@ public class TurretConstructEntity extends AbstractConstructEntity {
         if (this.isPortable()) {
             return;
         }
-        super.push(x, y, z);
+        super.push(x * COLLISION_PUSH_MULTIPLIER, y, z * COLLISION_PUSH_MULTIPLIER);
     }
 
     @Override
@@ -1234,4 +1314,20 @@ public class TurretConstructEntity extends AbstractConstructEntity {
                 .add(Attributes.ATTACK_DAMAGE, TurretInstanceParams.DEFAULT_BASE_DAMAGE)
                 .add(Attributes.KNOCKBACK_RESISTANCE, 1.0D);
     }
+    @Override
+    public boolean usesHeavyDeathGravity() {
+        return true;
+    }
+
+    @Override
+    protected float getConstructDeathSoundPitch() {
+        return 0.80F;
+    }
+
+    @Override
+    protected float getConstructDeathSoundVolume() {
+        return 0.92F;
+    }
+
+
 }

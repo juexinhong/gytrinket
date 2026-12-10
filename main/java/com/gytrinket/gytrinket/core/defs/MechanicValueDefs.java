@@ -51,8 +51,9 @@ public final class MechanicValueDefs {
     private static final double PRECISION_CONSTRUCT_BONUS_PER_LEVEL = 0.0025;
     private static final double ADVANCED_ENGINEERING_BONUS_PER_LEVEL = 0.01;
     private static final double CONVERSION_RATIO = 0.3;
-    private static final double ASSAULT_ATTACK_SPEED_PER_STACK = 0.1;
-    private static final double ASSAULT_SELF_DAMAGE_PER_STACK = 0.02;
+    private static final double ASSAULT_SPEED_SCALE = 1.9;
+    private static final double ASSAULT_BASE_SELF_DAMAGE_PER_SECOND = 0.24;
+    private static final double ASSAULT_BURN_RAMP_PER_FRAME60 = 1.006;
     private static final double ASSAULT_OVERFLOW_EFFICIENCY = 1.0;
     private static final double ASSAULT_MOVE_SPEED_PENALTY = -0.6;
     private static final double JOURNEY_ATTACK_SPEED_PER_STACK = 0.0075;
@@ -73,9 +74,9 @@ public final class MechanicValueDefs {
     private static final double SHIELD_PRESENT_SHIELD_MODIFIER = 0.75;
     /** 再生护盾：无护盾值时的玩家生命再生效率 */
     private static final double NO_SHIELD_HEALTH_MODIFIER = 1.0;
-    private static final double GRUDGE_CONVERSION_RATIO = 0.2;
-    private static final double GRUDGE_FADE_BASE = 0.00001;
-    private static final double GRUDGE_FADE_PERCENT = 0.02;
+    private static final double GRUDGE_CONVERSION_RATIO = 0.0875;
+    private static final double GRUDGE_FADE_BASE = 0.005;
+    private static final double GRUDGE_FADE_PERCENT = 0.003;
     private static final double GRUDGE_MOVE_SPEED_PENALTY = -0.15;
 
     /** 机身/构造体基础属性的静态默认（已迁移到 item_definitions 的 values 段） */
@@ -83,9 +84,7 @@ public final class MechanicValueDefs {
     private static final double GHOST_MAX_BONUS_PER_LEVEL = 0.005;
     private static final double GHOST_BASE_MAX_DAMAGE_BONUS = 3.0;
     private static final double GHOST_MOVE_SPEED_THRESHOLD = 0.25;
-    private static final double GHOST_MOVE_SPEED_REDUCTION = 0.2;
-    private static final double GHOST_DECAY_RATE = 0.3;
-    private static final double GHOST_MIN_DECAY = 0.02;
+    private static final double GHOST_DECAY_RATE = 0.075;
     private static final double GHOST_FULL_STEALTH_TICKS = 40.0;
 
     private static final double WINGMAN_EVOLUTION_BONUS_PER_LEVEL = 0.00625;
@@ -130,7 +129,7 @@ public final class MechanicValueDefs {
     private static final double TURRET_BASE_DAMAGE = 0.35;
     private static final double TURRET_BASE_COUNT = 1.0;
     private static final double TURRET_ATTACK_INTERVAL = 1.0 / 6.5;
-    private static final double TURRET_ATTACK_RANGE = 25.0;
+    private static final double TURRET_ATTACK_RANGE = 40.0;
     private static final double TURRET_DEGEN_PER_SECOND = 1.0;
     private static final double TURRET_SHOTS_PER_BURST = 64.0;
     private static final double TURRET_RELOAD_DURATION_SECONDS = 1.5;
@@ -243,12 +242,10 @@ public final class MechanicValueDefs {
                         () -> GHOST_BASE_MAX_DAMAGE_BONUS),
                 new ParamDef("move_speed_threshold", nameKey("ghost_fuselage_items", "move_speed_threshold"),
                         () -> GHOST_MOVE_SPEED_THRESHOLD),
-                new ParamDef("move_speed_reduction", nameKey("ghost_fuselage_items", "move_speed_reduction"),
-                        () -> GHOST_MOVE_SPEED_REDUCTION),
+
                 new ParamDef("decay_rate", nameKey("ghost_fuselage_items", "decay_rate"),
                         () -> GHOST_DECAY_RATE),
-                new ParamDef("min_decay", nameKey("ghost_fuselage_items", "min_decay"),
-                        () -> GHOST_MIN_DECAY),
+
                 new ParamDef("full_stealth_ticks", nameKey("ghost_fuselage_items", "full_stealth_ticks"),
                         () -> GHOST_FULL_STEALTH_TICKS)
         );
@@ -318,12 +315,14 @@ public final class MechanicValueDefs {
                         () -> ELECTRIC_BURN_CHARGE)
         );
 
-        // ===== 强袭 (assault，非实例化：走默认叠/单合并策略) =====
+        // ===== 强袭 (assault，非实例化：对齐新星漂移 Siege Weaponry 时间曲线与指数自伤) =====
         register("assault_items",
-                new ParamDef("attack_speed_per_stack", nameKey("assault_items", "attack_speed_per_stack"),
-                        () -> ASSAULT_ATTACK_SPEED_PER_STACK),
-                new ParamDef("self_damage_per_stack", nameKey("assault_items", "self_damage_per_stack"),
-                        () -> ASSAULT_SELF_DAMAGE_PER_STACK),
+                new ParamDef("speed_scale", nameKey("assault_items", "speed_scale"),
+                        () -> ASSAULT_SPEED_SCALE),
+                new ParamDef("base_self_damage_per_second", nameKey("assault_items", "base_self_damage_per_second"),
+                        () -> ASSAULT_BASE_SELF_DAMAGE_PER_SECOND),
+                new ParamDef("burn_ramp_per_frame60", nameKey("assault_items", "burn_ramp_per_frame60"),
+                        () -> ASSAULT_BURN_RAMP_PER_FRAME60),
                 new ParamDef("overflow_damage_efficiency", nameKey("assault_items", "overflow_damage_efficiency"),
                         () -> ASSAULT_OVERFLOW_EFFICIENCY),
                 new ParamDef("move_speed_penalty", nameKey("assault_items", "move_speed_penalty"),
@@ -508,7 +507,7 @@ public final class MechanicValueDefs {
                 new ParamDef("attack_range_multiplier", nameKey("pursuit_array_required_items", "attack_range_multiplier"),
                         () -> 2.5),
                 new ParamDef("target_range_multiplier", nameKey("pursuit_array_required_items", "target_range_multiplier"),
-                        () -> 2.5)
+                        () -> 3.75)
         );
 
         // ===== 列队阵列 (formation_array_required，非实例化：攻速 -20% + 伤害 ×2 + 范围 ×1.875，独立乘区) =====

@@ -4,11 +4,9 @@ import com.gytrinket.gytrinket.client.attack_mode.AttackModeClientUtil;
 import com.gytrinket.gytrinket.client.attack_mode.burst_fire.BurstFireClientHandler;
 import com.gytrinket.gytrinket.client.attack_mode.charged_attack.ChargedAttackInputHandler;
 import com.gytrinket.gytrinket.gytrinket;
-import com.gytrinket.gytrinket.network.NetworkHandler;
-import com.gytrinket.gytrinket.network.packet.AssaultAttackMessage;
 import net.minecraft.client.Minecraft;
+import com.gytrinket.gytrinket.compat.TaczCombat;
 import net.minecraft.world.entity.Entity;
-import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.event.TickEvent;
@@ -53,6 +51,12 @@ public class AssaultInputHandler {
         }
 
         Player player = minecraft.player;
+        if (TaczCombat.isGun(player.getMainHandItem())) {
+            if (isInAssaultMode) {
+                exitAssaultMode(minecraft);
+            }
+            return;
+        }
 
         boolean isLeftClickDown = minecraft.options.keyAttack.isDown();
 
@@ -129,8 +133,6 @@ public class AssaultInputHandler {
             Entity target = AttackModeClientUtil.findTargetInCrosshair(player, true);
             if (AttackModeClientUtil.isMeleeAttackable(target)) {
                 minecraft.gameMode.attack(player, target);
-
-                NetworkHandler.INSTANCE.sendToServer(new AssaultAttackMessage());
 
                 AttackModeClientUtil.resetAttackStrengthTicker(player);
 

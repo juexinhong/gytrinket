@@ -299,7 +299,7 @@ public class IslandChunkGenerator extends ChunkGenerator {
             int index = 0;
             for (Structure structure : byStep.getOrDefault(step, Collections.emptyList())) {
                 // 孤岛维度只允许城镇 1；残塔/高塔等程序化建筑不生成。
-                if (!(structure instanceof Town1Structure)) {
+                if (!(structure instanceof Town1Structure) && !(structure instanceof GlaucusLairStructure)) {
                     index++;
                     continue;
                 }

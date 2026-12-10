@@ -25,4 +25,6 @@ public class ModSounds {
 
     public static final RegistryObject<SoundEvent> TURRET_MISSILE_LAUNCH = SOUND_EVENTS.register("turret_missile_launch",
             () -> new SoundEvent(new ResourceLocation(gytrinket.MODID, "turret_missile_launch")));
+    public static final RegistryObject<SoundEvent> CONSTRUCT_DEATH = SOUND_EVENTS.register("construct_death",
+            () -> new SoundEvent(new ResourceLocation(gytrinket.MODID, "construct_death")));
 }

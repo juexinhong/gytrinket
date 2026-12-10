@@ -1,4 +1,9 @@
 {
+    "blend": {
+        "func": "add",
+        "srcrgb": "srcalpha",
+        "dstrgb": "1-srcalpha"
+    },
     "vertex": "gytrinket:gytrinket_energy_wave_vol",
     "fragment": "gytrinket:gytrinket_energy_wave_vol",
     "attributes": [

@@ -69,13 +69,13 @@ public class ChargedAttackSweepHandler {
 
     /**
      * 计算充能横扫范围倍率
-     * 每点充能值提升10%横扫范围，无上限
+     * 对齐新星漂移爆破/范围增幅：每点充能值提升 20% 范围（1 + 0.2 * storedCharge）
      *
      * @param chargeValue 充能值
      * @return 横扫范围倍率（1.0 = 无扩大）
      */
     public static float getSweepRangeMultiplier(double chargeValue) {
-        return 1.0F + (float) (chargeValue * 0.1);
+        return 1.0F + (float) (Math.max(0.0, chargeValue) * ChargedAttackManager.ND_SWEEP_RANGE_PER_CHARGE);
     }
 
     /**
@@ -106,7 +106,7 @@ public class ChargedAttackSweepHandler {
         }
     }
 
-    private static LivingEntity livingTarget(Entity target) {
+    public static LivingEntity livingTarget(Entity target) {
         if (target instanceof LivingEntity living) return living;
         return target instanceof PartEntity<?> part && part.getParent() instanceof LivingEntity parent ? parent : null;
     }

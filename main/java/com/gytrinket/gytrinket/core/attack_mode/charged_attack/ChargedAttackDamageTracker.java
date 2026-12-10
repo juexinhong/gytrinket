@@ -7,8 +7,7 @@ import java.util.concurrent.ConcurrentHashMap;
 /**
  * 充能攻击伤害追踪器
  * <p>
- * 存储玩家释放后的充能值，供伤害事件使用
- * 充能值随tick快速消退，每次攻击消耗当前充能值
+ * 存储玩家释放后的近战充能值。释放消退期间，每次符合条件的近战与点射读取当前值。
  */
 public class ChargedAttackDamageTracker {
 
@@ -21,14 +20,6 @@ public class ChargedAttackDamageTracker {
      */
     public static void setChargeValue(UUID playerUUID, double chargeValue) {
         PENDING_CHARGE_DAMAGE.put(playerUUID, chargeValue);
-    }
-
-    /**
-     * 消费充能伤害值（一次性，读取后移除）
-     */
-    public static double consumeChargeValue(UUID playerUUID) {
-        Double value = PENDING_CHARGE_DAMAGE.remove(playerUUID);
-        return value != null ? value : 0.0;
     }
 
     /**

@@ -4,6 +4,12 @@
   "refmap": "gytrinket.refmap.json",
   "compatibilityLevel": "JAVA_17",
   "mixins": [
+    "ComparatorBlockMixin",
+    "DispenserBlockMixin",
+    "VanillaInventoryCodeHooksMixin",
+    "compat.TaczBulletMixin",
+    "compat.TaczServerShootMixin",
+    "compat.TaczScriptShootMixin",
     "AbstractFurnaceBlockEntityMixin",
     "AbstractFurnaceMenuMixin",
     "FoodDataMixin",
@@ -17,6 +23,8 @@
     "WorldGenSettingsMixin"
   ],
   "client": [
+    "compat.TaczClientShootMixin",
+    "compat.TaczShootKeyMixin",
     "GameRendererMixin",
     "MinecraftClientMixin",
     "MouseHandlerMixin",

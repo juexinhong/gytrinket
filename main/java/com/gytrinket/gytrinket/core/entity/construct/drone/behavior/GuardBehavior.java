@@ -264,7 +264,7 @@ public class GuardBehavior implements IDroneBehavior {
         // 二次防御判定：有效攻击范围（基础攻击范围 × 守卫阵列攻击范围倍率）
         float attackRange = drone instanceof DroneConstructEntity guardDrone
                 ? guardDrone.getEffectiveAttackRange(DroneArrayParams.SET_GUARD) : 8.0f;
-        if (distance > attackRange) return;
+        if (distance > attackRange && !HostileTargetManager.isMarkedBy(owner.getUUID(), target)) return;
 
         boolean hasLineOfSight = drone instanceof LivingEntity livingDrone && livingDrone.hasLineOfSight(target);
         if (!hasLineOfSight) return;
@@ -293,6 +293,7 @@ public class GuardBehavior implements IDroneBehavior {
             bullet.setPos(dronePos.x, dronePos.y + 0.4, dronePos.z);
             bullet.shoot(direction.x, direction.y, direction.z, 1.3f, 0.0f);
             drone.level().addFreshEntity(bullet);
+            droneEntity.triggerAttackAnimation();
         }
     }
 

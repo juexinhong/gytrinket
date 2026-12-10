@@ -5,7 +5,7 @@ import com.mojang.blaze3d.vertex.BufferBuilder;
 import net.minecraft.client.Minecraft;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
-import net.minecraft.world.entity.projectile.ThrowableItemProjectile;
+import net.minecraft.world.entity.projectile.Projectile;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
 
@@ -21,6 +21,12 @@ import net.minecraft.world.phys.Vec3;
  * </ul>
  */
 public class DroneBulletTrail {
+    /** Scale sampled from a live projectile whose trail fades in place when it dissipates. */
+    @FunctionalInterface
+    public interface DissipatingScale {
+        float sample(Entity bullet, float partialTicks);
+    }
+
     /** 历史采样节点数（含实时弹头节点 0） */
     public static final int MAX_LENGTH = 10;
     public static final float SPAWN_INTERVAL = 0.45F;
@@ -31,8 +37,9 @@ public class DroneBulletTrail {
     /** 外光晕飘带半宽相对核心参考半宽的倍率（收紧泛光范围以突出清晰主体边缘） */
     private static final float GLOW_WIDTH_MULT = 1.70F;
 
-    private final ThrowableItemProjectile bullet;
+    private final Entity bullet;
     private final TrailType trailType;
+    private final DissipatingScale dissipatingScale;
     private final int trailLength;
     private final Vec3[] history;
     /** 复用每帧顶点构建临时缓冲，消除弹幕场景下每帧大量数组分配与 GC 压力 */
@@ -51,14 +58,20 @@ public class DroneBulletTrail {
     private Vec3 finalPosition;
     private Vec3 finalForward;
     private Vec3 detachedVelocity;
+    private float lastWidthScale = 1.0F;
 
-    public DroneBulletTrail(ThrowableItemProjectile bullet) {
+    public DroneBulletTrail(Entity bullet) {
         this(bullet, TrailType.DRONE_BULLET);
     }
 
-    public DroneBulletTrail(ThrowableItemProjectile bullet, TrailType trailType) {
+    public DroneBulletTrail(Entity bullet, TrailType trailType) {
+        this(bullet, trailType, null);
+    }
+
+    DroneBulletTrail(Entity bullet, TrailType trailType, DissipatingScale dissipatingScale) {
         this.bullet = bullet;
         this.trailType = trailType;
+        this.dissipatingScale = dissipatingScale;
         this.trailLength = Math.max(2, trailType.trailLength);
         this.history = new Vec3[this.trailLength];
         this.rawPtsBuf = new Vec3[this.trailLength];
@@ -82,9 +95,8 @@ public class DroneBulletTrail {
 
         Vec3 currentPos = bullet.position();
         Vec3 velocity = bullet.getDeltaMovement();
-        Vec3 nextPos = currentPos.add(velocity);
-
-        this.finalPosition = findHitPosition(currentPos, nextPos);
+        this.finalPosition = this.dissipatingScale != null
+                ? currentPos : findHitPosition(currentPos, currentPos.add(velocity));
         this.finalForward = velocity.lengthSqr() > 1.0E-6 ? velocity.normalize() : bullet.getForward();
     }
 
@@ -97,7 +109,7 @@ public class DroneBulletTrail {
             return nextPos;
         }
 
-        Entity bulletOwner = bullet.getOwner();
+        Entity bulletOwner = (bullet instanceof Projectile proj) ? proj.getOwner() : null;
         MultipartHitScan.Hit hit = MultipartHitScan.findFirstOnPath(level, currentPos, nextPos,
                 MultipartHitScan.DEFAULT_HITBOX_INFLATE,
                 candidate -> candidate != bulletOwner);
@@ -238,7 +250,11 @@ public class DroneBulletTrail {
         final float r = trailType.r;
         final float g = trailType.g;
         final float b = trailType.b;
-        final float outerMaxWidth = trailType.maxWidth * GLOW_WIDTH_MULT;
+        if (!detached && this.dissipatingScale != null) {
+            this.lastWidthScale = Mth.clamp(this.dissipatingScale.sample(bullet, partialTicks), 0.06F, 1.85F);
+            effectiveAlpha *= Mth.clamp(this.lastWidthScale * 2.2F, 0.25F, 1.0F);
+        }
+        final float outerMaxWidth = trailType.maxWidth * GLOW_WIDTH_MULT * this.lastWidthScale;
 
         Vec3[] tangents = this.tangentsBuf;
         Vec3[] sides = this.sidesBuf;

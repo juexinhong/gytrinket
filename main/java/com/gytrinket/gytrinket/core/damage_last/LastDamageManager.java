@@ -1,6 +1,9 @@
 package com.gytrinket.gytrinket.core.damage_last;
 
+import com.gytrinket.gytrinket.core.attack_mode.GrudgeManager;
+import com.gytrinket.gytrinket.core.damage.AdaptiveArmorManager;
 import com.gytrinket.gytrinket.gytrinket;
+import net.minecraft.server.level.ServerPlayer;
 import net.neoforged.neoforge.event.entity.living.LivingDamageEvent;
 import net.neoforged.bus.api.EventPriority;
 import net.neoforged.bus.api.SubscribeEvent;
@@ -32,5 +35,15 @@ public class LastDamageManager {
         }
         LastDamageContext context = new LastDamageContext(event);
         LastDamageHandlerChain.getInstance().process(context);
+    }
+
+    @SubscribeEvent
+    public static void onDamageApplied(LivingDamageEvent.Post event) {
+        if (event.getEntity() instanceof ServerPlayer player && player.isAlive()
+                && event.getNewDamage() > 0.0F
+                && AdaptiveArmorLastDamageHandler.isStandaloneHealthDamage(event.getSource())) {
+            AdaptiveArmorManager.getInstance().recordDamage(player, event.getSource(), event.getNewDamage());
+            GrudgeManager.recordDamageTaken(player, event.getNewDamage());
+        }
     }
 }

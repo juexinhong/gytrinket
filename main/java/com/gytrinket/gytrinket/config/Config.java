@@ -9,6 +9,7 @@ import com.gytrinket.gytrinket.core.defs.ThreatExclusions;
 import com.gytrinket.gytrinket.core.shield.DisableSystem;
 import com.gytrinket.gytrinket.core.shield.type.ShieldTypeManager;
 import com.gytrinket.gytrinket.core.upgrade.UpgradeManager;
+import com.gytrinket.shared.combat.PlayerTargetMarks;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.Entity;
@@ -90,7 +91,7 @@ public class Config {
     // ===== 12. 适应性装甲 (adaptive_armor) =====
 
     public static final ModConfigSpec.IntValue ADAPTIVE_ARMOR_DURATION;
-    public static final ModConfigSpec.IntValue ADAPTIVE_ARMOR_MAX_LAYERS_PER_HIT;
+    public static final ModConfigSpec.IntValue ADAPTIVE_ARMOR_MAX_STACKS;
     public static final ModConfigSpec.DoubleValue ADAPTIVE_ARMOR_LAYERS_PER_DAMAGE;
 
     // ===== 13. 再生护盾 (shield_natural_recovery) =====
@@ -109,10 +110,7 @@ public class Config {
 
     // ===== 18. 充能攻击 (charged_attack) =====
 
-    public static final ModConfigSpec.DoubleValue CHARGED_ATTACK_BASE_CHARGE_RATE;
     public static final ModConfigSpec.DoubleValue CHARGED_ATTACK_SPEED_SCALE_FACTOR;
-    public static final ModConfigSpec.DoubleValue CHARGED_ATTACK_DRAG_COEFFICIENT;
-    public static final ModConfigSpec.DoubleValue CHARGED_ATTACK_DRAG_THRESHOLD_FACTOR;
     public static final ModConfigSpec.DoubleValue CHARGED_ATTACK_MOVEMENT_SPEED_PENALTY;
     /** 充能物品白名单（长按右键充能）：物品注册名=攻击速度修正值 */
     public static final ModConfigSpec.ConfigValue<List<? extends String>> CHARGED_ATTACK_ITEM_USE_WHITELIST;
@@ -222,10 +220,7 @@ public class Config {
     public static final ModConfigSpec.DoubleValue ARC_BARRIER_POSITION_DEVIATION_THRESHOLD;
 
     // ===== 29. 反制脉冲 (counter_pulse) =====
-    // 爆炸半径/伤害/冷却已迁移到 item_definitions 的 values 段；充能间隔与最大层数仍为全局
-
-    public static final ModConfigSpec.IntValue COUNTER_PULSE_CHARGE_INTERVAL;
-    public static final ModConfigSpec.IntValue COUNTER_PULSE_MAX_CHARGE_LEVEL;
+    // 爆炸半径/伤害/冷却已迁移到 item_definitions 的 values 段；充能曲线已对齐《新星漂移》inverseFunction，无全局配置项
 
     // ===== 30. 重塑 (reshaping) =====
 
@@ -350,21 +345,22 @@ public class Config {
         BUILDER.pop();
 
         // ===== 12. 适应性装甲 =====
-        BUILDER.comment("适应性装甲系统配置").push("adaptive_armor");
+        BUILDER.comment("适应性装甲系统配置（对齐新星漂移 Adaptive Armor，按 1:5 血量比例折算）").push("adaptive_armor");
 
         ADAPTIVE_ARMOR_DURATION = BUILDER.comment(
             "适应性装甲叠层持续时间（刻）",
-            "每批叠层单独计时"
+            "每批叠层单独计时，默认50刻（2.5秒，对齐新星漂移）"
         ).defineInRange("adaptiveArmorDuration", 50, 1, 6000);
 
-        ADAPTIVE_ARMOR_MAX_LAYERS_PER_HIT = BUILDER.comment(
-            "单次受到攻击最多添加的装甲叠层数"
-        ).defineInRange("adaptiveArmorMaxLayersPerHit", 1000, 1, 10000);
+        ADAPTIVE_ARMOR_MAX_STACKS = BUILDER.comment(
+            "适应性装甲活跃总叠层数上限",
+            "默认50层（对齐新星漂移 armorStackMax=50，满层复利减伤39.50%）"
+        ).defineInRange("adaptiveArmorMaxStacks", 50, 1, 1000);
 
         ADAPTIVE_ARMOR_LAYERS_PER_DAMAGE = BUILDER.comment(
-            "每点伤害转化为多少装甲叠层",
-            "例如：设为2.0时，受到5点伤害会添加10层装甲叠层"
-        ).defineInRange("adaptiveArmorLayersPerDamage", 2.0, 0.1, 10.0);
+            "每点MC伤害转化为多少装甲叠层（带小数累加器，直接受击保底1层，自伤/DOT不保底）",
+            "新星漂移原生为0.175层/伤害，按 MC 20HP ↔ 新星漂移 100船体 1:5 折算为 0.875"
+        ).defineInRange("adaptiveArmorLayersPerDamage", 0.875, 0.05, 10.0);
 
         BUILDER.pop();
 
@@ -388,37 +384,14 @@ public class Config {
         // 数值已迁移到 item_definitions 的 values 段，此处不再创建全局配置项。
 
         // ===== 18. 充能攻击 =====
-        BUILDER.comment("充能攻击系统配置").push("charged_attack");
-
-        CHARGED_ATTACK_BASE_CHARGE_RATE = BUILDER.comment(
-            "充能攻击基础充能速率（每tick充能值）",
-            "实际充能速率 = 基础速率 * 攻击速度加成",
-            "默认0.05",
-            "范围：0.01 ~ 10.0"
-        ).defineInRange("baseChargeRate", 0.05, 0.0, 10.0);
+        BUILDER.comment("充能攻击系统配置（对齐新星漂移 Charged Shot 充能曲线）").push("charged_attack");
 
         CHARGED_ATTACK_SPEED_SCALE_FACTOR = BUILDER.comment(
-            "攻击速度对充能速率的影响系数",
-            "充能速率额外乘区 = 攻击速度 * 此系数",
-            "默认0.15",
-            "范围：0.0 ~ 1.0"
-        ).defineInRange("speedScaleFactor", 1.0, 0.0, 10.0);
-
-        CHARGED_ATTACK_DRAG_COEFFICIENT = BUILDER.comment(
-            "充能阻力系数",
-            "充能值越大，阻力越大",
-            "实际充能增量 = 基础增量 * (1 - 阻力系数 * 充能值 / (充能值 + 阈值))",
-            "默认0.8",
-            "范围：0.0 ~ 1.0"
-        ).defineInRange("dragCoefficient", 1.0, 0.0, 10.0);
-
-        CHARGED_ATTACK_DRAG_THRESHOLD_FACTOR = BUILDER.comment(
-            "充能阻力阈值修正系数",
-            "动态阈值 = 玩家攻击速度 * 此系数",
-            "阈值越大，阻力效果越晚显现，充能前期增长越快",
+            "充能速率全局倍率（乘在玩家射速修正倍率之上）",
+            "新星漂移原生充能公式按 60 FPS 三子步积分，射速修正倍率未加成基准为 1.0",
             "默认1.0",
-            "范围：0.1 ~ 10.0"
-        ).defineInRange("dragThresholdFactor", 5.0, 0.1, 100.0);
+            "范围：0.0 ~ 10.0"
+        ).defineInRange("speedScaleFactor", 1.0, 0.0, 10.0);
 
         CHARGED_ATTACK_MOVEMENT_SPEED_PENALTY = BUILDER.comment(
             "充能期间的移动速度独立乘区惩罚",
@@ -716,21 +689,7 @@ public class Config {
 
         BUILDER.pop();
 
-        // ===== 29. 反制脉冲 =====
-        BUILDER.comment("反制脉冲系统配置").push("counter_pulse");
-
-        COUNTER_PULSE_CHARGE_INTERVAL = BUILDER.comment(
-            "反制脉冲充能间隔（tick）",
-            "每多少tick充能1层",
-            "默认3tick"
-        ).defineInRange("chargeInterval", 3, 1, 100);
-
-        COUNTER_PULSE_MAX_CHARGE_LEVEL = BUILDER.comment(
-            "反制脉冲最大充能层数",
-            "默认1000层"
-        ).defineInRange("maxChargeLevel", 1000, 10, 10000);
-
-        BUILDER.pop();
+        // ===== 29. 反制脉冲（充能曲线已对齐《新星漂移》inverseFunction，无全局配置项） =====
 
         // ===== 30. 重塑 =====
         BUILDER.comment("重塑系统配置").push("reshaping");
@@ -881,9 +840,9 @@ public class Config {
 
         HOSTILE_TARGET_MARK_DURATION = BUILDER.comment(
             "玩家攻击标记持续时间（tick）",
-            "被玩家攻击过的实体会被标记为威胁，持续此时间后标记失效",
-            "20 tick = 1秒，默认100 tick = 5秒"
-        ).defineInRange("markDuration", 100, 1, 10000);
+            "受到玩家伤害源伤害的实体会被标记为威胁，斩杀伤害除外",
+            "20 tick = 1秒，默认6000 tick = 5分钟"
+        ).defineInRange("markDuration", PlayerTargetMarks.DEFAULT_DURATION_TICKS, 1, 10000);
 
         BUILDER.pop();
 
@@ -1147,6 +1106,10 @@ public class Config {
         if (!event.getConfig().getSpec().equals(SPEC)) {
             return;
         }
+        if (event instanceof ModConfigEvent.Loading && HOSTILE_TARGET_MARK_DURATION.get() == 100) {
+            HOSTILE_TARGET_MARK_DURATION.set(PlayerTargetMarks.DEFAULT_DURATION_TICKS);
+            SPEC.save();
+        }
         // 每次加载配置时检查配置文件完整性：缺失项补充默认值（保留用户已有值）
         checkAndCompleteConfig(event.getConfig());
         if (initialized) {
@@ -1362,8 +1325,6 @@ public class Config {
             case "reshapingHealRate" -> RESHAPING_HEAL_RATE.get();
             case "reshapingBaseDamageReduction" -> RESHAPING_BASE_DAMAGE_REDUCTION.get();
             case "reshapingDamageReductionDuration" -> RESHAPING_DAMAGE_REDUCTION_DURATION.get();
-            case "counterPulseChargeInterval" -> COUNTER_PULSE_CHARGE_INTERVAL.get();
-            case "counterPulseMaxChargeLevel" -> COUNTER_PULSE_MAX_CHARGE_LEVEL.get();
             case "commanderMaxCount" -> COMMANDER_MAX_COUNT.get();
             case "commanderAppointDelay" -> COMMANDER_APPOINT_DELAY.get();
             case "wingmanShockwaveDamageMultiplier" -> getWingmanShockwaveDamageMultiplier();
@@ -1550,8 +1511,8 @@ public class Config {
         return ADAPTIVE_ARMOR_DURATION.get();
     }
 
-    public static int getAdaptiveArmorMaxLayersPerHit() {
-        return ADAPTIVE_ARMOR_MAX_LAYERS_PER_HIT.get();
+    public static int getAdaptiveArmorMaxStacks() {
+        return ADAPTIVE_ARMOR_MAX_STACKS.get();
     }
 
     public static double getAdaptiveArmorLayersPerDamage() {
@@ -1631,20 +1592,8 @@ public class Config {
         return CHARGED_ATTACK_ITEM_SET.contains(item);
     }
 
-    public static double getChargedAttackBaseChargeRate() {
-        return CHARGED_ATTACK_BASE_CHARGE_RATE.get();
-    }
-
     public static double getChargedAttackSpeedScaleFactor() {
         return CHARGED_ATTACK_SPEED_SCALE_FACTOR.get();
-    }
-
-    public static double getChargedAttackDragCoefficient() {
-        return CHARGED_ATTACK_DRAG_COEFFICIENT.get();
-    }
-
-    public static double getChargedAttackDragThresholdFactor() {
-        return CHARGED_ATTACK_DRAG_THRESHOLD_FACTOR.get();
     }
 
     public static double getChargedAttackMovementSpeedPenalty() {

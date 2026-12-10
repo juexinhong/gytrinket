@@ -2,8 +2,11 @@ package com.gytrinket.gytrinket.core.entity.construct;
 
 import com.gytrinket.gytrinket.core.entity.construct.drone.DroneConstructEntity;
 import com.gytrinket.gytrinket.core.entity.construct.drone.DroneConstructTypes;
+import com.gytrinket.gytrinket.core.entity.construct.drone.behavior.BoidCalculator;
+import com.gytrinket.gytrinket.core.entity.construct.drone.behavior.PursuitFlight;
 import com.gytrinket.gytrinket.core.entity.construct.swarm.SwarmConstructEntity;
 import com.gytrinket.gytrinket.core.entity.construct.swarm.SwarmConstructTypes;
+import com.gytrinket.gytrinket.core.entity.construct.swarm.SwarmFlight;
 import com.gytrinket.gytrinket.core.entity.construct.HostileTargetManager;
 import com.gytrinket.gytrinket.core.shield.ShieldData;
 import com.gytrinket.gytrinket.core.shield.ShieldManager;
@@ -19,6 +22,7 @@ import net.minecraft.world.phys.Vec3;
 import javax.annotation.Nullable;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Predicate;
 
 /**
  * 构造体组共享缓存
@@ -54,6 +58,10 @@ public final class ConstructGroupCache {
 
     /** 玩家UUID → 蜂群修复分配集合 */
     private final Map<UUID, CachedRepairAssignment> repairAssignments = new ConcurrentHashMap<>();
+
+    private final Map<UUID, CachedSwarmFlight> swarmFlights = new ConcurrentHashMap<>();
+
+    private final Map<UUID, CachedPursuitFlight> pursuitFlights = new ConcurrentHashMap<>();
 
     private ConstructGroupCache() {}
 
@@ -142,6 +150,90 @@ public final class ConstructGroupCache {
                 new SkipIndexList(snapshot.velocities, selfIndex));
     }
 
+    /**
+     * 每位玩家每刻共享一次蜂群位置快照，注册表包含已飞出玩家附近的蜂群。
+     */
+    public SwarmFlight.Member getSwarmFlight(UUID ownerUUID, SwarmConstructEntity self, Level level) {
+        long tick = level.getGameTime();
+        CachedSwarmFlight snapshot = swarmFlights.get(ownerUUID);
+        if (snapshot == null || snapshot.level != level || snapshot.tick != tick) {
+            List<SwarmConstructEntity> swarms = new ArrayList<>();
+            for (Entity entity : ConstructManager.getInstance().getActiveConstructEntities(ownerUUID, SwarmConstructTypes.SWARM).values()) {
+                if (entity instanceof SwarmConstructEntity swarm && swarm.level() == level && swarm.isAlive()) {
+                    swarms.add(swarm);
+                }
+            }
+            swarms.sort(Comparator.comparingInt(Entity::getId));
+            List<Vec3> positions = new ArrayList<>(swarms.size());
+            for (SwarmConstructEntity swarm : swarms) {
+                positions.add(swarm.position());
+            }
+            SwarmFlight.Member[] flight = SwarmFlight.plan(positions);
+            Map<UUID, SwarmFlight.Member> members = new HashMap<>(swarms.size());
+            for (int i = 0; i < swarms.size(); i++) {
+                members.put(swarms.get(i).getUUID(), flight[i]);
+            }
+            snapshot = new CachedSwarmFlight(level, tick, members);
+            swarmFlights.put(ownerUUID, snapshot);
+        }
+        SwarmFlight.Member member = snapshot.members.get(self.getUUID());
+        if (member != null) {
+            return member;
+        }
+        // 刚生成、尚未进入快照的蜂群也有独立的朝外方向。
+        double angle = Math.floorMod(self.getId(), 37) * (2.0D * Math.PI / 37);
+        return new SwarmFlight.Member(new SwarmFlight.Slot(angle, 0.0D), Vec3.ZERO);
+    }
+
+    private record CachedSwarmFlight(Level level, long tick, Map<UUID, SwarmFlight.Member> members) {}
+
+    public PursuitFlight.Member getPursuitFlight(LivingEntity owner, Entity self) {
+        UUID ownerId = owner.getUUID();
+        Level level = owner.level();
+        long tick = level.getGameTime();
+        CachedPursuitFlight frame = pursuitFlights.get(ownerId);
+        if (frame == null || frame.level != level || frame.tick != tick) {
+            Vec3 ownerPos = owner.position();
+            boolean continuous = frame != null && frame.level == level && frame.tick == tick - 1;
+            Vec3 ownerMotion = continuous ? ownerPos.subtract(frame.ownerPos) : Vec3.ZERO;
+            if (ownerMotion.lengthSqr() > 4.0D) {
+                ownerMotion = Vec3.ZERO;
+            }
+            Vec3 previousHeading = continuous ? frame.heading : Vec3.directionFromRotation(0.0F, owner.getYRot());
+            Vec3 heading = PursuitFlight.followHeading(previousHeading, ownerMotion);
+
+            List<DroneConstructEntity> drones = new ArrayList<>();
+            for (Entity entity : ConstructManager.getInstance().getActiveConstructEntities(ownerId, DroneConstructTypes.DRONE).values()) {
+                if (entity instanceof DroneConstructEntity drone && drone.level() == level
+                        && drone.isAlive() && !drone.isExploding() && drone.isPursuitArray()) {
+                    drones.add(drone);
+                }
+            }
+            drones.sort(Comparator.comparingInt(Entity::getId));
+            int count = drones.size();
+            List<Vec3> positions = new ArrayList<>(count);
+            Vec3[] offsets = new Vec3[count];
+            PursuitFlight.Slot[] slots = new PursuitFlight.Slot[count];
+            for (int i = 0; i < count; i++) {
+                positions.add(drones.get(i).position());
+                slots[i] = new PursuitFlight.Slot(i, count);
+                offsets[i] = slots[i].followOffset(heading);
+            }
+            Vec3[] separation = BoidCalculator.groupSeparation(positions, offsets, 1.5D);
+            Map<UUID, PursuitFlight.Member> members = new HashMap<>(count);
+            for (int i = 0; i < count; i++) {
+                members.put(drones.get(i).getUUID(), new PursuitFlight.Member(slots[i], separation[i], heading, ownerMotion));
+            }
+            frame = new CachedPursuitFlight(level, tick, ownerPos, heading, members);
+            pursuitFlights.put(ownerId, frame);
+        }
+        PursuitFlight.Member member = frame.members.get(self.getUUID());
+        return member != null ? member : new PursuitFlight.Member(new PursuitFlight.Slot(0, 1), Vec3.ZERO, frame.heading, Vec3.ZERO);
+    }
+
+    private record CachedPursuitFlight(Level level, long tick, Vec3 ownerPos, Vec3 heading,
+                                       Map<UUID, PursuitFlight.Member> members) {}
+
     // ===== 索敌结果快照 =====
 
     /**
@@ -163,18 +255,19 @@ public final class ConstructGroupCache {
 
         Player player = owner instanceof Player p ? p : null;
 
-        List<LivingEntity> targets = level.getEntitiesOfClass(LivingEntity.class, searchBox,
-                entity -> {
-                    if (entity == owner) return false;
-                    if (!entity.isAlive()) return false;
-                    if (entity instanceof AbstractGolem) return false;
-                    if (entity instanceof IConstructEntity ce) {
-                        UUID entOwner = ce.getOwnerUUID();
-                        if (entOwner != null && entOwner.equals(ownerUUID)) return false;
-                    }
-                    if (player != null && HostileTargetManager.isEntityProtectedByPlayer(entity, player)) return false;
-                    return HostileTargetManager.shouldAttackPlayer(entity, player);
-                });
+        Predicate<LivingEntity> canTarget = entity -> {
+            if (entity == owner) return false;
+            if (!entity.isAlive()) return false;
+            if (entity instanceof AbstractGolem) return false;
+            if (entity instanceof IConstructEntity ce) {
+                UUID entOwner = ce.getOwnerUUID();
+                if (entOwner != null && entOwner.equals(ownerUUID)) return false;
+            }
+            if (player != null && HostileTargetManager.isEntityProtectedByPlayer(entity, player)) return false;
+            return HostileTargetManager.shouldAttackPlayer(entity, player);
+        };
+        List<LivingEntity> targets = level.getEntitiesOfClass(LivingEntity.class, searchBox, canTarget);
+        HostileTargetManager.includeMarkedTargets(level, ownerUUID, targets, canTarget);
 
         targets.sort(Comparator.comparingDouble(t -> ownerPos.distanceToSqr(t.position())));
 
@@ -188,14 +281,21 @@ public final class ConstructGroupCache {
      */
     @Nullable
     public LivingEntity findNearestTarget(UUID ownerUUID, LivingEntity owner, Vec3 queryPos, float searchRange) {
+        return findNearestTarget(ownerUUID, owner, queryPos, searchRange, true);
+    }
+
+    @Nullable
+    public LivingEntity findNearestTarget(UUID ownerUUID, LivingEntity owner, Vec3 queryPos,
+                                          float searchRange, boolean allowRangeBypass) {
         CachedTargetSnapshot snapshot = getTargetSnapshot(ownerUUID, owner, owner.level(), searchRange);
 
         LivingEntity nearest = null;
         double nearestDist = Double.MAX_VALUE;
         for (LivingEntity target : snapshot.targets) {
-            if (!target.isAlive()) continue;
+            if (!target.isAlive() || target.level() != owner.level()) continue;
             double dist = queryPos.distanceToSqr(target.position());
-            if (dist < nearestDist && dist <= (double) searchRange * searchRange) {
+            if (dist < nearestDist && (dist <= (double) searchRange * searchRange
+                    || (allowRangeBypass && HostileTargetManager.isMarkedBy(ownerUUID, target)))) {
                 nearestDist = dist;
                 nearest = target;
             }
@@ -212,8 +312,8 @@ public final class ConstructGroupCache {
         double rangeSq = (double) range * range;
         List<LivingEntity> result = new ArrayList<>();
         for (LivingEntity target : snapshot.targets) {
-            if (!target.isAlive()) continue;
-            if (queryPos.distanceToSqr(target.position()) <= rangeSq) {
+            if (!target.isAlive() || target.level() != owner.level()) continue;
+            if (HostileTargetManager.isMarkedBy(ownerUUID, target) || queryPos.distanceToSqr(target.position()) <= rangeSq) {
                 result.add(target);
             }
         }
@@ -303,6 +403,8 @@ public final class ConstructGroupCache {
      */
     public void clearPlayerCache(UUID ownerUUID) {
         boidSnapshots.remove(ownerUUID);
+        swarmFlights.remove(ownerUUID);
+        pursuitFlights.remove(ownerUUID);
         targetSnapshots.remove(ownerUUID);
         shieldStates.remove(ownerUUID);
         repairAssignments.remove(ownerUUID);

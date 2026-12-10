@@ -1,0 +1,29 @@
+{
+    "vertex": "gytrinket:gytrinket_glaucus_maelstrom_vol",
+    "fragment": "gytrinket:gytrinket_glaucus_maelstrom_vol",
+    "attributes": [
+        "Position",
+        "UV0"
+    ],
+    "samplers": [
+        { "name": "SceneDepth" }
+    ],
+    "uniforms": [
+        { "name": "ModelViewMat", "type": "matrix4x4", "count": 16, "values": [ 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0 ] },
+        { "name": "ProjMat", "type": "matrix4x4", "count": 16, "values": [ 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0 ] },
+        { "name": "InvModelViewMat", "type": "matrix4x4", "count": 16, "values": [ 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0 ] },
+        { "name": "InvProjMat", "type": "matrix4x4", "count": 16, "values": [ 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0 ] },
+        { "name": "ViewportSize", "type": "float", "count": 2, "values": [ 1920.0, 1080.0 ] },
+        { "name": "UseSceneDepth", "type": "float", "count": 1, "values": [ 0.0 ] },
+        { "name": "DetailScale", "type": "float", "count": 1, "values": [ 1.0 ] },
+        { "name": "MaelstromCenter", "type": "float", "count": 3, "values": [ 0.0, 0.0, 0.0 ] },
+        { "name": "CamUp", "type": "float", "count": 3, "values": [ 0.0, 1.0, 0.0 ] },
+        { "name": "SpinAxis", "type": "float", "count": 3, "values": [ 0.0, 1.0, 0.0 ] },
+        { "name": "MaxExtent", "type": "float", "count": 1, "values": [ 6.0 ] },
+        { "name": "VortexRadius", "type": "float", "count": 1, "values": [ 4.8 ] },
+        { "name": "Time", "type": "float", "count": 1, "values": [ 0.0 ] },
+        { "name": "ChargeProgress", "type": "float", "count": 1, "values": [ 1.0 ] },
+        { "name": "IsReleased", "type": "float", "count": 1, "values": [ 1.0 ] },
+        { "name": "Seed", "type": "float", "count": 1, "values": [ 0.0 ] }
+    ]
+}

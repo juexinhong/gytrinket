@@ -112,6 +112,15 @@ public class ModDamageTypes {
             Registries.DAMAGE_TYPE, ResourceLocation.fromNamespaceAndPath(NAMESPACE, "meteor_impact")
     );
 
+    /** 蓝龙持续领域高频静默伤害（追踪漩涡 / 蛇形火焰弹，无受击音效/红闪/镜头抖动/击退，绕过原版无敌帧） */
+    public static final ResourceKey<DamageType> GLAUCUS_AOE_DAMAGE = ResourceKey.create(
+            Registries.DAMAGE_TYPE, ResourceLocation.fromNamespaceAndPath(NAMESPACE, "glaucus_aoe_damage")
+    );
+
+    public static final ResourceKey<DamageType> GLAUCUS_DART_DAMAGE = ResourceKey.create(
+            Registries.DAMAGE_TYPE, ResourceLocation.fromNamespaceAndPath(NAMESPACE, "glaucus_dart_damage")
+    );
+
     // ==================== 伤害来源创建方法 ====================
 
     /**
@@ -387,6 +396,25 @@ public class ModDamageTypes {
                 level.registryAccess().registryOrThrow(Registries.DAMAGE_TYPE).getHolderOrThrow(METEOR_IMPACT),
                 meteor,
                 meteor
+        );
+    }
+
+    /**
+     * 创建蓝龙持续领域高频静默伤害来源（漩涡与蛇形火焰共用，对应《新星漂移》oEnemyAoE）。
+     */
+    public static DamageSource getGlaucusAoeDamageSource(Level level, @Nullable Entity directEntity, @Nullable Entity causingEntity) {
+        return new DamageSource(
+                level.registryAccess().registryOrThrow(Registries.DAMAGE_TYPE).getHolderOrThrow(GLAUCUS_AOE_DAMAGE),
+                directEntity,
+                causingEntity
+        );
+    }
+
+    public static DamageSource getGlaucusDartDamageSource(Level level, Entity projectile, @Nullable Entity owner) {
+        return new DamageSource(
+                level.registryAccess().registryOrThrow(Registries.DAMAGE_TYPE).getHolderOrThrow(GLAUCUS_DART_DAMAGE),
+                projectile,
+                owner
         );
     }
 }

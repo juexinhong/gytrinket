@@ -1,0 +1,54 @@
+{
+  "turret_shoot": {
+    "sounds": [
+      {
+        "name": "portable_turret:turret/turret_shoot_1",
+        "volume": 0.45
+      },
+      {
+        "name": "portable_turret:turret/turret_shoot_2",
+        "volume": 0.45
+      },
+      {
+        "name": "portable_turret:turret/turret_shoot_3",
+        "volume": 0.45
+      },
+      {
+        "name": "portable_turret:turret/turret_shoot_4",
+        "volume": 0.45
+      }
+    ]
+  },
+  "turret_reload": {
+    "sounds": [
+      {
+        "name": "portable_turret:turret/turret_reload",
+        "volume": 0.48
+      }
+    ]
+  },
+  "turret_missile_volley": {
+    "sounds": [
+      {
+        "name": "portable_turret:turret/turret_missiles",
+        "volume": 0.7
+      }
+    ]
+  },
+  "turret_missile_launch": {
+    "sounds": [
+      {
+        "name": "portable_turret:turret/missile_light_1",
+        "volume": 0.5
+      },
+      {
+        "name": "portable_turret:turret/missile_light_2",
+        "volume": 0.5
+      },
+      {
+        "name": "portable_turret:turret/missile_light_3",
+        "volume": 0.5
+      }
+    ]
+  }
+}

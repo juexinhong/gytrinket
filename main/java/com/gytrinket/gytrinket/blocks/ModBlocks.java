@@ -20,4 +20,11 @@ public class ModBlocks {
                     .requiresCorrectToolForDrops()  // 需要正确工具（铁镐及以上）才掉落
                     .noOcclusion()
                     .lightLevel(state -> 15)));
+
+    // 注册蓝龙召唤信标方块（孤岛维度蓝龙巢穴战场中央触发方块）
+    public static final DeferredBlock<Block> GLAUCUS_SUMMON_BEACON = BLOCKS.register("glaucus_summon_beacon",
+            () -> new GlaucusSummonBeaconBlock(BlockBehaviour.Properties.of()
+                    .strength(50.0f, 1200.0f)
+                    .requiresCorrectToolForDrops()
+                    .lightLevel(state -> state.getValue(GlaucusSummonBeaconBlock.ACTIVE) ? 15 : 10)));
 }

@@ -9,6 +9,16 @@ import com.gytrinket.gytrinket.client.effect.reflectshield.ReflectShieldVisualMa
 import com.gytrinket.gytrinket.client.effect.particle.ShieldParticleRenderEvent;
 import com.gytrinket.gytrinket.client.effect.particle.ShieldParticleTickEvent;
 import com.gytrinket.gytrinket.client.shader.ModShaders;
+import com.gytrinket.gytrinket.core.entity.boss.glaucus.GlaucusBossBarHudEvent;
+import com.gytrinket.gytrinket.core.entity.boss.glaucus.GlaucusBossRenderer;
+import com.gytrinket.gytrinket.core.entity.boss.glaucus.GlaucusFinEntityModel;
+import com.gytrinket.gytrinket.core.entity.boss.glaucus.GlaucusFingerEntityModel;
+import com.gytrinket.gytrinket.core.entity.boss.glaucus.GlaucusHeadEntityModel;
+import com.gytrinket.gytrinket.core.entity.boss.glaucus.GlaucusMaelstromRenderer;
+import com.gytrinket.gytrinket.core.entity.boss.glaucus.GlaucusProjectileRenderer;
+import com.gytrinket.gytrinket.core.entity.boss.glaucus.GlaucusSegmentEntityModel;
+import com.gytrinket.gytrinket.core.entity.boss.glaucus.GlaucusVenomSpitRenderer;
+import com.gytrinket.gytrinket.core.entity.boss.glaucus.GlaucusVfxVolumetricRenderer;
 import com.gytrinket.gytrinket.core.entity.construct.drone.ModEntities;
 import com.gytrinket.gytrinket.core.entity.construct.drone.ArmorFragmentEntityModel;
 import com.gytrinket.gytrinket.core.entity.construct.drone.AssaultDroneEntityModel;
@@ -67,6 +77,8 @@ public class ModClient {
         NeoForge.EVENT_BUS.addListener(ReflectShieldVisualManager::onRenderLevelLast);
         NeoForge.EVENT_BUS.addListener(DroneBeamVisualManager::onRenderLevelLast);
         NeoForge.EVENT_BUS.addListener(DroneBulletTrailManager::onRenderLevelLast);
+        NeoForge.EVENT_BUS.addListener(GlaucusVfxVolumetricRenderer::onRenderLevelLast);
+        NeoForge.EVENT_BUS.addListener(GlaucusBossBarHudEvent::onCustomizeBossBar);
         ShieldParticleRenderEvent.init();
         ShieldParticleTickEvent.init();
     }
@@ -191,6 +203,22 @@ public class ModClient {
             ),
             ModShaders::setIslandSkyShader
         );
+        event.registerShader(
+            new ShaderInstance(
+                event.getResourceProvider(),
+                ResourceLocation.fromNamespaceAndPath(com.gytrinket.gytrinket.gytrinket.MODID, "gytrinket_glaucus_maelstrom_vol"),
+                DefaultVertexFormat.POSITION_TEX
+            ),
+            ModShaders::setGlaucusMaelstromVolShader
+        );
+        event.registerShader(
+            new ShaderInstance(
+                event.getResourceProvider(),
+                ResourceLocation.fromNamespaceAndPath(com.gytrinket.gytrinket.gytrinket.MODID, "gytrinket_glaucus_projectile_vol"),
+                DefaultVertexFormat.POSITION_TEX
+            ),
+            ModShaders::setGlaucusProjectileVolShader
+        );
     }
 
     /**
@@ -221,6 +249,11 @@ public class ModClient {
         event.registerEntityRenderer(MeteorEntities.METEOR_MEDIUM.get(), MeteorRenderer::new);
         event.registerEntityRenderer(MeteorEntities.METEOR_LARGE.get(), MeteorRenderer::new);
         event.registerEntityRenderer(MeteorEntities.METEOR_HUGE.get(), MeteorRenderer::new);
+        // 注册蓝龙 Boss 及其弹射物/蛇形火焰/漩涡渲染器
+        event.registerEntityRenderer(ModEntities.GLAUCUS.get(), GlaucusBossRenderer::new);
+        event.registerEntityRenderer(ModEntities.GLAUCUS_PROJECTILE.get(), GlaucusProjectileRenderer::new);
+        event.registerEntityRenderer(ModEntities.GLAUCUS_VENOM_SPIT.get(), GlaucusVenomSpitRenderer::new);
+        event.registerEntityRenderer(ModEntities.GLAUCUS_MAELSTROM.get(), GlaucusMaelstromRenderer::new);
     }
 
     /**
@@ -240,5 +273,9 @@ public class ModClient {
         event.registerLayerDefinition(TurretWarMachineEntityModel.LAYER_LOCATION, TurretWarMachineEntityModel::createBodyLayer);
         event.registerLayerDefinition(TurretMaxEntityModel.LAYER_LOCATION, TurretMaxEntityModel::createBodyLayer);
         event.registerLayerDefinition(LightPointCoreBlockModel.LAYER_LOCATION, LightPointCoreBlockModel::createBodyLayer);
+        event.registerLayerDefinition(GlaucusHeadEntityModel.LAYER_LOCATION, GlaucusHeadEntityModel::createBodyLayer);
+        event.registerLayerDefinition(GlaucusSegmentEntityModel.LAYER_LOCATION, GlaucusSegmentEntityModel::createBodyLayer);
+        event.registerLayerDefinition(GlaucusFinEntityModel.LAYER_LOCATION, GlaucusFinEntityModel::createBodyLayer);
+        event.registerLayerDefinition(GlaucusFingerEntityModel.LAYER_LOCATION, GlaucusFingerEntityModel::createBodyLayer);
     }
 }

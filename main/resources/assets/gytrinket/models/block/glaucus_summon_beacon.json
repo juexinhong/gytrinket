@@ -1,0 +1,8 @@
+{
+  "parent": "minecraft:block/cube_bottom_top",
+  "textures": {
+    "top": "gytrinket:block/glaucus_summon_beacon_top",
+    "bottom": "gytrinket:block/glaucus_summon_beacon_side",
+    "side": "gytrinket:block/glaucus_summon_beacon_side"
+  }
+}

@@ -3,7 +3,6 @@ package com.gytrinket.gytrinket.core.damage;
 import com.gytrinket.gytrinket.config.Config;
 import com.gytrinket.gytrinket.core.shield.ShieldManager;
 import com.gytrinket.gytrinket.core.shield_transfer.ShieldTransferManager;
-import com.gytrinket.gytrinket.core.damage.ModDamageTypes;
 import com.gytrinket.gytrinket.storage.PlayerStoreUtils;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.damagesource.DamageSource;
@@ -47,43 +46,34 @@ public class BinaryProtocolHandler implements DamageHandler {
         boolean isPlayerSelfDamage = (damageType == ModDamageTypes.PLAYER_SELF_DAMAGE);
 
         if (isPlayerSelfDamage) {
-            float actualShieldDamage = splitDamage;
-            float shieldRemainingDamage = 0;
             double currentShield = ShieldManager.getCurrentShield(player.getUUID());
-            if (splitDamage > currentShield - 1) {
-                actualShieldDamage = (float) (currentShield - 1);
-                shieldRemainingDamage = splitDamage - actualShieldDamage;
-            }
+            float actualShieldDamage = (float) Math.min(splitDamage, Math.max(0.0, currentShield - 1.0));
 
             if (actualShieldDamage > 0) {
                 player.hurt(ModDamageTypes.getProtocolShieldSelfDamageSource(player.level()), actualShieldDamage);
+                context.recordShieldDamage(currentShield - ShieldManager.getCurrentShield(player.getUUID()));
             }
 
-            float playerDamage = splitDamage + shieldRemainingDamage;
-            if (playerDamage > 0) {
-                player.hurt(ModDamageTypes.getProtocolPlayerSelfDamageSource(player.level()), playerDamage);
-            }
+            hurtHealth(context, player, currentDamage - actualShieldDamage);
 
             context.setCanceled(true);
             return;
         }
 
-        DamageSource protocolDamageSource = ModDamageTypes.getProtocolPlayerSelfDamageSource(player.level());
-
-        float actualProtocolDamage = splitDamage;
-        float remainingDamage = 0;
-
-        float currentHealth = player.getHealth();
-        if (splitDamage > currentHealth - 1) {
-            actualProtocolDamage = currentHealth - 1;
-            remainingDamage = splitDamage - actualProtocolDamage;
-        }
+        float actualProtocolDamage = Math.min(splitDamage, Math.max(0.0F, player.getHealth() - 1.0F));
 
         if (actualProtocolDamage > 0) {
-            player.hurt(protocolDamageSource, actualProtocolDamage);
+            hurtHealth(context, player, actualProtocolDamage);
         }
 
-        context.setCurrentDamage(splitDamage + remainingDamage);
+        context.setCurrentDamage(currentDamage - actualProtocolDamage);
+    }
+
+    private static void hurtHealth(DamageContext context, Player player, float amount) {
+        DamageSource source = ModDamageTypes.getProtocolPlayerSelfDamageSource(player.level());
+        float before = player.getHealth();
+        player.hurt(source, amount);
+        context.recordProtocolHealthDamage(before - player.getHealth());
     }
 
     private boolean hasBinaryProtocolItem(Player player) {

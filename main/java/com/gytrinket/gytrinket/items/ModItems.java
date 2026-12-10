@@ -1,8 +1,10 @@
 package com.gytrinket.gytrinket.items;
 
 import com.gytrinket.gytrinket.blocks.ModBlocks;
+import com.gytrinket.gytrinket.core.entity.construct.drone.ModEntities;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.Item;
+import net.neoforged.neoforge.common.DeferredSpawnEggItem;
 import net.neoforged.neoforge.registries.DeferredItem;
 import net.neoforged.neoforge.registries.DeferredRegister;
 
@@ -12,6 +14,10 @@ public class ModItems {
     // 基础方块（物品形态用 BEWLR 渲染原生 3D 模型）
     public static final DeferredItem<BlockItem> LIGHT_POINT_CORE = ITEMS.register("light_point_core",
             () -> new LightPointCoreBlockItem(ModBlocks.LIGHT_POINT_CORE.get(), new Item.Properties()));
+
+    // 蓝龙召唤信标方块物品
+    public static final DeferredItem<BlockItem> GLAUCUS_SUMMON_BEACON = ITEMS.register("glaucus_summon_beacon",
+            () -> new BlockItem(ModBlocks.GLAUCUS_SUMMON_BEACON.get(), new Item.Properties()));
 
     // 机身物品
     public static final DeferredItem<Item> GUARDIAN = ITEMS.registerSimpleItem("guardian", new Item.Properties()); // 哨卫机身
@@ -228,4 +234,8 @@ public class ModItems {
 
     // 代币（随机构建代币机制，默认代币；不可合成、无战利品掉落）
     public static final DeferredItem<Item> TOKEN = ITEMS.register("token", () -> new TokenItem(new Item.Properties().fireResistant())); // 代币（掉落物免疫常规销毁+头顶遮挡时穿透上浮）
+
+    // 蓝龙 Boss 刷怪蛋
+    public static final DeferredItem<Item> GLAUCUS_SPAWN_EGG = ITEMS.register("glaucus_spawn_egg",
+            () -> new DeferredSpawnEggItem(ModEntities.GLAUCUS, 0x0F3286, 0x7CE8FF, new Item.Properties()));
 }

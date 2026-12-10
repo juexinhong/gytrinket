@@ -38,8 +38,8 @@ public class LightPointStoreSyncHandler {
     private static CompoundTag attackInputModes(ServerPlayer player) {
         var modes = AttackModeManager.getPlayerModes(player.getUUID());
         CompoundTag tag = new CompoundTag();
-        tag.putBoolean("chargedAttackEnabled", modes.hasChargedAttack);
-        tag.putBoolean("assaultEnabled", modes.hasAssault);
+        tag.putBoolean("chargedAttackEnabled", modes.hasChargedAttack());
+        tag.putBoolean("assaultEnabled", modes.hasAssault());
         return tag;
     }
 

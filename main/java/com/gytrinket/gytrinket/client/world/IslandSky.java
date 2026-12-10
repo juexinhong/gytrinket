@@ -49,6 +49,8 @@ public final class IslandSky {
     private static final double SKY_HORIZON_DISTANCE = 1024.0;
 
     private static final int GL_LEQUAL = 515;
+    private static final Matrix4f IDENTITY = new Matrix4f();
+    private static final Matrix4f SHADER_PROJECTION = new Matrix4f();
     private static final Logger LOGGER = LoggerFactory.getLogger("IslandSky");
 
     /**
@@ -66,7 +68,7 @@ public final class IslandSky {
     private static float skyTime;
     private static boolean shaderSkyDrawn;
     private static boolean shaderCompatLogged;
-    private static Matrix4f shaderProjection;
+    private static boolean hasShaderProjection;
 
     private IslandSky() {
     }
@@ -115,28 +117,28 @@ public final class IslandSky {
     @SubscribeEvent
     public static void onRenderLevelStage(RenderLevelStageEvent event) {
         RenderLevelStageEvent.Stage stage = event.getStage();
+        if (stage != RenderLevelStageEvent.Stage.AFTER_CUTOUT_BLOCKS
+                && stage != RenderLevelStageEvent.Stage.AFTER_LEVEL) {
+            return;
+        }
+        ClientLevel level = Minecraft.getInstance().level;
+        if (level == null || !level.dimension().equals(IslandTeleporter.ISLAND_DIMENSION)) {
+            return;
+        }
+        boolean forceShaderSky = forceSkyWithShaders();
 
         if (stage == RenderLevelStageEvent.Stage.AFTER_CUTOUT_BLOCKS) {
             // With a shader pack the final sky is drawn from GameRendererMixin
             // after Iris' composite; skip the normal deferred pass.
-            if (forceSkyWithShaders()) {
-                return;
+            if (skyVisible && !forceShaderSky) {
+                drawDeferred(event.getProjectionMatrix());
             }
-            if (!skyVisible) {
-                return;
-            }
-            ClientLevel level = Minecraft.getInstance().level;
-            if (level == null || !level.dimension().equals(IslandTeleporter.ISLAND_DIMENSION)) {
-                return;
-            }
-            drawDeferred(event.getProjectionMatrix());
-        }
-
-        if (stage == RenderLevelStageEvent.Stage.AFTER_LEVEL && forceSkyWithShaders()) {
+        } else if (forceShaderSky) {
             // The tail pass runs after Iris' final composite, where the world
             // projection is gone.  Cache the real projection here; the camera
             // rotation is read from the main camera at draw time.
-            shaderProjection = new Matrix4f(event.getProjectionMatrix());
+            SHADER_PROJECTION.set(event.getProjectionMatrix());
+            hasShaderProjection = true;
         }
     }
 
@@ -184,30 +186,25 @@ public final class IslandSky {
      * composite there, so this is the only point where the custom sky is
      * guaranteed to be on top of the pack's own overworld sky.
      */
-    public static void onGameRendererTail() {        if (!forceSkyWithShaders()) {
+    public static void onGameRendererTail() {
+        if (!forceSkyWithShaders()) {
             return;
         }
         ensurePrepared();
         if (!skyVisible) {
             return;
         }
-        ClientLevel level = Minecraft.getInstance().level;
-        if (level == null || !level.dimension().equals(IslandTeleporter.ISLAND_DIMENSION)) {
-            return;
-        }
         int depthTexture = ShaderModCompat.getIrisNoHandDepthTexture();
         if (depthTexture <= 0) {
             // OptiFine has no Iris gbuffer; main depth is still scene depth.
             if (!ShaderModCompat.isIrisLoaded()) {
-                drawDeferred(new Matrix4f(RenderSystem.getProjectionMatrix()), true);
+                drawDeferred(RenderSystem.getProjectionMatrix(), true);
             }
             return;
         }
         // Main-framebuffer depth is no longer the scene depth after Iris' final
         // pass.  Disable hardware depth test and discard using Iris' depth tex.
-        Matrix4f projection = shaderProjection != null
-                ? new Matrix4f(shaderProjection)
-                : new Matrix4f(RenderSystem.getProjectionMatrix());
+        Matrix4f projection = hasShaderProjection ? SHADER_PROJECTION : RenderSystem.getProjectionMatrix();
         drawDeferred(projection, false, depthTexture);
     }
 
@@ -252,19 +249,7 @@ public final class IslandSky {
         setUniform(shader, "SkyHorizonElev", (float) horizonElev);
         setUniform(shader, "SkyFogColor", (float) FOG_COLOR.x,
                 (float) FOG_COLOR.y, (float) FOG_COLOR.z);
-        shader.setSampler("SkyDepth", Math.max(depthTexture, 0));
-
-        // Depth buffer now contains all solid/cutout terrain.  The sky quad is
-        // emitted at NDC z = 1, so LEQUAL passes only where the depth buffer
-        // is still at the far-plane clear value.  The early gbuffer pass runs
-        // before terrain and therefore disables the test.
         RenderSystem.depthMask(false);
-        if (depthTest) {
-            RenderSystem.enableDepthTest();
-            RenderSystem.depthFunc(GL_LEQUAL);
-        } else {
-            RenderSystem.disableDepthTest();
-        }
         // The terrain pass may leave a chunk/debug scissor enabled; it would
         // clip the fullscreen sky into rectangular holes.
         RenderSystem.disableScissor();
@@ -272,39 +257,36 @@ public final class IslandSky {
         RenderSystem.disableBlend();
         RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
 
-        // The sky ray is built from the camera basis vectors in the fragment
-        // shader, so the matrices passed here are irrelevant (the vertex
-        // shader writes gl_Position directly).  Pass identity instead of a
-        // level model-view matrix to keep any matrix convention out of the
-        // sky entirely.
         VertexBuffer buffer = quadBuffer();
         buffer.bind();
-        buffer.drawWithShader(new Matrix4f(), projection, shader);
-        VertexBuffer.unbind();
+        try {
+            IslandSkyNoise.bind(shader, buffer);
+            shader.setSampler("SkyDepth", Math.max(depthTexture, 0));
 
-        RenderSystem.depthMask(true);
-        RenderSystem.enableDepthTest();
-        RenderSystem.depthFunc(GL_LEQUAL);
-        RenderSystem.enableCull();
-        RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
+            // The quad is at far depth, so LEQUAL rejects pixels covered by terrain.
+            // With Iris the fragment shader tests the scene depth texture instead.
+            if (depthTest) {
+                RenderSystem.enableDepthTest();
+                RenderSystem.depthFunc(GL_LEQUAL);
+            } else {
+                RenderSystem.disableDepthTest();
+            }
+            buffer.drawWithShader(IDENTITY, projection, shader);
+        } finally {
+            VertexBuffer.unbind();
+            RenderSystem.depthMask(true);
+            RenderSystem.enableDepthTest();
+            RenderSystem.depthFunc(GL_LEQUAL);
+            RenderSystem.enableCull();
+        }
     }
 
     private static void setUniform(ShaderInstance shader, String name, float value) {
-        if (shader.getUniform(name) != null) {
-            shader.getUniform(name).set(value);
-        }
+        shader.safeGetUniform(name).set(value);
     }
 
     private static void setUniform(ShaderInstance shader, String name, float x, float y, float z) {
-        if (shader.getUniform(name) != null) {
-            shader.getUniform(name).set(x, y, z);
-        }
-    }
-
-    private static void setUniform(ShaderInstance shader, String name, Matrix4f value) {
-        if (shader.getUniform(name) != null) {
-            shader.getUniform(name).set(value);
-        }
+        shader.safeGetUniform(name).set(x, y, z);
     }
 
     private static VertexBuffer quadBuffer() {

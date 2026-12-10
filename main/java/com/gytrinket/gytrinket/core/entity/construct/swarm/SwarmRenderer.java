@@ -1,5 +1,7 @@
 package com.gytrinket.gytrinket.core.entity.construct.swarm;
 
+import com.gytrinket.gytrinket.core.entity.construct.ConstructAnimationMath;
+import com.gytrinket.gytrinket.core.entity.construct.client.ConstructAnimRenderer;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.math.Axis;
 import net.minecraft.client.renderer.MultiBufferSource;
@@ -7,6 +9,7 @@ import net.minecraft.client.renderer.entity.EntityRendererProvider;
 import net.minecraft.client.renderer.entity.LivingEntityRenderer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.util.Mth;
 import net.minecraft.world.level.LightLayer;
 
 /**
@@ -19,6 +22,35 @@ public class SwarmRenderer extends LivingEntityRenderer<SwarmConstructEntity, Sw
     public SwarmRenderer(EntityRendererProvider.Context context) {
         super(context, new SwarmEntityModel(context.bakeLayer(SwarmEntityModel.LAYER_LOCATION)), 0.0F);
         this.shadowRadius = 0.0F;
+    }
+
+    @Override
+    public void render(SwarmConstructEntity entity, float entityYaw, float partialTicks,
+                       PoseStack poseStack, MultiBufferSource bufferSource, int packedLight) {
+        if (entity.isDeathAnimating() || entity.isSpawnAnimating()) {
+            poseStack.pushPose();
+            float entityScale = entity.getScale();
+            poseStack.scale(entityScale, entityScale, entityScale);
+            float bodyYaw = Mth.rotLerp(partialTicks, entity.yBodyRotO, entity.yBodyRot);
+            this.setupRotations(entity, poseStack, this.getBob(entity, partialTicks), bodyYaw, partialTicks, entityScale);
+            poseStack.scale(-1.0F, -1.0F, 1.0F);
+            this.scale(entity, poseStack, partialTicks);
+            poseStack.translate(0.0F, -1.501F, 0.0F);
+
+            if (entity.isDeathAnimating()) {
+                ConstructAnimRenderer.renderShatterDeath(
+                        entity, this.model.getRootPart(), TEXTURE, null, false,
+                        partialTicks, poseStack, bufferSource, packedLight);
+            } else {
+                ConstructAnimRenderer.renderMechanicalSpawn(
+                        entity, this.model.getRootPart(), ConstructAnimationMath.SpawnStyle.SWARM,
+                        TEXTURE, null, false,
+                        partialTicks, poseStack, bufferSource, packedLight);
+            }
+            poseStack.popPose();
+            return;
+        }
+        super.render(entity, entityYaw, partialTicks, poseStack, bufferSource, packedLight);
     }
 
     @Override

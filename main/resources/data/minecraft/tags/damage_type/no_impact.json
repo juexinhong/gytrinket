@@ -8,6 +8,8 @@
     "gytrinket:final_damage",
     "gytrinket:siphon_damage",
     "gytrinket:protocol_shield_self_damage",
-    "gytrinket:protocol_player_self_damage"
+    "gytrinket:protocol_player_self_damage",
+    "gytrinket:glaucus_aoe_damage",
+    "gytrinket:glaucus_dart_damage"
   ]
 }

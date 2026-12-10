@@ -4,9 +4,11 @@ import com.gytrinket.gytrinket.blocks.ModBlockEntities;
 import com.gytrinket.gytrinket.blocks.ModBlocks;
 import com.gytrinket.gytrinket.bootstrap.GyModule;
 import com.gytrinket.gytrinket.bootstrap.ModuleContext;
+import com.gytrinket.gytrinket.core.entity.boss.glaucus.GlaucusBossEntity;
 import com.gytrinket.gytrinket.core.entity.construct.drone.DroneConstructEntity;
 import com.gytrinket.gytrinket.core.entity.construct.drone.ModEntities;
 import com.gytrinket.gytrinket.core.entity.construct.swarm.SwarmConstructEntity;
+import com.gytrinket.gytrinket.core.entity.construct.turret.PortableTurretRedstone;
 import com.gytrinket.gytrinket.core.entity.construct.turret.TurretConstructEntity;
 import com.gytrinket.gytrinket.core.entity.construct.wingman.WingmanConstructEntity;
 import com.gytrinket.gytrinket.core.entity.meteor.MeteorEntities;
@@ -19,6 +21,8 @@ import com.gytrinket.gytrinket.items.ModMenus;
 import com.gytrinket.gytrinket.particle.ModParticles;
 import com.gytrinket.gytrinket.registry.ModRecipes;
 import com.gytrinket.gytrinket.storage.datacenter.ModAttachments;
+import net.neoforged.neoforge.capabilities.Capabilities;
+import net.neoforged.neoforge.capabilities.RegisterCapabilitiesEvent;
 import net.neoforged.neoforge.event.entity.EntityAttributeCreationEvent;
 
 /**
@@ -47,6 +51,12 @@ public final class RegistryModule implements GyModule {
         ModWorldgen.register(context.modBus());
         ModRecipes.SERIALIZERS.register(context.modBus());
         context.modBus().addListener(RegistryModule::registerEntityAttributes);
+        context.modBus().addListener(RegistryModule::registerCapabilities);
+    }
+
+    private static void registerCapabilities(RegisterCapabilitiesEvent event) {
+        event.registerEntity(Capabilities.ItemHandler.ENTITY_AUTOMATION, ModEntities.TURRET_CONSTRUCT.get(),
+                PortableTurretRedstone::automation);
     }
 
     private static void registerEntityAttributes(EntityAttributeCreationEvent event) {
@@ -54,5 +64,6 @@ public final class RegistryModule implements GyModule {
         event.put(ModEntities.WINGMAN_CONSTRUCT.get(), WingmanConstructEntity.createAttributes().build());
         event.put(ModEntities.SWARM_CONSTRUCT.get(), SwarmConstructEntity.createAttributes().build());
         event.put(ModEntities.TURRET_CONSTRUCT.get(), TurretConstructEntity.createAttributes().build());
+        event.put(ModEntities.GLAUCUS.get(), GlaucusBossEntity.createAttributes().build());
     }
 }

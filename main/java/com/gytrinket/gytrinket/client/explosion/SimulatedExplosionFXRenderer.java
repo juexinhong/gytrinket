@@ -1,9 +1,8 @@
 package com.gytrinket.gytrinket.client.explosion;
 
 import com.gytrinket.gytrinket.client.compat.ShaderModCompat;
-import com.gytrinket.gytrinket.client.effect.VolumetricBox;
 import com.gytrinket.gytrinket.client.effect.VolumetricDepthHelper;
-import com.gytrinket.gytrinket.client.effect.reflectshield.ReflectShieldVolumetricRenderer;
+import com.gytrinket.gytrinket.client.effect.VolumetricRenderGeometry;
 import com.gytrinket.gytrinket.client.shader.ModShaders;
 import com.gytrinket.gytrinket.gytrinket;
 import com.mojang.blaze3d.pipeline.RenderTarget;
@@ -177,7 +176,7 @@ public class SimulatedExplosionFXRenderer {
         var frustum = event.getFrustum();
         Vec3 camera = event.getCamera().getPosition();
         return EFFECTS.stream()
-                .filter(effect -> VolumetricBox.isVisible(frustum, effect.bounds))
+                .filter(effect -> VolumetricRenderGeometry.isVisible(frustum, effect.bounds))
                 .sorted(Comparator.comparingDouble((ExplosionEffect effect) -> effect.center.distanceToSqr(camera)).reversed())
                 .toList();
     }
@@ -194,13 +193,13 @@ public class SimulatedExplosionFXRenderer {
             setUniformSafe(shader, "ExplosionCenter", (float) relCenter.x, (float) relCenter.y, (float) relCenter.z);
             setUniformSafe(shader, "MaxExtent", maxExtent);
             setUniformSafe(shader, "BlastRadius", effect.radius);
-            setUniformSafe(shader, "DetailScale", VolumetricBox.detailScale(effect.bounds, camPos));
+            setUniformSafe(shader, "DetailScale", VolumetricRenderGeometry.detailScale(effect.bounds, camPos));
             setUniformSafe(shader, "Progress", progress);
             setUniformSafe(shader, "Seed", effect.seed);
 
             BufferBuilder buffer = Tesselator.getInstance().begin(
                     VertexFormat.Mode.TRIANGLES, DefaultVertexFormat.POSITION_TEX);
-            ReflectShieldVolumetricRenderer.emitRightHandedBox(
+            VolumetricRenderGeometry.emitRightHandedBox(
                     vertexMatrix, buffer, relCenter, AXIS_X, AXIS_Y, AXIS_Z,
                     maxExtent, maxExtent, maxExtent);
 

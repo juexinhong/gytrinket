@@ -1,5 +1,9 @@
 package com.gytrinket.gytrinket.core.entity.construct.drone;
 
+import com.gytrinket.gytrinket.core.entity.boss.glaucus.GlaucusBossEntity;
+import com.gytrinket.gytrinket.core.entity.boss.glaucus.GlaucusMaelstromEntity;
+import com.gytrinket.gytrinket.core.entity.boss.glaucus.GlaucusProjectileEntity;
+import com.gytrinket.gytrinket.core.entity.boss.glaucus.GlaucusVenomSpitEntity;
 import com.gytrinket.gytrinket.core.entity.construct.swarm.SwarmConstructEntity;
 import com.gytrinket.gytrinket.core.entity.construct.turret.TurretConstructEntity;
 import com.gytrinket.gytrinket.core.entity.construct.turret.TurretMissileEntity;
@@ -91,6 +95,46 @@ public class ModEntities {
                     .updateInterval(1)
                     .fireImmune()
                     .build("turret_missile")
+    );
+
+    public static final DeferredHolder<EntityType<?>, EntityType<GlaucusBossEntity>> GLAUCUS = ENTITIES.register(
+            "glaucus",
+            () -> EntityType.Builder.<GlaucusBossEntity>of(GlaucusBossEntity::new, MobCategory.MONSTER)
+                    .sized(2.4f, 1.6f)
+                    .clientTrackingRange(16)
+                    .updateInterval(2)
+                    .fireImmune()
+                    .build("glaucus")
+    );
+
+    public static final DeferredHolder<EntityType<?>, EntityType<GlaucusProjectileEntity>> GLAUCUS_PROJECTILE = ENTITIES.register(
+            "glaucus_projectile",
+            () -> EntityType.Builder.<GlaucusProjectileEntity>of(GlaucusProjectileEntity::new, MobCategory.MISC)
+                    .sized(0.45f, 0.45f)
+                    .clientTrackingRange(64)
+                    .updateInterval(1)
+                    .fireImmune()
+                    .build("glaucus_projectile")
+    );
+
+    public static final DeferredHolder<EntityType<?>, EntityType<GlaucusVenomSpitEntity>> GLAUCUS_VENOM_SPIT = ENTITIES.register(
+            "glaucus_venom_spit",
+            () -> EntityType.Builder.<GlaucusVenomSpitEntity>of(GlaucusVenomSpitEntity::new, MobCategory.MISC)
+                    .sized(0.45f, 0.45f)
+                    .clientTrackingRange(64)
+                    .updateInterval(1)
+                    .fireImmune()
+                    .build("glaucus_venom_spit")
+    );
+
+    public static final DeferredHolder<EntityType<?>, EntityType<GlaucusMaelstromEntity>> GLAUCUS_MAELSTROM = ENTITIES.register(
+            "glaucus_maelstrom",
+            () -> EntityType.Builder.<GlaucusMaelstromEntity>of(GlaucusMaelstromEntity::new, MobCategory.MISC)
+                    .sized(1.4f, 1.4f)
+                    .clientTrackingRange(64)
+                    .updateInterval(2)
+                    .fireImmune()
+                    .build("glaucus_maelstrom")
     );
 
     public static void register(IEventBus modEventBus) {

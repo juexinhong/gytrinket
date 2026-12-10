@@ -1,16 +1,18 @@
 package com.gytrinket.gytrinket.core.attack_mode.burst_fire;
 
+import com.gytrinket.gytrinket.compat.TaczCombat;
 import com.gytrinket.gytrinket.config.Config;
+import com.gytrinket.gytrinket.core.attack_mode.PlayerAttackLockManager;
 import com.gytrinket.gytrinket.core.modifier.player.knockback.KnockbackManager;
+import com.gytrinket.gytrinket.core.projectile.ProjectileSnapshot;
 import com.gytrinket.gytrinket.core.shield.type.ShieldTypeManager;
 import com.gytrinket.gytrinket.gytrinket;
-import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.TickTask;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
-import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.projectile.AbstractArrow;
 import net.minecraft.world.entity.projectile.FishingHook;
@@ -30,27 +32,24 @@ import net.neoforged.neoforge.event.entity.living.LivingIncomingDamageEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.tick.PlayerTickEvent;
 
-import java.lang.reflect.Field;
-import java.lang.reflect.Modifier;
 import java.util.ArrayList;
-import java.util.Collection;
 import java.util.Iterator;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * 弹射物点射管理器
  * <p>
  * 核心流程：
  * 1. 归属玩家的弹射物加入世界（手动使用触发；排除区块加载与复制体）
- * 2. 记录弹射物模板（完整 NBT 快照 + 初始速度）
+ * 2. 记录弹射物快照和初始速度
  * 3. 触发时对冷却物品挂攻击冷却，单一公式：点射预支未来连击段数次攻击换取爆发效果
  *    （首发不计——其已承受自身原本的冷却），冷却等价于这些未来攻击的总耗时：
- *    连击段数 × 攻击间隔（整体一次取整）。攻速口径：与近战点射同一攻速逻辑，
- *    自动叠加玩家身上所有攻速修饰符
+ *    连击段数 × 攻击间隔（整体一次取整）。TaCZ 使用枪械实际射速乘玩家攻速倍率，
+ *    其他物品沿用近战点射的攻速逻辑
  * 4. 每 1 刻按玩家当前视线复制同样的弹射物加入世界，直到连击段数耗尽
  *    （各循环独立计时互不干扰。冷却与循环时长同为连击段数量级：常规攻速下攻击间隔
  *    ≥ 1 刻、冷却 ≥ 循环时长，物品禁用覆盖复制期、实际单循环；攻速高到攻击间隔 < 1 刻时
@@ -77,27 +76,20 @@ public class ProjectileBurstManager {
     // 存储玩家弹射物点射的冷却物品：UUID -> 最近一次触发时的冷却物品
     // （攻击冷却挂在该物品上，记录物品用于跨系统冷却状态查询，如充能启动拦截）
     private static final Map<UUID, Item> COOLDOWN_ITEMS = new ConcurrentHashMap<>();
+    private static final AtomicBoolean JOIN_FAILURE_LOGGED = new AtomicBoolean();
 
-    /**
-     * 弹射物复制状态
-     * <p>
-     * fieldSnapshot：弹射物实际类自定义字段快照。
-     * 部分模组弹射物（如 TACZ 动能子弹）实体类型声明 noSave 且未实现 NBT 存取，
-     * 弹道参数只存在于内存字段，仅靠 NBT 快照无法还原（复制体会因字段缺失在
-     * 客户端同步包编码时崩溃），复制前以反射记录，还原实体后回填。
-     */
     private static final class BurstCopyState {
-        final CompoundTag template;
-        final Map<String, Object> fieldSnapshot;
+        final ProjectileSnapshot snapshot;
         final float launchSpeed;
+        final TaczCombat.ShotProfile taczShot;
         int remainingCopies;
         int delay;
 
-        BurstCopyState(CompoundTag template, Map<String, Object> fieldSnapshot, int comboStacks, float launchSpeed) {
-            this.template = template;
-            this.fieldSnapshot = fieldSnapshot;
+        BurstCopyState(ProjectileSnapshot snapshot, int comboStacks, float launchSpeed, TaczCombat.ShotProfile taczShot) {
+            this.snapshot = snapshot;
             this.remainingCopies = comboStacks;
             this.launchSpeed = launchSpeed;
+            this.taczShot = taczShot;
             this.delay = BURST_DELAY_TICKS;
         }
     }
@@ -112,6 +104,17 @@ public class ProjectileBurstManager {
      */
     @SubscribeEvent(priority = EventPriority.HIGH)
     public static void onEntityJoinLevel(EntityJoinLevelEvent event) {
+        try {
+            startBurst(event);
+        } catch (RuntimeException | LinkageError failure) {
+            // 点射失败时仍让原弹射物正常加入世界。
+            if (JOIN_FAILURE_LOGGED.compareAndSet(false, true)) {
+                gytrinket.LOGGER.warn("[burst] 弹射物点射触发失败，已跳过本次复制", failure);
+            }
+        }
+    }
+
+    private static void startBurst(EntityJoinLevelEvent event) {
         if (event.getLevel().isClientSide()) {
             return;
         }
@@ -146,7 +149,7 @@ public class ProjectileBurstManager {
         }
 
         // 仅处理归属玩家的弹射物
-        if (!(projectile.getOwner() instanceof ServerPlayer player)) {
+        if (!(projectile.getOwner() instanceof ServerPlayer player) || PlayerAttackLockManager.isLocked(player)) {
             return;
         }
 
@@ -164,31 +167,25 @@ public class ProjectileBurstManager {
             return;
         }
 
-        // 记录模板：完整 NBT 快照（含弹射物类型与初始数据）
-        CompoundTag template = new CompoundTag();
-        template.putString("id", EntityType.getKey(projectile.getType()).toString());
-        projectile.saveWithoutId(template);
-        // 移除 UUID：复制体必须使用新 UUID，否则与原弹射物冲突，
-        // addFreshEntity 会因 UUID 已存在而静默失败（实体加入世界失败，客户端不可见）
-        template.remove("UUID");
-        // 自定义字段快照：noSave 类弹射物（TACZ 动能子弹等）的弹道参数不入 NBT，必须反射记录
-        Map<String, Object> fieldSnapshot = captureCustomFieldSnapshot(projectile);
+        ProjectileSnapshot snapshot = ProjectileSnapshot.capture(projectile);
         float launchSpeed = (float) projectile.getDeltaMovement().length();
+        TaczCombat.ShotProfile taczShot = TaczCombat.captureCopyProfile(player, projectile);
 
         // 冷却物品：弹射物对应物品优先（三叉戟掷出后离手/自带物品的弹射物），否则取主手物品
         Item cooldownItem = resolveCooldownItem(player, projectile);
 
         // 攻击冷却（单一公式）：点射预支未来连击段数次攻击换取爆发（首发不计，
         // 其已承受自身原本的冷却），冷却 = 连击段数 × 攻击间隔
-        // 攻击间隔攻速：与近战点射同一逻辑，借用属性系统临时施加修正值后读取
-        // （弹射物触发时主手为弹射物物品/空手，自动落到默认修正值，同时叠加玩家所有攻速修饰符）
-        double attackSpeed = BurstFireSupport.captureEffectiveAttackSpeed(player);
+        Double gunFireRate = TaczCombat.getGunFireRate(player, player.getMainHandItem());
+        double attackSpeed = gunFireRate == null
+                ? BurstFireSupport.captureEffectiveAttackSpeed(player)
+                : gunFireRate * (player.getAttributeValue(Attributes.ATTACK_SPEED) / 4.0);
         player.getCooldowns().addCooldown(cooldownItem, BurstFireSupport.calcBurstCooldownTicks(comboStacksBonus, attackSpeed));
         COOLDOWN_ITEMS.put(playerUUID, cooldownItem);
 
         // 启动独立复制循环：追加到该玩家的循环列表，多循环并发互不干扰
         ACTIVE.computeIfAbsent(playerUUID, k -> new ArrayList<>())
-                .add(new BurstCopyState(template, fieldSnapshot, comboStacksBonus, launchSpeed));
+                .add(new BurstCopyState(snapshot, comboStacksBonus, launchSpeed, taczShot));
     }
 
     /**
@@ -224,6 +221,15 @@ public class ProjectileBurstManager {
     public static boolean isInProjectileBurstCooldown(Player player) {
         Item cooldownItem = COOLDOWN_ITEMS.get(player.getUUID());
         return cooldownItem != null && player.getCooldowns().isOnCooldown(cooldownItem);
+    }
+
+    public static boolean isBurstCopy(Projectile projectile) {
+        return projectile.getPersistentData().getBoolean(TAG_BURST_COPY);
+    }
+
+    public static boolean hasActiveTaczCopies(Player player) {
+        List<BurstCopyState> copies = ACTIVE.get(player.getUUID());
+        return copies != null && copies.stream().anyMatch(state -> state.taczShot != null);
     }
 
     /**
@@ -357,13 +363,10 @@ public class ProjectileBurstManager {
     private static void copyProjectile(ServerPlayer player, BurstCopyState state) {
         Level level = player.level();
 
-        Entity copy = EntityType.loadEntityRecursive(state.template.copy(), level, e -> e);
-        if (!(copy instanceof Projectile projectileCopy)) {
+        Projectile projectileCopy = state.snapshot.restore(level);
+        if (projectileCopy == null) {
             return;
         }
-
-        // 回填自定义字段快照（noSave 类弹射物的弹道参数不入 NBT，NBT 还原后缺失，必须反射回填）
-        applyCustomFieldSnapshot(copy, state.fieldSnapshot);
 
         // 打上复制体标记，防止复制体加入世界时再次触发点射
         projectileCopy.getPersistentData().putBoolean(TAG_BURST_COPY, true);
@@ -377,76 +380,11 @@ public class ProjectileBurstManager {
         projectileCopy.setOwner(player);
         projectileCopy.setPos(player.getEyePosition().x, player.getEyePosition().y, player.getEyePosition().z);
         projectileCopy.shootFromRotation(player, player.getXRot(), player.getYRot(), 0.0F, state.launchSpeed, 1.0F);
-        level.addFreshEntity(projectileCopy);
-    }
-
-    /**
-     * 捕获弹射物实际类自定义字段快照（从实际类向上遍历，直到原版父类为止）
-     * <p>
-     * 部分模组弹射物（如 TACZ 动能子弹）实体类型声明 noSave 且未实现 NBT 存取，
-     * 弹道参数（弹药/枪械ID、伤害序列、爆炸配置等）只存在于内存字段，
-     * NBT 快照还原出的实体这些字段全部缺失，加入世界生成客户端同步包时崩溃。
-     */
-    private static Map<String, Object> captureCustomFieldSnapshot(Entity entity) {
-        Map<String, Object> snapshot = new LinkedHashMap<>();
-        for (Class<?> clazz = entity.getClass(); clazz != null && !clazz.getName().startsWith("net.minecraft."); clazz = clazz.getSuperclass()) {
-            for (Field field : clazz.getDeclaredFields()) {
-                if (Modifier.isStatic(field.getModifiers())) {
-                    continue;
-                }
-                try {
-                    field.setAccessible(true);
-                    snapshot.put(field.getName(), field.get(entity));
-                } catch (Throwable ignored) {
-                    // 单字段读取失败不影响其余字段
-                }
-            }
+        if (state.taczShot != null) {
+            TaczCombat.applyCopyDamage(player, projectileCopy, state.taczShot);
         }
-        return snapshot;
-    }
-
-    /**
-     * 将自定义字段快照回填到复制体
-     * <p>
-     * 集合类型字段做拷贝（如 TACZ 子弹的距离伤害序列命中时会逐段消费，
-     * 复制体与原弹射物共享同一集合会互相污染伤害衰减），其余引用类型直接共享。
-     */
-    private static void applyCustomFieldSnapshot(Entity target, Map<String, Object> snapshot) {
-        if (snapshot == null || snapshot.isEmpty()) {
-            return;
-        }
-        for (Class<?> clazz = target.getClass(); clazz != null && !clazz.getName().startsWith("net.minecraft."); clazz = clazz.getSuperclass()) {
-            for (Field field : clazz.getDeclaredFields()) {
-                if (Modifier.isStatic(field.getModifiers()) || Modifier.isFinal(field.getModifiers())) {
-                    continue;
-                }
-                if (!snapshot.containsKey(field.getName())) {
-                    continue;
-                }
-                Object value = snapshot.get(field.getName());
-                if (value instanceof Collection<?> collection) {
-                    value = copyCollection(collection);
-                }
-                try {
-                    field.setAccessible(true);
-                    field.set(target, value);
-                } catch (Throwable ignored) {
-                    // 单字段写入失败不影响其余字段
-                }
-            }
-        }
-    }
-
-    /**
-     * 按原集合的具体类型浅拷贝集合（LinkedList/ArrayList/HashSet 等），无法拷贝时共享引用（只读集合安全）
-     */
-    private static Collection<?> copyCollection(Collection<?> source) {
-        try {
-            @SuppressWarnings("unchecked")
-            Class<? extends Collection<?>> type = (Class<? extends Collection<?>>) source.getClass();
-            return type.getConstructor(Collection.class).newInstance(source);
-        } catch (Throwable ignored) {
-            return source;
+        if (level.addFreshEntity(projectileCopy) && state.taczShot != null) {
+            TaczCombat.onCopySpawn(player, state.taczShot);
         }
     }
 
@@ -456,6 +394,10 @@ public class ProjectileBurstManager {
     private static void cleanupPlayerState(UUID playerUUID) {
         ACTIVE.remove(playerUUID);
         COOLDOWN_ITEMS.remove(playerUUID);
+    }
+
+    public static void cancelCopies(ServerPlayer player) {
+        ACTIVE.remove(player.getUUID());
     }
 
     /**

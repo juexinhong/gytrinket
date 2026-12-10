@@ -66,9 +66,11 @@ final class BurstFireSupport {
         // 临时施加修正值，读取最终攻速后立即移除（transient ADD_VALUE，与右键充能同一施加方式）
         attackSpeedAttribute.addTransientModifier(
                 new AttributeModifier(AttackSpeedManager.FLAT_MODIFIER_ID, speedModifier, AttributeModifier.Operation.ADD_VALUE));
-        double attackSpeed = player.getAttributeValue(Attributes.ATTACK_SPEED);
-        attackSpeedAttribute.removeModifier(AttackSpeedManager.FLAT_MODIFIER_ID);
-        return attackSpeed;
+        try {
+            return player.getAttributeValue(Attributes.ATTACK_SPEED);
+        } finally {
+            attackSpeedAttribute.removeModifier(AttackSpeedManager.FLAT_MODIFIER_ID);
+        }
     }
 
     /**
@@ -76,5 +78,12 @@ final class BurstFireSupport {
      */
     static int calcBurstCooldownTicks(int comboStacksBonus, double attackSpeed) {
         return (int) Math.ceil(comboStacksBonus * 20.0 / Math.max(attackSpeed, 0.1));
+    }
+
+    /**
+     * 按有效攻速计算单次普通攻击的原版冷却刻数（用于点射+强袭合计整轮冷却时间）
+     */
+    static int calcSingleAttackCooldownTicks(double attackSpeed) {
+        return (int) Math.ceil(20.0 / Math.max(attackSpeed, 0.1));
     }
 }

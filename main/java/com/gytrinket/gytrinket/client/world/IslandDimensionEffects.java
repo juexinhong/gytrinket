@@ -1,6 +1,5 @@
 package com.gytrinket.gytrinket.client.world;
 
-import com.gytrinket.gytrinket.client.compat.ShaderModCompat;
 import net.minecraft.client.Camera;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.DimensionSpecialEffects;
@@ -54,12 +53,6 @@ public class IslandDimensionEffects extends DimensionSpecialEffects {
     @Override
     public boolean renderSky(ClientLevel level, int ticks, float partialTick, Matrix4f modelView,
                              Camera camera, Matrix4f projection, boolean isFoggy, Runnable setupFog) {
-        if (ShaderModCompat.isShadersEnabled()) {
-            // The real draw happens in GameRendererMixin after Iris' final
-            // composite; here we only mark the sky visible.
-            IslandSky.prepare(level, partialTick, camera, isFoggy);
-            return true;
-        }
         IslandSky.prepare(level, partialTick, camera, isFoggy);
         return true;
     }

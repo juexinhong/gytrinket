@@ -48,7 +48,7 @@ public final class TurretInstanceParams {
     public static final double DEFAULT_BASE_DAMAGE = 0.35D;
     public static final double DEFAULT_BASE_COUNT = 1.0D;
     public static final double DEFAULT_ATTACK_INTERVAL = 1.0D / 6.5D;
-    public static final double DEFAULT_ATTACK_RANGE = 25.0D;
+    public static final double DEFAULT_ATTACK_RANGE = 40.0D;
     public static final double DEFAULT_DEGEN_PER_SECOND = 1.0D;
     public static final double DEFAULT_SHOTS_PER_BURST = TurretAimMath.DEFAULT_SHOTS_PER_BURST;
     public static final double DEFAULT_RELOAD_DURATION_SECONDS = TurretAimMath.DEFAULT_RELOAD_DURATION_SECONDS;

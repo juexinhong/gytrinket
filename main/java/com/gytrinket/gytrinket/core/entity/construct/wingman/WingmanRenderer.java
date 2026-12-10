@@ -1,5 +1,7 @@
 package com.gytrinket.gytrinket.core.entity.construct.wingman;
 
+import com.gytrinket.gytrinket.core.entity.construct.ConstructAnimationMath;
+import com.gytrinket.gytrinket.core.entity.construct.client.ConstructAnimRenderer;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.mojang.math.Axis;
@@ -77,7 +79,78 @@ public class WingmanRenderer extends LivingEntityRenderer<WingmanConstructEntity
     }
 
     @Override
+    protected float getShadowRadius(WingmanConstructEntity entity) {
+        float base = super.getShadowRadius(entity);
+        if (entity.isDeathAnimating()) {
+            return base * (1.0F - entity.getDeathAnimProgress(0.0F));
+        }
+        if (entity.isSpawnAnimating()) {
+            return base * entity.getSpawnAnimProgress(0.0F);
+        }
+        return base;
+    }
+
+    @Override
     public void render(WingmanConstructEntity entity, float entityYaw, float partialTicks, PoseStack poseStack, MultiBufferSource bufferSource, int packedLight) {
+        if (entity.isDeathAnimating() || entity.isSpawnAnimating()) {
+            poseStack.pushPose();
+            float entityScale = entity.getScale();
+            poseStack.scale(entityScale, entityScale, entityScale);
+            float bodyYaw = Mth.rotLerp(partialTicks, entity.yBodyRotO, entity.yBodyRot);
+            this.setupRotations(entity, poseStack, this.getBob(entity, partialTicks), bodyYaw, partialTicks, entityScale);
+            poseStack.scale(-1.0F, -1.0F, 1.0F);
+            this.scale(entity, poseStack, partialTicks);
+            poseStack.translate(0.0F, -1.501F, 0.0F);
+
+            if (entity.isDeathAnimating()) {
+                ConstructAnimRenderer.renderShatterDeath(
+                        entity, this.model.getRootPart(), TEXTURE, GLOW_TEXTURE, true,
+                        partialTicks, poseStack, bufferSource, packedLight);
+            } else {
+                ConstructAnimRenderer.renderMechanicalSpawn(
+                        entity, this.model.getRootPart(), ConstructAnimationMath.SpawnStyle.WINGMAN,
+                        TEXTURE, GLOW_TEXTURE, true,
+                        partialTicks, poseStack, bufferSource, packedLight);
+            }
+            poseStack.popPose();
+
+            // 死亡碎裂期间隐藏挂载武器；入场机械传动末段由背舱刚体垂直升出就位（无缩放弹跳）
+            if (entity.isSpawnAnimating()) {
+                float spawnT = entity.getSpawnAnimProgress(partialTicks);
+                if (spawnT > 0.56F) {
+                    float liftRem = 1.0F - ConstructAnimationMath.mechanicalRail(
+                            ConstructAnimationMath.subProgress(spawnT, 0.56F, 0.94F));
+                    float sizeMult = (float) entity.getSizeMultiplier();
+                    poseStack.pushPose();
+                    poseStack.translate(0.0D, -0.45D * sizeMult * liftRem, 0.0D);
+                    renderWeapon(entity, partialTicks, poseStack, bufferSource, packedLight);
+                    poseStack.popPose();
+                }
+            }
+            return;
+        }
+        // 局部部件开火后坐动画（机身核心与上方挂载武器保持静止，仅左右外侧前掠武器翼沿导轨向后推坐复位）
+        float recoil = ConstructAnimationMath.computeAttackRecoilFactor(
+                entity.getTicksSinceAttack(partialTicks),
+                ConstructAnimationMath.WINGMAN_ATTACK_RECOIL_PEAK_TICKS,
+                ConstructAnimationMath.WINGMAN_ATTACK_RECOIL_DURATION_TICKS);
+        if (recoil > 0.001F) {
+            poseStack.pushPose();
+            float entityScale = entity.getScale();
+            poseStack.scale(entityScale, entityScale, entityScale);
+            float bodyYaw = Mth.rotLerp(partialTicks, entity.yBodyRotO, entity.yBodyRot);
+            this.setupRotations(entity, poseStack, this.getBob(entity, partialTicks), bodyYaw, partialTicks, entityScale);
+            poseStack.scale(-1.0F, -1.0F, 1.0F);
+            this.scale(entity, poseStack, partialTicks);
+            poseStack.translate(0.0F, -1.501F, 0.0F);
+            ConstructAnimRenderer.renderSelectivePartRecoil(
+                    entity, this.model.getRootPart(), TEXTURE, GLOW_TEXTURE, true,
+                    0.28F, 0.16F * recoil, poseStack, bufferSource, packedLight);
+            poseStack.popPose();
+            renderWeapon(entity, partialTicks, poseStack, bufferSource, packedLight);
+            return;
+        }
+
         super.render(entity, entityYaw, partialTicks, poseStack, bufferSource, packedLight);
         // 拦截机武器渲染：在实体上方渲染武器物品，跟随朝向旋转
         renderWeapon(entity, partialTicks, poseStack, bufferSource, packedLight);

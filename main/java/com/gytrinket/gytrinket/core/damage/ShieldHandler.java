@@ -43,7 +43,10 @@ public class ShieldHandler implements DamageHandler {
             return;
         }
 
-        if (InvincibilityMarkerManager.hasMarker(attackedEntity)) {
+        boolean isSilentGlaucusDamage = context.getSource().is(ModDamageTypes.GLAUCUS_AOE_DAMAGE)
+                || context.getSource().is(ModDamageTypes.GLAUCUS_DART_DAMAGE);
+
+        if (!isSilentGlaucusDamage && InvincibilityMarkerManager.hasMarker(attackedEntity)) {
             context.setCanceled(true);
             return;
         }
@@ -112,12 +115,13 @@ public class ShieldHandler implements DamageHandler {
             }
         }
 
+        context.recordShieldDamage(oldTotal - ShieldManager.getCurrentShield(shieldOwnerUUID));
         ShieldManager.afterInstanceMutation(shieldOwnerUUID, oldTotal);
 
         if (remaining <= 0) {
             context.setCanceled(true);
-            // 当承受护盾自伤或协议护盾自伤时，不施加无敌标记
-            if (!isShieldSelfDamage) {
+            // 护盾自伤与蓝龙静默伤害不施加无敌标记。
+            if (!isShieldSelfDamage && !isSilentGlaucusDamage) {
                 InvincibilityMarkerManager.addMarker(attackedEntity, Config.SHIELD_BLOCK_INVULNERABLE_TICKS.get());
             }
         } else if (allHitPierce) {
@@ -127,7 +131,7 @@ public class ShieldHandler implements DamageHandler {
             context.setCurrentDamage((float) remaining);
         } else {
             context.setCanceled(true);
-            if (!isShieldSelfDamage) {
+            if (!isShieldSelfDamage && !isSilentGlaucusDamage) {
                 InvincibilityMarkerManager.addMarker(attackedEntity, Config.SHIELD_BLOCK_INVULNERABLE_TICKS.get());
             }
         }
@@ -136,8 +140,7 @@ public class ShieldHandler implements DamageHandler {
             ShieldTypeManager.processReflectAfterShieldDamage(shieldOwner, attackedEntity);
         }
 
-        // 播放护盾受击音效
-        if (!isShieldSelfDamage) {
+        if (!isShieldSelfDamage && !isSilentGlaucusDamage) {
             playShieldHitSound(attackedEntity);
         }
     }

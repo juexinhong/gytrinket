@@ -1,0 +1,26 @@
+modLoader="javafml"
+loaderVersion="[4,)"
+license="All Rights Reserved"
+
+[[mods]]
+modId="portable_turret"
+version="${version}"
+displayName="Portable Turret"
+description="Deploy, retrieve, and upgrade portable turrets."
+
+[[mixins]]
+config="portable_turret.mixins.json"
+
+[[dependencies.portable_turret]]
+modId="neoforge"
+type="required"
+versionRange="[21.1.233,)"
+ordering="NONE"
+side="BOTH"
+
+[[dependencies.portable_turret]]
+modId="minecraft"
+type="required"
+versionRange="[1.21.1]"
+ordering="NONE"
+side="BOTH"

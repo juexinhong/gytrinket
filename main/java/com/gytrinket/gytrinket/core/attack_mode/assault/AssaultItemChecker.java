@@ -45,7 +45,7 @@ public class AssaultItemChecker {
         com.gytrinket.gytrinket.core.attack_mode.charged_attack.ChargedAttackManager.setHasChargedAttack(playerUUID, hasChargedAttack);
 
         var previous = AttackModeManager.getPlayerModes(playerUUID);
-        boolean inputChanged = previous.hasAssault != hasAssault || previous.hasChargedAttack != hasChargedAttack;
+        boolean inputChanged = previous.hasAssault() != hasAssault || previous.hasChargedAttack() != hasChargedAttack;
         updateCoordinatorModes(playerUUID, hasBurstFire, hasAssault, hasChargedAttack, hasElectricDischarge);
         if (inputChanged && player instanceof ServerPlayer serverPlayer) {
             LightPointStoreSyncHandler.sendAttackInputModes(serverPlayer);

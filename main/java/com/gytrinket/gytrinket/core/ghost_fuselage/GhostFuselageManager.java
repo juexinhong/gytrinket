@@ -40,14 +40,14 @@ import java.util.concurrent.ConcurrentHashMap;
  * <p>
  * 机制：
  * <ul>
- *   <li>玩家持续进入隐身状态（不算为原版隐身），需要2秒达到完全隐身（100%进度）</li>
+ *   <li>玩家持续进入隐身状态（不算为原版隐身），默认需要2秒（40 tick）达到完全隐身（100%进度）</li>
  *   <li>隐身进度达到95%时进入完全隐身，阻挡敌人获取玩家为目标；低于90%时退出（滞回容差）</li>
  *   <li>随着隐身进度增加，持续获得动态独立乘区玩家伤害属性加成，加伤与进度同步变化</li>
- *   <li>达到完全隐身时，属性值到达+300%（受光点等级提升上限）</li>
- *   <li>攻击、部署构造体、使用物品（含充能）会立即破隐，隐身进度不会立刻消失，
- *       而是每刻按当前值的30%极速消退（最低消退2%），直至归零后重新累加</li>
- *   <li>高速移动会小幅降低隐身进度，不会触发破隐，但扣除进度的这一刻暂停隐身进度增长</li>
- *   <li>玩家光点等级每级增加0.5%隐身速度和最大属性上限</li>
+ *   <li>达到完全隐身时，基础伤害加成为+300%；玩家光点等级每级加算+0.5%隐身速度和+0.5%伤害上限</li>
+ *   <li>对齐《新星漂移》幽灵消退机制：攻击/武器冷却期间、使用物品/蓄力期间、发射弹射物（默认视为1秒攻击冷却）、
+ *       或高速移动期间，隐身进度每刻线性消退7.5%（对齐原版 0.025/帧 @ 60FPS = 1.50/秒），
+ *       不强制归零，条件结束后立即从当前进度继续累加</li>
+ *   <li>部署构造体（及主动位移能力调用 {@link #decloakImmediately}）会立即解除隐身并将进度清零</li>
  * </ul>
  */
 @EventBusSubscriber(modid = gytrinket.MODID)
@@ -57,13 +57,19 @@ public class GhostFuselageManager {
     private static final String ATTR_DAMAGE_INDEPENDENT = "attack_damage_independent";
 
     /** 隐身进度上限（100% = 完全隐身，用于伤害属性归一化） */
-    private static final double STEALTH_CAP = 1.0;
+    public static final double STEALTH_CAP = 1.0;
 
     /** 完全隐身进入阈值：隐身进度达到该值时触发完全隐身（invisible/阻挡目标） */
-    private static final double STEALTH_ENTER_THRESHOLD = 0.95;
+    public static final double STEALTH_ENTER_THRESHOLD = 0.95;
 
     /** 完全隐身退出阈值：隐身进度低于该值时退出完全隐身（滞回容差，避免边界抖动） */
-    private static final double STEALTH_EXIT_THRESHOLD = 0.9;
+    public static final double STEALTH_EXIT_THRESHOLD = 0.9;
+
+    /** 对齐《新星漂移》消退速率：0.025/帧 @ 60FPS = 1.50/秒 = 0.075/tick @ 20TPS */
+    public static final double DEFAULT_DECAY_PER_TICK = 0.075;
+
+    /** 玩家弹射物加入世界时默认视为 1 秒（20 tick）攻击冷却 */
+    public static final int PROJECTILE_FIRING_TICKS = 20;
 
     /** 拥有幽灵机身能力的玩家集合 */
     private static final Set<UUID> PLAYER_HAS_GHOST = new java.util.concurrent.CopyOnWriteArraySet<>();
@@ -144,16 +150,90 @@ public class GhostFuselageManager {
     }
 
     /**
-     * 触发破隐（供外部调用，如构造体部署、攻击、使用物品时）
+     * 触发射击/攻击冷却窗口（对齐《新星漂移》firing 期间线性消退，不锁死归零）
      * <p>
-     * 不立即修改隐身进度：保证本次行为仍按当前进度计算（攻击伤害取破隐前的满额加成），
-     * 由 onPlayerTick 每刻按当前值的30%极速消退，直至归零。
+     * 不立即修改隐身进度：保证本次攻击/释放/发射仍按当前进度计算伤害，
+     * 进度在后续 tick 的 onPlayerTick 中线性消退，窗口结束后立即从剩余进度恢复累加。
      */
-    private static void breakStealth(UUID playerUUID) {
-        GhostData data = PLAYER_GHOST_DATA.get(playerUUID);
-        if (data != null) {
-            data.breaking = true;
+    private static void triggerFiringCooldown(UUID playerUUID, int ticks) {
+        if (ticks <= 0) {
+            return;
         }
+        GhostData data = PLAYER_GHOST_DATA.computeIfAbsent(playerUUID, k -> new GhostData());
+        data.firingTicks = Math.max(data.firingTicks, ticks);
+    }
+
+    /**
+     * 立即解除隐身并将隐身进度清零（对齐《新星漂移》decloak()：部署构造体 / 主动位移技能）
+     */
+    public static void decloakImmediately(MinecraftServer server, UUID playerUUID) {
+        if (playerUUID == null || !PLAYER_HAS_GHOST.contains(playerUUID)) {
+            return;
+        }
+        GhostData data = PLAYER_GHOST_DATA.computeIfAbsent(playerUUID, k -> new GhostData());
+        data.progress = 0.0;
+        data.firingTicks = 0;
+        data.wasFullyStealthed = false;
+        updateDamageAttribute(server, playerUUID, 0.0);
+
+        if (server != null) {
+            ServerPlayer player = server.getPlayerList().getPlayer(playerUUID);
+            if (player != null) {
+                if (data.ownsInvisibility && !player.hasEffect(net.minecraft.world.effect.MobEffects.INVISIBILITY)) {
+                    player.setInvisible(false);
+                }
+                data.ownsInvisibility = false;
+                if (data.lastSentProgress != 0.0f || data.lastSentEntityId != player.getId()
+                        || data.lastSentLevel != player.level()) {
+                    setPlayerVisibility(player, 0.0);
+                    data.lastSentProgress = 0.0f;
+                    data.lastSentEntityId = player.getId();
+                    data.lastSentLevel = player.level();
+                }
+            }
+        }
+    }
+
+    /**
+     * 计算单 tick 隐身进度步进（纯计算，供回归测试复用）
+     *
+     * @param currentProgress      当前隐身进度 (0.0 ~ 1.0)
+     * @param shouldDecay          本 tick 是否处于消退条件（射击冷却 / 使用物品 / 蓄力 / 高速移动）
+     * @param decayPerTick         每 tick 线性消退量（默认 0.075，对齐原版 0.025/帧 @ 60FPS）
+     * @param fullStealthTicks     基础完全隐身所需 tick（默认 40 = 2 秒）
+     * @param modLevel             玩家光点等级
+     * @param stealthBonusPerLevel 每级隐身速度加成（默认 0.005 = +0.5%/级）
+     */
+    public static double stepStealthProgress(
+            double currentProgress,
+            boolean shouldDecay,
+            double decayPerTick,
+            int fullStealthTicks,
+            int modLevel,
+            double stealthBonusPerLevel) {
+        double clamped = Math.max(0.0, Math.min(STEALTH_CAP, currentProgress));
+        if (shouldDecay) {
+            return Math.max(0.0, clamped - Math.max(0.0, decayPerTick));
+        }
+        double stealthSpeedMultiplier = 1.0 + Math.max(0, modLevel) * stealthBonusPerLevel;
+        double progressIncreasePerTick = (STEALTH_CAP / Math.max(1, fullStealthTicks)) * stealthSpeedMultiplier;
+        return Math.min(STEALTH_CAP, clamped + progressIncreasePerTick);
+    }
+
+    /**
+     * 计算当前隐身进度对应的独立乘区伤害加成（纯计算，供回归测试复用）
+     * <p>
+     * 对齐《新星漂移》幽灵等级成长（加算）：
+     * {@code maxDamageBonus = baseMaxDamageBonus + modLevel * maxBonusPerLevel}（默认 3.0 + 0.005 * level）
+     */
+    public static double computeDamageBonus(
+            double progress,
+            int modLevel,
+            double baseMaxDamageBonus,
+            double maxBonusPerLevel) {
+        double maxDamageBonus = baseMaxDamageBonus + Math.max(0, modLevel) * maxBonusPerLevel;
+        double normalizedProgress = Math.max(0.0, Math.min(progress, STEALTH_CAP)) / STEALTH_CAP;
+        return normalizedProgress * maxDamageBonus;
     }
 
     /**
@@ -175,54 +255,34 @@ public class GhostFuselageManager {
 
         GhostData data = PLAYER_GHOST_DATA.computeIfAbsent(uuid, k -> new GhostData());
 
-        // 使用物品（含充能等持续行为）期间保持破隐状态
-        if (player.isUsingItem()) {
-            data.breaking = true;
-        }
-
         // 物品级数值覆盖：取首个生效物品的覆盖值，未覆盖回退 Config 默认
         MinecraftServer server = player.getServer();
-        double decayRate = DefsManager.resolveMechanicValue(server, uuid,
+        double decayPerTick = DefsManager.resolveMechanicValue(server, uuid,
                 "ghost_fuselage_items", "decay_rate",
                 com.gytrinket.gytrinket.core.defs.MechanicValueDefs.defaultValueOf(
-                        "ghost_fuselage_items", "decay_rate", 0.3));
-        double minDecay = DefsManager.resolveMechanicValue(server, uuid,
-                "ghost_fuselage_items", "min_decay",
+                        "ghost_fuselage_items", "decay_rate", DEFAULT_DECAY_PER_TICK));
+        double stealthBonusPerLevel = DefsManager.resolveMechanicValue(server, uuid,
+                "ghost_fuselage_items", "stealth_speed_bonus_per_level",
                 com.gytrinket.gytrinket.core.defs.MechanicValueDefs.defaultValueOf(
-                        "ghost_fuselage_items", "min_decay", 0.02));
+                        "ghost_fuselage_items", "stealth_speed_bonus_per_level", 0.005));
+        int fullStealthTicks = Math.max(1, (int) DefsManager.resolveMechanicValue(server, uuid,
+                "ghost_fuselage_items", "full_stealth_ticks",
+                com.gytrinket.gytrinket.core.defs.MechanicValueDefs.defaultValueOf(
+                        "ghost_fuselage_items", "full_stealth_ticks", 40.0)));
 
-        // 使用客户端同步的移动隐身消耗量（直接小幅扣除，不触发破隐）。
-        // 高速移动扣除进度的这一刻，停止增加隐身进度。
-        double moveReduction = SYNCED_MOVE_REDUCTION.getOrDefault(uuid, 0f);
-        boolean movingFast = moveReduction > 0;
-        if (movingFast) {
-            data.progress = Math.max(0, data.progress - moveReduction);
+        // 对齐原版 oPowers_Step_0：
+        // (firing || usingItem) || (speed >= cloakSpeedThreshold) -> 每 tick 线性消退 decayPerTick（默认 0.075）
+        // 否则 -> 立即从当前进度恢复累加（不强制归零）
+        boolean isFiring = data.firingTicks > 0 || player.isUsingItem();
+        boolean movingFast = SYNCED_MOVE_REDUCTION.getOrDefault(uuid, 0f) > 0f;
+        boolean shouldDecay = isFiring || movingFast;
+
+        if (data.firingTicks > 0) {
+            data.firingTicks--;
         }
 
-        if (data.breaking) {
-            // 破隐中：隐身进度每刻按当前值的比例极速消退（最低消退量 minDecay），不累加
-            double decay = Math.max(data.progress * decayRate, minDecay);
-            data.progress = Math.max(0, data.progress - decay);
-            if (data.progress <= 0) {
-                data.progress = 0;
-                data.breaking = false;
-            }
-        } else if (!movingFast) {
-            // 正常累加：仅当既非破隐也非高速移动时增加进度
-            // 计算隐身速度加成：基础速度 × (1 + level × 每级加成)（物品级数值覆盖）
-            double stealthBonusPerLevel = DefsManager.resolveMechanicValue(server, uuid,
-                    "ghost_fuselage_items", "stealth_speed_bonus_per_level",
-                    com.gytrinket.gytrinket.core.defs.MechanicValueDefs.defaultValueOf(
-                            "ghost_fuselage_items", "stealth_speed_bonus_per_level", 0.005));
-            double stealthSpeedMultiplier = 1.0 + modLevel * stealthBonusPerLevel;
-            // 每tick增加进度 = STEALTH_CAP / fullStealthTicks
-            int fullStealthTicks = Math.max(1, (int) DefsManager.resolveMechanicValue(server, uuid,
-                    "ghost_fuselage_items", "full_stealth_ticks",
-                    com.gytrinket.gytrinket.core.defs.MechanicValueDefs.defaultValueOf(
-                            "ghost_fuselage_items", "full_stealth_ticks", 40.0)));
-            double progressIncreasePerTick = (STEALTH_CAP / fullStealthTicks) * stealthSpeedMultiplier;
-            data.progress = Math.min(STEALTH_CAP, data.progress + progressIncreasePerTick);
-        }
+        data.progress = stepStealthProgress(
+                data.progress, shouldDecay, decayPerTick, fullStealthTicks, modLevel, stealthBonusPerLevel);
 
         // 更新伤害属性（隐身加伤随隐身进度同步变化）
         updateDamageAttribute(server, uuid, data.progress);
@@ -299,20 +359,25 @@ public class GhostFuselageManager {
         handleLeftClickAttack(player);
     }
 
+    /**
+     * 获取玩家当前武器一次挥击对应的攻击冷却时长（tick）
+     */
+    private static int computeAttackCooldownTicks(Player player) {
+        return Math.max(1, (int) Math.ceil(player.getCurrentItemAttackStrengthDelay()));
+    }
+
     private static void handleLeftClickAttack(Player player) {
         UUID uuid = player.getUUID();
         if (!PLAYER_HAS_GHOST.contains(uuid)) {
             return;
         }
-        // 触发破隐但不立即修改隐身进度：
         // AttackEntityEvent 在 Player.attack() 伤害计算之前触发，
-        // 若立即消退进度会导致本次攻击伤害按降低后的进度计算。
-        // 进度在下一tick的 onPlayerTick 中开始极速消退，确保本次攻击使用破隐前的满额伤害。
-        breakStealth(uuid);
+        // 仅登记射击冷却窗口，在下一 tick 开始线性消退，确保本次攻击使用破隐前的满额伤害。
+        triggerFiringCooldown(uuid, computeAttackCooldownTicks(player));
     }
 
     /**
-     * 充能攻击事件：充能与释放均触发破隐
+     * 充能攻击事件：充能期间每 tick 维持消退，释放时按武器攻击冷却进入消退窗口
      */
     @SubscribeEvent
     public static void onChargedAttackEvent(ChargedAttackEvent event) {
@@ -321,59 +386,56 @@ public class GhostFuselageManager {
         if (!PLAYER_HAS_GHOST.contains(uuid)) {
             return;
         }
-        // 充能与释放都触发破隐（充能期间 onPlayerTick 中 isUsingItem 也会保持破隐状态）
-        // 释放时不立即更新修饰符，原因同 handleLeftClickAttack：
-        // 释放事件在伤害计算之前触发，进度在下一tick开始消退，本次释放使用破隐前的满额伤害。
-        breakStealth(uuid);
+        if (event.getType() == ChargedAttackEvent.Type.CHARGING) {
+            triggerFiringCooldown(uuid, 1);
+        } else {
+            // 释放事件在伤害计算之前触发，进度在下一 tick 开始消退，本次释放保留破隐前的满额伤害
+            triggerFiringCooldown(uuid, computeAttackCooldownTicks(player));
+        }
     }
 
     /**
-     * 实体加入世界时触发玩家破隐：
-     * 归属玩家的弹射物发射扣除（覆盖枪械等以弹射物结算的攻击）；构造体部署扣除
-     * <p>
-     * 反射护盾反弹生成的弹射物 owner 也是护盾玩家，但那是护盾的被动防御行为，
-     * 不是玩家主动射击，不触发破隐。
+     * 实体加入世界时处理玩家隐身：
+     * <ul>
+     *   <li>归属玩家的弹射物加入世界（覆盖弓箭、枪械等）：默认视为 1 秒（20 tick）攻击冷却并线性消退</li>
+     *   <li>反射护盾反弹生成的弹射物属于被动防御，不触发消退</li>
+     *   <li>部署构造体：对齐原版 decloak()，立即解除隐身并清零进度</li>
+     * </ul>
      */
     @SubscribeEvent
     public static void onEntityJoinLevel(EntityJoinLevelEvent event) {
         Entity entity = event.getEntity();
-        if (event.getLevel().isClientSide()) {
+        if (event.getLevel().isClientSide() || event.loadedFromDisk()) {
             return;
         }
 
-        // 归属玩家的弹射物加入世界触发破隐
-        // 区块加载恢复的弹射物不代表玩家当次动作，不触发破隐
-        if (entity instanceof Projectile projectile && !event.loadedFromDisk()) {
-            // 反射护盾生成的反弹弹射物：被动防御，不触发破隐
+        // 归属玩家的弹射物加入世界：默认视为 1 秒攻击冷却
+        if (entity instanceof Projectile projectile) {
+            // 反射护盾生成的反弹弹射物：被动防御，不触发消退
             // （内存表 + 永久标记双重判定，反射登记与标记均早于 addFreshEntity）
             if (ShieldTypeManager.isReflectedProjectile(projectile)) {
                 return;
             }
             if (projectile.getOwner() instanceof ServerPlayer player
                 && PLAYER_HAS_GHOST.contains(player.getUUID())) {
-                breakStealth(player.getUUID());
+                triggerFiringCooldown(player.getUUID(), PROJECTILE_FIRING_TICKS);
             }
             return;
         }
 
-        if (!(entity instanceof AbstractConstructEntity)) {
+        if (!(entity instanceof AbstractConstructEntity construct)) {
             return;
         }
         if (event.getLevel().getServer() == null) {
             return;
         }
 
-        // 获取构造体的拥有者
-        UUID ownerUUID = ((AbstractConstructEntity) entity).getOwnerUUID();
+        // 部署构造体：对齐《新星漂移》decloak()，立即解除隐身并清零
+        UUID ownerUUID = construct.getOwnerUUID();
         if (ownerUUID == null || !PLAYER_HAS_GHOST.contains(ownerUUID)) {
             return;
         }
-
-        breakStealth(ownerUUID);
-        GhostData data = PLAYER_GHOST_DATA.get(ownerUUID);
-        if (data != null) {
-            updateDamageAttribute(event.getLevel().getServer(), ownerUUID, data.progress);
-        }
+        decloakImmediately(event.getLevel().getServer(), ownerUUID);
     }
 
     /**
@@ -390,10 +452,7 @@ public class GhostFuselageManager {
                 "ghost_fuselage_items", "max_bonus_per_level",
                 com.gytrinket.gytrinket.core.defs.MechanicValueDefs.defaultValueOf(
                         "ghost_fuselage_items", "max_bonus_per_level", 0.005));
-        double maxDamageBonus = baseMaxDamage * (1.0 + modLevel * maxBonusPerLevel);
-        // progress归一化到0~1范围（STEALTH_CAP=1.0对应满伤害）
-        double normalizedProgress = Math.min(progress, STEALTH_CAP) / STEALTH_CAP;
-        double currentBonus = normalizedProgress * maxDamageBonus;
+        double currentBonus = computeDamageBonus(progress, modLevel, baseMaxDamage, maxBonusPerLevel);
         AttributeManager.setDynamicAttribute(playerUUID, NAMESPACE, ATTR_DAMAGE_INDEPENDENT, currentBonus);
     }
 
@@ -482,15 +541,15 @@ public class GhostFuselageManager {
         float lastSentProgress;
         int lastSentEntityId;
         net.minecraft.world.level.Level lastSentLevel;
-        /** 破隐状态：为true时隐身进度每刻按当前值比例极速消退，直至归零后重新累加 */
-        boolean breaking;
+        /** 射击/攻击冷却剩余 tick：大于 0 时每 tick 线性消退，归零后立即从当前进度恢复累加 */
+        int firingTicks;
         /** 完全隐身持久状态（滞回后）：进入=进度>=95%，退出=进度<90%；同时用于首次进入时清理仇恨 */
         boolean wasFullyStealthed;
         boolean ownsInvisibility;
 
         GhostData() {
             this.progress = 0;
-            this.breaking = false;
+            this.firingTicks = 0;
             this.wasFullyStealthed = false;
         }
     }

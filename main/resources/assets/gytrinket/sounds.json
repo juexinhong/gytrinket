@@ -26,5 +26,13 @@
       { "name": "gytrinket:turret/missile_light_2", "volume": 0.50 },
       { "name": "gytrinket:turret/missile_light_3", "volume": 0.50 }
     ]
+  },
+  "construct_death": {
+    "subtitle": "subtitles.gytrinket.construct_death",
+    "sounds": [
+      { "name": "gytrinket:construct/construct_death_1", "volume": 0.65 },
+      { "name": "gytrinket:construct/construct_death_2", "volume": 0.65 },
+      { "name": "gytrinket:construct/construct_death_3", "volume": 0.65 }
+    ]
   }
 }

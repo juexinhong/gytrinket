@@ -106,9 +106,9 @@
   "tooltip.gytrinket.shield_type.siphon_desc": "%dティックごとに、近くの敵に%.1fのダメージを与え、与えたダメージの%d%%をシールドとして回復します。（ダメージは敵に均等に分配されます）サイフォンを継続するとシールド効果とシールド効果半径が増加し、最大%d%%まで上昇します。ターゲットがいない場合は急速に減衰します。",
 
   "tooltip.gytrinket.adaptive_armor_enabled": "アダプティブアーマー有効",
-  "tooltip.gytrinket.adaptive_armor_effect": "ダメージを受けるとアーマースタックを生成します。各アーマースタックはダメージ軽減を提供します",
+  "tooltip.gytrinket.adaptive_armor_effect": "ダメージを受けるとアーマースタックを生成します（0.875層/ダメージ、上限50層、2.5秒持続）。各スタックは1%の複利ダメージ軽減を提供（最大39.5%）",
   "tooltip.gytrinket.adaptive_armor_shield_effect": "ボンド",
-  "tooltip.gytrinket.adaptive_armor_bond_effect": "アーマースタックがシールド効果と回復効率の属性を追加で提供します",
+  "tooltip.gytrinket.adaptive_armor_bond_effect": "アーマースタック1層ごとにシールド効果+1%と回復効率+1%を追加提供（最大+50%）",
 
   "tooltip.gytrinket.electric_discharge": "エレクトリックディスチャージ",
   "tooltip.gytrinket.electric_discharge_effect": "プレイヤーの攻撃が近くの敵を燃やす電弧を生成します。攻撃速度が遅いほど電弧が長く、ダメージが高くなります",
@@ -161,7 +161,7 @@
   "tooltip.gytrinket.reshaping_effect": "ディフェンスドローンは毎秒最大体力の%.1f%%を再生します。ディフェンスドローンは死亡時にアーマーシャードを生成します。アーマーシャードを吸収すると%.1f%%のダメージ軽減を%.1f秒間獲得します",
 
   "tooltip.gytrinket.counter_pulse": "カウンターパルス",
-  "tooltip.gytrinket.counter_pulse_effect": "ディフェンスドローンは%.1f秒ごとにカウンターパルスを発動し、%.1fブロック以内の敵に%.1fの爆発ダメージを与えます。発動していない間はチャージされます（%dティックごと、最大%d層）。ダメージを受けると即座に発動し、クールダウンを無視します",
+  "tooltip.gytrinket.counter_pulse_effect": "ディフェンスドローンは%.1f秒ごとにカウンターパルスを発動し、%.1fブロック以内の敵に%.1fの爆発ダメージを与えます。クールダウン終了後に未発動の間チャージされ、半径とダメージが増加します（逓減）。ダメージを受けるとクールダウン無視・チャージ消費なしで基礎威力で即座に発動します",
 
   "tooltip.gytrinket.precision_construct": "プレシジョンコンストラクト",
   "tooltip.gytrinket.precision_construct_effect": "プレイヤーレベル1ごとに%.2f%%の独立乗算コンストラクト構築速度を提供します",
@@ -170,15 +170,15 @@
   "tooltip.gytrinket.advanced_engineering_effect": "プレイヤーレベル1ごとに%.1f%%の独立乗算ドローン体力とドローンダメージを提供します",
 
   "tooltip.gytrinket.assault": "アサルト",
-  "tooltip.gytrinket.assault_effect": "左クリック長押しで自動攻撃します。攻撃ごとにアサルト1スタックを獲得し、スタック数×%s%%の自己ダメージを受けます。スタックごとに攻撃速度+%s%%。アサルト中は移動速度-%s%%。",
+  "tooltip.gytrinket.assault_effect": "連続攻撃またはチャージ中、経過時間に応じて総攻撃速度が上昇（最大約+298%%）し、指数的に増加する自己ダメージを受けます（基礎%s HP/秒）。発動中は移動速度-%s%%。",
   "tooltip.gytrinket.charged_attack": "チャージドアタック",
-  "tooltip.gytrinket.charged_attack_effect": "左クリック長押しでチャージし、離すと攻撃します。チャージに上限はありませんが、ドラッグに制限されます。ダメージ＝現在のダメージ＋チャージ値。チャージ中は移動速度-20%",
+  "tooltip.gytrinket.charged_attack_effect": "攻撃または使用キー長押しでチャージし、離すと攻撃します。攻撃速度補正がチャージ速度に影響し、上限なしで高チャージほど伸びが緩やかになります。ダメージ＝基礎ダメージ×(1＋チャージ値)、さらに弾速と薙ぎ払い範囲も増加します。チャージ中は移動速度-20%",
   "tooltip.gytrinket.projectile_explosion": "投射物爆発",
   "tooltip.gytrinket.projectile_explosion_effect": "プレイヤーに帰属する投射物がワールドから除去されると、その位置で爆発が発生します。爆発ダメージは投射物が与えた最高ダメージの%s%%、爆発半径は%s＋爆発ダメージ×%s。爆発にノックバックはなく、爆発属性で増幅されます",
   "tooltip.gytrinket.charged_shield": "チャージドシールド",
   "tooltip.gytrinket.charged_shield_effect": "チャージ中、動的シールド効果と半径ボーナスを獲得します（チャージの%s%%、最大%s%%）。離すと急速に減衰します。チャージ中の追加移動速度-15%",
   "tooltip.gytrinket.grudge": "グラッジ",
-  "tooltip.gytrinket.grudge_effect": "チャージ中、失った体力またはシールド1ポイントごとに%sのチャージレートを獲得します。常に減衰しています（%s＋現在の値の%s%%/ティック）。離すとリセットされます。チャージ中の追加移動速度-15%",
+  "tooltip.gytrinket.grudge_effect": "チャージ中、失った体力またはシールド1ポイントごとに追加チャージを獲得します（係数%s、高チャージ時は軽減）。常に減衰します（%s%%＋%s/ティック）。離すとリセットされます。チャージ中の追加移動速度-%s%%",
 
   "item.gytrinket.light_point_core": "光点コア",
   "item.gytrinket.guardian": "ガーディアンフレーム",

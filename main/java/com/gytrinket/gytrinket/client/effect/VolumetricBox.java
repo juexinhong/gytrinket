@@ -2,7 +2,6 @@ package com.gytrinket.gytrinket.client.effect;
 
 import com.gytrinket.gytrinket.client.effect.energywave.EnergyWaveVisualManager;
 import net.minecraft.client.renderer.culling.Frustum;
-import net.minecraft.util.Mth;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
@@ -19,12 +18,10 @@ public record VolumetricBox(Vec3 origin, Vec3 forward, Vec3 right, Vec3 up,
     }
 
     public static boolean isVisible(Frustum frustum, AABB bounds) {
-        return frustum == null || frustum.isVisible(bounds);
+        return VolumetricRenderGeometry.isVisible(frustum, bounds);
     }
 
     public static float detailScale(AABB bounds, Vec3 camera) {
-        // Use the nearest point of the effect so that large, nearby volumes keep their detail.
-        double distance = Math.sqrt(bounds.distanceToSqr(camera));
-        return (float) Mth.clamp((64.0 - distance) / 24.0, 0.0, 1.0);
+        return VolumetricRenderGeometry.detailScale(bounds, camera);
     }
 }

@@ -13,6 +13,7 @@ import com.gytrinket.gytrinket.event.PlayerAttributesCalculatedEvent;
 import com.gytrinket.gytrinket.gytrinket;
 import com.gytrinket.gytrinket.network.packet.ProjectileScalePayload;
 import com.gytrinket.gytrinket.storage.PlayerStoreUtils;
+import com.gytrinket.shared.combat.TurretLineOfSight;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.server.MinecraftServer;
@@ -205,8 +206,9 @@ public final class TurretCounterArtilleryManager {
         if (ReflectShieldType.isReflectedProjectileEntity(projectile)) {
             return false;
         }
-        // 已停在地面/墙上的箭矢不再视为威胁
-        if (projectile instanceof AbstractArrow arrow && arrow.onGround()) {
+        // 箭矢插进方块时会设置 inGround，但 onGround 仍可能为 false。
+        if (projectile instanceof AbstractArrow arrow
+                && (arrow.onGround() || HostileTargetManager.isArrowGrounded(arrow))) {
             return false;
         }
         if (projectile.getDeltaMovement().lengthSqr() < 1.0E-4D && projectile.tickCount > 5) {
@@ -315,7 +317,7 @@ public final class TurretCounterArtilleryManager {
         if (pivot.distanceToSqr(pos) > priorityRange * priorityRange) {
             return false;
         }
-        if (!TurretAimMath.isWithinPitchLimit(pivot, pos)) {
+        if (!TurretAimMath.isWithinPitchLimit(pivot, pos) || !TurretLineOfSight.canSee(turret, pivot, pos)) {
             return false;
         }
         Vec3 ownerCenter = owner.position().add(0.0D, owner.getBbHeight() * 0.5D, 0.0D);
@@ -359,7 +361,7 @@ public final class TurretCounterArtilleryManager {
             if (distToTurretSqr > priorityRange * priorityRange) {
                 continue;
             }
-            if (!TurretAimMath.isWithinPitchLimit(pivot, pos)) {
+            if (!TurretAimMath.isWithinPitchLimit(pivot, pos) || !TurretLineOfSight.canSee(turret, pivot, pos)) {
                 continue;
             }
             // 判断该弹射物是否正在逼近玩家或炮台（优先拦截来袭威胁，而非已经飞远的流弹）

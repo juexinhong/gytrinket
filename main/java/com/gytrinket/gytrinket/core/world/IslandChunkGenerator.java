@@ -285,8 +285,8 @@ public class IslandChunkGenerator extends ChunkGenerator {
         for (int step = 0; step < steps; step++) {
             int index = 0;
             for (Structure structure : byStep.getOrDefault(step, Collections.emptyList())) {
-                // 孤岛维度只允许城镇 1；残塔/高塔等程序化建筑不生成。
-                if (!(structure instanceof Town1Structure)) {
+                // 孤岛维度只允许城镇 1 与蓝龙巢穴战场；残塔/高塔等旧程序化建筑不生成。
+                if (!(structure instanceof Town1Structure) && !(structure instanceof GlaucusLairStructure)) {
                     index++;
                     continue;
                 }

@@ -25,4 +25,7 @@ public class ModSounds {
 
     public static final DeferredHolder<SoundEvent, SoundEvent> TURRET_MISSILE_LAUNCH = SOUND_EVENTS.register("turret_missile_launch",
             () -> SoundEvent.createVariableRangeEvent(ResourceLocation.fromNamespaceAndPath(gytrinket.MODID, "turret_missile_launch")));
+
+    public static final DeferredHolder<SoundEvent, SoundEvent> CONSTRUCT_DEATH = SOUND_EVENTS.register("construct_death",
+            () -> SoundEvent.createVariableRangeEvent(ResourceLocation.fromNamespaceAndPath(gytrinket.MODID, "construct_death")));
 }

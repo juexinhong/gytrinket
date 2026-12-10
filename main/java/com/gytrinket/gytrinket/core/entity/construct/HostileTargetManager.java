@@ -1,10 +1,10 @@
 package com.gytrinket.gytrinket.core.entity.construct;
 
-import com.gytrinket.gytrinket.core.defs.ThreatExclusions;
-
 import com.gytrinket.gytrinket.config.Config;
-import com.gytrinket.gytrinket.core.entity.construct.IConstructEntity;
+import com.gytrinket.gytrinket.core.damage.ModDamageTypes;
+import com.gytrinket.gytrinket.core.defs.ThreatExclusions;
 import com.gytrinket.gytrinket.core.shield_transfer.ShieldTransferManager;
+import com.gytrinket.shared.combat.PlayerTargetMarks;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Mob;
@@ -12,15 +12,20 @@ import net.minecraft.world.entity.MobCategory;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.projectile.AbstractArrow;
 import net.minecraft.world.entity.projectile.Projectile;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
-import net.neoforged.neoforge.event.entity.player.AttackEntityEvent;
+import net.neoforged.bus.api.EventPriority;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.event.entity.living.LivingDamageEvent;
+import net.neoforged.neoforge.event.entity.living.LivingDeathEvent;
+import net.neoforged.neoforge.event.server.ServerStoppedEvent;
+import net.neoforged.neoforge.event.tick.ServerTickEvent;
 
 import java.lang.reflect.Field;
-import java.util.Map;
+import java.util.List;
 import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Predicate;
 
 /**
  * 敌对目标管理器
@@ -33,55 +38,52 @@ import java.util.concurrent.ConcurrentHashMap;
  *   <li>敌对实体：MONSTER类别的生物（如僵尸、骷髅）</li>
  *   <li>仇恨实体：以玩家为攻击目标的生物</li>
  *   <li>危险实体：配置文件中定义的危险实体（如箭矢、烈焰弹）</li>
- *   <li>玩家标记实体：被玩家攻击过的实体（持续时间由配置决定）</li>
+ *   <li>玩家标记实体：受到玩家伤害源伤害的实体（斩杀伤害除外）</li>
  * </ul>
  */
 @EventBusSubscriber(modid = com.gytrinket.gytrinket.gytrinket.MODID)
 public class HostileTargetManager {
 
-    private static final Map<UUID, Map<UUID, Long>> PLAYER_MARKED_ENTITIES = new ConcurrentHashMap<>();
+    private static final PlayerTargetMarks MARKS = new PlayerTargetMarks();
 
     @SubscribeEvent
-    public static void onPlayerAttack(AttackEntityEvent event) {
-        Player player = event.getEntity();
-        Entity target = event.getTarget();
-
-        if (player == null || target == null) {
+    public static void onLivingDamage(LivingDamageEvent.Post event) {
+        if (event.getNewDamage() <= 0.0F || event.getSource().is(ModDamageTypes.EXECUTE_DAMAGE)) {
             return;
         }
-
-        markEntity(player.getUUID(), target.getUUID());
+        if (event.getSource().getEntity() instanceof Player player) {
+            MARKS.mark(player, event.getEntity(), Config.getHostileTargetMarkDuration());
+        }
     }
 
-    private static void markEntity(UUID playerUUID, UUID targetUUID) {
-        long expireTime = getCurrentTick() + Config.getHostileTargetMarkDuration();
-        
-        PLAYER_MARKED_ENTITIES.computeIfAbsent(playerUUID, k -> new ConcurrentHashMap<>())
-            .put(targetUUID, expireTime);
+    @SubscribeEvent(priority = EventPriority.LOWEST)
+    public static void onLivingDeath(LivingDeathEvent event) {
+        if (event.getEntity().getServer() != null) {
+            MARKS.removeTarget(event.getEntity().getUUID());
+        }
     }
 
-    private static boolean isEntityMarkedByPlayer(UUID playerUUID, UUID targetUUID) {
-        Map<UUID, Long> markedEntities = PLAYER_MARKED_ENTITIES.get(playerUUID);
-        if (markedEntities == null) {
-            return false;
+    @SubscribeEvent
+    public static void onServerTick(ServerTickEvent.Post event) {
+        var server = event.getServer();
+        int now = server.getTickCount();
+        if (now % 20 == 0) {
+            MARKS.pruneExpired(now);
         }
-
-        Long expireTime = markedEntities.get(targetUUID);
-        if (expireTime == null) {
-            return false;
-        }
-
-        if (getCurrentTick() > expireTime) {
-            markedEntities.remove(targetUUID);
-            return false;
-        }
-
-        return true;
     }
 
-    private static long getCurrentTick() {
-        var server = net.neoforged.neoforge.server.ServerLifecycleHooks.getCurrentServer();
-        return server != null ? server.getTickCount() : 0;
+    @SubscribeEvent
+    public static void onServerStopped(ServerStoppedEvent event) {
+        clearAllData();
+    }
+
+    public static boolean isMarkedBy(UUID playerId, Entity target) {
+        return MARKS.isMarked(playerId, target);
+    }
+
+    public static void includeMarkedTargets(Level level, UUID playerId, List<LivingEntity> candidates,
+                                            Predicate<LivingEntity> canTarget) {
+        MARKS.includeMarkedTargets(level, playerId, candidates, canTarget);
     }
 
     /**
@@ -262,12 +264,7 @@ public class HostileTargetManager {
             return true;
         }
         
-        // 被玩家攻击过的实体（持续5秒）
-        if (isEntityMarkedByPlayer(player.getUUID(), entity.getUUID())) {
-            return true;
-        }
-        
-        return false;
+        return isMarkedBy(player.getUUID(), entity);
     }
 
     /**
@@ -363,7 +360,7 @@ public class HostileTargetManager {
      * 落地箭矢已失去飞行威胁，不应再计入危险物。
      * AbstractArrow.inGround 为 protected，通过反射读取；反射不可用时退化为速度近似判定。
      */
-    private static boolean isArrowGrounded(Entity entity) {
+    public static boolean isArrowGrounded(Entity entity) {
         if (!(entity instanceof AbstractArrow arrow)) {
             return false;
         }
@@ -402,10 +399,10 @@ public class HostileTargetManager {
     }
 
     public static void clearPlayerData(UUID playerUUID) {
-        PLAYER_MARKED_ENTITIES.remove(playerUUID);
+        MARKS.clearPlayer(playerUUID);
     }
 
     public static void clearAllData() {
-        PLAYER_MARKED_ENTITIES.clear();
+        MARKS.clear();
     }
 }

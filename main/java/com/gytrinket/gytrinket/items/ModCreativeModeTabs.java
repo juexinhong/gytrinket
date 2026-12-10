@@ -20,6 +20,7 @@ public class ModCreativeModeTabs {
                     .displayItems((parameters, output) -> {
                         // 基础方块
                         output.accept(ModItems.LIGHT_POINT_CORE.get());
+                        output.accept(ModItems.GLAUCUS_SUMMON_BEACON.get());
 
                         // 机身物品
                         output.accept(ModItems.GUARDIAN.get());
@@ -230,8 +231,9 @@ public class ModCreativeModeTabs {
                         output.accept(ModItems.TURRET_COUNTER_ARTILLERY_PART.get());
                         output.accept(ModItems.WAR_SOUL.get());
 
-                        // 代币
+                        // 代币与 Boss 刷怪蛋
                         output.accept(ModItems.TOKEN.get());
+                        output.accept(ModItems.GLAUCUS_SPAWN_EGG.get());
                     })
                     .build()
     );

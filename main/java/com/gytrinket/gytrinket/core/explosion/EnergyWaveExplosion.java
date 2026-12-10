@@ -33,6 +33,13 @@ import java.util.function.Predicate;
  */
 public class EnergyWaveExplosion {
 
+    /** 标记当前线程正处于能量波爆炸伤害结算中，供多体节目标统一识别为爆炸范围伤害 */
+    private static final ThreadLocal<Integer> APPLYING_EXPLOSION_DEPTH = ThreadLocal.withInitial(() -> 0);
+
+    public static boolean isApplyingExplosionDamage() {
+        return APPLYING_EXPLOSION_DEPTH.get() > 0;
+    }
+
     /**
      * 执行能量波爆炸（无玩家owner，不应用爆炸属性增幅，显示视觉特效）
      */
@@ -225,9 +232,16 @@ public class EnergyWaveExplosion {
         // 能量波爆炸不产生击退（参照灼烧系统实现）
         KnockbackManager.markNoKnockback(entity.getUUID());
 
+        int depth = APPLYING_EXPLOSION_DEPTH.get();
+        APPLYING_EXPLOSION_DEPTH.set(depth + 1);
         try {
             hitbox.hurt(appliedSource, damage);
         } finally {
+            if (depth == 0) {
+                APPLYING_EXPLOSION_DEPTH.remove();
+            } else {
+                APPLYING_EXPLOSION_DEPTH.set(depth);
+            }
             if (windowed) {
                 DamageAttributionWindow.unmark(entity);
             }

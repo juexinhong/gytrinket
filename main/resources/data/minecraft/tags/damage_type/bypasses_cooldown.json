@@ -11,6 +11,8 @@
     "gytrinket:drone_bullet",
     "gytrinket:siphon_damage",
     "gytrinket:construct_self_damage",
-    "gytrinket:meteor_impact"
+    "gytrinket:meteor_impact",
+    "gytrinket:glaucus_aoe_damage",
+    "gytrinket:glaucus_dart_damage"
   ]
 }

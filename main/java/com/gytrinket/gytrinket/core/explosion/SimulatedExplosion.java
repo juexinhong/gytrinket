@@ -46,6 +46,12 @@ public class SimulatedExplosion {
     private static final double MAX_VERTICAL_BIAS = 0.5;
     /** 击退力倍率 */
     private static final double KNOCKBACK_MULTIPLIER = 0.5;
+    /** 标记当前线程正处于模拟爆炸伤害结算中，供多体节目标将所有模拟爆炸统一识别为爆炸范围伤害 */
+    private static final ThreadLocal<Integer> APPLYING_EXPLOSION_DEPTH = ThreadLocal.withInitial(() -> 0);
+
+    public static boolean isApplyingExplosionDamage() {
+        return APPLYING_EXPLOSION_DEPTH.get() > 0;
+    }
 
     /**
      * 执行模拟爆炸（无玩家owner，不应用爆炸属性增幅）
@@ -198,9 +204,16 @@ public class SimulatedExplosion {
         if (windowed) {
             DamageAttributionWindow.mark(entity, owner, actualSource);
         }
+        int depth = APPLYING_EXPLOSION_DEPTH.get();
+        APPLYING_EXPLOSION_DEPTH.set(depth + 1);
         try {
             hitbox.hurt(actualSource, damage);
         } finally {
+            if (depth == 0) {
+                APPLYING_EXPLOSION_DEPTH.remove();
+            } else {
+                APPLYING_EXPLOSION_DEPTH.set(depth);
+            }
             if (windowed) {
                 DamageAttributionWindow.unmark(entity);
             }

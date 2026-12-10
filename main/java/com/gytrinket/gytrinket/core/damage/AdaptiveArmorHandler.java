@@ -1,9 +1,10 @@
 package com.gytrinket.gytrinket.core.damage;
 
-import com.gytrinket.gytrinket.config.Config;
 import com.gytrinket.gytrinket.core.shield.ShieldManager;
 import com.gytrinket.gytrinket.core.shield_transfer.ShieldTransferManager;
+import net.minecraft.world.entity.player.Player;
 
+/** 在二元协议分流前应用已有装甲层。DamageManager 在整次受击完成后记录新增层。 */
 public class AdaptiveArmorHandler implements DamageHandler {
     private static final int PRIORITY = 100;
     private final AdaptiveArmorManager armorManager;
@@ -14,33 +15,26 @@ public class AdaptiveArmorHandler implements DamageHandler {
 
     @Override
     public void handle(DamageContext context) {
-        if (!armorManager.hasAdaptiveArmor(context.getPlayer())) {
+        Player player = context.getPlayer();
+        if (!armorManager.hasAdaptiveArmor(player)) {
             return;
         }
 
-        double currentShield = ShieldManager.getCurrentShield(context.getPlayer().getUUID());
+        if (context.isAnySelfDamage() || InvincibilityMarkerManager.hasMarker(context.getAttackedEntity())) {
+            return;
+        }
+
+        double currentShield = ShieldManager.getCurrentShield(player.getUUID());
         if (currentShield <= 0) {
             return;
         }
 
-        if (context.isPlayerSelfDamage()) {
+        // 护盾已转移离体且受击目标是玩家本体：交由 AdaptiveArmorLastDamageHandler 统一在原版护甲后减伤并叠层
+        if (!context.isShieldTransferred() && !ShieldTransferManager.shouldProtectPlayer(player)) {
             return;
         }
 
-        if (!context.isShieldTransferred() && ShieldTransferManager.hasTransferredShield(context.getPlayer().getUUID())) {
-            double layersToAdd = context.getCurrentDamage() * Config.getAdaptiveArmorLayersPerDamage();
-            armorManager.addArmorLayers(context.getPlayer(), layersToAdd);
-            return;
-        }
-
-        double reduction = armorManager.calculateDamageReduction(context.getPlayer());
-        float currentDamage = context.getCurrentDamage();
-        float reducedDamage = currentDamage * (1 - (float) reduction);
-        context.setCurrentDamage(reducedDamage);
-
-        double layersToAdd = context.getCurrentDamage() * Config.getAdaptiveArmorLayersPerDamage();
-
-        armorManager.addArmorLayers(context.getPlayer(), layersToAdd);
+        context.setCurrentDamage(armorManager.reduceDamage(player, context.getCurrentDamage()));
     }
 
     @Override

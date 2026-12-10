@@ -24,6 +24,8 @@ public class DamageContext {
     private float currentDamage;
 
     private boolean canceled;
+    private double shieldDamageTaken;
+    private double protocolHealthDamageTaken;
 
     public DamageContext(DamageSource source, @Nullable LivingEntity attacker, Player player, float originalDamage) {
         this.source = source;
@@ -84,6 +86,22 @@ public class DamageContext {
 
     public void setCanceled(boolean canceled) {
         this.canceled = canceled;
+    }
+
+    public void recordShieldDamage(double amount) {
+        shieldDamageTaken += Math.max(0.0, amount);
+    }
+
+    public void recordProtocolHealthDamage(double amount) {
+        protocolHealthDamageTaken += Math.max(0.0, amount);
+    }
+
+    public double getShieldDamageTaken() {
+        return shieldDamageTaken;
+    }
+
+    public double getProtocolHealthDamageTaken() {
+        return protocolHealthDamageTaken;
     }
 
     public boolean isShieldTransferred() {

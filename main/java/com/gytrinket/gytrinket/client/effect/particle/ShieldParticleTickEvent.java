@@ -35,6 +35,7 @@ public class ShieldParticleTickEvent {
         com.gytrinket.gytrinket.core.attack_mode.electric_discharge.client.LightningRenderManager.clear();
         com.gytrinket.gytrinket.client.explosion.SimulatedExplosionFXRenderer.clear();
         com.gytrinket.gytrinket.client.attack_mode.charged_attack.ChargedSweepRenderer.clear();
+        com.gytrinket.gytrinket.core.entity.boss.glaucus.GlaucusVfxVolumetricRenderer.clear();
     }
 
     @SubscribeEvent

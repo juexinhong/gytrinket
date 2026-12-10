@@ -25,6 +25,8 @@ public class ModShaders {
     private static ShaderInstance islandSkyShader;
     private static ShaderInstance shieldFieldShader;
     private static ShaderInstance shieldHeatShader;
+    private static ShaderInstance glaucusMaelstromVolShader;
+    private static ShaderInstance glaucusProjectileVolShader;
 
     public static void setShieldFieldShader(ShaderInstance shader) {
         shieldFieldShader = shader;
@@ -169,5 +171,25 @@ public class ModShaders {
     @Nullable
     public static ShaderInstance getIslandSkyShader() {
         return islandSkyShader;
+    }
+
+    // ===== Glaucus 蓝龙体积着色器（追踪漩涡 + 弹射物与蓄力球） =====
+
+    public static void setGlaucusMaelstromVolShader(ShaderInstance shader) {
+        glaucusMaelstromVolShader = shader;
+    }
+
+    @Nullable
+    public static ShaderInstance getGlaucusMaelstromVolShader() {
+        return glaucusMaelstromVolShader;
+    }
+
+    public static void setGlaucusProjectileVolShader(ShaderInstance shader) {
+        glaucusProjectileVolShader = shader;
+    }
+
+    @Nullable
+    public static ShaderInstance getGlaucusProjectileVolShader() {
+        return glaucusProjectileVolShader;
     }
 }

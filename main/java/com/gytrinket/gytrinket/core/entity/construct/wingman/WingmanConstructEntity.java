@@ -724,7 +724,7 @@ public class WingmanConstructEntity extends AbstractConstructEntity {
 
         double distance = wingman.distanceTo(target);
         float attackRange = getBaseAttackRange();
-        if (distance > attackRange) return;
+        if (distance > attackRange && !HostileTargetManager.isMarkedBy(owner.getUUID(), target)) return;
 
         // 爆破弹攻击（始终可用，独立冷却）
         executeExplosiveAttack(wingman, owner, target);
@@ -782,9 +782,11 @@ public class WingmanConstructEntity extends AbstractConstructEntity {
             }
         }
 
-        // 近战模式：在攻击执行前触发挥砍动画（无论是否命中，只要有攻击意图就播放）
+        // 近战模式：在攻击执行前触发挥砍动画；远程模式触发机体开火后坐动画
         if (isMeleeMode) {
             startMeleeAttackAnimation();
+        } else {
+            triggerAttackAnimation();
         }
 
         // 通过武器模式执行攻击（不设置冷却）
@@ -865,6 +867,9 @@ public class WingmanConstructEntity extends AbstractConstructEntity {
             projectile.setPos(launchPos);
             projectile.shoot(centerDirection.x, centerDirection.y, centerDirection.z, 1.3f, 0.0f);
             wingman.level().addFreshEntity(projectile);
+        }
+        if (projectileCount > 0) {
+            this.triggerAttackAnimation();
         }
     }
 
@@ -948,5 +953,48 @@ public class WingmanConstructEntity extends AbstractConstructEntity {
 
     public ItemStack getInterceptorWeapon() {
         return getInterceptorWeaponFromManager();
+    }
+
+    @Override
+    protected float getConstructDeathSoundPitch() {
+        return 0.90F;
+    }
+
+    @Override
+    protected float getConstructDeathSoundVolume() {
+        return 0.85F;
+    }
+
+    // ===== 开火攻击后坐动画事件（零额外网络包） =====
+
+    /** 实体事件字节：僚机齐射爆破弹或远程攻击（触发客户端后坐微震动画） */
+    public static final byte EVENT_ATTACK = 62;
+
+    private float clientLastAttackTick = -1000.0F;
+    private boolean clientAttackAlternate = false;
+
+    /** 服务端在齐射攻击时调用，通知客户端播放后坐动画 */
+    public void triggerAttackAnimation() {
+        if (!this.level().isClientSide) {
+            this.level().broadcastEntityEvent(this, EVENT_ATTACK);
+        }
+    }
+
+    @Override
+    public void handleEntityEvent(byte id) {
+        if (id == EVENT_ATTACK) {
+            this.clientLastAttackTick = (float) this.tickCount;
+            this.clientAttackAlternate = !this.clientAttackAlternate;
+            return;
+        }
+        super.handleEntityEvent(id);
+    }
+
+    public float getTicksSinceAttack(float partialTick) {
+        return (this.tickCount + partialTick) - this.clientLastAttackTick;
+    }
+
+    public float getAttackRecoilSideSign() {
+        return this.clientAttackAlternate ? 1.0F : -1.0F;
     }
 }

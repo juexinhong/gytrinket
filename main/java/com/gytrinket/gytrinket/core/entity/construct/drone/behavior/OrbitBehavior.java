@@ -9,6 +9,7 @@ import com.gytrinket.gytrinket.core.entity.construct.drone.DroneArrayParams;
 import com.gytrinket.gytrinket.core.entity.construct.drone.DroneBullet;
 import com.gytrinket.gytrinket.core.entity.construct.drone.DroneConstructTypes;
 import com.gytrinket.gytrinket.core.entity.construct.drone.DroneConstructEntity;
+import com.gytrinket.gytrinket.core.entity.construct.HostileTargetManager;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.ai.attributes.Attributes;
@@ -148,7 +149,7 @@ public class OrbitBehavior implements IDroneBehavior {
         // 二次防御判定：有效攻击范围（基础攻击范围 × 环绕阵列攻击范围倍率）
         float attackRange = drone instanceof DroneConstructEntity droneEntity
                 ? droneEntity.getEffectiveAttackRange(DroneArrayParams.SET_ORBIT) : 8.0f;
-        if (distance > attackRange) {
+        if (distance > attackRange && !HostileTargetManager.isMarkedBy(owner.getUUID(), target)) {
             return;
         }
 
@@ -187,6 +188,7 @@ public class OrbitBehavior implements IDroneBehavior {
             bullet.setPos(dronePos.x, dronePos.y + 0.4, dronePos.z);
             bullet.shoot(direction.x, direction.y, direction.z, 1.3f, 0.0f);
             drone.level().addFreshEntity(bullet);
+            droneEntity.triggerAttackAnimation();
         }
     }
 

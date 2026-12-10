@@ -1,5 +1,7 @@
 package com.gytrinket.gytrinket.core.entity.construct.turret;
 
+import com.gytrinket.gytrinket.core.entity.construct.ConstructAnimationMath;
+import com.gytrinket.gytrinket.core.entity.construct.client.ConstructAnimRenderer;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.mojang.math.Axis;
@@ -17,6 +19,8 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.Mth;
 import net.minecraft.world.level.LightLayer;
 
+import javax.annotation.Nullable;
+import java.util.ArrayList;
 import java.util.List;
 
 /**
@@ -51,32 +55,90 @@ public class TurretRenderer extends LivingEntityRenderer<TurretConstructEntity, 
     private static final ResourceLocation MAX_GLOW =
             ResourceLocation.fromNamespaceAndPath("gytrinket", "textures/entity/turret_max2.png");
 
-    /** 4 种炮台模型共享的部件引用缓存，避免每帧字符串查找 */
+    /** 单个支腿部件及其斜向滑轨方向与级联行程系数 */
+    private record LegSlidePart(ModelPart part, float dirX, float dirZ, float travelWeight, boolean dropsToGround) {}
+
+    /** 4 种炮台模型共享的部件引用缓存，避免每帧字符串查找；变体特有侧翼部件按 hasChild 安全绑定 */
     private record VariantParts(
             EntityModel<TurretConstructEntity> model,
             ModelPart bone,
             ModelPart baseLegs,
+            List<LegSlidePart> legSlideParts,
             ModelPart turretYaw,
             ModelPart turretHead,
+            @Nullable ModelPart core,
+            @Nullable ModelPart spine,
+            @Nullable ModelPart crown,
+            List<ModelPart> leftWings,
+            List<ModelPart> rightWings,
             ModelPart barrelLeft,
             ModelPart barrelRight,
             ModelPart shellCasing
     ) {
+        private static final String[] LEFT_WING_NAMES = {
+                "cradle_left", "wm_wing_left", "wm_rear_left", "pd_shield_left", "pd_wedge_left"
+        };
+        private static final String[] RIGHT_WING_NAMES = {
+                "cradle_right", "wm_wing_right", "wm_rear_right", "pd_shield_right", "pd_wedge_right"
+        };
+
         static VariantParts bind(EntityModel<TurretConstructEntity> model, ModelPart rootBone) {
             ModelPart baseLegs = rootBone.getChild("base_legs");
             ModelPart turretYaw = rootBone.getChild("turret_yaw");
             ModelPart head = turretYaw.getChild("turret_head");
             ModelPart shell = rootBone.getChild("shell_casing");
+
+            List<LegSlidePart> legs = new ArrayList<>();
+            bindLegQuad(baseLegs, legs, "br", 1.0F, 1.0F);
+            bindLegQuad(baseLegs, legs, "bl", -1.0F, 1.0F);
+            bindLegQuad(baseLegs, legs, "fr", 1.0F, -1.0F);
+            bindLegQuad(baseLegs, legs, "fl", -1.0F, -1.0F);
+
+            List<ModelPart> left = new ArrayList<>();
+            for (String name : LEFT_WING_NAMES) {
+                if (head.hasChild(name)) {
+                    left.add(head.getChild(name));
+                }
+            }
+            List<ModelPart> right = new ArrayList<>();
+            for (String name : RIGHT_WING_NAMES) {
+                if (head.hasChild(name)) {
+                    right.add(head.getChild(name));
+                }
+            }
             return new VariantParts(
                     model,
                     rootBone,
                     baseLegs,
+                    List.copyOf(legs),
                     turretYaw,
                     head,
+                    head.hasChild("core") ? head.getChild("core") : null,
+                    head.hasChild("spine") ? head.getChild("spine") : null,
+                    head.hasChild("pd_crown") ? head.getChild("pd_crown") : null,
+                    List.copyOf(left),
+                    List.copyOf(right),
                     head.getChild("barrel_left"),
                     head.getChild("barrel_right"),
                     shell
             );
+        }
+
+        private static void bindLegQuad(ModelPart baseLegs, List<LegSlidePart> out,
+                                        String prefix, float dirX, float dirZ) {
+            addLegIfPresent(baseLegs, out, "leg_" + prefix + "_claw_r1", dirX, dirZ, 1.00F, true);
+            addLegIfPresent(baseLegs, out, "leg_" + prefix + "_foot_r1", dirX, dirZ, 0.92F, true);
+            addLegIfPresent(baseLegs, out, "leg_" + prefix + "_knee_trim_r1", dirX, dirZ, 0.62F, false);
+            addLegIfPresent(baseLegs, out, "leg_" + prefix + "_knee_armor_r1", dirX, dirZ, 0.62F, false);
+            addLegIfPresent(baseLegs, out, "leg_" + prefix + "_strut_r1", dirX, dirZ, 0.34F, false);
+        }
+
+        private static void addLegIfPresent(ModelPart baseLegs, List<LegSlidePart> out,
+                                            String name, float dirX, float dirZ,
+                                            float travelWeight, boolean dropsToGround) {
+            if (baseLegs.hasChild(name)) {
+                out.add(new LegSlidePart(baseLegs.getChild(name), dirX, dirZ, travelWeight, dropsToGround));
+            }
         }
     }
 
@@ -112,11 +174,52 @@ public class TurretRenderer extends LivingEntityRenderer<TurretConstructEntity, 
     }
 
     @Override
+    protected float getShadowRadius(TurretConstructEntity entity) {
+        float base = super.getShadowRadius(entity);
+        if (entity.isDeathAnimating()) {
+            return base * (1.0F - entity.getDeathAnimProgress(0.0F));
+        }
+        if (entity.isSpawnAnimating()) {
+            return base * entity.getSpawnAnimProgress(0.0F);
+        }
+        return base;
+    }
+
+    @Override
     public void render(TurretConstructEntity entity, float entityYaw, float partialTicks,
                        PoseStack poseStack, MultiBufferSource bufferSource, int packedLight) {
         VariantParts parts = pickVariantParts(entity);
         this.model = parts.model();
         applySplitTurretAnimation(parts, entity, partialTicks);
+
+        if (entity.isDeathAnimating() || entity.isSpawnAnimating()) {
+            poseStack.pushPose();
+            float entityScale = entity.getScale();
+            poseStack.scale(entityScale, entityScale, entityScale);
+            float bodyYaw = Mth.rotLerp(partialTicks, entity.yBodyRotO, entity.yBodyRot);
+            this.setupRotations(entity, poseStack, this.getBob(entity, partialTicks), bodyYaw, partialTicks, entityScale);
+            poseStack.scale(-1.0F, -1.0F, 1.0F);
+            this.scale(entity, poseStack, partialTicks);
+            poseStack.translate(0.0F, -1.501F, 0.0F);
+
+            if (entity.isDeathAnimating()) {
+                ConstructAnimRenderer.renderShatterDeath(
+                        entity, parts.bone(), getTextureLocation(entity), getGlowTextureLocation(entity), true,
+                        partialTicks, poseStack, bufferSource, packedLight);
+            } else {
+                ConstructAnimationMath.TurretSpawnPose sp =
+                        ConstructAnimationMath.computeTurretSpawnPose(entity.getSpawnAnimProgress(partialTicks));
+                applyTurretMechanicalSpawnPose(parts, sp);
+                ConstructAnimRenderer.renderArticulatedSpawnPass(
+                        parts.bone(), getTextureLocation(entity), getGlowTextureLocation(entity), true,
+                        sp.alpha(), sp.glowIntensity(), sp.whiteOverlay(), entity.hurtTime > 0,
+                        poseStack, bufferSource, packedLight);
+            }
+            poseStack.popPose();
+            renderEjectedShells(parts, entity, partialTicks, poseStack, bufferSource, packedLight);
+            return;
+        }
+
         super.render(entity, entityYaw, partialTicks, poseStack, bufferSource, packedLight);
         renderEjectedShells(parts, entity, partialTicks, poseStack, bufferSource, packedLight);
     }
@@ -148,8 +251,14 @@ public class TurretRenderer extends LivingEntityRenderer<TurretConstructEntity, 
     private static void applySplitTurretAnimation(VariantParts parts, TurretConstructEntity entity, float partialTick) {
         parts.bone().resetPose();
         parts.baseLegs().resetPose();
+        for (LegSlidePart leg : parts.legSlideParts()) leg.part().resetPose();
         parts.turretYaw().resetPose();
         parts.turretHead().resetPose();
+        if (parts.core() != null) parts.core().resetPose();
+        if (parts.spine() != null) parts.spine().resetPose();
+        if (parts.crown() != null) parts.crown().resetPose();
+        for (ModelPart part : parts.leftWings()) part.resetPose();
+        for (ModelPart part : parts.rightWings()) part.resetPose();
         parts.barrelLeft().resetPose();
         parts.barrelRight().resetPose();
         parts.shellCasing().resetPose();
@@ -178,6 +287,56 @@ public class TurretRenderer extends LivingEntityRenderer<TurretConstructEntity, 
         // 3. 左右双轨炮管独立液压后坐（战争机器增幅炮轨挂在对应炮管子级自动同步后坐）
         parts.barrelRight().z += TurretAnimationPose.computeBarrelRecoilZ(sinceEntityLeft);
         parts.barrelLeft().z += TurretAnimationPose.computeBarrelRecoilZ(sinceEntityRight);
+    }
+
+    /**
+     * 在常规三级机械关节姿态之上叠加炮台入场的四阶段纯刚体机械传动展开（全程零缩放变形）：
+     * 四足支腿沿斜向导轨刚体滑出并垂直压紧地面 -> 中央转盘垂直升起并 45° 分度旋锁 ->
+     * 核心/前脊与两侧摇架/导弹翼/护盾先后两段滑轨咬合 -> 双轨炮管先横向卡上滑轨再错峰直线前推死锁。
+     */
+    private static void applyTurretMechanicalSpawnPose(VariantParts parts,
+                                                       ConstructAnimationMath.TurretSpawnPose sp) {
+        for (LegSlidePart leg : parts.legSlideParts()) {
+            float slide = sp.legRetractDiagPx() * leg.travelWeight();
+            leg.part().x -= leg.dirX() * slide;
+            leg.part().z -= leg.dirZ() * slide;
+            if (leg.dropsToGround()) {
+                leg.part().y += sp.legDropOffsetY();
+            }
+        }
+
+        parts.turretYaw().y += sp.yawOffsetY();
+        parts.turretYaw().yRot += sp.yawRotOffsetRad();
+
+        parts.turretHead().xRot += sp.headPitchOffsetRad();
+
+        for (ModelPart part : parts.leftWings()) {
+            part.x += sp.wingRetractX();
+            part.z += sp.wingLatchZ();
+            part.zRot += sp.wingFoldRotRad();
+        }
+        for (ModelPart part : parts.rightWings()) {
+            part.x -= sp.wingRetractX();
+            part.z += sp.wingLatchZ();
+            part.zRot -= sp.wingFoldRotRad();
+        }
+
+        if (parts.core() != null) {
+            parts.core().y += sp.coreOffsetY();
+        }
+        if (parts.crown() != null) {
+            parts.crown().y += sp.coreOffsetY();
+        }
+
+        if (parts.spine() != null) {
+            parts.spine().z += sp.spineOffsetZ();
+        }
+
+        // 双轨炮管：先横向卡入导轨（左 +X / 右 -X 为向内收拢），再沿纵轨向前推出锁死
+        parts.barrelLeft().x += sp.barrelTrackOffsetX();
+        parts.barrelLeft().z += sp.leftBarrelOffsetZ();
+        parts.barrelRight().x -= sp.barrelTrackOffsetX();
+        parts.barrelRight().z += sp.rightBarrelOffsetZ();
     }
 
     /**

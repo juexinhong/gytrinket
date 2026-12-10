@@ -1,0 +1,118 @@
+package com.gytrinket.portableturret;
+
+import net.minecraft.core.registries.Registries;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.world.damagesource.DamageType;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.entity.projectile.ThrowableItemProjectile;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.Vec3;
+
+import javax.annotation.Nullable;
+
+public final class TurretBullet extends ThrowableItemProjectile {
+    static final ResourceKey<DamageType> TURRET_SHOT =
+            ResourceKey.create(Registries.DAMAGE_TYPE, PortableTurretMod.id("turret_shot"));
+    private static final int LIFETIME_TICKS = 60;
+
+    private float damage = (float) PortableTurret.BASE_DAMAGE;
+    @Nullable
+    private Vec3 spawnOrigin;
+
+    public TurretBullet(EntityType<? extends TurretBullet> type, Level level) {
+        super(type, level);
+        noPhysics = true;
+        setNoGravity(true);
+    }
+
+    TurretBullet(Level level, PortableTurret turret, float damage) {
+        this(PortableTurretMod.BULLET.get(), level);
+        setOwner(turret);
+        this.damage = damage;
+    }
+
+    float getDamage() {
+        return damage;
+    }
+
+    void setSpawnOrigin(Vec3 origin) {
+        spawnOrigin = origin;
+    }
+
+    boolean tryImmediateSpawnHit(Vec3 from, Vec3 to) {
+        if (TurretCounterArtilleryManager.tryInterceptOnBulletPath(this, from, to)) {
+            return true;
+        }
+        Entity turret = getOwner();
+        Player player = turret instanceof PortableTurret portableTurret ? portableTurret.getOwner() : null;
+        MultipartHitScan.Hit hit = MultipartHitScan.findFirstOnPath(level(), from, to,
+                MultipartHitScan.DEFAULT_HITBOX_INFLATE,
+                entity -> entity instanceof LivingEntity target && TurretTargets.isTarget(target, player));
+        if (hit == null) return false;
+
+        setPos(hit.position());
+        String mergeType = hit.hitbox() == hit.target() ? "turret_shot" : "turret_shot:part:" + hit.hitbox().getId();
+        SecondaryDamageMerger.accumulate(hit.target(), mergeType, damage, (target, mergedDamage) -> {
+            target.invulnerableTime = 0;
+            try {
+                hit.hitbox().hurt(target.damageSources().source(TURRET_SHOT, this, turret), mergedDamage);
+            } finally {
+                target.invulnerableTime = 0;
+            }
+        });
+        discard();
+        return true;
+    }
+
+    @Override
+    protected Item getDefaultItem() {
+        return Items.IRON_NUGGET;
+    }
+
+    @Override
+    protected boolean canHitEntity(Entity entity) {
+        return false;
+    }
+
+    @Override
+    protected void onHitBlock(BlockHitResult result) {
+        // Sub-tick swept hits use the same wall-passing path as the original turret.
+    }
+
+    @Override
+    public void tick() {
+        if (!level().isClientSide) {
+            Vec3 pos = position();
+            Vec3 start = spawnOrigin == null ? pos : spawnOrigin;
+            spawnOrigin = null;
+            if (tryImmediateSpawnHit(start, pos.add(getDeltaMovement()))) return;
+        }
+
+        super.tick();
+        if (!level().isClientSide && tickCount >= LIFETIME_TICKS) {
+            discard();
+        }
+    }
+
+    @Override
+    public void addAdditionalSaveData(CompoundTag tag) {
+        super.addAdditionalSaveData(tag);
+        tag.putFloat("Damage", damage);
+        tag.putInt("Age", tickCount);
+    }
+
+    @Override
+    public void readAdditionalSaveData(CompoundTag tag) {
+        super.readAdditionalSaveData(tag);
+        if (tag.contains("Damage")) damage = tag.getFloat("Damage");
+        tickCount = tag.getInt("Age");
+        setNoGravity(true);
+    }
+}

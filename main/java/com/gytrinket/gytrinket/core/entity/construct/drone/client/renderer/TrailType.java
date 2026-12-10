@@ -9,7 +9,11 @@ public enum TrailType {
     /** 爆破弹 - 略微饱满的高热金橙光带 */
     EXPLOSIVE(0.050F, 10, 1.0F, 0.80F, 0.14F, 0.96F),
     /** 战争机器追踪导弹 - 纤细修长的纯能量尾迹（无火焰粒子），清晰勾勒慢起加速弧线 */
-    TURRET_MISSILE(0.020F, 16, 1.0F, 0.80F, 0.24F, 0.90F);
+    TURRET_MISSILE(0.020F, 16, 1.0F, 0.80F, 0.24F, 0.90F),
+    /** 蓝龙半追踪飞镖（oGlaucusProjectile）- 紫粉彗核/电青内矛/钴靛光晕（还原原版 sGlaucusProjectile） */
+    GLAUCUS_BARRAGE_DART(0.057F, 16, 0.36F, 0.28F, 1.00F, 0.94F),
+    /** 蓝龙蛇形火焰弹（oGlaucusSpit）- 薄荷青核/碧青蔚蓝尾焰（还原原版 sVenomStrikeBlue） */
+    GLAUCUS_VENOM_SPIT(0.125F, 12, 0.12F, 0.90F, 0.96F, 0.88F);
 
     /** 核心参考半宽（实际外光晕飘带半宽会在此基础上扩展） */
     public final float maxWidth;

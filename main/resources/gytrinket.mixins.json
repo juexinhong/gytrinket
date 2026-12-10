@@ -1,10 +1,12 @@
 {
   "required": true,
   "package": "com.gytrinket.gytrinket.mixin",
+  "plugin": "com.gytrinket.gytrinket.mixin.GyTrinketMixinPlugin",
   "compatibilityLevel": "JAVA_21",
-  "refmap": "gytrinket.refmap.json",
   "minVersion": "0.8",
   "client": [
+    "compat.TaczClientShootMixin",
+    "compat.TaczShootKeyMixin",
     "LivingEntityClientMixin",
     "GameRendererMixin",
     "MinecraftClientMixin",
@@ -13,13 +15,20 @@
     "ClientLevelMixin"
   ],
   "mixins": [
+    "compat.TaczBulletMixin",
+    "compat.TaczServerShootMixin",
+    "compat.TaczScriptShootMixin",
     "AbstractFurnaceBlockEntityMixin",
     "AbstractFurnaceMenuMixin",
+    "ComparatorBlockMixin",
+    "DispenserBlockMixin",
+    "VanillaInventoryCodeHooksMixin",
     "FoodDataMixin",
     "HolderReferenceAccessor",
     "LivingEntityMixin",
     "MovementSpeedSwimMixin",
     "PlayerMixin",
+    "ThrowableProjectileMixin",
     "TargetingConditionsMixin",
     "WorldDimensionsMixin",
     "LevelMixin"

@@ -1,0 +1,5 @@
+{
+  "exhaustion": 0.1,
+  "message_id": "portable_turret.execute_damage",
+  "scaling": "never"
+}

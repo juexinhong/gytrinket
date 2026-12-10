@@ -165,15 +165,13 @@ public final class ConfigValueRegistry {
 
         // 适应性装甲
         i("adaptive_armor.adaptiveArmorDuration", GROUP_MECHANICS, () -> Config.ADAPTIVE_ARMOR_DURATION.get(), v -> Config.ADAPTIVE_ARMOR_DURATION.set((int) Math.round(v)), 1, 6000);
-        i("adaptive_armor.adaptiveArmorMaxLayersPerHit", GROUP_MECHANICS, () -> Config.ADAPTIVE_ARMOR_MAX_LAYERS_PER_HIT.get(), v -> Config.ADAPTIVE_ARMOR_MAX_LAYERS_PER_HIT.set((int) Math.round(v)), 1, 10000);
-        d("adaptive_armor.adaptiveArmorLayersPerDamage", GROUP_MECHANICS, () -> Config.ADAPTIVE_ARMOR_LAYERS_PER_DAMAGE.get(), v -> Config.ADAPTIVE_ARMOR_LAYERS_PER_DAMAGE.set(v), 0.1, 10.0);
+        i("adaptive_armor.adaptiveArmorMaxStacks", GROUP_MECHANICS, () -> Config.ADAPTIVE_ARMOR_MAX_STACKS.get(), v -> Config.ADAPTIVE_ARMOR_MAX_STACKS.set((int) Math.round(v)), 1, 1000);
+        d("adaptive_armor.adaptiveArmorLayersPerDamage", GROUP_MECHANICS, () -> Config.ADAPTIVE_ARMOR_LAYERS_PER_DAMAGE.get(), v -> Config.ADAPTIVE_ARMOR_LAYERS_PER_DAMAGE.set(v), 0.05, 10.0);
 
         // 弧形屏障
         d("arc_barrier.positionDeviationThreshold", GROUP_MECHANICS, () -> Config.ARC_BARRIER_POSITION_DEVIATION_THRESHOLD.get(), v -> Config.ARC_BARRIER_POSITION_DEVIATION_THRESHOLD.set(v), 0.5, 10.0);
 
-        // 反制脉冲：爆炸半径/伤害/冷却已迁移到 values 段；充能间隔/最大层数仍为全局
-        i("counter_pulse.chargeInterval", GROUP_MECHANICS, () -> Config.COUNTER_PULSE_CHARGE_INTERVAL.get(), v -> Config.COUNTER_PULSE_CHARGE_INTERVAL.set((int) Math.round(v)), 1, 100);
-        i("counter_pulse.maxChargeLevel", GROUP_MECHANICS, () -> Config.COUNTER_PULSE_MAX_CHARGE_LEVEL.get(), v -> Config.COUNTER_PULSE_MAX_CHARGE_LEVEL.set((int) Math.round(v)), 10, 10000);
+        // 反制脉冲：数值已迁移到 values 段，充能曲线对齐《新星漂移》，无全局配置项
 
         // 重塑
         d("reshaping.healRate", GROUP_MECHANICS, () -> Config.RESHAPING_HEAL_RATE.get(), v -> Config.RESHAPING_HEAL_RATE.set(v), 0.0, 1.0);
@@ -194,11 +192,8 @@ public final class ConfigValueRegistry {
 
         // 远征：数值已迁移到 values 段，无全局配置项
 
-        // 蓄能攻击
-        d("charged_attack.baseChargeRate", GROUP_MECHANICS, () -> Config.CHARGED_ATTACK_BASE_CHARGE_RATE.get(), v -> Config.CHARGED_ATTACK_BASE_CHARGE_RATE.set(v), 0.0, 10.0);
+        // 蓄能攻击（对齐新星漂移充能曲线）
         d("charged_attack.speedScaleFactor", GROUP_MECHANICS, () -> Config.CHARGED_ATTACK_SPEED_SCALE_FACTOR.get(), v -> Config.CHARGED_ATTACK_SPEED_SCALE_FACTOR.set(v), 0.0, 10.0);
-        d("charged_attack.dragCoefficient", GROUP_MECHANICS, () -> Config.CHARGED_ATTACK_DRAG_COEFFICIENT.get(), v -> Config.CHARGED_ATTACK_DRAG_COEFFICIENT.set(v), 0.0, 10.0);
-        d("charged_attack.dragThresholdFactor", GROUP_MECHANICS, () -> Config.CHARGED_ATTACK_DRAG_THRESHOLD_FACTOR.get(), v -> Config.CHARGED_ATTACK_DRAG_THRESHOLD_FACTOR.set(v), 0.1, 100.0);
         d("charged_attack.movementSpeedPenalty", GROUP_MECHANICS, () -> Config.CHARGED_ATTACK_MOVEMENT_SPEED_PENALTY.get(), v -> Config.CHARGED_ATTACK_MOVEMENT_SPEED_PENALTY.set(v), -0.99, 0.0);
         d("charged_attack.itemUseChargeDefaultSpeedModifier", GROUP_MECHANICS, () -> Config.CHARGED_ATTACK_ITEM_USE_DEFAULT_SPEED_MODIFIER.get(), v -> Config.CHARGED_ATTACK_ITEM_USE_DEFAULT_SPEED_MODIFIER.set(v), -4.0, 0.0);
 

@@ -1,0 +1,17 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "pattern": [
+    " I ",
+    "IGI",
+    " I "
+  ],
+  "key": {
+    "I": { "item": "minecraft:iron_ingot" },
+    "G": { "item": "gytrinket:giant_star_module" }
+  },
+  "result": {
+    "id": "gytrinket:overcharge_module",
+    "count": 1
+  }
+}

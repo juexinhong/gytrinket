@@ -1,6 +1,8 @@
 {
   "replace": false,
   "values": [
-    "gytrinket:meteor_impact"
+    "gytrinket:meteor_impact",
+    "gytrinket:glaucus_aoe_damage",
+    "gytrinket:glaucus_dart_damage"
   ]
 }

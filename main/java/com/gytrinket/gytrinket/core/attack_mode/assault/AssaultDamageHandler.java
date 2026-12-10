@@ -2,7 +2,8 @@ package com.gytrinket.gytrinket.core.attack_mode.assault;
 
 import com.gytrinket.gytrinket.gytrinket;
 import net.minecraft.world.entity.LivingEntity;
-import net.minecraft.world.entity.player.Player;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.damagesource.DamageTypes;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.event.entity.living.LivingDamageEvent;
@@ -12,12 +13,13 @@ public class AssaultDamageHandler {
 
     @SubscribeEvent
     public static void onLivingHurt(LivingDamageEvent.Pre event) {
-        if (event.getSource().getEntity() instanceof Player player) {
+        if (event.getSource().getDirectEntity() instanceof ServerPlayer player
+                && event.getSource().is(DamageTypes.PLAYER_ATTACK)) {
             if (!AssaultManager.hasAssault(player)) {
                 return;
             }
 
-            if (AssaultManager.getAssaultStacks(player) < 1) {
+            if (!AssaultManager.isActive(player)) {
                 return;
             }
 

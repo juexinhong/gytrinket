@@ -3,6 +3,7 @@ package com.gytrinket.gytrinket.core.entity.construct;
 import com.gytrinket.gytrinket.core.entity.construct.drone.ModDamageSources;
 import com.gytrinket.gytrinket.core.entity.construct.drone.behavior.SelfDestructBehavior;
 import com.gytrinket.gytrinket.core.entity.construct.drone.behavior.TargetMemory;
+import com.gytrinket.gytrinket.core.sound.ModSounds;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.syncher.EntityDataAccessor;
@@ -10,6 +11,7 @@ import net.minecraft.network.syncher.EntityDataSerializers;
 import net.minecraft.network.syncher.SynchedEntityData;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvent;
+import net.minecraft.sounds.SoundSource;
 import net.minecraft.util.Mth;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.Entity;
@@ -66,6 +68,24 @@ public abstract class AbstractConstructEntity extends PathfinderMob implements I
     private static final EntityDataAccessor<Float> DATA_SIZE_MULTIPLIER =
             SynchedEntityData.defineId(AbstractConstructEntity.class, EntityDataSerializers.FLOAT);
 
+    /**
+     * 是否播放加入世界的机械拉伸变形入场动画：
+     * 默认 {@code true}（首帧即处于收拢拉伸起点，无闪现跳变）；
+     * 服务端在入场窗口结束后置为 {@code false} 并持久化，防止已部署构造体重新进入视距或读档时误播入场动画。
+     */
+    private static final EntityDataAccessor<Boolean> DATA_PLAY_SPAWN_ANIM =
+            SynchedEntityData.defineId(AbstractConstructEntity.class, EntityDataSerializers.BOOLEAN);
+
+    private static final int SPAWN_ANIM_SYNC_WINDOW_TICKS =
+            (int) ConstructAnimationMath.SPAWN_ANIM_DURATION_TICKS + 12;
+
+    /** 客户端入场动画已播放刻数 */
+    private int clientSpawnAnimTicks = 0;
+    /** 客户端入场动画激活标记 */
+    private boolean clientSpawnAnimActive = true;
+    /** 服务端标记入场动画已完成（用于存档持久化） */
+    private boolean spawnAnimDone = false;
+
     /** 归属者玩家 UUID */
     @Nullable
     protected UUID ownerUUID;
@@ -117,6 +137,7 @@ public abstract class AbstractConstructEntity extends PathfinderMob implements I
         super.defineSynchedData(builder);
         builder.define(DATA_OWNER_UUID, Optional.empty());
         builder.define(DATA_SIZE_MULTIPLIER, 1.0F);
+        builder.define(DATA_PLAY_SPAWN_ANIM, true);
     }
 
     // ===== 归属者管理 =====
@@ -160,6 +181,117 @@ public abstract class AbstractConstructEntity extends PathfinderMob implements I
         super.aiStep();
         if (this.attackCooldown > 0) {
             this.attackCooldown--;
+        }
+        tickSpawnAnimationState();
+    }
+
+    // ===== 入场变形与死亡碎裂动画状态 =====
+
+    private void tickSpawnAnimationState() {
+        if (!this.level().isClientSide) {
+            if (!this.spawnAnimDone && (this.tickCount > SPAWN_ANIM_SYNC_WINDOW_TICKS || this.isDeadOrDying())) {
+                this.spawnAnimDone = true;
+                this.entityData.set(DATA_PLAY_SPAWN_ANIM, false);
+            }
+            return;
+        }
+
+        if (this.isDeadOrDying() || this.deathTime > 0 || !this.entityData.get(DATA_PLAY_SPAWN_ANIM)) {
+            this.clientSpawnAnimActive = false;
+            return;
+        }
+
+        if (!this.clientSpawnAnimActive) {
+            return;
+        }
+
+        this.clientSpawnAnimTicks++;
+        if (this.clientSpawnAnimTicks >= (int) ConstructAnimationMath.SPAWN_ANIM_DURATION_TICKS) {
+            this.clientSpawnAnimActive = false;
+        }
+    }
+
+    /** 客户端当前是否正处于入场机械拉伸变形动画阶段 */
+    public boolean isSpawnAnimating() {
+        return this.level().isClientSide
+                && this.clientSpawnAnimActive
+                && this.deathTime <= 0
+                && !this.isDeadOrDying()
+                && this.entityData.get(DATA_PLAY_SPAWN_ANIM)
+                && this.clientSpawnAnimTicks < (int) ConstructAnimationMath.SPAWN_ANIM_DURATION_TICKS;
+    }
+
+    /** 获取归一化入场机械变形进度 {@code [0, 1]} */
+    public float getSpawnAnimProgress(float partialTick) {
+        if (!isSpawnAnimating()) {
+            return 1.0F;
+        }
+        return ConstructAnimationMath.computeSpawnProgress(this.clientSpawnAnimTicks + partialTick);
+    }
+
+    /** 当前是否正处于死亡碎裂消散动画阶段 */
+    public boolean isDeathAnimating() {
+        return this.deathTime > 0;
+    }
+
+    /** 获取归一化死亡碎裂进度 {@code [0, 1]} */
+    public float getDeathAnimProgress(float partialTick) {
+        return ConstructAnimationMath.computeDeathProgress(this.deathTime, partialTick);
+    }
+
+    /** 确定性碎裂随机种子（同一实体整个死亡动画期间碎块方向与翻滚保持一致） */
+    public long getConstructAnimSeed() {
+        UUID uuid = this.getUUID();
+        return uuid.getLeastSignificantBits() ^ uuid.getMostSignificantBits() ^ (this.getId() * 0x9E3779B97F4A7C15L);
+    }
+
+    /** 死亡碎裂是否采用较重的地面重力（炮台等地面构造体返回 {@code true}，悬浮构造体返回 {@code false}） */
+    public boolean usesHeavyDeathGravity() {
+        return false;
+    }
+
+    /** 死亡音效基础音调（不同构造体按体型错开，避免集群死亡音色单一） */
+    protected float getConstructDeathSoundPitch() {
+        return 1.0F;
+    }
+
+    /** 死亡音效音量 */
+    protected float getConstructDeathSoundVolume() {
+        return 0.78F;
+    }
+
+    private void spawnDeathShatterParticles(int currentDeathTick) {
+        float s = Math.max(0.45F, this.getScale());
+        double cx = this.getX();
+        double cy = this.getY() + this.getBbHeight() * 0.5D;
+        double cz = this.getZ();
+
+        if (currentDeathTick == 1) {
+            int sparkCount = Math.min(14, Math.max(6, Math.round(9.0F * s)));
+            for (int i = 0; i < sparkCount; i++) {
+                double vx = (this.random.nextDouble() - 0.5D) * 0.32D * s;
+                double vy = (this.random.nextDouble() - 0.30D) * 0.28D * s;
+                double vz = (this.random.nextDouble() - 0.5D) * 0.32D * s;
+                this.level().addParticle(ParticleTypes.ELECTRIC_SPARK, cx, cy, cz, vx, vy, vz);
+            }
+            for (int i = 0; i < 4; i++) {
+                double vx = (this.random.nextDouble() - 0.5D) * 0.14D * s;
+                double vy = (this.random.nextDouble() - 0.35D) * 0.12D * s;
+                double vz = (this.random.nextDouble() - 0.5D) * 0.14D * s;
+                this.level().addParticle(ParticleTypes.SMOKE, cx, cy, cz, vx, vy, vz);
+            }
+        } else if (currentDeathTick >= 4 && currentDeathTick <= 16 && (currentDeathTick % 3 == 0)) {
+            double spread = 0.45D * s * (currentDeathTick / 16.0D);
+            double px = cx + (this.random.nextDouble() - 0.5D) * spread * 2.0D;
+            double py = cy + (this.random.nextDouble() - 0.5D) * spread * 1.4D;
+            double pz = cz + (this.random.nextDouble() - 0.5D) * spread * 2.0D;
+            this.level().addParticle(
+                    currentDeathTick <= 10 ? ParticleTypes.ELECTRIC_SPARK : ParticleTypes.SMOKE,
+                    px, py, pz,
+                    (this.random.nextDouble() - 0.5D) * 0.04D,
+                    0.015D,
+                    (this.random.nextDouble() - 0.5D) * 0.04D
+            );
         }
     }
 
@@ -304,6 +436,8 @@ public abstract class AbstractConstructEntity extends PathfinderMob implements I
         if (DATA_SIZE_MULTIPLIER.equals(key)) {
             // 客户端同步到新大小倍率后刷新碰撞箱
             this.refreshDimensions();
+        } else if (DATA_PLAY_SPAWN_ANIM.equals(key) && !this.entityData.get(DATA_PLAY_SPAWN_ANIM)) {
+            this.clientSpawnAnimActive = false;
         }
     }
 
@@ -430,7 +564,8 @@ public abstract class AbstractConstructEntity extends PathfinderMob implements I
         );
 
         List<LivingEntity> allTargets = level.getEntitiesOfClass(LivingEntity.class, searchBox,
-                isValidTarget::test);
+                isValidTarget);
+        HostileTargetManager.includeMarkedTargets(level, owner.getUUID(), allTargets, isValidTarget);
 
         if (!allTargets.isEmpty()) {
             LivingEntity newTarget = allTargets.stream()
@@ -450,8 +585,9 @@ public abstract class AbstractConstructEntity extends PathfinderMob implements I
 
         TargetMemory memory = targetMemoryMap.get(myUUID);
         if (memory != null) {
-            if (memory.endTick > currentTick && memory.target.isAlive()) {
-                if (memory.target.distanceTo(owner) <= PLAYER_MAX_TARGET_RANGE) {
+            if (memory.endTick > currentTick && memory.target.level() == level && isValidTarget.test(memory.target)) {
+                if (HostileTargetManager.isMarkedBy(owner.getUUID(), memory.target)
+                        || memory.target.distanceTo(owner) <= PLAYER_MAX_TARGET_RANGE) {
                     return memory.target;
                 }
             }
@@ -537,14 +673,49 @@ public abstract class AbstractConstructEntity extends PathfinderMob implements I
     }
 
     /**
-     * 死亡时清理构造体管理器注册。
+     * 死亡时清理构造体管理器注册并播放构造体碎裂死亡音效。
+     * 音效仅在 {@code super.die(source)} 实际确认死亡后播放一次，避免免死机制（如宽限协作）误播音效。
      * 子类可重写以添加额外逻辑（如无人机的特殊行为触发），但应调用 super.die。
      */
     @Override
     public void die(DamageSource source) {
+        boolean wasDead = this.dead;
         triggerSelfDestructIfAvailable();
         super.die(source);
+        this.clientSpawnAnimActive = false;
+        if (!this.level().isClientSide && !wasDead && this.dead && !this.isSilent()) {
+            this.spawnAnimDone = true;
+            this.entityData.set(DATA_PLAY_SPAWN_ANIM, false);
+            float pitch = getConstructDeathSoundPitch() * (0.94F + this.random.nextFloat() * 0.12F);
+            this.level().playSound(null, this.getX(), this.getY(), this.getZ(),
+                    ModSounds.CONSTRUCT_DEATH.get(), SoundSource.NEUTRAL,
+                    getConstructDeathSoundVolume(), pitch);
+        }
         removeFromConstructManager();
+    }
+
+    /**
+     * 构造体死亡碎裂过程：
+     * <ul>
+     *   <li>维持 20 tick 碎裂消散动画周期；</li>
+     *   <li>悬浮构造体平滑减速，防止碎块飞离原位过远；</li>
+     *   <li>取消原版死亡终末的白色烟雾团（byte 60），改为碎裂火花与能量消散粒子。</li>
+     * </ul>
+     */
+    @Override
+    protected void tickDeath() {
+        this.deathTime++;
+        if (this.isNoGravity()) {
+            this.setDeltaMovement(this.getDeltaMovement().scale(0.84D));
+        }
+        if (this.level().isClientSide) {
+            spawnDeathShatterParticles(this.deathTime);
+        }
+        if (this.deathTime >= (int) ConstructAnimationMath.DEATH_ANIM_DURATION_TICKS
+                && !this.level().isClientSide()
+                && !this.isRemoved()) {
+            this.remove(Entity.RemovalReason.KILLED);
+        }
     }
 
     /**
@@ -653,6 +824,7 @@ public abstract class AbstractConstructEntity extends PathfinderMob implements I
         // 保存生命值比例，避免读取时因 maxHealth 未应用修饰符导致 health 被截断
         float maxH = this.getMaxHealth();
         tag.putFloat("health_ratio", maxH > 0 ? this.getHealth() / maxH : 1.0f);
+        tag.putBoolean("spawn_anim_done", this.spawnAnimDone || this.tickCount > SPAWN_ANIM_SYNC_WINDOW_TICKS);
     }
 
     @Override
@@ -661,6 +833,11 @@ public abstract class AbstractConstructEntity extends PathfinderMob implements I
         if (tag.hasUUID("owner")) {
             this.ownerUUID = tag.getUUID("owner");
             this.entityData.set(DATA_OWNER_UUID, Optional.of(this.ownerUUID));
+        }
+        if (tag.getBoolean("spawn_anim_done")) {
+            this.spawnAnimDone = true;
+            this.entityData.set(DATA_PLAY_SPAWN_ANIM, false);
+            this.clientSpawnAnimActive = false;
         }
         readTypeSpecificSaveData(tag);
         applyAttributeModifiers();
@@ -790,10 +967,12 @@ public abstract class AbstractConstructEntity extends PathfinderMob implements I
         return false;
     }
 
-    // ===== 音效屏蔽 =====
+    // ===== 音效控制 =====
 
     /**
-     * 所有构造体（无人机、蜂群、炮台、僚机）一律取消受击与死亡音效。
+     * 所有构造体取消原版受击音效；
+     * 死亡音效改由 {@link #die(DamageSource)} 确认真正死亡后统一播放 {@link ModSounds#CONSTRUCT_DEATH}，
+     * 以免免死机制触发时提前误播。
      */
     @Nullable
     @Override

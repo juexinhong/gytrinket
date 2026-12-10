@@ -150,6 +150,9 @@ public class NetworkHandler {
     }
 
     private static void sendRingToViewer(ServerPlayer viewer, ShieldRingPayload ring, List<ShieldParticlePacket> legacy) {
+        if (viewer.connection == null || viewer.connection.getConnection().channel() == null) {
+            return;
+        }
         if (viewer.connection.hasChannel(ShieldRingPayload.TYPE)) {
             PacketDistributor.sendToPlayer(viewer, ring);
             return;

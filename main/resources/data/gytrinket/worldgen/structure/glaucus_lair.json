@@ -1,0 +1,9 @@
+{
+  "type": "gytrinket:glaucus_lair",
+  "biomes": [
+    "gytrinket:island"
+  ],
+  "step": "surface_structures",
+  "spawn_overrides": {},
+  "terrain_adaptation": "none"
+}

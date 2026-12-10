@@ -1,5 +1,9 @@
 package com.gytrinket.gytrinket.core.attack_mode;
 
+import com.gytrinket.gytrinket.core.attack_mode.assault.AssaultManager;
+import com.gytrinket.gytrinket.core.attack_mode.burst_fire.BurstFireManager;
+import com.gytrinket.gytrinket.core.attack_mode.burst_fire.ProjectileBurstManager;
+import com.gytrinket.gytrinket.core.attack_mode.charged_attack.ChargedAttackManager;
 import com.gytrinket.gytrinket.gytrinket;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.player.Player;
@@ -74,13 +78,11 @@ public class PlayerAttackLockManager {
     /**
      * 攻击锁定时，取消所有进行中的特殊攻击模式
      */
-    public static void cancelActiveModes(UUID playerUUID) {
-        // 取消强袭叠层
-        com.gytrinket.gytrinket.core.attack_mode.assault.AssaultManager.clearAssault(playerUUID);
-        // 取消点射
-        com.gytrinket.gytrinket.core.attack_mode.burst_fire.BurstFireManager.cancelBurstFire(playerUUID);
-        // 取消充能攻击
-        com.gytrinket.gytrinket.core.attack_mode.charged_attack.ChargedAttackManager.cancelCharging(playerUUID);
+    public static void cancelActiveModes(ServerPlayer player) {
+        AssaultManager.clearAssault(player.getUUID());
+        BurstFireManager.cancelBurstFireAndSync(player);
+        ProjectileBurstManager.cancelCopies(player);
+        ChargedAttackManager.cancelChargingAndSync(player);
     }
 
     @SubscribeEvent

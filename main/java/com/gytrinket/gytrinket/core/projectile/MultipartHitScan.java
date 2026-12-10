@@ -88,22 +88,17 @@ public final class MultipartHitScan {
     @Nullable
     public static Hit findFirstOnPath(Level level, Vec3 from, Vec3 to, double hitboxInflate,
                                       Predicate<Entity> canHit) {
-        AABB segmentBox = new AABB(from, to).inflate(hitboxInflate);
-        AABB searchBox = new AABB(from, to).inflate(PART_SEARCH_MARGIN);
+        AABB path = new AABB(from, to);
+        AABB segmentBox = path.inflate(hitboxInflate);
+        AABB searchBox = path.inflate(PART_SEARCH_MARGIN);
         Best best = new Best(from);
 
-        for (Entity candidate : level.getEntities((Entity) null, searchBox, e -> e instanceof LivingEntity)) {
-            if (!(candidate instanceof LivingEntity target)) {
-                continue;
-            }
-
-            // 性能快路径：绝大多数普通单体生物无多体节，先用廉价 AABB 相交预筛，
-            // 避免对 34×34×34 搜索盒内无关生物反复调用 canHit（如敌对判定）与线段裁剪
+        // 按类型使用区段索引。只有多体节目标需要在较大的范围内保留为候选。
+        List<LivingEntity> candidates = level.getEntitiesOfClass(LivingEntity.class, searchBox,
+                target -> target.isMultipartEntity() || segmentBox.intersects(target.getBoundingBox()));
+        for (LivingEntity target : candidates) {
             boolean multipart = target.isMultipartEntity();
-            if (!multipart && !segmentBox.intersects(target.getBoundingBox())) {
-                continue;
-            }
-            if (!canHit.test(candidate)) {
+            if (!canHit.test(target)) {
                 continue;
             }
 

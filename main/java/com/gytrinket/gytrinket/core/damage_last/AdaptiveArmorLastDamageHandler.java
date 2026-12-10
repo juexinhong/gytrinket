@@ -1,17 +1,13 @@
 package com.gytrinket.gytrinket.core.damage_last;
 
-
-import com.gytrinket.gytrinket.config.Config;
 import com.gytrinket.gytrinket.core.damage.AdaptiveArmorManager;
-import com.gytrinket.gytrinket.core.shield.ShieldManager;
-import com.gytrinket.gytrinket.core.shield_transfer.ShieldTransferManager;
 import com.gytrinket.gytrinket.core.damage.ModDamageTypes;
-import net.minecraft.resources.ResourceKey;
-import net.minecraft.world.damagesource.DamageType;
+import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.player.Player;
 
+/** 普通生命伤害在原版护甲结算后应用装甲减伤。新增层由实际扣血事件结算。 */
 public class AdaptiveArmorLastDamageHandler implements LastDamageHandler {
-    private static final int PRIORITY = 100;
+    private static final int PRIORITY = 98;
     private final AdaptiveArmorManager armorManager;
 
     public AdaptiveArmorLastDamageHandler() {
@@ -24,41 +20,20 @@ public class AdaptiveArmorLastDamageHandler implements LastDamageHandler {
             return;
         }
 
-        if (!armorManager.hasAdaptiveArmor(player)) {
+        DamageSource source = context.getSource();
+        if (!isStandaloneHealthDamage(source) || source.is(ModDamageTypes.PLAYER_SELF_DAMAGE)) {
             return;
         }
 
-        ResourceKey<DamageType> damageType = context.getSource().typeHolder().unwrapKey().orElse(null);
+        context.setCurrentDamage(armorManager.reduceDamage(player, context.getCurrentDamage()));
+    }
 
-        if (damageType == ModDamageTypes.FINAL_DAMAGE ||
-            damageType == ModDamageTypes.SHIELD_SELF_DAMAGE ||
-            damageType == ModDamageTypes.PROTOCOL_SHIELD_SELF_DAMAGE) {
-            return;
-        }
-
-        if (damageType == ModDamageTypes.PROTOCOL_PLAYER_SELF_DAMAGE) {
-            return;
-        }
-
-        if (damageType == ModDamageTypes.PLAYER_SELF_DAMAGE) {
-            double layersToAdd = context.getCurrentDamage() * Config.getAdaptiveArmorLayersPerDamage();
-            armorManager.addArmorLayers(player, layersToAdd);
-            return;
-        }
-
-        if (!ShieldTransferManager.hasTransferredShield(player.getUUID())) {
-            return;
-        }
-
-        double currentShield = ShieldManager.getCurrentShield(player.getUUID());
-        if (currentShield <= 0) {
-            return;
-        }
-
-        double reduction = armorManager.calculateDamageReduction(player);
-        float currentDamage = context.getCurrentDamage();
-        float reducedDamage = currentDamage * (1 - (float) reduction);
-        context.setCurrentDamage(reducedDamage);
+    static boolean isStandaloneHealthDamage(DamageSource source) {
+        return !source.is(ModDamageTypes.FINAL_DAMAGE)
+                && !source.is(ModDamageTypes.EXECUTE_DAMAGE)
+                && !source.is(ModDamageTypes.SHIELD_SELF_DAMAGE)
+                && !source.is(ModDamageTypes.PROTOCOL_SHIELD_SELF_DAMAGE)
+                && !source.is(ModDamageTypes.PROTOCOL_PLAYER_SELF_DAMAGE);
     }
 
     @Override

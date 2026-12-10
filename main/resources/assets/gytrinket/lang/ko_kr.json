@@ -106,9 +106,9 @@
   "tooltip.gytrinket.shield_type.siphon_desc": "%d 틱마다 주변 적에게 %.1f 피해를 주고, 준 피해의 %d%%를 실드로 회복합니다. (피해는 적들에게 균등 분배됨) 사이펀을 지속하면 실드 효과와 실드 효과 반경이 최대 %d%%까지 증가합니다. 대상이 없으면 빠르게 감소합니다.",
 
   "tooltip.gytrinket.adaptive_armor_enabled": "적응 아머 활성화",
-  "tooltip.gytrinket.adaptive_armor_effect": "피해를 받으면 아머 중첩이 생성됩니다. 각 아머 중첩은 피해 감소를 제공합니다",
+  "tooltip.gytrinket.adaptive_armor_effect": "피해를 받으면 아머 중첩이 생성됩니다(피해당 0.875중첩, 최대 50중첩, 2.5초 지속). 중첩당 복리 1% 피해 감소(최대 39.5%)",
   "tooltip.gytrinket.adaptive_armor_shield_effect": "결속",
-  "tooltip.gytrinket.adaptive_armor_bond_effect": "아머 중첩이 실드 효과와 회복 효율 속성을 추가로 제공합니다",
+  "tooltip.gytrinket.adaptive_armor_bond_effect": "아머 중첩당 실드 효과 +1% 및 회복 효율 +1% 추가 제공(최대 +50%)",
 
   "tooltip.gytrinket.electric_discharge": "전기 방전",
   "tooltip.gytrinket.electric_discharge_effect": "플레이어의 공격이 주변 적을 태우는 전기 아크를 생성합니다. 공격 속도가 느릴수록 아크가 길어지고 피해가 증가합니다",
@@ -161,7 +161,7 @@
   "tooltip.gytrinket.reshaping_effect": "방어 드론이 매초 최대 체력의 %.1f%%를 재생합니다. 방어 드론이 사망 시 아머 파편을 생성합니다. 아머 파편 흡수 시 %.1f초간 %.1f%% 피해 감소를 부여합니다",
 
   "tooltip.gytrinket.counter_pulse": "카운터 펄스",
-  "tooltip.gytrinket.counter_pulse_effect": "방어 드론이 %.1f초마다 카운터 펄스를 발동하여 %.1f블록 내 적에게 %.1f 폭발 피해를 줍니다. 발동하지 않을 때 충전됩니다 (%d틱마다, 최대 %d중첩). 피해를 받으면 즉시 발동하여 재사용 대기시간을 무시합니다",
+  "tooltip.gytrinket.counter_pulse_effect": "방어 드론이 %.1f초마다 카운터 펄스를 발동하여 %.1f블록 내 적에게 %.1f 폭발 피해를 줍니다. 재사용 대기시간 종료 후 미발동 시 충전되어 범위와 피해가 증가합니다(체감). 피해를 받으면 대기시간을 무시하고 충전을 소모하지 않으며 기본 위력으로 즉시 발동합니다",
 
   "tooltip.gytrinket.precision_construct": "정밀 컨스트럭트",
   "tooltip.gytrinket.precision_construct_effect": "플레이어 레벨당 %.2f%% 독립 배율 컨스트럭트 건축 속도를 제공합니다",
@@ -170,15 +170,15 @@
   "tooltip.gytrinket.advanced_engineering_effect": "플레이어 레벨당 %.1f%% 독립 배율 드론 체력 및 드론 피해를 제공합니다",
 
   "tooltip.gytrinket.assault": "강습",
-  "tooltip.gytrinket.assault_effect": "좌클릭 유지 시 자동 공격합니다. 공격마다 강습 1스택을 얻고 스택 수×%s%%의 자가 피해를 받습니다. 스택당 공격 속도 +%s%%. 강습 중 이동 속도 -%s%%.",
+  "tooltip.gytrinket.assault_effect": "연속 공격 또는 차지 중 지속 시간에 따라 총 공격 속도가 상승하며(최대 약 +298%%), 시간이 지날수록 지수적으로 증가하는 자가 피해를 받습니다(기본 초당 %s 체력). 활성화 중 이동 속도 -%s%%.",
   "tooltip.gytrinket.charged_attack": "차지 공격",
-  "tooltip.gytrinket.charged_attack_effect": "좌클릭 유지 시 차지, 놓으면 공격합니다. 차지에 상한이 없지만 드래그에 의해 제한됩니다. 피해 = 현재 피해 + 차지 수치. 차지 중 이동 속도 -20%",
+  "tooltip.gytrinket.charged_attack_effect": "공격 또는 사용 키를 길게 눌러 차지하고 놓으면 공격합니다. 공격 속도 보정이 차지 속도에 영향을 주며 상한 없이 점감합니다. 피해 = 기본 피해 × (1 + 차지 수치)이며 투사체 속도와 휩쓸기 범위도 증가합니다. 차지 중 이동 속도 -20%",
   "tooltip.gytrinket.projectile_explosion": "발사체 폭발",
   "tooltip.gytrinket.projectile_explosion_effect": "플레이어에 귀속된 발사체가 월드에서 제거될 때 제거 위치에서 폭발이 발생합니다. 폭발 피해는 발사체가 입힌 최고 피해의 %s%%, 폭발 반경은 %s+폭발 피해×%s입니다. 폭발은 넉백이 없으며 폭발 속성으로 증폭됩니다",
   "tooltip.gytrinket.charged_shield": "차지 실드",
   "tooltip.gytrinket.charged_shield_effect": "차지 중 동적 실드 효과 및 반경 보너스를 얻습니다 (차지의 %s%%, 최대 %s%%). 놓으면 빠르게 감소합니다. 차지 중 추가 이동 속도 -15%",
   "tooltip.gytrinket.grudge": "원한",
-  "tooltip.gytrinket.grudge_effect": "차지 중 잃은 체력이나 실드 1포인트당 %s 차지 속도를 얻습니다. 항상 감소합니다 (%s + 현재 수치의 %s%%/틱). 놓으면 초기화됩니다. 차지 중 추가 이동 속도 -15%",
+  "tooltip.gytrinket.grudge_effect": "차지 중 잃은 체력이나 실드 1포인트당 추가 차지를 얻습니다 (계수 %s, 높은 차지에서 점감). 지속적으로 감소합니다 (%s%% + %s/틱). 놓으면 초기화됩니다. 차지 중 추가 이동 속도 -%s%%",
 
   "item.gytrinket.light_point_core": "빛의 코어",
   "item.gytrinket.guardian": "가디언 프레임",

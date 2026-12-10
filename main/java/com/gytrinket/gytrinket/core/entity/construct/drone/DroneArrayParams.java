@@ -83,11 +83,11 @@ public final class DroneArrayParams {
 
     /**
      * 阵列索敌范围倍率（独立乘区）。
-     * <p>以环绕阵列为基准 1.0：追击 2.5、列队 1.875、其余 1.0。
+     * <p>以环绕阵列为基准 1.0：追击 3.75（8 × 3.75 = 30 格）、列队 1.875、其余 1.0。
      */
     public static double getTargetRangeMultiplier(@Nullable MinecraftServer server, @Nullable UUID playerUUID,
                                                   String arraySet) {
-        return resolve(server, playerUUID, arraySet, KEY_TARGET_RANGE, defaultRangeMultiplier(arraySet));
+        return resolve(server, playerUUID, arraySet, KEY_TARGET_RANGE, defaultTargetRangeMultiplier(arraySet));
     }
 
     /** 阵列默认攻速倍率（与 MechanicValueDefs 注册的默认值保持一致） */
@@ -104,10 +104,19 @@ public final class DroneArrayParams {
         return arraySet.equals(SET_FORMATION) ? 2.0D : 1.0D;
     }
 
-    /** 阵列默认攻击/索敌范围倍率（与 MechanicValueDefs 注册的默认值保持一致） */
+    /** 阵列默认攻击范围倍率（与 MechanicValueDefs 注册的默认值保持一致） */
     public static double defaultRangeMultiplier(String arraySet) {
         return switch (arraySet) {
             case SET_PURSUIT -> 2.5D;
+            case SET_FORMATION -> 1.875D;
+            default -> 1.0D;
+        };
+    }
+
+    /** 阵列默认索敌范围倍率（与 MechanicValueDefs 注册的默认值保持一致；追击阵列 3.75 对应 30 格） */
+    public static double defaultTargetRangeMultiplier(String arraySet) {
+        return switch (arraySet) {
+            case SET_PURSUIT -> 3.75D;
             case SET_FORMATION -> 1.875D;
             default -> 1.0D;
         };

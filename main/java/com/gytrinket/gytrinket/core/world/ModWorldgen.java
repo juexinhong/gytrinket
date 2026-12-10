@@ -47,6 +47,15 @@ public final class ModWorldgen {
             STRUCTURE_PIECE_TYPES.register("ruined_tower",
                     () -> (StructurePieceType) (context, tag) -> new RuinedTowerPiece(tag));
 
+    /** 蓝龙巢穴：孤岛维度科幻大面积战场结构（半径 100 格） */
+    public static final Supplier<StructureType<GlaucusLairStructure>> GLAUCUS_LAIR =
+            STRUCTURE_TYPES.register("glaucus_lair", () -> () -> GlaucusLairStructure.CODEC);
+
+    /** 蓝龙巢穴的程序化战场片段 */
+    public static final Supplier<StructurePieceType> GLAUCUS_LAIR_PIECE =
+            STRUCTURE_PIECE_TYPES.register("glaucus_lair",
+                    () -> (StructurePieceType) (context, tag) -> new GlaucusLairPiece(tag));
+
     private ModWorldgen() {
     }
 

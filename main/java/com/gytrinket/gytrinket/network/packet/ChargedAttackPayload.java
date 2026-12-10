@@ -2,8 +2,6 @@ package com.gytrinket.gytrinket.network.packet;
 
 import com.gytrinket.gytrinket.core.attack_mode.burst_fire.BurstFireManager;
 import com.gytrinket.gytrinket.core.attack_mode.PlayerAttackLockManager;
-import com.gytrinket.gytrinket.core.attack_mode.charged_attack.ChargedAttackDamageTracker;
-import com.gytrinket.gytrinket.core.attack_mode.charged_attack.ChargedAttackEvent;
 import com.gytrinket.gytrinket.core.attack_mode.charged_attack.ChargedAttackManager;
 import com.gytrinket.gytrinket.core.attack_mode.charged_attack.ChargedAttackSweepHandler;
 import com.gytrinket.gytrinket.network.NetworkHandler;
@@ -59,32 +57,19 @@ public record ChargedAttackPayload(int action) implements CustomPacketPayload {
                     }
                 }
                 case 1 -> {
-                    // 更新充能（服务端独立计算，此处仅确认状态）
-                    ChargedAttackManager.updateCharging(uuid, player);
+                    // 兼容旧客户端，充能只由服务端 tick 推进。
                 }
                 case 2 -> {
-                    // 释放攻击（非剑类）
-                    // 修复时序竞争：tick可能已先调用releaseCharge将充能值存入Tracker，
-                    // 此处优先从Tracker获取；若Tracker无值则尝试releaseCharge（兼容开发环境时序）
-                    double chargeValue = ChargedAttackDamageTracker.getChargeValue(uuid);
-                    if (chargeValue <= 0) {
-                        chargeValue = ChargedAttackManager.releaseCharge(uuid);
+                    if (!PlayerAttackLockManager.isLocked(uuid) && !BurstFireManager.isInComboCooldown(uuid)) {
+                        double chargeValue = ChargedAttackManager.resolveMeleeRelease(player);
+                        // 生物命中仍由随后到达的原版攻击包处理。
+                        ChargedAttackSweepHandler.damageNonLivingTargetsAlongRaycast(player, chargeValue);
                     }
-                    // 发布充能释放事件（供幽灵机身等系统使用）
-                    if (chargeValue > 0) {
-                        postReleasedEvent(player);
-                        // 非剑类走客户端原版攻击，原版自带成功命中扣1点耐久，无需额外处理
-                    }
-                    // 对射线上非生命实体施加充能伤害（穿透非生命实体）
-                    ChargedAttackSweepHandler.damageNonLivingTargetsAlongRaycast(player, chargeValue);
-                    // 充能释放后的点射触发在 AttackModeManager.onPlayerAttack 中处理
-                    // 同步0到客户端，清空HUD显示
                     NetworkHandler.sendChargedAttackSyncToPlayer(player, 0);
                 }
                 case 3 -> {
                     // 取消充能（无目标释放，直接清空）
                     ChargedAttackManager.cancelCharging(uuid);
-                    ChargedAttackDamageTracker.removePlayer(uuid);
                     // 同步0到客户端，清空HUD显示
                     NetworkHandler.sendChargedAttackSyncToPlayer(player, 0);
                 }
@@ -96,13 +81,8 @@ public record ChargedAttackPayload(int action) implements CustomPacketPayload {
                         return;
                     }
                     // 充能横扫攻击释放（剑类物品，替代原版attack）
-                    double chargeValue = ChargedAttackDamageTracker.getChargeValue(uuid);
-                    if (chargeValue <= 0) {
-                        chargeValue = ChargedAttackManager.releaseCharge(uuid);
-                    }
+                    double chargeValue = ChargedAttackManager.resolveMeleeRelease(player);
                     if (chargeValue > 0) {
-                        // 发布充能释放事件（供幽灵机身等系统使用）
-                        postReleasedEvent(player);
                         ChargedAttackSweepHandler.executeChargedSweepAttack(player, chargeValue);
                         // 对射线上非生命实体施加充能伤害（穿透非生命实体）
                         ChargedAttackSweepHandler.damageNonLivingTargetsAlongRaycast(player, chargeValue);
@@ -113,11 +93,4 @@ public record ChargedAttackPayload(int action) implements CustomPacketPayload {
         });
     }
 
-    /**
-     * 发布充能释放事件到 NeoForge 事件总线
-     */
-    private static void postReleasedEvent(ServerPlayer player) {
-        net.neoforged.neoforge.common.NeoForge.EVENT_BUS.post(
-            new ChargedAttackEvent(ChargedAttackEvent.Type.RELEASED, player));
-    }
 }

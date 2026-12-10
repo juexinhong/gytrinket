@@ -1,5 +1,6 @@
 package com.gytrinket.gytrinket.core.shield.type;
 
+import com.gytrinket.gytrinket.compat.TaczCompat;
 import com.gytrinket.gytrinket.core.attribute.AttributeManager;
 import com.gytrinket.gytrinket.core.defs.DefsManager;
 import com.gytrinket.gytrinket.core.defs.ShieldValueDefs;
@@ -221,7 +222,7 @@ public class ReflectShieldType implements IShieldType {
      * 流程：
      * 1. 获取玩家的护盾效果半径属性，计算反射速度修正
      * 2. 计算弹射物的反射方向（朝向原主人或被攻击实体朝向）
-     * 3. 删除原始弹射物，创建新的反射弹射物
+     * 3. 创建反射弹射物，TaCZ 子弹保留弹道字段并重设距离衰减起点
      * 4. 设置反射弹射物的位置为被攻击实体的位置、速度、所有者等属性
      * 5. 特殊处理：箭矢设为暴击，药水保留原物品数据
      * 6. 将反射弹射物添加到世界
@@ -246,14 +247,16 @@ public class ReflectShieldType implements IShieldType {
         Vec3 direction = calculateReflectDirection(projectile, attackedEntity, originalOwner);
         double finalSpeed = info.getOriginalSpeed() * speedModifier;
 
-        projectile.remove(Entity.RemovalReason.DISCARDED);
-
-        Projectile reflected = (Projectile) projectile.getType().create(player.level());
+        Vec3 origin = attackedEntity.getEyePosition();
+        Projectile reflected = TaczCompat.isTaczBullet(projectile)
+                ? TaczCompat.copyReflectedBullet(projectile, player.level(), origin)
+                : (Projectile) projectile.getType().create(player.level());
         if (reflected == null) {
             return;
         }
 
-        reflected.setPos(attackedEntity.getX(), attackedEntity.getY() + attackedEntity.getEyeHeight(), attackedEntity.getZ());
+        projectile.discard();
+        reflected.setPos(origin);
         reflected.setDeltaMovement(direction.scale(finalSpeed));
         reflected.setOwner(player);
         reflected.tickCount = 0;

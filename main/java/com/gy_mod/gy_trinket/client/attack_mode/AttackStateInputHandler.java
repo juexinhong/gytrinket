@@ -5,8 +5,12 @@ import com.gy_mod.gy_trinket.gytrinket;
 import com.gy_mod.gy_trinket.network.NetworkHandler;
 import com.gy_mod.gy_trinket.network.packet.AttackStateMessage;
 import net.minecraft.client.Minecraft;
+import com.gy_mod.gy_trinket.compat.TaczCombat;
+import com.tacz.guns.client.input.ShootKey;
+import com.tacz.guns.util.InputExtraCheck;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.event.TickEvent;
+import net.minecraftforge.eventbus.api.EventPriority;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 
@@ -23,7 +27,7 @@ public class AttackStateInputHandler {
     private static AttackStateManager.AttackState previousState = AttackStateManager.AttackState.RELEASED;
     private static int holdTicks = 0;
 
-    @SubscribeEvent
+    @SubscribeEvent(priority = EventPriority.HIGHEST)
     public static void onClientTick(TickEvent.ClientTickEvent event) {
         if (event.phase != TickEvent.Phase.END) return;
         Minecraft minecraft = Minecraft.getInstance();
@@ -31,7 +35,9 @@ public class AttackStateInputHandler {
             return;
         }
 
-        boolean isLeftClickDown = minecraft.options.keyAttack.isDown();
+        boolean isLeftClickDown = TaczCombat.isGun(minecraft.player.getMainHandItem())
+                ? TaczInput.isFiring()
+                : minecraft.options.keyAttack.isDown();
 
         previousState = currentState;
 
@@ -96,5 +102,11 @@ public class AttackStateInputHandler {
      */
     public static boolean isReleased() {
         return currentState == AttackStateManager.AttackState.RELEASED;
+    }
+
+    private static final class TaczInput {
+        private static boolean isFiring() {
+            return InputExtraCheck.isInGame() && ShootKey.SHOOT_KEY.isDown();
+        }
     }
 }

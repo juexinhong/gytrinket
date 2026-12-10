@@ -4,6 +4,7 @@ import com.gy_mod.gy_trinket.client.attack_mode.AttackModeClientUtil;
 import com.gy_mod.gy_trinket.client.attack_mode.assault.AssaultInputHandler;
 import com.gy_mod.gy_trinket.client.attack_mode.charged_attack.ChargedAttackInputHandler;
 import net.minecraft.client.Minecraft;
+import com.gy_mod.gy_trinket.compat.TaczCombat;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.world.phys.HitResult;
 import org.spongepowered.asm.mixin.Mixin;
@@ -38,7 +39,7 @@ public class MinecraftClientMixin {
     private void gytrinket$onStartAttack(CallbackInfoReturnable<Boolean> cir) {
         Minecraft mc = (Minecraft) (Object) this;
         LocalPlayer player = mc.player;
-        if (player == null) {
+        if (player == null || TaczCombat.isGun(player.getMainHandItem())) {
             return;
         }
 

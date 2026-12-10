@@ -2,7 +2,9 @@ package com.gy_mod.gy_trinket.core.attack_mode.burst_fire;
 
 import net.minecraft.world.entity.Entity;
 import com.gy_mod.gy_trinket.core.attack_mode.charged_attack.ChargedAttackSweepHandler;
+import com.gy_mod.gy_trinket.core.attack_mode.charged_attack.ChargedAttackDamageTracker;
 import com.gy_mod.gy_trinket.core.attack_mode.AttackModeManager;
+import com.gy_mod.gy_trinket.core.attack_mode.AttackStateManager;
 import com.gy_mod.gy_trinket.core.attack_mode.PlayerAttackLockManager;
 import com.gy_mod.gy_trinket.gytrinket;
 import com.gy_mod.gy_trinket.network.NetworkHandler;
@@ -41,8 +43,8 @@ import java.util.concurrent.ConcurrentHashMap;
  * <p>
  * 跨系统交互通过 AttackModeManager 策略管理：
  * - 点射自动攻击后 → 管理器根据策略决定是否触发强袭/电能释放
- * - 强袭攻击后 → 管理器调用 startBurstFromAssault 触发点射
- * - 充能释放后 → 管理器标记触发点射
+ * - 强袭首发与普通首发共用入口
+ * - 充能释放期间按当前充能值判断能否启动点射
  * - 在含充能的组合中，点射不会自主触发，只能由充能释放后触发
  * <p>
  * 启用条件：玩家的 combo 属性 > 0
@@ -83,38 +85,22 @@ public class BurstFireManager {
      * 处理点射状态下的自动多段攻击
      */
     @SubscribeEvent(priority = EventPriority.HIGH)
-    public static void onPlayerAttack(AttackEntityEvent event) {
-        if (!(event.getEntity() instanceof ServerPlayer player)) {
-            return;
-        }
-
-        // 如果攻击已被取消（如充能攻击首次攻击），不处理
-        if (event.isCanceled()) {
-            return;
-        }
-
-        UUID playerUUID = player.getUUID();
-
-        // 本刻已触发点射的攻击（点射自动攻击段/强袭触发的首发攻击）：
-        // 只清目标无敌帧并放行——即使处于连击冷却中，该冷却正是本次点射预支的
-        // 攻击时间，不能反过来取消本次点射的攻击伤害；同时防止重复启动新循环（防套娃）
-        if (AUTO_ATTACK_REENTRANCY.getOrDefault(playerUUID, false)) {
-            if (event.getTarget() instanceof LivingEntity target) {
-                target.invulnerableTime = 0;
-            }
-            return;
-        }
-
-        // 攻击锁定时禁用点射
-        if (PlayerAttackLockManager.isLocked(playerUUID)) {
-            return;
-        }
-
-        // 检查玩家是否处于连击冷却状态（冷却中禁用手动攻击）
-        if (isInComboCooldown(playerUUID)) {
+    public static void onAttackCooldown(AttackEntityEvent event) {
+        if (event.getEntity() instanceof ServerPlayer player && !PlayerAttackLockManager.isLocked(player)
+                && !isAutoAttacking(player.getUUID()) && isInComboCooldown(player.getUUID())) {
             event.setCanceled(true);
+        }
+    }
+
+    @SubscribeEvent(priority = EventPriority.LOW)
+    public static void onPlayerAttack(AttackEntityEvent event) {
+        if (!(event.getEntity() instanceof ServerPlayer player)
+                || !(event.getTarget() instanceof LivingEntity target)
+                || PlayerAttackLockManager.isLocked(player)
+                || isAutoAttacking(player.getUUID())) {
             return;
         }
+        UUID playerUUID = player.getUUID();
 
         // 检查玩家的连击段数是否大于0
         int comboStacksBonus = BurstFireSupport.getComboStacksBonus(player);
@@ -122,22 +108,20 @@ public class BurstFireManager {
             return;
         }
 
-        // 检查目标是否有效
-        if (!(event.getTarget() instanceof LivingEntity target)) {
-            return;
-        }
-
-        // 检查攻击强度是否达90%
+        var combo = AttackModeManager.getCombo(playerUUID);
+        boolean assaultAttack = combo == AttackModeManager.AttackModeCombo.BURST_ASSAULT
+                && AttackStateManager.isPlayerHeld(player);
         float attackStrength = player.getAttackStrengthScale(0.0F);
-        if (attackStrength < 0.9F) {
+        if (!assaultAttack && attackStrength < 0.9F) {
             return;
         }
 
         // 检查是否是充能释放后触发的点射
-        boolean fromChargedRelease = AttackModeManager.consumePendingBurstFromCharged(playerUUID);
+        boolean fromChargedRelease = ChargedAttackDamageTracker.getChargeValue(playerUUID) > 0.0
+                && AttackModeManager.canBurstFireTriggerFromChargedRelease(combo);
 
         // 根据策略检查点射是否可以由正常攻击触发
-        boolean canTriggerFromNormal = AttackModeManager.canBurstFireTriggerFromNormalAttack(playerUUID);
+        boolean canTriggerFromNormal = AttackModeManager.canBurstFireTriggerFromNormalAttack(combo);
         if (!canTriggerFromNormal && !fromChargedRelease) {
             return; // 当前组合不允许点射自主触发，也没有充能释放触发标记
         }
@@ -192,9 +176,6 @@ public class BurstFireManager {
             }
         }
 
-        // 清理本刻的触发标记（强袭触发的首发攻击标记存活至攻击事件链结束；
-        // 自动攻击段标记在 executeAutoAttack 的 finally 中已自清理，此处幂等兜底）
-        AUTO_ATTACK_REENTRANCY.remove(playerUUID);
     }
 
     /**
@@ -231,7 +212,7 @@ public class BurstFireManager {
                 AUTO_ATTACK_REENTRANCY.put(playerUUID, true);
                 try {
                     ChargedAttackSweepHandler.repeatSweep(player, state.sweepHitbox);
-                    AttackModeManager.onBurstFireAutoAttack(player, target);
+                    AttackModeManager.onBurstFireAutoAttack(player);
                 } finally {
                     AUTO_ATTACK_REENTRANCY.remove(playerUUID);
                 }
@@ -287,52 +268,14 @@ public class BurstFireManager {
 
             // 直接调用player.attack()触发自动攻击
             player.attack(target);
-
-            // 攻击后立即移除临时攻击速度加成（必须在跨系统触发前移除，避免冷却计算读到×1亿攻速）
-            if (attackSpeedAttribute != null) {
-                attackSpeedAttribute.getModifiers().stream()
-                    .filter(modifier -> modifier.getId().equals(tempModifierUuid))
-                    .forEach(attackSpeedAttribute::removeModifier);
-            }
-
-            // 攻击后再次移除目标无敌时间
-            target.invulnerableTime = 0;
-
-            // 通过管理器处理跨系统触发（强袭、电能释放）
-            AttackModeManager.onBurstFireAutoAttack(player, target);
         } finally {
+            if (attackSpeedAttribute != null) {
+                attackSpeedAttribute.removeModifier(tempModifierUuid);
+            }
             AUTO_ATTACK_REENTRANCY.remove(playerUUID);
         }
-    }
-
-    /**
-     * 由强袭攻击触发点射（点射+强袭组合）。
-     * 触发时即挂冷却并启动一个独立的点射循环；循环进行中允许叠加新循环。
-     */
-    public static void startBurstFromAssault(ServerPlayer player, LivingEntity target) {
-        UUID playerUUID = player.getUUID();
-
-        // 攻击锁定时禁用点射
-        if (PlayerAttackLockManager.isLocked(playerUUID)) {
-            return;
-        }
-
-        // 冷却中不重复触发（预支的攻击时间尚未付清）；循环进行中允许叠加新循环
-        if (isInComboCooldown(playerUUID)) {
-            return;
-        }
-
-        int comboStacksBonus = BurstFireSupport.getComboStacksBonus(player);
-        if (comboStacksBonus <= 0) {
-            return;
-        }
-
-        // 标记本刻已触发点射：本次首发攻击已由强袭触发点射，
-        // 同一攻击事件后续（BurstFireManager.onPlayerAttack，HIGH 优先级）
-        // 不取消攻击也不重复启动循环（onPlayerTick 末尾统一清理）
-        AUTO_ATTACK_REENTRANCY.put(playerUUID, true);
-
-        startLoop(player, target, comboStacksBonus, null);
+        target.invulnerableTime = 0;
+        AttackModeManager.onBurstFireAutoAttack(player);
     }
 
     public static void startChargedSweepCopies(ServerPlayer player, LivingEntity target, Entity hitbox) {
@@ -340,7 +283,9 @@ public class BurstFireManager {
         if (PlayerAttackLockManager.isLocked(id) || isInComboCooldown(id)
                 || !AttackModeManager.canBurstFireTriggerFromChargedRelease(AttackModeManager.getCombo(id))) return;
         int copies = BurstFireSupport.getComboStacksBonus(player);
-        if (copies > 0) startLoop(player, target, copies, hitbox);
+        if (copies > 0) {
+            startLoop(player, target, copies, hitbox);
+        }
     }
 
     private static void startLoop(ServerPlayer player, LivingEntity target, int comboStacksBonus,
@@ -349,6 +294,7 @@ public class BurstFireManager {
         // 触发时即挂冷却：冷却 = 连击段数 × 攻击间隔（首发不计，已承受自身原本的冷却）
         double attackSpeed = BurstFireSupport.captureEffectiveAttackSpeed(player);
         int cooldownTicks = BurstFireSupport.calcBurstCooldownTicks(comboStacksBonus, attackSpeed);
+        int singleAttackCooldownTicks = BurstFireSupport.calcSingleAttackCooldownTicks(attackSpeed);
         COMBO_COOLDOWN.put(playerUUID, cooldownTicks);
         NetworkHandler.sendComboCooldownToPlayer(player, true, cooldownTicks);
 
@@ -357,11 +303,15 @@ public class BurstFireManager {
                 .add(new ComboCopyState(target, comboStacksBonus, hitbox));
 
         // 同步点射进行中状态到客户端
-        NetworkHandler.sendBurstFiringToPlayer(player, true);
+        com.gy_mod.gy_trinket.network.NetworkHandler.sendBurstFiringToPlayer(player, true);
+
+        // 通知协调器本轮近战点射已启动（点射+强袭用于按“点射冷却 + 攻击冷却”提前打包自伤）
+        int totalCycleTicks = (int) Math.min(Integer.MAX_VALUE, (long) cooldownTicks + singleAttackCooldownTicks);
+        AttackModeManager.onMeleeBurstStarted(player, totalCycleTicks);
     }
 
     /**
-     * 本次攻击是否为点射自动攻击段（或本刻已由强袭触发的首发攻击）。
+     * 当前调用是否正在执行点射自动攻击段。
      * 供 AttackModeManager 在攻击事件中避免重复触发强袭/点射。
      */
     public static boolean isAutoAttacking(UUID playerUUID) {
@@ -428,10 +378,13 @@ public class BurstFireManager {
             return;
         }
 
+        cancelBurstFireAndSync(player);
+    }
+
+    public static void cancelBurstFireAndSync(ServerPlayer player) {
         UUID playerUUID = player.getUUID();
 
-        // 死亡时若处于连击冷却/点射中，先通知客户端取消对应状态；
-        // 否则客户端冷却/点射状态残留，重生后攻击强度被永久锁定为 0（攻击永久禁用）
+        // 死亡或攻击锁定时，让客户端同时退出连击冷却和点射状态。
         if (COMBO_COOLDOWN.containsKey(playerUUID)) {
             NetworkHandler.sendComboCooldownToPlayer(player, false, 0);
         }

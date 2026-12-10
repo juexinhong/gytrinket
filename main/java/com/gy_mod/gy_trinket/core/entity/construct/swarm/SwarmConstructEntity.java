@@ -2,21 +2,21 @@ package com.gy_mod.gy_trinket.core.entity.construct.swarm;
 
 import com.gy_mod.gy_trinket.config.Config;
 import com.gy_mod.gy_trinket.core.defs.MechanicValueDefs;
-import com.gy_mod.gy_trinket.core.attack_mode.electric_discharge.ElectricDischargeManager;
-import com.gy_mod.gy_trinket.core.damage.ModDamageTypes;
-import com.gy_mod.gy_trinket.core.damage.SecondaryDamageMerger;
 import com.gy_mod.gy_trinket.core.entity.construct.AbstractConstructEntity;
 import com.gy_mod.gy_trinket.core.entity.construct.ConstructAttributeApplier;
 import com.gy_mod.gy_trinket.core.entity.construct.ConstructData;
 import com.gy_mod.gy_trinket.core.entity.construct.ConstructGroupCache;
 import com.gy_mod.gy_trinket.core.entity.construct.ConstructManager;
 import com.gy_mod.gy_trinket.core.entity.construct.drone.ModEntities;
-import com.gy_mod.gy_trinket.core.entity.construct.drone.behavior.BoidCalculator;
+import com.gy_mod.gy_trinket.core.attack_mode.electric_discharge.ElectricDischargeManager;
+import com.gy_mod.gy_trinket.core.damage.ModDamageTypes;
+import com.gy_mod.gy_trinket.core.damage.SecondaryDamageMerger;
 import com.gy_mod.gy_trinket.core.modifier.player.knockback.KnockbackManager;
 import com.gy_mod.gy_trinket.core.projectile.MultipartHitScan;
 import com.gy_mod.gy_trinket.core.shield.ShieldManager;
 import com.gy_mod.gy_trinket.network.NetworkHandler;
 import com.gy_mod.gy_trinket.core.vulnerability.VulnerabilityApplyEvent;
+import com.gy_mod.gy_trinket.core.entity.construct.HostileTargetManager;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.syncher.EntityDataAccessor;
 import net.minecraft.network.syncher.EntityDataSerializers;
@@ -36,19 +36,19 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.common.MinecraftForge;
 
+import javax.annotation.Nullable;
 import java.util.*;
 
 /**
  * 蜂群构造体实体类
  * <p>
- * 基础其他构造体，行为类似无人机追击阵列（含鸟群算法 Boid）。
+ * 蜂群追击时沿错开的绕飞轨道移动，近距离相互避让。
  * 攻击时发射电弧（范围伤害，单次伤害，施加可叠加易伤）。
  * 玩家护盾受损时部分蜂群转为修复模式（伤害转化为护盾恢复）；
  * 玩家护盾破裂时全员获得攻速/移速增益，且不修复护盾。
  * 单实例构建时有小概率提升等阶（标准/高阶），获得生命与伤害加成。
  * <p>
- * 性能优化：通过 ConstructGroupCache 共享 Boid 邻居数据、索敌结果、护盾状态和修复分配，
- * 避免每实体独立重复查询导致的 O(N²) 开销。
+ * ConstructGroupCache 共享队伍位置、避让结果、索敌结果和护盾状态。
  */
 public class SwarmConstructEntity extends AbstractConstructEntity {
 
@@ -58,16 +58,20 @@ public class SwarmConstructEntity extends AbstractConstructEntity {
     private SwarmConstruct swarmConstruct;
 
     /** 实例键（来源物品 ID），非实例化路径为 null */
-    @javax.annotation.Nullable
+    @Nullable
     private String instanceKey;
 
     // ===== 客户端同步标志 =====
     /** 修复模式标志（服务端计算，客户端读取，避免客户端因无护盾数据而误入待机分支） */
     private static final EntityDataAccessor<Boolean> DATA_REPAIR_MODE =
             SynchedEntityData.defineId(SwarmConstructEntity.class, EntityDataSerializers.BOOLEAN);
-    /** 护盾破裂标志（服务端计算，客户端读取，用于移动速度倍率） */
-    private static final EntityDataAccessor<Boolean> DATA_SHIELD_BROKEN =
-            SynchedEntityData.defineId(SwarmConstructEntity.class, EntityDataSerializers.BOOLEAN);
+    /** 客户端使用服务端选中的目标平滑转向。 */
+    private static final EntityDataAccessor<Integer> DATA_ATTACK_TARGET_ID =
+            SynchedEntityData.defineId(SwarmConstructEntity.class, EntityDataSerializers.INT);
+    private static final int NO_ATTACK_TARGET = -1;
+
+    @Nullable
+    private LivingEntity attackTarget;
     /** 实例键（来源物品 ID）：同步到客户端，使客户端能按覆盖表镜像解析实例参数 */
     private static final EntityDataAccessor<String> DATA_INSTANCE_KEY =
             SynchedEntityData.defineId(SwarmConstructEntity.class, EntityDataSerializers.STRING);
@@ -92,37 +96,21 @@ public class SwarmConstructEntity extends AbstractConstructEntity {
 
     @Override
     public void lerpTo(double x, double y, double z, float yRot, float xRot, int steps, boolean teleport) {
-        // 仅同步平滑位置，避免原版 1.4° 量化字节旋转包覆盖客户端连续插值朝向引发俯仰角抖动
-        super.lerpTo(x, y, z, this.getYRot(), this.getXRot(), steps, teleport);
+        int targetId = this.entityData.get(DATA_ATTACK_TARGET_ID);
+        // 能在客户端定位目标时连续转向。目标超出客户端跟踪范围时使用服务端角度。
+        boolean useServerRotation = targetId != NO_ATTACK_TARGET && this.level().getEntity(targetId) == null;
+        super.lerpTo(x, y, z, useServerRotation ? yRot : this.getYRot(),
+                useServerRotation ? xRot : this.getXRot(), steps, teleport);
     }
     /** 待机跟随高度（朝向玩家上方此高度处） */
     private static final float STANDBY_HEIGHT = 3.5f;
-    /** 待机跟随触发距离 */
-    private static final float STANDBY_RANGE = 5.0f;
+    private static final double STANDBY_RADIUS = 3.4D;
+    private static final double RETURN_DISTANCE_SQUARED = 40.0D * 40.0D;
+    private static final int TARGET_REFRESH_INTERVAL = 4;
     /** 护盾破裂时攻速倍率（攻击冷却减半） */
     private static final double SHIELD_BROKEN_ATTACK_SPEED_MULT = 2.0;
     /** 护盾破裂时移速倍率 */
     private static final double SHIELD_BROKEN_MOVE_SPEED_MULT = 1.5;
-
-    // 追击距离分级（与目标的水平距离，单位：格）
-    /** d < DIST_LEAVE：太近，尝试离开（远离目标） */
-    private static final double DIST_LEAVE = 1.0;
-    /** d <= DIST_STOP_MAX：停止水平移动（下界为 DIST_LEAVE） */
-    private static final double DIST_STOP_MAX = 2.5;
-    /** d <= DIST_SLOW_MAX：慢速接近；超过则全速追击 */
-    private static final double DIST_SLOW_MAX = 5.0;
-    /** 慢速接近速度倍率 */
-    private static final double SLOW_APPROACH_SPEED_MULT = 0.5;
-
-    // Boid 参数（蜂群更紧凑）
-    private static final double BOID_COMFORT_RANGE = 0.6;
-    private static final double BOID_SEPARATION_RANGE = 1.2;
-    private static final double BOID_SEPARATION_STRENGTH = 0.035;
-    private static final double BOID_COHESION_RANGE = 4.0;
-    private static final double BOID_COHESION_STRENGTH = 0.02;
-    private static final double BOID_ALIGNMENT_RANGE = 3.0;
-    private static final double BOID_ALIGNMENT_STRENGTH = 0.025;
-    private static final double VELOCITY_DAMPING = 0.85;
 
     public SwarmConstructEntity(EntityType<? extends PathfinderMob> type, Level level) {
         super(type, level);
@@ -144,7 +132,7 @@ public class SwarmConstructEntity extends AbstractConstructEntity {
     // ===== 实例化参数（来源物品 ID 相同的蜂群共用一套物品级参数，修改即时生效） =====
 
     /** 实例键（来源物品 ID），非实例化路径为 null */
-    @javax.annotation.Nullable
+    @Nullable
     @Override
     public String getInstanceKey() {
         // 客户端优先读取同步数据（网络生成包携带），服务端读实体数据未设置时回退字段
@@ -152,7 +140,7 @@ public class SwarmConstructEntity extends AbstractConstructEntity {
         return (synced != null && !synced.isEmpty()) ? synced : instanceKey;
     }
 
-    public void setInstanceKey(@javax.annotation.Nullable String instanceKey) {
+    public void setInstanceKey(@Nullable String instanceKey) {
         this.instanceKey = instanceKey;
         this.entityData.set(DATA_INSTANCE_KEY, instanceKey == null ? "" : instanceKey);
     }
@@ -231,7 +219,7 @@ public class SwarmConstructEntity extends AbstractConstructEntity {
     protected void defineSynchedData() {
         super.defineSynchedData();
         this.entityData.define(DATA_REPAIR_MODE, false);
-        this.entityData.define(DATA_SHIELD_BROKEN, false);
+        this.entityData.define(DATA_ATTACK_TARGET_ID, NO_ATTACK_TARGET);
         this.entityData.define(DATA_INSTANCE_KEY, "");
     }
 
@@ -260,313 +248,138 @@ public class SwarmConstructEntity extends AbstractConstructEntity {
 
     @Override
     public void tick() {
+        Vec3 beforeTick = this.position();
         super.tick();
-
-        if (!this.level().isClientSide && this.tickCount > 100 && this.tickCount % 20 == 0) {
-            checkManagerRegistration();
-        }
-
-        if (this.isNoGravity()) {
-            this.setDeltaMovement(this.getDeltaMovement().multiply(0.98, 0.98, 0.98));
-        }
-
-        Entity ownerEntity = this.getOwner();
-        if (ownerEntity == null || !ownerEntity.isAlive() || !this.isAlive()) return;
-        LivingEntity owner = (LivingEntity) ownerEntity;
-
-        // ===== 护盾状态判定 =====
-        // 服务端：从 ConstructGroupCache 计算并同步给客户端
-        // 客户端：读取同步标志
-        boolean shieldBroken;
-        boolean repairMode;
-        double speedMult;
-        double attackSpeedMult;
-
-        if (this.level().isClientSide) {
-            // 客户端：使用服务端同步的标志
-            shieldBroken = this.entityData.get(DATA_SHIELD_BROKEN);
-            repairMode = this.entityData.get(DATA_REPAIR_MODE);
-            speedMult = shieldBroken ? SHIELD_BROKEN_MOVE_SPEED_MULT : 1.0;
-            attackSpeedMult = 1.0; // 客户端不执行攻击，无需
-        } else {
-            // 服务端：从 ConstructGroupCache 获取护盾状态
-            ConstructGroupCache cache = ConstructGroupCache.getInstance();
-            ConstructGroupCache.CachedShieldState shieldState = cache.getShieldState(owner.getUUID(), this.level());
-
-            shieldBroken = shieldState.broken;
-            speedMult = shieldBroken ? SHIELD_BROKEN_MOVE_SPEED_MULT : 1.0;
-            attackSpeedMult = shieldBroken ? SHIELD_BROKEN_ATTACK_SPEED_MULT : 1.0;
-
-            // 修复模式：仅在护盾可修复时分配部分蜂群
-            repairMode = shieldState.canRepair && cache.getRepairAssignment(owner.getUUID(), this.level()).isAssigned(this.getUUID());
-
-            // 同步给客户端（避免客户端因无护盾数据而误入待机分支覆盖朝向）
-            this.entityData.set(DATA_SHIELD_BROKEN, shieldBroken);
-            this.entityData.set(DATA_REPAIR_MODE, repairMode);
-        }
-
-        if (repairMode) {
-            repairMovement(this, owner);
-            // 修复模式：朝向玩家身高一半处（偏航角速度 12°/tick）
-            Vec3 repairFacePos = owner.position().add(0, owner.getBbHeight() * 0.5, 0);
-            facePositionWithInterpolation(repairFacePos, SWARM_YAW_TURN_SPEED, SWARM_PITCH_TURN_SPEED);
-            executeShieldRepair(this, owner);
-        } else {
-            LivingEntity target = findTarget(owner);
-            if (target != null) {
-                pursuitMovement(this, owner, target, speedMult);
-                // 追击朝向目标（偏航角速度提升 20% 至 12°/tick）
-                facePositionWithInterpolation(target.position().add(0, target.getEyeHeight() * 0.5, 0),
-                        SWARM_YAW_TURN_SPEED, SWARM_PITCH_TURN_SPEED);
-                executeArcAttack(this, owner, target, attackSpeedMult);
-            } else {
-                // 无攻击目标：朝向玩家位置高 STANDBY_HEIGHT 格处；高度在 2 格容差内时平滑回正俯仰角到 0°，避免硬跳变抖动
-                Vec3 standbyFacePos = owner.position().add(0, STANDBY_HEIGHT, 0);
-                standbyMovement(this, owner, speedMult);
-                Vec3 smoothAimPos = Math.abs(this.getY() - standbyFacePos.y) <= 2.0
-                        ? new Vec3(standbyFacePos.x, this.getY(), standbyFacePos.z)
-                        : standbyFacePos;
-                facePositionWithInterpolation(smoothAimPos, SWARM_YAW_TURN_SPEED, SWARM_PITCH_TURN_SPEED);
-            }
-        }
-
-        if (this.level().isClientSide) {
-            if (!visualPitchInitialized) {
-                visualPitch = this.getXRot();
-                visualPitchO = visualPitch;
-                visualPitchInitialized = true;
-            } else {
-                visualPitchO = visualPitch;
-                visualPitch += (this.getXRot() - visualPitch) * 0.45f;
-            }
-        }
-    }
-
-    // ===== 索敌（使用共享缓存） =====
-
-    /**
-     * 使用 ConstructGroupCache 共享索敌结果。
-     * 同玩家的所有蜂群共享一次以玩家为中心的索敌查询，
-     * 此方法仅做距离过滤取最近目标。
-     */
-    private LivingEntity findTarget(LivingEntity owner) {
-        float searchRange = getBaseSearchRange();
-        return ConstructGroupCache.getInstance().findNearestTarget(
-            owner.getUUID(), owner, this.position(), searchRange);
-    }
-
-    // ===== Boid 集群力（使用共享缓存） =====
-
-    /**
-     * 计算Boid集群力，使用 ConstructGroupCache 共享邻居数据。
-     * 同玩家的所有蜂群共享一次 getEntitiesOfClass 查询结果。
-     */
-    private Vec3 calculateBoidForce(Entity swarm, LivingEntity owner) {
-        ConstructGroupCache cache = ConstructGroupCache.getInstance();
-
-        // 使用缓存获取排除自身的邻居数据
-        ConstructGroupCache.NeighborData neighborData = cache.getNeighborData(
-            owner.getUUID(), SwarmConstructTypes.SWARM, swarm.getUUID(), swarm.level(), owner.position());
-
-        Vec3 pos = swarm.position();
-        Vec3 velocity = swarm.getDeltaMovement();
-
-        Vec3 separation = BoidCalculator.separation(pos, neighborData.positions,
-                BOID_COMFORT_RANGE, BOID_SEPARATION_RANGE, BOID_SEPARATION_STRENGTH);
-        Vec3 cohesion = BoidCalculator.cohesion(pos, neighborData.positions,
-                BOID_COMFORT_RANGE, BOID_COHESION_RANGE, BOID_COHESION_STRENGTH);
-        Vec3 alignment = BoidCalculator.alignment(velocity, neighborData.velocities,
-                BOID_ALIGNMENT_RANGE, BOID_ALIGNMENT_STRENGTH);
-
-        return separation.add(cohesion).add(alignment);
-    }
-
-    // ===== 移动逻辑 =====
-
-    /**
-     * 追击移动：基于与目标的水平距离分级控制行为，叠加 Boid 集群力。
-     * 距离分级：
-     *   d < 1          : 太近，尝试离开（远离目标）
-     *   1 <= d <= 2.5  : 理想距离，停止水平移动
-     *   2.5 < d <= 5   : 边缘，慢速接近
-     *   d > 5          : 超出范围，追击（全速接近，远处略加速）
-     */
-    private void pursuitMovement(Entity swarm, LivingEntity owner, LivingEntity target, double speedMult) {
-        Vec3 pos = swarm.position();
-        Vec3 targetPos = target.position();
-
-        double horizontalDist = Math.sqrt(
-            Math.pow(pos.x - targetPos.x, 2) + Math.pow(pos.z - targetPos.z, 2)
-        );
-
-        double moveSpeed = Config.getSwarmMoveSpeed() * getMoveSpeedMultiplier();
-
-        double speed = 0;
-        Vec3 direction = Vec3.ZERO;
-
-        if (horizontalDist < DIST_LEAVE) {
-            // 离开：远离目标
-            Vec3 away = pos.subtract(targetPos);
-            Vec3 horizontalAway = new Vec3(away.x, 0, away.z);
-            if (horizontalAway.lengthSqr() > 1.0E-4) {
-                direction = horizontalAway.normalize();
-            }
-            speed = moveSpeed;
-        } else if (horizontalDist <= DIST_STOP_MAX) {
-            // 停止移动
-            speed = 0;
-        } else if (horizontalDist <= DIST_SLOW_MAX) {
-            // 慢速接近
-            Vec3 toTarget = targetPos.subtract(pos);
-            Vec3 horizontalToTarget = new Vec3(toTarget.x, 0, toTarget.z);
-            if (horizontalToTarget.lengthSqr() > 1.0E-4) {
-                direction = horizontalToTarget.normalize();
-            }
-            speed = moveSpeed * SLOW_APPROACH_SPEED_MULT;
-        } else {
-            // 追击：全速接近，远处略加速
-            Vec3 toTarget = targetPos.subtract(pos);
-            Vec3 horizontalToTarget = new Vec3(toTarget.x, 0, toTarget.z);
-            if (horizontalToTarget.lengthSqr() > 1.0E-4) {
-                direction = horizontalToTarget.normalize();
-            }
-            double excess = horizontalDist - DIST_SLOW_MAX;
-            double speedMultiplier = 1.0 + Math.min(excess, 20.0) * 0.15;
-            speed = moveSpeed * speedMultiplier;
-        }
-
-        // 高度调整：保持在目标身高 50%~90% 区间
-        double targetHeightMin = targetPos.y + target.getBbHeight() * 0.5;
-        double targetHeightMax = targetPos.y + target.getBbHeight() * 0.9;
-
-        Vec3 verticalDirection = Vec3.ZERO;
-        if (pos.y > targetHeightMax) {
-            double diff = pos.y - targetHeightMax;
-            verticalDirection = new Vec3(0, -moveSpeed * (1.0 + diff * 0.3) * speedMult, 0);
-        } else if (pos.y < targetHeightMin) {
-            double diff = targetHeightMin - pos.y;
-            verticalDirection = new Vec3(0, moveSpeed * (1.0 + diff * 0.3) * speedMult, 0);
-        }
-
-        Vec3 finalMovement = direction.scale(speed * speedMult);
-        if (verticalDirection != Vec3.ZERO) {
-            finalMovement = finalMovement.add(verticalDirection);
-        }
-
-        // 叠加 Boid 集群力
-        Vec3 boidForce = calculateBoidForce(swarm, owner);
-        finalMovement = finalMovement.add(boidForce);
-
-        // 限制最大速度
-        double maxSpeed = moveSpeed * 5.0 * speedMult;
-        double currentSpeed = finalMovement.length();
-        if (currentSpeed > maxSpeed) {
-            finalMovement = finalMovement.normalize().scale(maxSpeed);
-        }
-
-        finalMovement = finalMovement.scale(VELOCITY_DAMPING);
-        swarm.setDeltaMovement(finalMovement);
-    }
-
-    /**
-     * 待机移动：水平朝向玩家移动，垂直保持在 STANDBY_HEIGHT 高度（与朝向位置高度一致）。
-     * <p>
-     * 高度调整速度与自身移动速度（moveSpeed * speedMult）相关，距离越远调整越快。
-     * 叠加 Boid 集群力。
-     */
-    private void standbyMovement(Entity swarm, LivingEntity owner, double speedMult) {
-        Vec3 pos = swarm.position();
-        Vec3 ownerPos = owner.position();
-        // 待机保持高度 = 朝向位置高度（均使用 STANDBY_HEIGHT，保证一致）
-        double standbyTargetY = ownerPos.y + STANDBY_HEIGHT;
-
-        double horizontalDist = Math.sqrt(
-            Math.pow(pos.x - ownerPos.x, 2) + Math.pow(pos.z - ownerPos.z, 2)
-        );
-
-        // 过远时传送（3D 距离）
-        double dist3D = pos.distanceTo(new Vec3(ownerPos.x, standbyTargetY, ownerPos.z));
-        if (dist3D > 40.0) {
-            swarm.teleportTo(ownerPos.x, standbyTargetY, ownerPos.z);
+        if (!this.isAlive()) {
             return;
         }
 
-        double moveSpeed = Config.getSwarmMoveSpeed() * getMoveSpeedMultiplier();
-
-        // 水平移动：朝向玩家，超过 STANDBY_RANGE 时加速接近
-        Vec3 toOwner = new Vec3(ownerPos.x - pos.x, 0, ownerPos.z - pos.z);
-        Vec3 horizontalDir = toOwner.lengthSqr() > 1.0E-4 ? toOwner.normalize() : Vec3.ZERO;
-
-        Vec3 finalMovement = Vec3.ZERO;
-        if (horizontalDist > STANDBY_RANGE) {
-            double excess = horizontalDist - STANDBY_RANGE;
-            double speedBoost = 1.0 + Math.min(excess, 20.0) * 0.15;
-            finalMovement = horizontalDir.scale(moveSpeed * speedBoost * speedMult);
+        LivingEntity owner = this.getOwner();
+        if (this.level().isClientSide) {
+            tickClientFacing(owner, this.position().subtract(beforeTick));
+            return;
+        }
+        if (this.tickCount > 100 && this.tickCount % 20 == 0) {
+            checkManagerRegistration();
+        }
+        if (owner == null || !owner.isAlive() || this.isRemoved()) {
+            this.attackTarget = null;
+            return;
         }
 
-        // 高度调整：保持在 STANDBY_HEIGHT，速度与自身速度相关
-        double heightDiff = standbyTargetY - pos.y;
-        if (Math.abs(heightDiff) > 0.3) {
-            double heightSpeed = moveSpeed * (1.0 + Math.abs(heightDiff) * 0.3) * speedMult;
-            finalMovement = finalMovement.add(new Vec3(0, Math.signum(heightDiff) * heightSpeed, 0));
+        UUID ownerId = owner.getUUID();
+        ConstructGroupCache cache = ConstructGroupCache.getInstance();
+        ConstructGroupCache.CachedShieldState shield = cache.getShieldState(ownerId, this.level());
+        boolean repair = shield.canRepair && cache.getRepairAssignment(ownerId, this.level()).isAssigned(this.getUUID());
+        LivingEntity target = repair ? null : findFlightTarget(owner, cache);
+        this.attackTarget = target;
+        this.entityData.set(DATA_REPAIR_MODE, repair);
+        this.entityData.set(DATA_ATTACK_TARGET_ID, target == null ? NO_ATTACK_TARGET : target.getId());
+
+        SwarmFlight.Member member = cache.getSwarmFlight(ownerId, this, this.level());
+        double moveSpeed = Math.max(0.0D, Config.getSwarmMoveSpeed() * getMoveSpeedMultiplier());
+        double speed = shield.broken ? moveSpeed * SHIELD_BROKEN_MOVE_SPEED_MULT : moveSpeed;
+        if (repair) {
+            float range = getBaseAttackRange();
+            double radius = Math.min(2.2D, range * 0.62D);
+            double height = Math.min(owner.getBbHeight() * 0.5D, range * 0.40D);
+            flyAround(member, owner, height, radius, Math.min(0.7D, range * 0.14D), speed, false);
+            faceRepairOwner(owner);
+            executeShieldRepair(this, owner, range);
+        } else if (target != null) {
+            float range = getBaseAttackRange();
+            double effectiveRange = range + (int) target.getBbWidth();
+            double radius = Math.min(effectiveRange * 0.76D, target.getBbWidth() * 0.5D + 2.6D);
+            double heightSpacing = Math.min(0.85D, effectiveRange * 0.16D);
+            double height = Math.max(target.getBbHeight() * 0.7D, 0.1D + heightSpacing);
+            flyAround(member, target, height, radius, heightSpacing, speed, false);
+            faceFlightTarget(target);
+            executeArcAttack(this, owner, target, range, shield.broken ? SHIELD_BROKEN_ATTACK_SPEED_MULT : 1.0D);
+        } else {
+            flyAround(member, owner, STANDBY_HEIGHT, STANDBY_RADIUS, 0.80D, speed, true);
+            faceFlightDirection(this.getDeltaMovement());
         }
-
-        Vec3 boidForce = calculateBoidForce(swarm, owner);
-        finalMovement = finalMovement.add(boidForce);
-
-        double maxSpeed = moveSpeed * 5.0 * speedMult;
-        double currentSpeed = finalMovement.length();
-        if (currentSpeed > maxSpeed) {
-            finalMovement = finalMovement.normalize().scale(maxSpeed);
-        }
-
-        finalMovement = finalMovement.scale(VELOCITY_DAMPING);
-        swarm.setDeltaMovement(finalMovement);
     }
 
-    /**
-     * 修复模式移动：靠近归属者（用于触发护盾恢复），叠加 Boid 集群力。
-     */
-    private void repairMovement(Entity swarm, LivingEntity owner) {
-        Vec3 pos = swarm.position();
-        Vec3 ownerPos = owner.position();
-        double attackRange = getBaseAttackRange();
-
-        double horizontalDist = Math.sqrt(
-            Math.pow(pos.x - ownerPos.x, 2) + Math.pow(pos.z - ownerPos.z, 2)
-        );
-
-        double moveSpeed = Config.getSwarmMoveSpeed() * getMoveSpeedMultiplier();
-
-        Vec3 toOwner = new Vec3(ownerPos.x - pos.x, 0, ownerPos.z - pos.z);
-        Vec3 horizontalDir = toOwner.lengthSqr() > 0.001 ? toOwner.normalize() : Vec3.ZERO;
-
-        Vec3 finalMovement = Vec3.ZERO;
-        if (horizontalDist > attackRange) {
-            double excess = horizontalDist - attackRange;
-            double speedMultiplier = 1.0 + Math.min(excess, 20.0) * 0.15;
-            finalMovement = horizontalDir.scale(moveSpeed * speedMultiplier);
+    @Nullable
+    private LivingEntity findFlightTarget(LivingEntity owner, ConstructGroupCache cache) {
+        LivingEntity current = this.attackTarget;
+        boolean lostTarget = current != null && (!current.isAlive() || current.level() != this.level());
+        if (!lostTarget && (this.tickCount + this.getId()) % TARGET_REFRESH_INTERVAL != 0) {
+            return current;
         }
 
-        // 高度贴近玩家
-        double targetY = ownerPos.y + owner.getBbHeight() * 0.5;
-        double heightDiff = targetY - pos.y;
-        if (Math.abs(heightDiff) > 0.3) {
-            double heightSpeed = moveSpeed * (1.0 + Math.abs(heightDiff) * 0.3);
-            finalMovement = finalMovement.add(new Vec3(0, Math.signum(heightDiff) * heightSpeed, 0));
+        float searchRange = getBaseSearchRange();
+        UUID ownerId = owner.getUUID();
+        LivingEntity nearest = cache.findNearestTarget(ownerId, owner, this.position(), searchRange);
+        if (nearest != null && current != null && nearest != current && !lostTarget) {
+            double currentDistance = this.distanceToSqr(current);
+            // 接近等距时沿用现有目标，以免多目标附近来回掉头。
+            if (currentDistance <= this.distanceToSqr(nearest) * 1.25D
+                    && (currentDistance <= (double) searchRange * searchRange || HostileTargetManager.isMarkedBy(ownerId, current))
+                    && canArcHit(owner, current)) {
+                return current;
+            }
+        }
+        return nearest;
+    }
+
+    private void flyAround(SwarmFlight.Member member, LivingEntity anchor, double height,
+                           double radius, double heightSpacing, double speed, boolean canReturnToOwner) {
+        Vec3 center = anchor.position().add(0.0D, height, 0.0D);
+        Vec3 offset = member.slot().offset(this.level().getGameTime(), radius, heightSpacing);
+        if (canReturnToOwner && this.position().distanceToSqr(center) > RETURN_DISTANCE_SQUARED) {
+            Vec3 returnPoint = center.add(offset);
+            this.teleportTo(returnPoint.x, returnPoint.y, returnPoint.z);
+            this.setDeltaMovement(Vec3.ZERO);
+            return;
+        }
+        this.setDeltaMovement(SwarmFlight.steer(this.position(), this.getDeltaMovement(),
+                center, anchor.getDeltaMovement(), offset, member.separation(), speed));
+    }
+
+    private void tickClientFacing(@Nullable LivingEntity owner, Vec3 displacement) {
+        int targetId = this.entityData.get(DATA_ATTACK_TARGET_ID);
+        if (this.entityData.get(DATA_REPAIR_MODE)) {
+            if (owner != null) {
+                faceRepairOwner(owner);
+            }
+        } else if (targetId != NO_ATTACK_TARGET) {
+            if (this.level().getEntity(targetId) instanceof LivingEntity target && target.isAlive()) {
+                faceFlightTarget(target);
+            } else {
+                this.yBodyRot = this.getYRot();
+            }
+        } else {
+            faceFlightDirection(displacement);
         }
 
-        Vec3 boidForce = calculateBoidForce(swarm, owner);
-        finalMovement = finalMovement.add(boidForce);
-
-        double maxSpeed = moveSpeed * 5.0;
-        double currentSpeed = finalMovement.length();
-        if (currentSpeed > maxSpeed) {
-            finalMovement = finalMovement.normalize().scale(maxSpeed);
+        if (!visualPitchInitialized) {
+            visualPitch = this.getXRot();
+            visualPitchO = visualPitch;
+            visualPitchInitialized = true;
+        } else {
+            visualPitchO = visualPitch;
+            visualPitch += (this.getXRot() - visualPitch) * 0.45f;
         }
+    }
 
-        finalMovement = finalMovement.scale(VELOCITY_DAMPING);
-        swarm.setDeltaMovement(finalMovement);
+    private void faceFlightTarget(LivingEntity target) {
+        facePositionWithInterpolation(target.position().add(0.0D, target.getEyeHeight() * 0.5D, 0.0D),
+                SWARM_YAW_TURN_SPEED, SWARM_PITCH_TURN_SPEED);
+    }
+
+    private void faceRepairOwner(LivingEntity owner) {
+        facePositionWithInterpolation(owner.position().add(0.0D, owner.getBbHeight() * 0.5D, 0.0D),
+                SWARM_YAW_TURN_SPEED, SWARM_PITCH_TURN_SPEED);
+    }
+
+    private void faceFlightDirection(Vec3 motion) {
+        double squared = motion.lengthSqr();
+        if (squared > 1.0E-4D && squared < 16.0D) {
+            Vec3 direction = motion.scale(1.0D / Math.sqrt(squared));
+            facePositionWithInterpolation(this.position().add(direction), SWARM_YAW_TURN_SPEED, SWARM_PITCH_TURN_SPEED);
+        }
     }
 
     // ===== 攻击逻辑 =====
@@ -578,18 +391,19 @@ public class SwarmConstructEntity extends AbstractConstructEntity {
     /**
      * 电弧攻击（范围）：目标在攻击范围内且自身朝向目标（容差 20°）时，对范围内合法敌人造成单次伤害并施加可叠加易伤。
      */
-    private void executeArcAttack(Entity swarm, LivingEntity owner, LivingEntity target, double attackSpeedMult) {
+    private void executeArcAttack(Entity swarm, LivingEntity owner, LivingEntity target,
+                                  double baseAttackRange, double attackSpeedMult) {
         if (this.level().isClientSide) return;
         if (this.attackCooldown > 0) return;
 
-        double baseAttackRange = getBaseAttackRange();
         // 使用目标身高7/10处为检查点
         Vec3 targetCheckPos = target.position().add(0, target.getBbHeight() * 0.7, 0);
         // 大碰撞箱优化：目标碰撞箱宽度每有1格，攻击范围增加1格
         double effectiveAttackRange = baseAttackRange + (int) target.getBbWidth();
 
         double distance = swarm.position().distanceTo(targetCheckPos);
-        if (distance > effectiveAttackRange) return;
+        boolean marked = HostileTargetManager.isMarkedBy(owner.getUUID(), target);
+        if (distance > effectiveAttackRange && !marked) return;
 
         // 朝向校验：须朝向目标 20° 容差内；贴脸/接触碰撞箱或视线落入目标 3D 碰撞箱 20° 锥内均视为朝向目标
         if (!isFacingTarget(swarm.position(), target)) {
@@ -614,6 +428,10 @@ public class SwarmConstructEntity extends AbstractConstructEntity {
                 return swarm.position().distanceToSqr(checkPos) <= effectiveRange * effectiveRange;
             },
             false);
+
+        if (marked && canArcHit(owner, target) && hits.stream().noneMatch(hit -> hit.target() == target)) {
+            hits.add(new MultipartHitScan.Hit(target, target, target.getBoundingBox().getCenter()));
+        }
 
         boolean hitAny = false;
         for (MultipartHitScan.Hit hit : hits) {
@@ -733,11 +551,10 @@ public class SwarmConstructEntity extends AbstractConstructEntity {
      * 护盾修复：通过攻击行为触发，将伤害转化为归属者护盾恢复。
      * 转化率 = 伤害值 * SWARM_SHIELD_REPAIR_MULTIPLIER（默认5倍）。
      */
-    private void executeShieldRepair(Entity swarm, LivingEntity owner) {
+    private void executeShieldRepair(Entity swarm, LivingEntity owner, double attackRange) {
         if (this.level().isClientSide) return;
         if (this.attackCooldown > 0) return;
 
-        double attackRange = getBaseAttackRange();
         double distance = swarm.distanceTo(owner);
         if (distance > attackRange) return;
 
@@ -832,4 +649,14 @@ public class SwarmConstructEntity extends AbstractConstructEntity {
         newData.setInstanceKey(this.getInstanceKey());
         return newData;
     }
+    @Override
+    protected float getConstructDeathSoundPitch() {
+        return 1.22F;
+    }
+
+    @Override
+    protected float getConstructDeathSoundVolume() {
+        return 0.60F;
+    }
+
 }

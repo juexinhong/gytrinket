@@ -87,7 +87,7 @@ public final class DroneArrayParams {
      */
     public static double getTargetRangeMultiplier(@Nullable MinecraftServer server, @Nullable UUID playerUUID,
                                                   String arraySet) {
-        return resolve(server, playerUUID, arraySet, KEY_TARGET_RANGE, defaultRangeMultiplier(arraySet));
+        return resolve(server, playerUUID, arraySet, KEY_TARGET_RANGE, defaultTargetRangeMultiplier(arraySet));
     }
 
     /** 阵列默认攻速倍率（与 MechanicValueDefs 注册的默认值保持一致） */
@@ -111,6 +111,15 @@ public final class DroneArrayParams {
             case SET_FORMATION: return 1.875D;
             default: return 1.0D;
         }
+    }
+
+    /** 阵列默认索敌范围倍率（与 MechanicValueDefs 注册的默认值保持一致；追击阵列 3.75 对应 30 格） */
+    public static double defaultTargetRangeMultiplier(String arraySet) {
+        return switch (arraySet) {
+            case SET_PURSUIT -> 3.75D;
+            case SET_FORMATION -> 1.875D;
+            default -> 1.0D;
+        };
     }
 
     /** 解析阵列机制参数：跨装备物品按叠加/不可叠加原则合并，无人装备声明物品时返回默认值 */

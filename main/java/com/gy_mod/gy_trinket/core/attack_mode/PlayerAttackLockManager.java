@@ -2,6 +2,7 @@ package com.gy_mod.gy_trinket.core.attack_mode;
 
 import com.gy_mod.gy_trinket.core.attack_mode.assault.AssaultManager;
 import com.gy_mod.gy_trinket.core.attack_mode.burst_fire.BurstFireManager;
+import com.gy_mod.gy_trinket.core.attack_mode.burst_fire.ProjectileBurstManager;
 import com.gy_mod.gy_trinket.core.attack_mode.charged_attack.ChargedAttackManager;
 import com.gy_mod.gy_trinket.gytrinket;
 import net.minecraft.server.level.ServerPlayer;
@@ -77,10 +78,11 @@ public class PlayerAttackLockManager {
     /**
      * 攻击锁定时，取消所有进行中的特殊攻击模式
      */
-    public static void cancelActiveModes(UUID playerUUID) {
-        AssaultManager.clearAssault(playerUUID);
-        BurstFireManager.cancelBurstFire(playerUUID);
-        ChargedAttackManager.cancelCharging(playerUUID);
+    public static void cancelActiveModes(ServerPlayer player) {
+        AssaultManager.clearAssault(player.getUUID());
+        BurstFireManager.cancelBurstFireAndSync(player);
+        ProjectileBurstManager.cancelCopies(player);
+        ChargedAttackManager.cancelChargingAndSync(player);
     }
 
     @SubscribeEvent

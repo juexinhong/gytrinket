@@ -218,8 +218,7 @@ public class ReflectShieldType implements IShieldType {
      * 流程：
      * 1. 获取玩家的护盾效果半径属性，计算反射速度修正
      * 2. 计算弹射物的反射方向（朝向原主人或被攻击实体朝向）
-     * 3. 快照克隆原始弹射物（TACZ 动能子弹等 noSave 实体走反射字段回填，其余按类型新建），
-     *    再删除原始弹射物
+     * 3. 创建反射弹射物，TaCZ 子弹保留弹道字段并重设距离衰减起点
      * 4. 设置反射弹射物的位置为被攻击实体的位置、速度、所有者等属性
      * 5. 特殊处理：箭矢设为暴击，药水保留原物品数据，TACZ 子弹重设距离衰减起点
      * 6. 将反射弹射物添加到世界
@@ -242,23 +241,17 @@ public class ReflectShieldType implements IShieldType {
         Vec3 direction = calculateReflectDirection(projectile, attackedEntity, originalOwner);
         double finalSpeed = info.getOriginalSpeed() * speedModifier;
 
-        // 模组弹射物（TACZ 动能子弹等 noSave 实体）的伤害/弹道参数只存在于内存字段：
-        // 必须趁原弹射物还在世界时快照克隆。TACZ 子弹按类型新建得到的是一颗空子弹
-        // （伤害 0、枪械 ID 为 null，生成客户端同步包时 NPE），因此不能走下面的原版路径
-        Projectile reflected;
-        if (TaczCompat.isTaczBullet(projectile)) {
-            reflected = TaczCompat.copyBullet(projectile, player.level());
-        } else {
-            reflected = (Projectile) projectile.getType().create(player.level());
-        }
+        Vec3 origin = attackedEntity.getEyePosition();
+        Projectile reflected = TaczCompat.isTaczBullet(projectile)
+                ? TaczCompat.copyBullet(projectile, player.level())
+                : (Projectile) projectile.getType().create(player.level());
         if (reflected == null) {
             // TACZ 子弹克隆失败时放弃本次反弹：绝不能退化成按类型新建（会生成空子弹并崩溃）
             return;
         }
 
-        projectile.remove(Entity.RemovalReason.DISCARDED);
-
-        reflected.setPos(attackedEntity.getX(), attackedEntity.getY() + attackedEntity.getEyeHeight(), attackedEntity.getZ());
+        projectile.discard();
+        reflected.setPos(origin);
         reflected.setDeltaMovement(direction.scale(finalSpeed));
         reflected.setOwner(player);
         reflected.tickCount = 0;

@@ -1,17 +1,16 @@
 package com.gy_mod.gy_trinket.client;
 
 import com.gy_mod.gy_trinket.config.Config;
-import com.gy_mod.gy_trinket.core.defs.MechanicValueDefs;
 import com.gy_mod.gy_trinket.core.defs.DefsManager;
 import com.gy_mod.gy_trinket.gytrinket;
-import com.gy_mod.gy_trinket.network.NetworkHandler;
 import com.gy_mod.gy_trinket.network.packet.SyncGhostMoveSpeedMessage;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraftforge.api.distmarker.Dist;
-import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
+import net.minecraftforge.event.TickEvent;
+import com.gy_mod.gy_trinket.network.NetworkHandler;
 
 /**
  * 幽灵机身客户端tick：计算移动隐身消耗量并发送到服务端
@@ -34,17 +33,8 @@ public class GhostFuselageClientTick {
     /** 移速平滑系数（EMA）：过滤单tick位移尖峰，避免阈值附近的抖动反复触发高速状态 */
     private static final double SPEED_SMOOTHING_ALPHA = 0.1;
 
-    /** 高速移动状态下的最小消耗值：保证服务端持续收到>0的移动消耗信号 */
-    private static final float MIN_MOVE_REDUCTION = 0.0005f;
-
-    /** 发包间隔（每5tick发包一次，降低网络压力） */
-    private static final int SEND_INTERVAL = 5;
-
-    /** 上次发送的消耗值，用于去重 */
-    private static float lastSentReduction = -1f;
-
-    /** tick计数器，用于控制发包频率 */
-    private static int tickCounter = 0;
+    /** 上次发送的高速移动状态（1f=高速移动，0f=正常，-1f=未初始化） */
+    private static float lastSentState = -1f;
 
     /** 当前是否处于高速移动状态（与隐身进度无关） */
     private static boolean movingFast = false;
@@ -54,15 +44,13 @@ public class GhostFuselageClientTick {
 
     @SubscribeEvent
     public static void onClientTick(TickEvent.ClientTickEvent event) {
-        if (event.phase != TickEvent.Phase.END) {
-            return;
-        }
+        if (event.phase != TickEvent.Phase.END) return;
         Minecraft mc = Minecraft.getInstance();
         LocalPlayer player = mc.player;
         if (player == null) {
-            lastSentReduction = -1f;
-            tickCounter = 0;
+            lastSentState = -1f;
             movingFast = false;
+            smoothedSpeed = 0;
             return;
         }
 
@@ -72,29 +60,24 @@ public class GhostFuselageClientTick {
         double dz = player.getZ() - player.zOld;
         double moveSpeed = Math.sqrt(dx * dx + dy * dy + dz * dz);
 
-        // 计算移动消耗量（含平滑状态判定）
-        float moveReduction = computeMoveReduction(player, moveSpeed);
+        // 判定是否处于高速移动状态（与原版 oPlayer.speed >= cloakSpeedThreshold 对齐）
+        float fastState = computeFastMoveState(player, moveSpeed);
 
-        // 每5tick发包一次（降低网络压力）
-        tickCounter++;
-        if (tickCounter >= SEND_INTERVAL) {
-            tickCounter = 0;
-            // 仅值变化时发包（进一步减少网络压力）
-            if (Math.abs(moveReduction - lastSentReduction) > 0.0001f) {
-                NetworkHandler.INSTANCE.sendToServer(new SyncGhostMoveSpeedMessage(moveReduction));
-                lastSentReduction = moveReduction;
-            }
+        // 仅状态翻转时立即发包（零延迟且网络流量极低）
+        if (fastState != lastSentState) {
+            NetworkHandler.INSTANCE.sendToServer(new SyncGhostMoveSpeedMessage(fastState));
+            lastSentState = fastState;
         }
     }
 
     /**
-     * 计算移动隐身消耗量
+     * 判定是否处于高速移动状态
      * <p>
      * 先对单tick位移做EMA平滑，再以平滑速度与阈值比较判定高速状态：
      * 瞬时尖峰不会触发，持续高速才会稳定进入；EMA天然滞后即去抖，无需额外滞回带。
-     * 处于高速状态时消耗量 = max(原始超出部分×系数, 最小消耗)，保证服务端持续收到>0信号。
+     * 高速期间上报 1.0f，服务端统一按线性消退速率（0.075/tick）消退隐身。
      */
-    private static float computeMoveReduction(LocalPlayer player, double moveSpeed) {
+    private static float computeFastMoveState(LocalPlayer player, double moveSpeed) {
         // EMA平滑（静止时平滑值归零，避免残留旧速度）
         smoothedSpeed = smoothedSpeed + SPEED_SMOOTHING_ALPHA * (moveSpeed - smoothedSpeed);
 
@@ -106,7 +89,9 @@ public class GhostFuselageClientTick {
 
         // 物品级数值覆盖：客户端镜像解析（首个生效物品的覆盖值，未覆盖回退 Config 默认）
         double threshold = DefsManager.clientResolveMechanicValue(player, "ghost_fuselage_items",
-                "move_speed_threshold", MechanicValueDefs.defaultValueOf("ghost_fuselage_items", "move_speed_threshold", 0.25));
+                "move_speed_threshold",
+                com.gy_mod.gy_trinket.core.defs.MechanicValueDefs.defaultValueOf(
+                        "ghost_fuselage_items", "move_speed_threshold", 0.25));
         if (movingFast) {
             // 高速移动中：平滑速度降至阈值以下才退出
             if (smoothedSpeed < threshold) {
@@ -119,15 +104,6 @@ public class GhostFuselageClientTick {
             }
         }
 
-        if (!movingFast) {
-            return 0f;
-        }
-
-        // 消耗量按原始速度计算（更贴近真实移速），阈值以下时取最小消耗保持信号
-        double excessSpeed = Math.max(moveSpeed - threshold, 0);
-        double reductionCoefficient = DefsManager.clientResolveMechanicValue(player, "ghost_fuselage_items",
-                "move_speed_reduction", MechanicValueDefs.defaultValueOf("ghost_fuselage_items", "move_speed_reduction", 0.2));
-        double reduction = excessSpeed * reductionCoefficient;
-        return (float) Math.max(reduction, MIN_MOVE_REDUCTION);
+        return movingFast ? 1.0f : 0.0f;
     }
 }

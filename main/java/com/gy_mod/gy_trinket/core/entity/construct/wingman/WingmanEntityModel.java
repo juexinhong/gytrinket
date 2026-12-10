@@ -91,4 +91,7 @@ public class WingmanEntityModel<T extends Entity> extends EntityModel<T> {
     public void renderToBuffer(PoseStack poseStack, VertexConsumer vertexConsumer, int packedLight, int packedOverlay, float red, float green, float blue, float alpha) {
         bone.render(poseStack, vertexConsumer, packedLight, packedOverlay, red, green, blue, alpha);
     }
+    public ModelPart getRootPart() {
+        return this.bone;
+    }
 }

@@ -48,6 +48,10 @@ public final class ShaderModCompat {
         return Backend.VALUE.depthTexture(ShaderBackend.Depth.SCENE);
     }
 
+    public static int getIrisNoHandDepthTexture() {
+        return Backend.VALUE.depthTexture(ShaderBackend.Depth.NO_HAND);
+    }
+
     public static int getIrisDepthTextureNoTranslucents() {
         return Backend.VALUE.depthTexture(ShaderBackend.Depth.NO_TRANSLUCENTS);
     }

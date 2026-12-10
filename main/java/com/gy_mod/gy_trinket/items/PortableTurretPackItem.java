@@ -42,6 +42,7 @@ import java.util.Locale;
  */
 public class PortableTurretPackItem extends Item {
 
+    private static final String TAG_REDSTONE_ENERGY = "portable_turret_redstone_energy";
     public static final String TAG_HEALTH = "portable_turret_health";
     public static final String TAG_MAX_HEALTH = "portable_turret_max_health";
     public static final String TURRET_INSTANCE_KEY = "gytrinket:turret_module";
@@ -137,6 +138,9 @@ public class PortableTurretPackItem extends Item {
         float maxHealth = Math.max(1.0F, turret.getMaxHealth());
         float currentHealth = Math.max(0.5F, Math.min(maxHealth, turret.getHealth()));
         setHealthData(stack, currentHealth, maxHealth);
+        if (turret.getRedstoneEnergy() > 0.0D) {
+            stack.getOrCreateTag().putDouble(TAG_REDSTONE_ENERGY, turret.getRedstoneEnergy());
+        }
         return stack;
     }
 
@@ -166,6 +170,9 @@ public class PortableTurretPackItem extends Item {
         turret.setOwnerUUID(player.getUUID());
         turret.setInstanceKey(TURRET_INSTANCE_KEY);
         turret.setPortable(true);
+        if (stack.hasTag()) {
+            turret.setRedstoneEnergy(stack.getTag().getDouble(TAG_REDSTONE_ENERGY));
+        }
         turret.setVariantFlags(TurretVariantManager.getVariantFlags(player.getUUID()));
 
         double spawnX = spawnPos.getX() + 0.5D;
@@ -190,6 +197,7 @@ public class PortableTurretPackItem extends Item {
                 turret.getMaxHealth());
         turret.setHealth(deployHealth);
 
+        turret.startDeploymentFall();
         if (!level.addFreshEntity(turret)) {
             return InteractionResult.FAIL;
         }

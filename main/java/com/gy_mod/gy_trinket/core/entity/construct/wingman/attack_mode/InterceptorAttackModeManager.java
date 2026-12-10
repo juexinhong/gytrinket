@@ -138,13 +138,13 @@ public class InterceptorAttackModeManager {
         PlayerAttackModes playerModes = AttackModeManager.getPlayerModes(owner.getUUID());
         Set<String> newModules = new LinkedHashSet<>();
 
-        if (playerModes.hasAssault) {
+        if (playerModes.hasAssault()) {
             newModules.add(InterceptorAssaultHandler.NAME);
         }
-        if (playerModes.hasBurstFire) {
+        if (playerModes.hasBurstFire()) {
             newModules.add(InterceptorBurstHandler.NAME);
         }
-        if (playerModes.hasChargedAttack) {
+        if (playerModes.hasChargedAttack()) {
             newModules.add(InterceptorChargedHandler.NAME);
         }
 
@@ -280,37 +280,29 @@ public class InterceptorAttackModeManager {
     // ===== 组合模式调度 =====
 
     /**
-     * 连发自动攻击命中时：强袭+点射 → 连发攻击叠加强袭
+     * 连发自动攻击命中时：强袭+点射 → 维持强袭激活
      */
     public static void onBurstAutoAttack(WingmanConstructEntity wingman, LivingEntity target, Player owner) {
         if (hasModule(wingman, InterceptorAssaultHandler.NAME)) {
-            InterceptorAssaultHandler.triggerAssaultStack(wingman);
+            InterceptorAssaultHandler.activate(wingman);
         }
     }
 
     /**
-     * 充能期间每tick：强袭+充能 → 按武器攻击速度频率叠加强袭
+     * 充能期间每tick：强袭+充能 → 确保强袭激活（时间曲线与自伤由 InterceptorAssaultHandler.tick 统一推进）
      */
     public static void onChargedTick(WingmanConstructEntity wingman, LivingEntity target, Player owner) {
-        if (!hasModule(wingman, InterceptorAssaultHandler.NAME)) return;
-
-        int counter = InterceptorChargedHandler.getAndIncrementAssaultCounter(wingman);
-        ItemStack weapon = wingman.getInterceptorWeapon();
-        if (weapon.isEmpty()) weapon = owner.getMainHandItem();
-        int weaponInterval = calculateWeaponCooldown(wingman, weapon, owner);
-        weaponInterval = Math.max(2, weaponInterval);
-
-        if (counter > 0 && counter % weaponInterval == 0) {
-            InterceptorAssaultHandler.triggerAssaultStack(wingman);
+        if (hasModule(wingman, InterceptorAssaultHandler.NAME)) {
+            InterceptorAssaultHandler.activate(wingman);
         }
     }
 
     /**
-     * 充能释放后：强袭+充能 → 叠加强袭；点射+充能 → 触起点射
+     * 充能释放后：强袭+充能 → 重置强袭（对齐新星漂移 siegeWeaponryReset）；点射+充能 → 触起点射
      */
     public static void onChargedRelease(WingmanConstructEntity wingman, LivingEntity target, Player owner) {
         if (hasModule(wingman, InterceptorAssaultHandler.NAME)) {
-            InterceptorAssaultHandler.triggerAssaultStack(wingman);
+            InterceptorAssaultHandler.resetAssault(wingman);
         }
         if (hasModule(wingman, InterceptorBurstHandler.NAME)) {
             InterceptorBurstHandler.startBurstFromCharged(wingman, target, owner);

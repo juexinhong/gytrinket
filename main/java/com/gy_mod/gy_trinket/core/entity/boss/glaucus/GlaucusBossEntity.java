@@ -1,0 +1,1491 @@
+package com.gy_mod.gy_trinket.core.entity.boss.glaucus;
+
+import com.gy_mod.gy_trinket.core.damage.InvincibilityMarkerManager;
+import com.gy_mod.gy_trinket.core.damage.ModDamageTypes;
+import com.gy_mod.gy_trinket.core.explosion.EnergyWaveExplosion;
+import com.gy_mod.gy_trinket.core.explosion.SimulatedExplosion;
+import com.gy_mod.gy_trinket.core.sound.ModSounds;
+import net.minecraft.core.particles.ParticleTypes;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.syncher.EntityDataAccessor;
+import net.minecraft.network.syncher.EntityDataSerializers;
+import net.minecraft.network.syncher.SynchedEntityData;
+import net.minecraft.server.level.ServerBossEvent;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.sounds.SoundEvent;
+import net.minecraft.sounds.SoundEvents;
+import net.minecraft.sounds.SoundSource;
+import net.minecraft.tags.DamageTypeTags;
+import net.minecraft.util.Mth;
+import net.minecraft.world.BossEvent;
+import net.minecraft.world.damagesource.DamageSource;
+import net.minecraft.world.damagesource.DamageTypes;
+import net.minecraft.world.entity.AreaEffectCloud;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.MoverType;
+import net.minecraft.world.entity.ai.attributes.AttributeSupplier;
+import net.minecraft.world.entity.ai.attributes.Attributes;
+import net.minecraft.world.entity.ai.goal.target.HurtByTargetGoal;
+import net.minecraft.world.entity.ai.goal.target.NearestAttackableTargetGoal;
+import net.minecraft.world.entity.ai.targeting.TargetingConditions;
+import net.minecraft.world.entity.decoration.ArmorStand;
+import net.minecraft.world.entity.monster.Monster;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.entity.EntityTypeTest;
+import net.minecraft.world.level.levelgen.Heightmap;
+import net.minecraft.world.level.material.PushReaction;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
+import net.minecraftforge.entity.PartEntity;
+import org.jetbrains.annotations.Nullable;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.function.Predicate;
+
+/**
+ * 蓝龙（Glaucus）Boss 实体。
+ * <p>
+ * 忠实还原《新星漂移》（Nova Drift）中蓝龙（{@code oGlaucus}）的无狂暴四阶段循环战斗逻辑：
+ * <ol>
+ *   <li>{@link #PHASE_MAELSTROM}（175 tick = 8.75s，原版 525 帧）：慢速绕飞（{@code enemyCirclePlayer}），
+ *       在口前蓄力 120 tick（6.0s）凝聚追踪漩涡并释放（释放后持续追踪并渐缩 ~50s）；</li>
+ *   <li>{@link #PHASE_BARRAGE}（175 tick = 8.75s，原版 525 帧）：中高速绕飞，全部 28 节体节按波次依次蓄力 50 tick，
+ *       每节向体节朝向左右 {@code ±45°} 同时发射 2 枚先慢后快的半追踪飞镖（共 56 枚）；</li>
+ *   <li>{@link #PHASE_VENOM}（175 tick = 8.75s，原版 525 帧）：直追玩家（{@code enemyHuntPlayer}），
+ *       每次喷吐遵循「对准玩家 -> 明显减速蓄力 -> 喷射蛇形火焰弹群 -> 恢复高速游弋」节奏；</li>
+ *   <li>{@link #PHASE_CONGLOBULATE}（250 tick = 12.5s，原版 750 帧）：飞向战场中央盘旋（{@code enemySwirl}），
+ *       速度线性拉升（{@code 0.60 -> 1.24} 格/tick）同时转向率线性降低（{@code 10.8° -> 2.25°}/tick），
+ *       从紧致中心盘环自然甩开为横扫全场的超高速大螺旋。</li>
+ * </ol>
+ * 全身 15 个多体节受击部位与前后两对悬浮鳍均能撞伤生物，击退随速度变化。
+ */
+public class GlaucusBossEntity extends Monster {
+
+    public static final int PHASE_ENTRANCE = GlaucusKinematics.PHASE_ENTRANCE;
+    public static final int PHASE_IDLE = -1;
+    public static final int PHASE_MAELSTROM = 0;
+    public static final int PHASE_BARRAGE = 1;
+    public static final int PHASE_VENOM = 2;
+    public static final int PHASE_CONGLOBULATE = 3;
+    public static final int COMBAT_PHASE_COUNT = 4;
+    public static final double TARGET_RANGE = 120.0D;
+    public static final int ENTRANCE_MAX_TICKS = 180;
+    public static final double ENTRANCE_ARRIVAL_RADIUS = 32.0D;
+    public static final double ENTRANCE_SPEED = 1.05D;
+    private static final double VENOM_AIM_TURN_MULTIPLIER = 0.65D;
+    private static final double CONTACT_KNOCKBACK_MULTIPLIER = 2.0D * 0.65D;
+
+    /** 原版四阶段时长（MC tick，按 60fps = 3 帧/tick 精确折算：525 / 525 / 525 / 750 帧） */
+    public static final int MAELSTROM_DURATION_TICKS = 175;
+    public static final int BARRAGE_DURATION_TICKS = 175;
+    public static final int VENOM_DURATION_TICKS = 175;
+    public static final int CONGLOBULATE_DURATION_TICKS = 250;
+
+    /** 原版 Barrage 每节蓄力 150 帧（50 tick），冷却起点 30 + i * 10 帧（10 + round(i * 10/3) tick） */
+    public static final int BARRAGE_SEG_CHARGE_TICKS = 50;
+    public static final int BARRAGE_SHOTS_PER_SEGMENT = 2;
+    public static final double BARRAGE_ANGLE_OFFSET_DEG = 45.0D;
+
+    /** Venom 阶段「对准 -> 减速 -> 发射 -> 恢复移动」周期参数 */
+    public static final int VENOM_INITIAL_APPROACH_TICKS = 18;
+    public static final int VENOM_CYCLE_TICKS = 38;
+    public static final int VENOM_FIRE_SUB_START = 22;
+    public static final int VENOM_FIRE_SUB_END = 24;   // 连续 3 tick 每 tick 9 枚 = 27 枚蛇形火焰弹（原版 shotCount=30）
+    public static final int VENOM_MAX_VOLLEYS = 4;
+    public static final double VENOM_CRUISE_SPEED = 0.50D;
+
+    /** Conglobulate（中心螺旋盘旋）速度上升与转向衰减参数（原版 390 帧 / 540 帧） */
+    public static final int CONGLOBULATE_SPEED_RAMP_TICKS = 130;
+    public static final int CONGLOBULATE_ROT_RAMP_TICKS = 180;
+    public static final double CONGLOBULATE_SPEED_MIN = 0.60D;
+    public static final double CONGLOBULATE_SPEED_MAX = 1.24D;
+    public static final double CONGLOBULATE_ROT_MAX_DEG = 10.8D;
+    public static final double CONGLOBULATE_ROT_MIN_DEG = 2.25D;
+
+    private static final EntityDataAccessor<Integer> DATA_PHASE =
+            SynchedEntityData.defineId(GlaucusBossEntity.class, EntityDataSerializers.INT);
+    private static final EntityDataAccessor<Integer> DATA_PHASE_TICKS =
+            SynchedEntityData.defineId(GlaucusBossEntity.class, EntityDataSerializers.INT);
+    private static final EntityDataAccessor<Optional<UUID>> DATA_BOSS_BAR_ID =
+            SynchedEntityData.defineId(GlaucusBossEntity.class, EntityDataSerializers.OPTIONAL_UUID);
+
+    private static final int[] HITBOX_SEGMENT_INDICES = {
+            0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26
+    };
+
+    private final ServerBossEvent bossEvent = new ServerBossEvent(
+            this.getDisplayName(), BossEvent.BossBarColor.WHITE, BossEvent.BossBarOverlay.PROGRESS);
+
+    private final GlaucusKinematics.NodePose headPose = new GlaucusKinematics.NodePose();
+    private final GlaucusKinematics.NodePose[] segments = new GlaucusKinematics.NodePose[GlaucusKinematics.SEGMENT_COUNT];
+    private final GlaucusPartEntity headPart;
+    private final GlaucusPartEntity[] segmentParts;
+    private final GlaucusPartEntity[] bodyParts;
+    private final FinHitboxPair foreFinParts;
+    private final FinHitboxPair hindFinParts;
+    private final GlaucusPartEntity[] allParts;
+    private boolean chainInitialized = false;
+
+    // 服务端 AI 状态
+    private int phaseTicks = 0;
+    private int orbitDirection = 1;
+    private Vec3 homeAnchor = Vec3.ZERO;
+    private boolean homeAnchorSet = false;
+    @Nullable
+    private UUID activeChargingMaelstromUuid;
+    private float currentRoll = 0.0F;
+    private float bodyYawSmooth = 0.0F;
+    private float bodyPitchSmooth = 0.0F;
+    private int clientVisualPhase = PHASE_IDLE;
+    private int clientPrevPhaseTicks;
+    private int clientPhaseTicks;
+    private float prevForeFinSweepDelta = 0.0F;
+    private float foreFinSweepDelta = 0.0F;
+    private float prevForeFinSpread = 1.0F;
+    private float foreFinSpread = 1.0F;
+    private float prevHindFinSweepDelta = 0.0F;
+    private float hindFinSweepDelta = 0.0F;
+    private float prevHindFinSpread = 1.0F;
+    private float hindFinSpread = 1.0F;
+    private float prevFinDiscSpin = 0.0F;
+    private float finDiscSpin = 0.0F;
+    private final GlaucusKinematics.AreaDamageGuard areaDamageGuard = new GlaucusKinematics.AreaDamageGuard();
+    private final Map<UUID, Integer> contactCooldowns = new HashMap<>();
+    private final TargetingConditions activeTargetConditions =
+            TargetingConditions.forCombat().ignoreLineOfSight().ignoreInvisibilityTesting();
+
+    public GlaucusBossEntity(EntityType<? extends GlaucusBossEntity> type, Level level) {
+        super(type, level);
+        this.xpReward = 250;
+        this.noPhysics = true;
+        this.setNoGravity(true);
+
+        for (int i = 0; i < GlaucusKinematics.SEGMENT_COUNT; i++) {
+            this.segments[i] = new GlaucusKinematics.NodePose();
+        }
+
+        List<GlaucusPartEntity> partList = new ArrayList<>();
+        this.headPart = new GlaucusPartEntity(this, "head", GlaucusKinematics.PartKind.HEAD, -1,
+                1.95F * GlaucusKinematics.WORLD_SCALE, 1.35F * GlaucusKinematics.WORLD_SCALE);
+        partList.add(this.headPart);
+
+        this.segmentParts = new GlaucusPartEntity[HITBOX_SEGMENT_INDICES.length];
+        this.bodyParts = new GlaucusPartEntity[1 + HITBOX_SEGMENT_INDICES.length];
+        this.bodyParts[0] = this.headPart;
+
+        for (int idx = 0; idx < HITBOX_SEGMENT_INDICES.length; idx++) {
+            int segIdx = HITBOX_SEGMENT_INDICES[idx];
+            float rel = GlaucusKinematics.segmentRelScale(segIdx);
+            float w = Math.max(0.65F, 1.90F * GlaucusKinematics.WORLD_SCALE * rel);
+            float h = Math.max(0.55F, 1.15F * GlaucusKinematics.WORLD_SCALE * rel);
+            GlaucusPartEntity part = new GlaucusPartEntity(this, "seg_" + segIdx,
+                    GlaucusKinematics.PartKind.SEGMENT, segIdx, w, h);
+            this.segmentParts[idx] = part;
+            this.bodyParts[idx + 1] = part;
+            partList.add(part);
+        }
+
+        this.foreFinParts = buildFinHitboxPair("fore", GlaucusFinLayout.FORE, partList,
+                new FinBladeSpec[]{
+                        new FinBladeSpec(1, 3, 0.48D, 2.45F, 1.15F),
+                        new FinBladeSpec(5, 7, 0.48D, 2.45F, 1.15F)
+                });
+        this.hindFinParts = buildFinHitboxPair("hind", GlaucusFinLayout.HIND, partList,
+                new FinBladeSpec[]{
+                        new FinBladeSpec(2, 3, 0.46D, 2.10F, 0.95F)
+                });
+        this.allParts = partList.toArray(GlaucusPartEntity[]::new);
+        this.setId(ENTITY_COUNTER.getAndAdd(this.allParts.length + 1) + 1);
+        if (!level.isClientSide) {
+            this.entityData.set(DATA_BOSS_BAR_ID, Optional.of(this.bossEvent.getId()));
+        }
+    }
+
+    private FinHitboxPair buildFinHitboxPair(String prefix, GlaucusFinLayout layout,
+                                             List<GlaucusPartEntity> out, FinBladeSpec[] bladeSpecs) {
+        GlaucusPartEntity[] palms = new GlaucusPartEntity[2];
+        List<List<FinBladeSample>> bladeSamplesBySide = new ArrayList<>(2);
+        String[] sideTags = {"l", "r"};
+        for (int s = 0; s < 2; s++) {
+            GlaucusPartEntity palm = new GlaucusPartEntity(this,
+                    prefix + "_fin_palm_" + sideTags[s],
+                    GlaucusKinematics.PartKind.FIN_PALM, layout.segment(),
+                    layout.palmHitboxWidth(), layout.palmHitboxHeight());
+            palms[s] = palm;
+            out.add(palm);
+
+            List<FinBladeSample> sideSamples = new ArrayList<>(bladeSpecs.length);
+            for (int b = 0; b < bladeSpecs.length; b++) {
+                FinBladeSpec spec = bladeSpecs[b];
+                GlaucusPartEntity blade = new GlaucusPartEntity(this,
+                        prefix + "_fin_" + sideTags[s] + "_blade_" + b,
+                        GlaucusKinematics.PartKind.FIN_FINGER, layout.segment(), spec.width(), spec.height());
+                out.add(blade);
+                sideSamples.add(new FinBladeSample(blade, spec.fingerA(), spec.fingerB(), spec.lerpT()));
+            }
+            bladeSamplesBySide.add(sideSamples);
+        }
+        return new FinHitboxPair(palms, bladeSamplesBySide);
+    }
+
+    private record FinBladeSpec(int fingerA, int fingerB, double lerpT, float width, float height) {}
+
+    private record FinBladeSample(GlaucusPartEntity part, int fingerA, int fingerB, double lerpT) {}
+
+    private record FinHitboxPair(GlaucusPartEntity[] palms, List<List<FinBladeSample>> bladeSamplesBySide) {}
+
+    public static AttributeSupplier.Builder createAttributes() {
+        return Monster.createMonsterAttributes()
+                .add(Attributes.MAX_HEALTH, 600.0D)
+                .add(Attributes.ARMOR, 8.0D)
+                .add(Attributes.ATTACK_DAMAGE, 12.0D)
+                .add(Attributes.MOVEMENT_SPEED, 0.55D)
+                .add(Attributes.FOLLOW_RANGE, TARGET_RANGE)
+                .add(Attributes.KNOCKBACK_RESISTANCE, 1.0D);
+    }
+
+    // ===== 纯数学静态辅助（同时供运行时与 mechanicsRegression 校验） =====
+
+    /** 原版四阶段固定循环顺序：0 (Maelstrom) -> 1 (Barrage) -> 2 (Venom) -> 3 (Conglobulate) -> 0 */
+    public static int nextCombatPhase(int currentPhase) {
+        return GlaucusKinematics.nextCombatPhase(currentPhase);
+    }
+
+    public static int phaseDurationTicks(int phase) {
+        return GlaucusKinematics.phaseDurationTicks(phase);
+    }
+
+    /** 返回第 segIndex 节（0..27）在 Barrage 阶段开始蓄力的 tick */
+    public static int barrageChargeStartTick(int segIndex) {
+        return GlaucusKinematics.barrageChargeStartTick(segIndex);
+    }
+
+    /** 返回第 segIndex 节（0..27）在 Barrage 阶段发射双飞镖的 tick */
+    public static int barrageFireTick(int segIndex) {
+        return GlaucusKinematics.barrageFireTick(segIndex);
+    }
+
+    /**
+     * 计算 Venom 阶段某 tick 的目标移速：
+     * 清晰体现「对准玩家 -> 显著减速蓄力（0.50 -> 0.10） -> 喷射蛇形火焰 -> 加速恢复移动（0.10 -> 0.50）」。
+     */
+    public static double computeVenomTargetSpeed(int phaseTicks) {
+        return GlaucusKinematics.computeVenomTargetSpeed(phaseTicks);
+    }
+
+    /**
+     * 计算 Conglobulate（中心螺旋盘旋）阶段某 tick 的 {@code [targetSpeed, maxYawTurnDeg]}：
+     * 速度线性从 {@code 0.60} 拉升至 {@code 1.24}，转向率线性从 {@code 10.8°/tick} 降至 {@code 2.25°/tick}。
+     */
+    public static double[] computeConglobulateKinematics(int phaseTicks) {
+        return GlaucusKinematics.computeConglobulateKinematics(phaseTicks);
+    }
+
+    @Override
+    protected void defineSynchedData() {
+        super.defineSynchedData();
+        this.entityData.define(DATA_PHASE, PHASE_IDLE);
+        this.entityData.define(DATA_PHASE_TICKS, 0);
+        this.entityData.define(DATA_BOSS_BAR_ID, Optional.empty());
+    }
+
+    public Optional<UUID> getBossBarId() {
+        return this.entityData.get(DATA_BOSS_BAR_ID);
+    }
+
+    @Override
+    public void setId(int id) {
+        super.setId(id);
+        for (int i = 0; i < this.allParts.length; i++) {
+            this.allParts[i].setId(id + i + 1);
+        }
+    }
+
+    @Override
+    public boolean isMultipartEntity() {
+        return true;
+    }
+
+    @Override
+    public PartEntity<?>[] getParts() {
+        return this.allParts;
+    }
+
+    @Override
+    public boolean isPickable() {
+        return false;
+    }
+
+    @Override
+    public boolean isPushable() {
+        return false;
+    }
+
+    @Override
+    public boolean isPushedByFluid() {
+        return false;
+    }
+
+    @Override
+    public PushReaction getPistonPushReaction() {
+        return PushReaction.IGNORE;
+    }
+
+    @Override
+    public boolean startRiding(Entity vehicle, boolean force) {
+        return false;
+    }
+
+    @Override
+    public void push(double x, double y, double z) {
+    }
+
+    @Override
+    public void knockback(double strength, double x, double z) {
+    }
+
+    // Only the flight controller writes velocity or advances the boss's position on the server.
+    @Override
+    public void setDeltaMovement(Vec3 movement) {
+    }
+
+    @Override
+    public void move(MoverType type, Vec3 movement) {
+    }
+
+    @Override
+    public void travel(Vec3 input) {
+    }
+
+    @Override
+    protected void doPush(Entity entity) {
+    }
+
+    @Override
+    protected void pushEntities() {
+    }
+
+    @Override
+    public boolean isNoGravity() {
+        return true;
+    }
+
+    @Override
+    public boolean fireImmune() {
+        return true;
+    }
+
+    @Override
+    public boolean causeFallDamage(float fallDistance, float multiplier, DamageSource source) {
+        return false;
+    }
+
+    @Override
+    public boolean removeWhenFarAway(double distanceToClosestPlayer) {
+        return false;
+    }
+
+    @Override
+    public boolean canChangeDimensions() {
+        return false;
+    }
+
+    @Override
+    public AABB getBoundingBoxForCulling() {
+        return this.getBoundingBox().inflate(30.0D, 20.0D, 30.0D);
+    }
+
+    @Override
+    protected void registerGoals() {
+        this.targetSelector.addGoal(1, new HurtByTargetGoal(this, GlaucusBossEntity.class) {
+            @Override
+            public boolean canContinueToUse() {
+                LivingEntity current = this.mob.getTarget();
+                if (current == null) {
+                    current = this.targetMob;
+                }
+                return current != null && GlaucusBossEntity.this.isActiveTargetValid(current) && super.canContinueToUse();
+            }
+        });
+        this.targetSelector.addGoal(2, new GlaucusNearestTargetGoal<>(this, Player.class, 0, null));
+        this.targetSelector.addGoal(3, new GlaucusNearestTargetGoal<>(this, LivingEntity.class, 10,
+                target -> target.attackable() && !(target instanceof GlaucusBossEntity)));
+    }
+
+    @Override
+    public boolean canAttackType(EntityType<?> type) {
+        return type != EntityType.ARMOR_STAND && type != this.getType();
+    }
+
+    private boolean isActiveTargetValid(LivingEntity target) {
+        double range = this.getAttributeValue(Attributes.FOLLOW_RANGE);
+        if (getPhase() == PHASE_ENTRANCE) {
+            range = Math.max(range, 220.0D);
+        }
+        return this.activeTargetConditions
+                .range(range)
+                .test(this, target);
+    }
+
+    /**
+     * 统一受击生物过滤（用于接触撞击、漩涡与蛇形火焰范围伤害）：
+     * 除蓝龙自身（及自身部位）外，对所有存活生物生效；排除旁观者、创造模式玩家与盔甲架。
+     */
+    public static boolean isValidCombatTarget(@Nullable Entity candidate, @Nullable Entity selfOwner) {
+        if (!(candidate instanceof LivingEntity living) || !living.isAlive() || living.isSpectator()) {
+            return false;
+        }
+        if (living instanceof ArmorStand) {
+            return false;
+        }
+        if (selfOwner != null && (living == selfOwner || living.is(selfOwner))) {
+            return false;
+        }
+        if (living instanceof Player p && (p.isCreative() || p.isSpectator())) {
+            return false;
+        }
+        return true;
+    }
+
+    private final class GlaucusNearestTargetGoal<T extends LivingEntity> extends NearestAttackableTargetGoal<T> {
+        GlaucusNearestTargetGoal(GlaucusBossEntity boss, Class<T> targetType, int randomInterval,
+                                 @Nullable Predicate<LivingEntity> targetPredicate) {
+            super(boss, targetType, randomInterval, false, false, targetPredicate);
+        }
+
+        @Override
+        protected AABB getTargetSearchArea(double targetDistance) {
+            return this.mob.getBoundingBox().inflate(targetDistance, targetDistance, targetDistance);
+        }
+
+        @Override
+        protected void findTarget() {
+            this.targetConditions.range(this.getFollowDistance());
+            super.findTarget();
+        }
+
+        @Override
+        public boolean canContinueToUse() {
+            LivingEntity current = this.mob.getTarget();
+            if (current == null) {
+                current = this.targetMob;
+            }
+            return current != null && GlaucusBossEntity.this.isActiveTargetValid(current) && super.canContinueToUse();
+        }
+    }
+
+    @Override
+    public void setCustomName(@Nullable Component name) {
+        super.setCustomName(name);
+        this.bossEvent.setName(this.getDisplayName());
+    }
+
+    @Override
+    public void startSeenByPlayer(ServerPlayer player) {
+        super.startSeenByPlayer(player);
+        this.bossEvent.addPlayer(player);
+    }
+
+    @Override
+    public void stopSeenByPlayer(ServerPlayer player) {
+        super.stopSeenByPlayer(player);
+        this.bossEvent.removePlayer(player);
+    }
+
+    public int getPhase() {
+        return this.entityData.get(DATA_PHASE);
+    }
+
+    public int getPhaseTicks() {
+        return this.entityData.get(DATA_PHASE_TICKS);
+    }
+
+    public GlaucusKinematics.NodePose getHeadPose() {
+        return this.headPose;
+    }
+
+    public GlaucusKinematics.NodePose[] getSegments() {
+        return this.segments;
+    }
+
+    public boolean isChainInitialized() {
+        return this.chainInitialized;
+    }
+
+    /** 供客户端渲染器驱动头部与悬浮鳍盘的充能发光强度 */
+    public float getChargeGlowRatio(float partialTick) {
+        int phase = getPhase();
+        float t = getVisualPhaseTicks(partialTick);
+        if (phase == PHASE_MAELSTROM) {
+            if (t <= GlaucusMaelstromEntity.CHARGE_TICKS) {
+                return Mth.clamp(t / (float) GlaucusMaelstromEntity.CHARGE_TICKS, 0.0F, 1.0F);
+            }
+            return Mth.clamp(1.0F - (t - GlaucusMaelstromEntity.CHARGE_TICKS) / 18.0F, 0.0F, 1.0F);
+        }
+        if (phase == PHASE_VENOM) {
+            if (t >= VENOM_INITIAL_APPROACH_TICKS) {
+                float elapsed = t - VENOM_INITIAL_APPROACH_TICKS;
+                int volley = (int) (elapsed / VENOM_CYCLE_TICKS);
+                if (volley < VENOM_MAX_VOLLEYS) {
+                    float sub = elapsed - volley * VENOM_CYCLE_TICKS;
+                    if (sub < VENOM_FIRE_SUB_START) {
+                        return Mth.clamp(sub / (float) VENOM_FIRE_SUB_START, 0.0F, 1.0F);
+                    }
+                    if (sub <= VENOM_FIRE_SUB_END + 2.0F) {
+                        return 1.0F;
+                    }
+                    return Mth.clamp(1.0F - (sub - VENOM_FIRE_SUB_END - 2.0F) / 8.0F, 0.0F, 1.0F);
+                }
+            }
+            return 0.15F;
+        }
+        if (phase == PHASE_CONGLOBULATE) {
+            return Mth.clamp(0.35F + 0.65F * (t / (float) CONGLOBULATE_SPEED_RAMP_TICKS), 0.35F, 1.0F);
+        }
+        if (phase == PHASE_BARRAGE) {
+            return 0.45F;
+        }
+        return 0.0F;
+    }
+
+    /** 供客户端渲染器驱动全部 28 节体节在 Barrage 阶段依次充能发亮的波浪光效 */
+    public float getSegmentChargeGlow(int segIndex, float partialTick) {
+        if (getPhase() != PHASE_BARRAGE) {
+            return 0.0F;
+        }
+        float t = getVisualPhaseTicks(partialTick);
+        int start = barrageChargeStartTick(segIndex);
+        int fire = barrageFireTick(segIndex);
+        if (t < start) {
+            return 0.0F;
+        }
+        if (t <= fire) {
+            return Mth.clamp((t - start) / (float) BARRAGE_SEG_CHARGE_TICKS, 0.0F, 1.0F);
+        }
+        // 发射瞬间高亮后平滑熄灭
+        return Mth.clamp(1.0F - (t - fire) / 10.0F, 0.0F, 1.0F);
+    }
+
+    float getVenomMouthOrbIntensity(float partialTick) {
+        if (getPhase() != PHASE_VENOM) {
+            return 0.0F;
+        }
+        return GlaucusKinematics.computeVenomMouthOrbIntensity(getVisualPhaseTicks(partialTick));
+    }
+
+    private float getVisualPhaseTicks(float partialTick) {
+        if (this.level().isClientSide && this.clientVisualPhase == getPhase()) {
+            return Mth.lerp(partialTick, this.clientPrevPhaseTicks, this.clientPhaseTicks);
+        }
+        return getPhaseTicks() + partialTick;
+    }
+
+    float getHeadRenderScale(float partialTick) {
+        return GlaucusKinematics.HEAD_SCALE * GlaucusKinematics.WORLD_SCALE
+                * (1.0F + getChargeGlowRatio(partialTick) * 0.06F);
+    }
+
+    Vec3 getMouthRenderPos(float partialTick) {
+        return GlaucusKinematics.mouthPosition(this.headPose.lerpPos(partialTick),
+                this.headPose.lerpYaw(partialTick), this.headPose.lerpPitch(partialTick),
+                this.headPose.lerpRoll(partialTick), getHeadRenderScale(partialTick));
+    }
+
+    @Override
+    public void aiStep() {
+        super.aiStep();
+        if (!this.homeAnchorSet) {
+            this.homeAnchor = this.position().add(0.0D, 6.0D, 0.0D);
+            this.homeAnchorSet = true;
+        }
+        if (!this.chainInitialized || this.headPose.pos().distanceToSqr(this.position()) > 256.0D) {
+            float initYaw = this.getYRot();
+            this.bodyYawSmooth = initYaw;
+            this.bodyPitchSmooth = 0.0F;
+            this.currentRoll = 0.0F;
+            this.headPose.snapTo(this.getX(), this.getY(), this.getZ(), initYaw, 0.0F, 0.0F);
+            GlaucusKinematics.initChain(this.segments, this.getX(), this.getY(), this.getZ(), initYaw);
+            this.chainInitialized = true;
+        }
+
+        if (!this.level().isClientSide) {
+            serverTickCombat();
+            this.bossEvent.setProgress(Mth.clamp(this.getHealth() / this.getMaxHealth(), 0.0F, 1.0F));
+            this.bossEvent.setName(this.getDisplayName());
+        } else {
+            clientTickVisuals();
+        }
+
+        updateFinPostures();
+        updateKinematicChain();
+        updatePartHitboxes();
+        if (!this.level().isClientSide && this.isAlive()) {
+            applyContactDamage();
+        }
+    }
+
+    /**
+     * 启动从视野外高空俯冲进入战场的入场阶段：
+     * 固定战场锚点、将体节链沿俯冲方向初始化，待高速盘旋切入战场后再正式开始四阶段循环。
+     */
+    public void startArenaEntrance(Vec3 arenaCenter, @Nullable LivingEntity initiator) {
+        this.homeAnchor = arenaCenter.add(0.0D, 14.0D, 0.0D);
+        this.homeAnchorSet = true;
+        this.orbitDirection = this.random.nextBoolean() ? 1 : -1;
+        this.entityData.set(DATA_PHASE, PHASE_ENTRANCE);
+        this.phaseTicks = 0;
+        this.entityData.set(DATA_PHASE_TICKS, 0);
+
+        Vec3 toArena = this.homeAnchor.subtract(this.position());
+        Vec3 entryDir = toArena.lengthSqr() > 1.0E-4D ? toArena.normalize() : new Vec3(0.0D, -0.2D, 1.0D).normalize();
+        float initYaw = GlaucusKinematics.yawFromVector(entryDir);
+        float initPitch = GlaucusKinematics.pitchFromVector(entryDir);
+        this.bodyYawSmooth = initYaw;
+        this.bodyPitchSmooth = initPitch;
+        this.currentRoll = 0.0F;
+        this.setYRot(initYaw);
+        this.setXRot(initPitch);
+        this.yBodyRot = initYaw;
+        this.yHeadRot = initYaw;
+        super.setDeltaMovement(entryDir.scale(ENTRANCE_SPEED * 0.85D));
+        this.headPose.snapTo(this.getX(), this.getY(), this.getZ(), initYaw, initPitch, 0.0F);
+        GlaucusKinematics.initChain(this.segments, this.getX(), this.getY(), this.getZ(), initYaw);
+        this.chainInitialized = true;
+
+        if (initiator != null && isValidCombatTarget(initiator, this)) {
+            this.setTarget(initiator);
+        }
+    }
+
+    private void serverTickCombat() {
+        if (!this.isAlive()) {
+            releaseActiveChargingMaelstrom();
+            super.setDeltaMovement(this.getDeltaMovement().scale(0.88D));
+            return;
+        }
+
+        LivingEntity target = getCombatTarget();
+        if (this.getTarget() != null && target == null) {
+            this.setTarget(null);
+        }
+        if (getPhase() == PHASE_ENTRANCE) {
+            this.phaseTicks++;
+            this.entityData.set(DATA_PHASE_TICKS, this.phaseTicks);
+            tickEntrancePhase(target);
+            return;
+        }
+        Vec3 combatCenter = target != null ? target.position() : this.homeAnchor;
+        // 无目标时围绕出生地持续执行四阶段循环。
+        if (getPhase() == PHASE_IDLE) {
+            enterPhase(PHASE_MAELSTROM);
+        }
+
+        this.phaseTicks++;
+        this.entityData.set(DATA_PHASE_TICKS, this.phaseTicks);
+
+        switch (getPhase()) {
+            case PHASE_MAELSTROM -> tickMaelstromPhase(combatCenter);
+            case PHASE_BARRAGE -> tickBarragePhase(combatCenter, target);
+            case PHASE_VENOM -> tickVenomPhase(target);
+            case PHASE_CONGLOBULATE -> tickConglobulatePhase(combatCenter);
+            default -> enterPhase(PHASE_MAELSTROM);
+        }
+
+        // 阶段时长到期后严格按 0 -> 1 -> 2 -> 3 -> 0 推进
+        if (this.phaseTicks >= phaseDurationTicks(getPhase())) {
+            releaseActiveChargingMaelstrom();
+            int next = nextCombatPhase(getPhase());
+            if (this.random.nextFloat() < 0.40F) {
+                this.orbitDirection = -this.orbitDirection;
+            }
+            enterPhase(next);
+        }
+    }
+
+    @Nullable
+    LivingEntity getCombatTarget() {
+        LivingEntity target = this.getTarget();
+        return this.isAlive() && target != null && target.level() == this.level()
+                && isActiveTargetValid(target) ? target : null;
+    }
+
+    private void enterPhase(int newPhase) {
+        this.entityData.set(DATA_PHASE, newPhase);
+        this.phaseTicks = 0;
+        this.entityData.set(DATA_PHASE_TICKS, 0);
+
+        if (newPhase == PHASE_MAELSTROM) {
+            this.playSound(SoundEvents.BEACON_ACTIVATE, 1.35F, 1.25F);
+        } else if (newPhase == PHASE_BARRAGE) {
+            this.playSound(SoundEvents.TRIDENT_RIPTIDE_2, 1.25F, 1.35F);
+        } else if (newPhase == PHASE_VENOM) {
+            this.playSound(SoundEvents.GUARDIAN_ATTACK, 1.20F, 0.85F);
+        } else if (newPhase == PHASE_CONGLOBULATE) {
+            this.playSound(SoundEvents.WARDEN_SONIC_CHARGE, 1.35F, 1.35F);
+        }
+    }
+
+    /** 从视野外高空高速切入战场：带侧向弧线的流线俯冲，接近中心后咆哮并转入常规四阶段战斗。 */
+    private void tickEntrancePhase(@Nullable LivingEntity target) {
+        Vec3 anchor = target != null ? target.position().lerp(this.homeAnchor, 0.45D) : this.homeAnchor;
+        Vec3 toAnchor = anchor.subtract(this.position());
+        double horizDist = Math.hypot(toAnchor.x, toAnchor.z);
+
+        double desiredY = Math.max(sampleGroundY(this.getX(), this.getZ()) + 6.0D,
+                this.homeAnchor.y + Mth.clamp((horizDist - ENTRANCE_ARRIVAL_RADIUS) * 0.22D, 0.0D, 18.0D));
+        Vec3 swoopGoal = new Vec3(anchor.x, desiredY, anchor.z);
+        if (horizDist > 12.0D) {
+            // 叠加温和的侧翼切入偏置，形成更具气势的弧线俯冲而不是笔直下坠
+            double lateral = Math.min(20.0D, horizDist * 0.24D) * this.orbitDirection;
+            double invH = 1.0D / horizDist;
+            swoopGoal = swoopGoal.add(-toAnchor.z * invH * lateral, 0.0D, toAnchor.x * invH * lateral);
+        }
+
+        double speedFactor = Mth.clamp((horizDist - 18.0D) / 52.0D, 0.0D, 1.0D);
+        double speed = Mth.lerp(speedFactor, 0.52D, ENTRANCE_SPEED);
+        steerToward(swoopGoal, speed, 6.0D, 5.5D, 0.16D);
+
+        if ((horizDist <= ENTRANCE_ARRIVAL_RADIUS && Math.abs(this.getY() - this.homeAnchor.y) <= 22.0D)
+                || this.phaseTicks >= ENTRANCE_MAX_TICKS) {
+            this.playSound(SoundEvents.ENDER_DRAGON_GROWL, 1.65F, 1.15F);
+            enterPhase(PHASE_MAELSTROM);
+        }
+    }
+
+    /** 无目标时的空中巡游：绕出生锚点三维 8 字滑翔 */
+    private Vec3 getPatrolGoal() {
+        double t = this.tickCount * 0.025D;
+        double tx = this.homeAnchor.x + Math.cos(t) * 18.0D;
+        double tz = this.homeAnchor.z + Math.sin(t * 2.0D) * 12.0D;
+        double ground = sampleGroundY(tx, tz);
+        double ty = Math.max(ground + 7.0D, this.homeAnchor.y + Math.sin(t * 1.3D) * 2.5D);
+        return new Vec3(tx, ty, tz);
+    }
+
+    /**
+     * Phase 0 — MAELSTROM（175 tick = 8.75s）：
+     * 原版 {@code enemyGlaucusMaelstrom} + {@code enemyCirclePlayer}：
+     * 慢速绕玩家盘游并在口前生成追踪漩涡，持续 120 tick（6.0s）线性蓄力膨胀后自动释放追踪。
+     */
+    private void tickMaelstromPhase(Vec3 center) {
+        double swimMod = 1.0D + Math.sin(this.phaseTicks * 0.08D) * 0.14D;
+        steerCircle(center, 18.5D, 0.30D * swimMod, 4.5D, 3.5D, 4.5D, 3.5D);
+
+        if (this.phaseTicks == 1) {
+            GlaucusMaelstromEntity orb = GlaucusMaelstromEntity.createCharging(this);
+            this.level().addFreshEntity(orb);
+            this.activeChargingMaelstromUuid = orb.getUUID();
+        } else if (this.phaseTicks == GlaucusMaelstromEntity.CHARGE_TICKS + 1) {
+            // 兜底确保 120 tick 蓄力完成后释放
+            releaseActiveChargingMaelstrom();
+        }
+    }
+
+    private void releaseActiveChargingMaelstrom() {
+        if (this.activeChargingMaelstromUuid == null || !(this.level() instanceof ServerLevel sl)) {
+            this.activeChargingMaelstromUuid = null;
+            return;
+        }
+        Entity entity = sl.getEntity(this.activeChargingMaelstromUuid);
+        if (entity instanceof GlaucusMaelstromEntity orb && orb.isAlive() && !orb.isReleased()) {
+            orb.releaseFromOwner();
+        }
+        this.activeChargingMaelstromUuid = null;
+    }
+
+    /**
+     * Phase 1 — BARRAGE（175 tick = 8.75s）：
+     * 原版 {@code enemyGlaucusBarrage} + {@code enemyCirclePlayer}：
+     * 较快速度侧翼绕飞，全部 28 节体节按 {@code 10 + round(i * 10/3)} 顺序起蓄（各蓄 50 tick），
+     * 在第 {@code 60..150} tick 间依次从每节左右 {@code ±45°} 同时发射 2 枚先慢后快的半追踪飞镖（共 56 枚）。
+     */
+    private void tickBarragePhase(Vec3 center, @Nullable LivingEntity target) {
+        double swimMod = 1.0D + Math.sin(this.phaseTicks * 0.10D) * 0.10D;
+        steerCircle(center, 20.0D, 0.56D * swimMod, 9.0D, 5.0D, 5.2D, 3.8D);
+
+        for (int i = 0; i < GlaucusKinematics.SEGMENT_COUNT; i++) {
+            if (this.phaseTicks == barrageFireTick(i)) {
+                fireSegmentDualBarrageDarts(i, target);
+            }
+        }
+    }
+
+    private void fireSegmentDualBarrageDarts(int segIdx, @Nullable LivingEntity target) {
+        GlaucusKinematics.NodePose seg = this.segments[segIdx];
+        Vec3 segPos = seg.pos();
+        double segYawRad = seg.yaw * Mth.DEG_TO_RAD;
+        double segPitchRad = seg.pitch * Mth.DEG_TO_RAD;
+
+        // 计算朝向玩家的温和垂向倾角，确保三维空间中飞镖能平滑进入玩家高度层
+        double verticalBias = -Math.sin(segPitchRad * 0.35D);
+        if (target != null) {
+            Vec3 toTarget = target.getBoundingBox().getCenter().subtract(segPos);
+            verticalBias = Mth.clamp(toTarget.y / Math.max(1.0D, toTarget.horizontalDistance()), -0.32D, 0.36D);
+        }
+
+        // 原版 shotCount=2, shotAngleStart=-45, shotAngleIncrement=90 -> 相对体节朝向 -45° 与 +45° 各一发
+        double cosP = Math.cos(segPitchRad * 0.35D);
+        float rel = GlaucusKinematics.segmentRelScale(segIdx);
+        double spawnOffset = Math.max(0.55D, 1.05D * GlaucusKinematics.WORLD_SCALE * rel);
+        for (int side = -1; side <= 1; side += 2) {
+            double shotYawRad = segYawRad + side * BARRAGE_ANGLE_OFFSET_DEG * Mth.DEG_TO_RAD;
+            Vec3 dir = new Vec3(
+                    -Math.sin(shotYawRad) * cosP,
+                    verticalBias + 0.08D,
+                    Math.cos(shotYawRad) * cosP
+            ).normalize();
+
+            Vec3 spawnPos = segPos.add(dir.scale(spawnOffset));
+
+            GlaucusProjectileEntity dart = GlaucusProjectileEntity.createBarrageDart(this.level(), this, spawnPos, dir);
+            this.level().addFreshEntity(dart);
+        }
+
+        if ((segIdx & 1) == 0) {
+            this.playSound(SoundEvents.AMETHYST_BLOCK_CHIME, 0.75F, 1.25F + segIdx * 0.025F);
+        }
+    }
+
+    /**
+     * Phase 2 — VENOM（175 tick = 8.75s）：
+     * 原版 {@code enemyGlaucusVenom} + {@code enemyHuntPlayer}：
+     * 直接朝玩家游弋瞄准 -> 显著减速蓄力 -> 喷射 27 枚蛇形随机大小高频静默火焰弹 -> 提速恢复移动。
+     */
+    private void tickVenomPhase(@Nullable LivingEntity target) {
+        double targetSpeed = computeVenomTargetSpeed(this.phaseTicks);
+        boolean inSlowAimWindow = targetSpeed < VENOM_CRUISE_SPEED * 0.65D;
+
+        // 直接对准玩家（高度略高于玩家 2.6 格，使蛇形火焰沿近水平平面穿行并清晰可读）
+        Vec3 huntGoal;
+        if (target == null) {
+            huntGoal = getPatrolGoal();
+        } else {
+            double goalY = GlaucusKinematics.desiredCombatAltitude(
+                    target.getY(), sampleGroundY(this.getX(), this.getZ()),
+                    sampleGroundY(target.getX(), target.getZ()), 2.6D, 2.5D);
+            huntGoal = new Vec3(target.getX(), goalY, target.getZ());
+        }
+        double maxYawTurn = inSlowAimWindow ? 9.5D : 6.0D;
+        double maxPitchTurn = inSlowAimWindow ? 6.5D : 4.5D;
+        if (GlaucusKinematics.isVenomPreparingAt(this.phaseTicks)) {
+            maxYawTurn *= VENOM_AIM_TURN_MULTIPLIER;
+            maxPitchTurn *= VENOM_AIM_TURN_MULTIPLIER;
+        }
+        steerToward(huntGoal, targetSpeed, maxYawTurn, maxPitchTurn, 0.24D);
+
+        if (GlaucusKinematics.isVenomFiringAt(this.phaseTicks)) {
+            int inVolley = (this.phaseTicks - VENOM_INITIAL_APPROACH_TICKS) % VENOM_CYCLE_TICKS;
+            fireVenomSerpentineSalvo(target, inVolley == VENOM_FIRE_SUB_START);
+        }
+    }
+
+    private void fireVenomSerpentineSalvo(@Nullable LivingEntity target, boolean playSound) {
+        Vec3 mouth = getMouthWorldPos();
+        // 以头部实际朝向与瞄向玩家的混合方向作为喷口轴线，确保对准玩家且视觉与口部一致
+        Vec3 headFwd = getHeadForwardVec();
+        Vec3 aimAxis = headFwd;
+        if (target != null) {
+            Vec3 toTarget = target.getBoundingBox().getCenter().subtract(mouth);
+            if (toTarget.lengthSqr() > 1.0E-4D) {
+                aimAxis = headFwd.lerp(toTarget.normalize(), 0.65D).normalize();
+            }
+        }
+
+        Vec3 worldUp = new Vec3(0.0D, 1.0D, 0.0D);
+        Vec3 right = aimAxis.cross(worldUp);
+        if (right.lengthSqr() < 1.0E-4D) {
+            right = new Vec3(1.0D, 0.0D, 0.0D);
+        } else {
+            right = right.normalize();
+        }
+        Vec3 up = right.cross(aimAxis).normalize();
+
+        // 每 tick 喷射 9 枚，连续 3 tick 共 27 枚（对应原版 shotCount=30, ±30° 散布, 速度大跨度随机）
+        int salvoCount = 9;
+        for (int i = 0; i < salvoCount; i++) {
+            double yawSpreadRad = (this.random.nextDouble() - 0.5D) * Math.toRadians(60.0D); // ±30°
+            double pitchSpreadRad = (this.random.nextDouble() - 0.5D) * Math.toRadians(18.0D);
+            Vec3 dir = GlaucusKinematics.rotateAroundAxis(aimAxis, up, yawSpreadRad);
+            dir = GlaucusKinematics.rotateAroundAxis(dir, right, pitchSpreadRad).normalize();
+            // 原版 shotVelocity=10, shotVelocityRandomRange=10 -> 宽跨度初速 [0.42, 1.04] 格/tick
+            double speed = Mth.lerp(this.random.nextDouble(), 0.42D, 1.04D);
+            GlaucusVenomSpitEntity spit = GlaucusVenomSpitEntity.create(
+                    this.level(), this, mouth, dir.scale(speed), 0.55F);
+            this.level().addFreshEntity(spit);
+        }
+
+        if (playSound) {
+            this.playSound(SoundEvents.BLAZE_SHOOT, 1.15F, 1.25F);
+        }
+    }
+
+    /**
+     * Phase 3 — CONGLOBULATE（250 tick = 12.5s）：
+     * 以目标（优先玩家）为螺旋中心进行原版 {@code enemySwirl} 向心盘旋，同时速度线性拉升（0.60 -> 1.24）
+     * 且转向角速度线性衰减（10.8° -> 2.25°/tick），形成先贴近玩家紧密盘绕、随后自然甩开为
+     * 横扫全场高速大螺旋的标志性轨迹。
+     */
+    private void tickConglobulatePhase(Vec3 swirlOrigin) {
+        double[] kin = computeConglobulateKinematics(this.phaseTicks);
+        double targetSpeed = kin[0];
+        double maxYawTurnDeg = kin[1];
+
+        double centerGround = sampleGroundY(swirlOrigin.x, swirlOrigin.z);
+        double swirlY = GlaucusKinematics.desiredCombatAltitude(
+                swirlOrigin.y,
+                sampleGroundY(this.getX(), this.getZ()),
+                centerGround,
+                2.4D + Math.sin(this.phaseTicks * 0.07D) * 1.4D,
+                2.8D
+        );
+        Vec3 centerAtHeight = new Vec3(swirlOrigin.x, swirlY, swirlOrigin.z);
+
+        // 指向目标中心；接近中心时叠加切向偏置，确保平滑绕目标成螺旋而不直线穿心来回折返
+        Vec3 toCenter = centerAtHeight.subtract(this.position());
+        double horizDist = Math.sqrt(toCenter.x * toCenter.x + toCenter.z * toCenter.z);
+        Vec3 steerDir;
+        if (horizDist > 0.25D) {
+            Vec3 radialHoriz = new Vec3(toCenter.x / horizDist, 0.0D, toCenter.z / horizDist);
+            Vec3 tangent = new Vec3(-radialHoriz.z * this.orbitDirection, 0.0D, radialHoriz.x * this.orbitDirection);
+            double tangentWeight = horizDist < 10.0D ? Mth.lerp(horizDist / 10.0D, 0.85D, 0.28D) : 0.14D;
+            double vertComp = Mth.clamp(toCenter.y * 0.14D, -0.45D, 0.45D);
+            steerDir = radialHoriz.add(tangent.scale(tangentWeight)).add(0.0D, vertComp, 0.0D).normalize();
+        } else {
+            double ang = this.bodyYawSmooth * Mth.DEG_TO_RAD + this.orbitDirection * 0.5D;
+            steerDir = new Vec3(-Math.sin(ang), 0.0D, Math.cos(ang));
+        }
+
+        Vec3 nextVel = GlaucusKinematics.steerVelocity3D(
+                this.getDeltaMovement(), steerDir, targetSpeed, maxYawTurnDeg, 5.5D, 0.22D);
+        applyVelocityAndMove(nextVel);
+    }
+
+    /** 通用原版 {@code enemyCirclePlayer} 侧翼绕飞逻辑 */
+    private void steerCircle(Vec3 center, double orbitRadius, double speed,
+                                   double maxYawTurnDeg, double maxPitchTurnDeg,
+                                   double hoverAboveTarget, double minClearance) {
+        double angle = Math.atan2(this.getZ() - center.z, this.getX() - center.x)
+                + this.orbitDirection * 0.36D;
+        double goalX = center.x + Math.cos(angle) * orbitRadius;
+        double goalZ = center.z + Math.sin(angle) * orbitRadius;
+        double goalY = GlaucusKinematics.desiredCombatAltitude(
+                center.y,
+                sampleGroundY(this.getX(), this.getZ()),
+                sampleGroundY(goalX, goalZ),
+                hoverAboveTarget + Math.sin(this.tickCount * 0.09D) * 1.4D,
+                minClearance
+        );
+        steerToward(new Vec3(goalX, goalY, goalZ), speed, maxYawTurnDeg, maxPitchTurnDeg, 0.16D);
+    }
+
+    private void steerToward(Vec3 goalPos, double speed, double maxYawTurnDeg, double maxPitchTurnDeg, double accelLerp) {
+        Vec3 desiredDir = goalPos.subtract(this.position());
+        Vec3 nextVel = GlaucusKinematics.steerVelocity3D(
+                this.getDeltaMovement(), desiredDir, speed, maxYawTurnDeg, maxPitchTurnDeg, accelLerp);
+        applyVelocityAndMove(nextVel);
+    }
+
+    private void applyVelocityAndMove(Vec3 vel) {
+        super.setDeltaMovement(vel);
+        super.move(MoverType.SELF, vel);
+
+        if (vel.lengthSqr() > 1.0E-5D) {
+            float targetYaw = GlaucusKinematics.yawFromVector(vel);
+            float targetPitch = GlaucusKinematics.pitchFromVector(vel);
+            float yawDelta = Mth.wrapDegrees(targetYaw - this.bodyYawSmooth);
+            this.bodyYawSmooth = targetYaw;
+            this.bodyPitchSmooth = Mth.lerp(0.35F, this.bodyPitchSmooth, targetPitch);
+
+            float rollBoost = getPhase() == PHASE_CONGLOBULATE ? 2.5F : 1.85F;
+            float targetRoll = Mth.clamp(yawDelta * rollBoost, -GlaucusKinematics.MAX_ROLL_DEG, GlaucusKinematics.MAX_ROLL_DEG);
+            this.currentRoll = Mth.lerp(0.28F, this.currentRoll, targetRoll);
+
+            this.setYRot(this.bodyYawSmooth);
+            this.setXRot(this.bodyPitchSmooth);
+            this.yBodyRot = this.bodyYawSmooth;
+            this.yHeadRot = this.bodyYawSmooth;
+        }
+    }
+
+    private void applyContactDamage() {
+        if (this.tickCount % 40 == 0 && !this.contactCooldowns.isEmpty()) {
+            this.contactCooldowns.entrySet().removeIf(e -> this.tickCount - e.getValue() > 40);
+        }
+
+        Vec3 velocity = this.getDeltaMovement();
+        double speed = velocity.length();
+        int cooldown = GlaucusKinematics.computeCollisionCooldownTicks(speed);
+        double inflate = speed > 0.85D ? 0.45D : 0.25D;
+        GlaucusKinematics.NodePose foreHost = this.segments[GlaucusFinLayout.FORE.segment()];
+        GlaucusKinematics.NodePose hindHost = this.segments[GlaucusFinLayout.HIND.segment()];
+        AABB foreBounds = GlaucusFinLayout.FORE.contactBounds(foreHost);
+        AABB hindBounds = GlaucusFinLayout.HIND.contactBounds(hindHost);
+        AABB bounds = foreBounds.minmax(hindBounds);
+        for (GlaucusPartEntity part : this.allParts) {
+            bounds = bounds.minmax(part.getBoundingBox());
+        }
+
+        List<LivingEntity> candidates = this.level().getEntitiesOfClass(LivingEntity.class, bounds.inflate(inflate),
+                victim -> isValidCombatTarget(victim, this)
+                        && this.tickCount - this.contactCooldowns.getOrDefault(victim.getUUID(), -cooldown) >= cooldown);
+        if (candidates.isEmpty()) {
+            return;
+        }
+
+        GlaucusKinematics.FinPosture forePosture = getFinPosture(false, 1.0F);
+        GlaucusKinematics.FinPosture hindPosture = getFinPosture(true, 1.0F);
+        Vec3 forwardPush = velocity.normalize().scale(0.35D);
+        float speedFactor = Mth.clamp((float) ((speed - 0.25D) / 0.95D), 0.0F, 1.0F);
+        double knockback = Mth.lerp(speedFactor, 0.75D, 1.65D);
+        DamageSource source = this.damageSources().mobAttack(this);
+        List<GlaucusFinLayout.FinContact> foreContacts = null;
+        List<GlaucusFinLayout.FinContact> hindContacts = null;
+        for (LivingEntity victim : candidates) {
+            if (!victim.isAlive()) {
+                continue;
+            }
+            AABB victimBox = victim.getBoundingBox();
+            // Fins take priority when their contact overlaps the body.
+            if (foreBounds.intersects(victimBox)) {
+                if (foreContacts == null) {
+                    foreContacts = GlaucusFinLayout.FORE.contactsAt(foreHost, forePosture);
+                }
+                Vec3 center = findFinContact(foreContacts, victimBox);
+                if (center != null) {
+                    hurtByContact(victim, source, center, GlaucusKinematics.FIN_COLLISION_DAMAGE, knockback * 0.9D, forwardPush);
+                    continue;
+                }
+            }
+            if (hindBounds.intersects(victimBox)) {
+                if (hindContacts == null) {
+                    hindContacts = GlaucusFinLayout.HIND.contactsAt(hindHost, hindPosture);
+                }
+                Vec3 center = findFinContact(hindContacts, victimBox);
+                if (center != null) {
+                    hurtByContact(victim, source, center, GlaucusKinematics.FIN_COLLISION_DAMAGE, knockback * 0.85D, forwardPush);
+                    continue;
+                }
+            }
+            AABB padded = victimBox.inflate(inflate);
+            for (GlaucusPartEntity part : this.bodyParts) {
+                if (padded.intersects(part.getBoundingBox())) {
+                    hurtByContact(victim, source, part.position(), GlaucusKinematics.BODY_COLLISION_DAMAGE, knockback, forwardPush);
+                    break;
+                }
+            }
+        }
+    }
+
+    @Nullable
+    private static Vec3 findFinContact(List<GlaucusFinLayout.FinContact> contacts, AABB victim) {
+        for (GlaucusFinLayout.FinContact contact : contacts) {
+            if (contact.intersects(victim)) {
+                return contact.center();
+            }
+        }
+        return null;
+    }
+
+    private void hurtByContact(LivingEntity victim, DamageSource source, Vec3 center, float damage,
+                               double knockback, Vec3 forwardPush) {
+        this.contactCooldowns.put(victim.getUUID(), this.tickCount);
+        // 撞击使用普通受击反馈，独立于原版无敌刻与模组护盾无敌标记。
+        victim.invulnerableTime = 0;
+        InvincibilityMarkerManager.removeMarker(victim);
+        boolean hurt = victim.hurt(source, damage);
+        victim.invulnerableTime = 0;
+        InvincibilityMarkerManager.removeMarker(victim);
+        if (hurt) {
+            Vec3 outward = victim.position().subtract(center);
+            Vec3 push = (outward.lengthSqr() > 1.0E-4D ? outward.normalize() : new Vec3(0.0D, 0.2D, 1.0D))
+                    .scale(0.65D).add(forwardPush).normalize();
+            if (push.horizontalDistanceSqr() < 1.0E-4D) {
+                push = getHeadForwardVec();
+            }
+            victim.knockback(knockback * CONTACT_KNOCKBACK_MULTIPLIER, -push.x, -push.z);
+            this.playSound(SoundEvents.PLAYER_ATTACK_KNOCKBACK, 1.00F, 0.88F);
+        }
+    }
+
+    private void clientTickVisuals() {
+        int phase = getPhase();
+        int phaseTicks = getPhaseTicks();
+        this.clientPrevPhaseTicks = this.clientVisualPhase == phase ? this.clientPhaseTicks : phaseTicks;
+        this.clientVisualPhase = phase;
+        this.clientPhaseTicks = phaseTicks;
+
+        // LivingEntity already interpolates the server rotation. Inferring it from each position step adds packet jitter.
+        float yaw = this.getYRot();
+        float yawDelta = Mth.wrapDegrees(yaw - this.bodyYawSmooth);
+        this.bodyYawSmooth = yaw;
+        this.bodyPitchSmooth = this.getXRot();
+        float rollBoost = phase == PHASE_CONGLOBULATE ? 2.5F : 1.85F;
+        float targetRoll = Mth.clamp(yawDelta * rollBoost, -GlaucusKinematics.MAX_ROLL_DEG, GlaucusKinematics.MAX_ROLL_DEG);
+        this.currentRoll = Mth.lerp(0.28F, this.currentRoll, targetRoll);
+    }
+
+    private void updateKinematicChain() {
+        // 死亡逐节碎裂期间冻结体节链在空中，使碎裂波从头向尾稳定推进而不错位抖动
+        if (this.deathTime > 0 || !this.isAlive()) {
+            this.headPose.recordPrev();
+            for (GlaucusKinematics.NodePose seg : this.segments) {
+                seg.recordPrev();
+            }
+            return;
+        }
+        this.headPose.recordPrev();
+        this.headPose.x = this.getX();
+        this.headPose.y = this.getY();
+        this.headPose.z = this.getZ();
+        this.headPose.yaw = this.bodyYawSmooth;
+        this.headPose.pitch = this.bodyPitchSmooth;
+        this.headPose.roll = this.currentRoll;
+
+        int phase = getPhase();
+        float waveAmp = (phase == PHASE_CONGLOBULATE) ? 0.55F
+                : (phase == PHASE_VENOM ? 0.75F : 1.0F);
+        GlaucusKinematics.stepChain(
+                this.segments,
+                this.headPose.x, this.headPose.y, this.headPose.z,
+                this.headPose.yaw, this.headPose.pitch, this.headPose.roll,
+                this.tickCount, waveAmp
+        );
+    }
+
+    private void updateFinPostures() {
+        this.prevForeFinSweepDelta = this.foreFinSweepDelta;
+        this.prevForeFinSpread = this.foreFinSpread;
+        this.prevHindFinSweepDelta = this.hindFinSweepDelta;
+        this.prevHindFinSpread = this.hindFinSpread;
+        if (this.deathTime > 0 || !this.isAlive()) {
+            if (this.level().isClientSide) {
+                this.prevFinDiscSpin = this.finDiscSpin;
+                // 死亡后悬浮鳍盘逐渐失速停转
+                float slow = Mth.clamp(1.0F - this.deathTime / 60.0F, 0.0F, 1.0F);
+                this.finDiscSpin += 1.6F * slow;
+            }
+            return;
+        }
+
+        int phase = getPhase();
+        float ticks = this.level().isClientSide ? this.clientPhaseTicks : this.phaseTicks;
+        GlaucusKinematics.FinPosture foreTarget = GlaucusKinematics.computeTargetFinPosture(phase, ticks, false);
+        GlaucusKinematics.FinPosture hindTarget = GlaucusKinematics.computeTargetFinPosture(phase, ticks, true);
+
+        float damp = 0.14F;
+        this.foreFinSweepDelta = Mth.lerp(damp, this.foreFinSweepDelta, foreTarget.sweepDeltaDeg());
+        this.foreFinSpread = Mth.lerp(damp, this.foreFinSpread, foreTarget.fingerSpread());
+        this.hindFinSweepDelta = Mth.lerp(damp, this.hindFinSweepDelta, hindTarget.sweepDeltaDeg());
+        this.hindFinSpread = Mth.lerp(damp, this.hindFinSpread, hindTarget.fingerSpread());
+
+        if (this.level().isClientSide) {
+            this.prevFinDiscSpin = this.finDiscSpin;
+            this.finDiscSpin += 2.2F + getChargeGlowRatio(1.0F) * 4.8F;
+        }
+    }
+
+    GlaucusKinematics.FinPosture getFinPosture(boolean hindFin, float partialTick) {
+        if (hindFin) {
+            return new GlaucusKinematics.FinPosture(
+                    Mth.lerp(partialTick, this.prevHindFinSweepDelta, this.hindFinSweepDelta),
+                    Mth.lerp(partialTick, this.prevHindFinSpread, this.hindFinSpread));
+        }
+        return new GlaucusKinematics.FinPosture(
+                Mth.lerp(partialTick, this.prevForeFinSweepDelta, this.foreFinSweepDelta),
+                Mth.lerp(partialTick, this.prevForeFinSpread, this.foreFinSpread));
+    }
+
+    float getFinDiscSpin(float partialTick) {
+        return Mth.lerp(partialTick, this.prevFinDiscSpin, this.finDiscSpin);
+    }
+
+    private void updatePartHitboxes() {
+        syncPartPose(this.headPart, this.headPose.x, this.headPose.y - this.headPart.getBbHeight() * 0.5D, this.headPose.z);
+        for (int idx = 0; idx < HITBOX_SEGMENT_INDICES.length; idx++) {
+            GlaucusPartEntity part = this.segmentParts[idx];
+            GlaucusKinematics.NodePose seg = this.segments[HITBOX_SEGMENT_INDICES[idx]];
+            syncPartPose(part, seg.x, seg.y - part.getBbHeight() * 0.5D, seg.z);
+        }
+        syncFinHitboxes(this.foreFinParts,
+                GlaucusFinLayout.FORE.contactsAt(this.segments[GlaucusFinLayout.FORE.segment()], getFinPosture(false, 1.0F)));
+        syncFinHitboxes(this.hindFinParts,
+                GlaucusFinLayout.HIND.contactsAt(this.segments[GlaucusFinLayout.HIND.segment()], getFinPosture(true, 1.0F)));
+    }
+
+    private static void syncFinHitboxes(FinHitboxPair pair, List<GlaucusFinLayout.FinContact> contacts) {
+        int sides = Math.min(2, contacts.size());
+        for (int s = 0; s < sides; s++) {
+            GlaucusFinLayout.FinContact contact = contacts.get(s);
+            GlaucusPartEntity palm = pair.palms()[s];
+            Vec3 center = contact.center();
+            syncPartPose(palm, center.x, center.y - palm.getBbHeight() * 0.5D, center.z);
+
+            List<GlaucusFinLayout.FingerContact> fingers = contact.fingers();
+            for (FinBladeSample sample : pair.bladeSamplesBySide().get(s)) {
+                GlaucusFinLayout.FingerContact fa = fingers.get(sample.fingerA());
+                GlaucusFinLayout.FingerContact fb = fingers.get(sample.fingerB());
+                Vec3 pos = fa.base().lerp(fa.tip(), sample.lerpT())
+                        .add(fb.base().lerp(fb.tip(), sample.lerpT()))
+                        .scale(0.5D);
+                GlaucusPartEntity part = sample.part();
+                syncPartPose(part, pos.x, pos.y - part.getBbHeight() * 0.5D, pos.z);
+            }
+        }
+    }
+
+    private static void syncPartPose(GlaucusPartEntity part, double x, double y, double z) {
+        part.xo = part.getX();
+        part.yo = part.getY();
+        part.zo = part.getZ();
+        part.xOld = part.getX();
+        part.yOld = part.getY();
+        part.zOld = part.getZ();
+        part.setPos(x, y, z);
+    }
+
+    public Vec3 getHeadForwardVec() {
+        double yawRad = this.bodyYawSmooth * Mth.DEG_TO_RAD;
+        double pitchRad = this.bodyPitchSmooth * Mth.DEG_TO_RAD;
+        double cosP = Math.cos(pitchRad);
+        return new Vec3(-Math.sin(yawRad) * cosP, -Math.sin(pitchRad), Math.cos(yawRad) * cosP);
+    }
+
+    public Vec3 getMouthWorldPos() {
+        return GlaucusKinematics.mouthPosition(this.position(), this.bodyYawSmooth, this.bodyPitchSmooth,
+                this.currentRoll, getHeadRenderScale(0.0F));
+    }
+
+    private double sampleGroundY(double x, double z) {
+        int bx = Mth.floor(x);
+        int bz = Mth.floor(z);
+        if (!this.level().hasChunkAt(this.blockPosition())) {
+            return this.getY() - 6.0D;
+        }
+        int surface = this.level().getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, bx, bz);
+        if (surface <= this.level().getMinBuildHeight() + 1) {
+            return Math.max(this.level().getMinBuildHeight() + 8, this.homeAnchor.y - 6.0D);
+        }
+        return surface;
+    }
+
+    public boolean hurtFromPart(GlaucusPartEntity part, DamageSource source, float amount) {
+        if (this.isInvulnerableTo(source) || !this.isAlive()) {
+            return false;
+        }
+        DamageSourceKey sourceKey = damageSourceKey(source);
+        GlaucusKinematics.AreaDamageGuard.Decision decision = this.areaDamageGuard.evaluateHit(
+                this.tickCount, sourceKey, part.getId(), isAreaDamageSource(source));
+        if (decision.blocked()) {
+            return false;
+        }
+        float scaled = amount * GlaucusKinematics.damageMultiplierForPart(
+                part.partKind, part.segmentIndex, decision.areaDamage());
+        boolean result = super.hurt(source, scaled);
+        this.areaDamageGuard.recordHurtApplied(this.tickCount, sourceKey, result);
+        if (result && (part.partKind == GlaucusKinematics.PartKind.HEAD
+                || part.partKind == GlaucusKinematics.PartKind.FIN_PALM)
+                && this.level() instanceof ServerLevel sl) {
+            sl.sendParticles(ParticleTypes.ELECTRIC_SPARK, part.getX(), part.getY() + part.getBbHeight() * 0.5D, part.getZ(),
+                    8, 0.35, 0.35, 0.35, 0.08);
+        }
+        return result;
+    }
+
+    private record DamageSourceKey(Object typeKey, int directEntityId, int causingEntityId) {
+    }
+
+    private static DamageSourceKey damageSourceKey(DamageSource source) {
+        Object typeKey = source.typeHolder().unwrapKey()
+                .<Object>map(key -> key)
+                .orElseGet(() -> source.getMsgId() != null ? source.getMsgId() : "");
+        int directId = source.getDirectEntity() != null ? source.getDirectEntity().getId() : Integer.MIN_VALUE;
+        int causingId = source.getEntity() != null ? source.getEntity().getId() : Integer.MIN_VALUE;
+        return new DamageSourceKey(typeKey, directId, causingId);
+    }
+
+    private static boolean isExplosionDamageSource(DamageSource source) {
+        if (source.is(DamageTypeTags.IS_EXPLOSION)
+                || source.is(DamageTypes.EXPLOSION)
+                || source.is(DamageTypes.PLAYER_EXPLOSION)
+                || source.is(DamageTypes.BAD_RESPAWN_POINT)
+                || SimulatedExplosion.isApplyingExplosionDamage()
+                || EnergyWaveExplosion.isApplyingExplosionDamage()) {
+            return true;
+        }
+        String msgId = source.getMsgId();
+        if (msgId != null && msgId.toLowerCase(Locale.ROOT).contains("explosion")) {
+            return true;
+        }
+        return source.typeHolder().unwrapKey()
+                .map(key -> key.location().getPath().toLowerCase(Locale.ROOT).contains("explosion"))
+                .orElse(false);
+    }
+
+    private static boolean isAreaDamageSource(DamageSource source) {
+        return isExplosionDamageSource(source)
+                || source.is(DamageTypes.DRAGON_BREATH)
+                || source.getDirectEntity() instanceof AreaEffectCloud
+                || source.is(ModDamageTypes.GLAUCUS_AOE_DAMAGE)
+                || source.is(ModDamageTypes.SIPHON_DAMAGE);
+    }
+
+    @Override
+    public boolean hurt(DamageSource source, float amount) {
+        if (source.is(DamageTypeTags.BYPASSES_INVULNERABILITY)) {
+            return super.hurt(source, amount);
+        }
+        return hurtFromPart(this.headPart, source, amount);
+    }
+
+    @Override
+    public void die(DamageSource cause) {
+        releaseActiveChargingMaelstrom();
+        super.die(cause);
+        if (this.level() instanceof ServerLevel sl) {
+            for (GlaucusMaelstromEntity orb : sl.getEntities(
+                    EntityTypeTest.forClass(GlaucusMaelstromEntity.class), vortex -> vortex.getOwner() == this)) {
+                orb.onOwnerDeath();
+            }
+        }
+    }
+
+    /**
+     * 蓝龙逐节碎裂死亡流程：从头部（节点 0）开始，每隔 0.3 秒（6 tick）向尾部（节点 1..28）依次爆裂，
+     * 每节碎裂时在对应世界坐标喷发晶屑火花并播放递进音调的碎裂音效，全长 186 tick（9.3 秒）后干净消失。
+     */
+    @Override
+    protected void tickDeath() {
+        this.deathTime++;
+        int elapsed = this.deathTime - 1;
+        if (elapsed >= 0 && elapsed % GlaucusKinematics.DEATH_NODE_INTERVAL_TICKS == 0) {
+            int nodeIdx = elapsed / GlaucusKinematics.DEATH_NODE_INTERVAL_TICKS;
+            if (nodeIdx >= 0 && nodeIdx < GlaucusKinematics.DEATH_NODE_COUNT
+                    && this.level() instanceof ServerLevel sl) {
+                triggerDeathNodeShatterFx(sl, nodeIdx);
+            }
+        }
+        if (this.deathTime >= GlaucusKinematics.DEATH_TOTAL_TICKS
+                && !this.level().isClientSide()
+                && !this.isRemoved()) {
+            this.remove(Entity.RemovalReason.KILLED);
+        }
+    }
+
+    private void triggerDeathNodeShatterFx(ServerLevel sl, int nodeIdx) {
+        GlaucusKinematics.NodePose pose = nodeIdx == 0 ? this.headPose : this.segments[nodeIdx - 1];
+        float scale = nodeIdx == 0
+                ? GlaucusKinematics.HEAD_SCALE
+                : GlaucusKinematics.segmentRelScale(nodeIdx - 1);
+        double spread = Math.max(0.30D, 0.72D * scale * GlaucusKinematics.WORLD_SCALE);
+        int flameCount = nodeIdx == 0 ? 18 : Math.max(4, Math.round(10.0F * scale));
+        int sparkCount = nodeIdx == 0 ? 22 : Math.max(5, Math.round(12.0F * scale));
+
+        sl.sendParticles(ParticleTypes.SOUL_FIRE_FLAME, pose.x, pose.y, pose.z,
+                flameCount, spread, spread, spread, 0.14D);
+        sl.sendParticles(ParticleTypes.ELECTRIC_SPARK, pose.x, pose.y, pose.z,
+                sparkCount, spread * 1.15D, spread * 1.15D, spread * 1.15D, 0.18D);
+        sl.sendParticles(ParticleTypes.END_ROD, pose.x, pose.y, pose.z,
+                Math.max(2, flameCount / 3), spread * 0.8D, spread * 0.8D, spread * 0.8D, 0.08D);
+
+        if (nodeIdx == 0 || nodeIdx == GlaucusKinematics.DEATH_NODE_COUNT - 1) {
+            sl.sendParticles(ParticleTypes.SONIC_BOOM, pose.x, pose.y, pose.z, 1, 0, 0, 0, 0);
+        }
+
+        // 前/后悬浮鳍所在体节碎裂时，同步在左右两侧鳍盘位置爆发晶刃碎屑
+        int segIdx = nodeIdx - 1;
+        if (segIdx == GlaucusFinLayout.FORE.segment() || segIdx == GlaucusFinLayout.HIND.segment()) {
+            boolean isHind = segIdx == GlaucusFinLayout.HIND.segment();
+            GlaucusFinLayout fin = isHind ? GlaucusFinLayout.HIND : GlaucusFinLayout.FORE;
+            for (GlaucusFinLayout.FinContact c : fin.contactsAt(pose, getFinPosture(isHind, 1.0F))) {
+                Vec3 center = c.center();
+                sl.sendParticles(ParticleTypes.SOUL_FIRE_FLAME, center.x, center.y, center.z,
+                        14, 1.1D, 0.7D, 1.1D, 0.15D);
+                sl.sendParticles(ParticleTypes.ELECTRIC_SPARK, center.x, center.y, center.z,
+                        18, 1.4D, 0.8D, 1.4D, 0.22D);
+            }
+        }
+
+        // 从头部低沉到尾尖清脆递增的晶甲碎裂音效
+        float t = nodeIdx / (float) (GlaucusKinematics.DEATH_NODE_COUNT - 1);
+        float pitch = Mth.lerp(t, 0.74F, 1.38F);
+        float vol = nodeIdx == 0 ? 1.35F : Mth.lerp(t, 1.05F, 0.72F);
+        sl.playSound(null, pose.x, pose.y, pose.z,
+                ModSounds.CONSTRUCT_DEATH.get(), SoundSource.HOSTILE, vol, pitch);
+        sl.playSound(null, pose.x, pose.y, pose.z,
+                SoundEvents.AMETHYST_BLOCK_BREAK, SoundSource.HOSTILE, vol * 0.9F, pitch * 1.08F);
+    }
+
+    @Override
+    protected SoundEvent getAmbientSound() {
+        return SoundEvents.BEACON_AMBIENT;
+    }
+
+    @Override
+    protected SoundEvent getHurtSound(DamageSource source) {
+        return SoundEvents.AMETHYST_BLOCK_BREAK;
+    }
+
+    @Override
+    protected SoundEvent getDeathSound() {
+        return SoundEvents.BEACON_DEACTIVATE;
+    }
+
+    @Override
+    protected float getSoundVolume() {
+        return 1.35F;
+    }
+
+    @Override
+    public void addAdditionalSaveData(CompoundTag tag) {
+        super.addAdditionalSaveData(tag);
+        tag.putInt("GlaucusPhase", getPhase());
+        tag.putInt("GlaucusPhaseTicks", this.phaseTicks);
+        tag.putInt("OrbitDir", this.orbitDirection);
+        if (this.homeAnchorSet) {
+            tag.putDouble("HomeX", this.homeAnchor.x);
+            tag.putDouble("HomeY", this.homeAnchor.y);
+            tag.putDouble("HomeZ", this.homeAnchor.z);
+        }
+        if (this.activeChargingMaelstromUuid != null) {
+            tag.putUUID("ChargingMaelstrom", this.activeChargingMaelstromUuid);
+        }
+    }
+
+    @Override
+    public void readAdditionalSaveData(CompoundTag tag) {
+        super.readAdditionalSaveData(tag);
+        if (tag.contains("GlaucusPhase")) {
+            int savedPhase = tag.getInt("GlaucusPhase");
+            if (savedPhase != PHASE_ENTRANCE && (savedPhase < PHASE_IDLE || savedPhase >= COMBAT_PHASE_COUNT)) {
+                savedPhase = PHASE_IDLE;
+            }
+            this.entityData.set(DATA_PHASE, savedPhase);
+        }
+        if (tag.contains("GlaucusPhaseTicks")) {
+            this.phaseTicks = Math.max(0, tag.getInt("GlaucusPhaseTicks"));
+            this.entityData.set(DATA_PHASE_TICKS, this.phaseTicks);
+        }
+        if (tag.contains("OrbitDir")) {
+            this.orbitDirection = tag.getInt("OrbitDir") >= 0 ? 1 : -1;
+        }
+        if (tag.contains("HomeX")) {
+            this.homeAnchor = new Vec3(tag.getDouble("HomeX"), tag.getDouble("HomeY"), tag.getDouble("HomeZ"));
+            this.homeAnchorSet = true;
+        }
+        this.activeChargingMaelstromUuid = tag.hasUUID("ChargingMaelstrom") ? tag.getUUID("ChargingMaelstrom") : null;
+        if (this.hasCustomName()) {
+            this.bossEvent.setName(this.getDisplayName());
+        }
+    }
+}

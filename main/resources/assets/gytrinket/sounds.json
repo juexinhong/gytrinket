@@ -55,5 +55,13 @@
         "volume": 0.5
       }
     ]
+  },
+  "construct_death": {
+    "subtitle": "subtitles.gytrinket.construct_death",
+    "sounds": [
+      { "name": "gytrinket:construct/construct_death_1", "volume": 0.65 },
+      { "name": "gytrinket:construct/construct_death_2", "volume": 0.65 },
+      { "name": "gytrinket:construct/construct_death_3", "volume": 0.65 }
+    ]
   }
 }

@@ -1,5 +1,6 @@
 package com.gy_mod.gy_trinket.client.attack_mode.charged_attack;
 
+import com.gy_mod.gy_trinket.core.attack_mode.charged_attack.ChargedAttackManager;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
@@ -63,7 +64,7 @@ public class ChargedAttackHudRenderer {
         double diff = targetValue - displayChargeValue;
         if (Math.abs(diff) > LERP_THRESHOLD) {
             displayChargeValue += diff * LERP_SPEED;
-            if (Math.abs(targetValue - displayChargeValue) < 0.1) {
+            if (Math.abs(targetValue - displayChargeValue) < 0.02) {
                 displayChargeValue = targetValue;
             }
         } else {
@@ -86,7 +87,7 @@ public class ChargedAttackHudRenderer {
         }
 
         Font font = minecraft.font;
-        String chargeText = String.format("%.1f", displayChargeValue);
+        String chargeText = String.format("%.2f", displayChargeValue);
 
         // 服务端计算的充能影响下的攻击伤害
         String damageText = String.format("%.1f", displayChargedDamage);
@@ -115,11 +116,11 @@ public class ChargedAttackHudRenderer {
     }
 
     /**
-     * 根据充能值获取颜色
+     * 根据充能值获取颜色（按新星漂移软拐点 2.5 归一化）
      * 低充能：黄色，中等：橙色，高充能：红色
      */
     private int getChargeColor(double value) {
-        float ratio = (float) Math.min(value / 50.0, 1.0);
+        float ratio = (float) Math.min(value / ChargedAttackManager.ND_CHARGE_SOFT_CAP, 1.0);
         int r = 255;
         int g = (int) (255 * (1.0f - ratio * 0.7f));
         int b = (int) (50 * (1.0f - ratio));

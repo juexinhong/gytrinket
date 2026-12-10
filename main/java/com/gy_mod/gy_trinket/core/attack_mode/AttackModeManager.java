@@ -1,116 +1,69 @@
 package com.gy_mod.gy_trinket.core.attack_mode;
 
+import com.gy_mod.gy_trinket.compat.TaczCombat;
 import com.gy_mod.gy_trinket.core.attack_mode.assault.AssaultManager;
 import com.gy_mod.gy_trinket.core.attack_mode.burst_fire.BurstFireManager;
 import com.gy_mod.gy_trinket.core.attack_mode.burst_fire.ProjectileBurstManager;
-import com.gy_mod.gy_trinket.core.attack_mode.charged_attack.ChargedAttackDamageTracker;
 import com.gy_mod.gy_trinket.core.attack_mode.charged_attack.ChargedAttackManager;
+import com.gy_mod.gy_trinket.core.attack_mode.charged_attack.ChargedAttackSweepHandler;
 import com.gy_mod.gy_trinket.core.attack_mode.electric_discharge.ElectricDischargeManager;
 import com.gy_mod.gy_trinket.gytrinket;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.world.entity.LivingEntity;
-import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.player.Player;
-import net.minecraftforge.event.TickEvent;
-import net.minecraftforge.event.entity.player.AttackEntityEvent;
-import net.minecraftforge.event.entity.player.PlayerEvent;
 import net.minecraftforge.eventbus.api.EventPriority;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
+import net.minecraftforge.event.entity.player.AttackEntityEvent;
+import net.minecraftforge.event.entity.player.PlayerEvent;
+import net.minecraftforge.event.TickEvent;
 
+import java.util.HashMap;
 import java.util.Map;
-import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
-/**
- * 攻击模式管理器 - 策略模式
- * <p>
- * 根据启用的攻击模式组合选择对应的攻击行为策略。
- * 严格规定什么时候使用什么攻击行为，避免各系统自行判定导致冲突。
- * <p>
- * 组合策略：
- * <ul>
- *   <li>点射：点射</li>
- *   <li>强袭：强袭</li>
- *   <li>充能：充能</li>
- *   <li>点射+强袭：强袭攻击后触发点射。点射冷却期间不触发强袭（冷却中攻击本身被禁用）；
- *       点射循环进行中强袭攻击可叠加新循环。点射自动攻击段触发强袭效果。</li>
- *   <li>点射+充能：充能攻击后触发一次点射（点射不会自主触发）。</li>
- *   <li>强袭+充能：充能期间以攻击速度频率触发强袭效果。</li>
- *   <li>点射+充能+强袭：充能期间以攻击速度频率触发强袭效果。充能攻击后触发一次点射（点射不会自主触发）。</li>
- * </ul>
- */
+/** 协调服务端攻击锁、装备组合与强袭、电能释放的联动时序。 */
 @Mod.EventBusSubscriber(modid = gytrinket.MODID)
-public class AttackModeManager {
-
-    /** 攻击模式组合枚举 */
+public final class AttackModeManager {
     public enum AttackModeCombo {
-        NONE,                   // 无攻击模式
-        ONLY_BURST,             // 仅点射
-        ONLY_ASSAULT,           // 仅强袭
-        ONLY_CHARGED,           // 仅充能
-        BURST_ASSAULT,          // 点射+强袭
-        BURST_CHARGED,          // 点射+充能
-        ASSAULT_CHARGED,        // 强袭+充能
-        BURST_ASSAULT_CHARGED   // 点射+充能+强袭
+        NONE,
+        ONLY_BURST,
+        ONLY_ASSAULT,
+        ONLY_CHARGED,
+        BURST_ASSAULT,
+        BURST_CHARGED,
+        ASSAULT_CHARGED,
+        BURST_ASSAULT_CHARGED
     }
 
-    /** 每个玩家的攻击模式数据 */
+    public record PlayerAttackModes(boolean hasBurstFire, boolean hasAssault,
+                                    boolean hasChargedAttack, boolean hasElectricDischarge) {}
+
+    private static final PlayerAttackModes NO_MODES = new PlayerAttackModes(false, false, false, false);
     private static final Map<UUID, PlayerAttackModes> PLAYER_MODES = new ConcurrentHashMap<>();
-
-    /** 充能期间强袭触发冷却 */
-    private static final Map<UUID, Integer> CHARGE_ASSAULT_COOLDOWN = new ConcurrentHashMap<>();
-
-    /** 标记充能释放后需要触发点射 */
-    private static final Map<UUID, Boolean> PENDING_BURST_FROM_CHARGED = new ConcurrentHashMap<>();
-
-    /** 记录本tick已触发电能释放的玩家（避免重复触发） */
-    private static final Set<UUID> ELECTRIC_TRIGGERED_THIS_TICK = new java.util.concurrent.CopyOnWriteArraySet<>();
-
-    /** 记录本tick玩家是否进行了正常攻击（用于挥空检测） */
-    private static final Set<UUID> PLAYER_ATTACKED_THIS_TICK = new java.util.concurrent.CopyOnWriteArraySet<>();
-
-    /** 记录上一tick玩家的攻击强度（用于检测挥空攻击） */
-    private static final Map<UUID, Float> PREVIOUS_ATTACK_STRENGTH = new ConcurrentHashMap<>();
+    // 攻击事件和玩家 tick 只在服务端线程访问。
+    private static final Map<UUID, AttackActivity> ATTACK_ACTIVITY = new HashMap<>();
 
     private AttackModeManager() {}
 
-    // ===== 攻击模式数据 =====
-
-    public static class PlayerAttackModes {
-        public boolean hasBurstFire;
-        public boolean hasAssault;
-        public boolean hasChargedAttack;
-        public boolean hasElectricDischarge;
-    }
-
     public static PlayerAttackModes getPlayerModes(UUID uuid) {
-        PlayerAttackModes modes = PLAYER_MODES.get(uuid);
-        return modes != null ? modes : new PlayerAttackModes();
+        return PLAYER_MODES.getOrDefault(uuid, NO_MODES);
     }
 
     public static void updatePlayerModes(UUID uuid, boolean hasBurst, boolean hasAssault, boolean hasCharged, boolean hasElectric) {
-        PlayerAttackModes modes = PLAYER_MODES.computeIfAbsent(uuid, k -> new PlayerAttackModes());
-        modes.hasBurstFire = hasBurst;
-        modes.hasAssault = hasAssault;
-        modes.hasChargedAttack = hasCharged;
-        modes.hasElectricDischarge = hasElectric;
+        var modes = new PlayerAttackModes(hasBurst, hasAssault, hasCharged, hasElectric);
+        if (modes.equals(NO_MODES)) {
+            PLAYER_MODES.remove(uuid);
+        } else {
+            PLAYER_MODES.put(uuid, modes);
+        }
     }
 
-    // ===== 组合计算 =====
-
-    /**
-     * 根据玩家当前启用的攻击模式计算组合
-     */
     public static AttackModeCombo getCombo(UUID uuid) {
         PlayerAttackModes modes = getPlayerModes(uuid);
-        return computeCombo(modes.hasBurstFire, modes.hasAssault, modes.hasChargedAttack);
+        return computeCombo(modes.hasBurstFire(), modes.hasAssault(), modes.hasChargedAttack());
     }
 
-    /**
-     * 根据启用的攻击模式计算组合
-     */
     public static AttackModeCombo computeCombo(boolean hasBurst, boolean hasAssault, boolean hasCharged) {
         if (hasBurst && hasAssault && hasCharged) return AttackModeCombo.BURST_ASSAULT_CHARGED;
         if (hasBurst && hasAssault) return AttackModeCombo.BURST_ASSAULT;
@@ -122,316 +75,195 @@ public class AttackModeManager {
         return AttackModeCombo.NONE;
     }
 
-    // ===== 策略查询方法 =====
-
-    /**
-     * 点射是否可以由玩家正常攻击自主触发。
-     * 在有充能攻击的组合中，点射不会自主触发，只能由充能释放后触发。
-     */
-    public static boolean canBurstFireTriggerFromNormalAttack(UUID uuid) {
-        AttackModeCombo combo = getCombo(uuid);
+    public static boolean canBurstFireTriggerFromNormalAttack(AttackModeCombo combo) {
         return combo == AttackModeCombo.ONLY_BURST || combo == AttackModeCombo.BURST_ASSAULT;
     }
 
-    /**
-     * 点射是否可以由充能释放后触发
-     */
     public static boolean canBurstFireTriggerFromChargedRelease(AttackModeCombo combo) {
         return combo == AttackModeCombo.BURST_CHARGED || combo == AttackModeCombo.BURST_ASSAULT_CHARGED;
     }
 
-    /**
-     * 点射自动攻击是否触发强袭效果。
-     * 仅在点射+强袭组合中，点射自动攻击触发强袭。
-     */
-    public static boolean doesBurstFireAutoAttackTriggerAssault(AttackModeCombo combo) {
-        return combo == AttackModeCombo.BURST_ASSAULT;
-    }
-
-    /**
-     * 强袭攻击是否触发点射。
-     * 仅在点射+强袭组合中，强袭攻击触发点射。
-     */
-    public static boolean doesAssaultAttackTriggerBurstFire(AttackModeCombo combo) {
-        return combo == AttackModeCombo.BURST_ASSAULT;
-    }
-
-    /**
-     * 充能期间是否以攻击速度频率触发强袭效果
-     */
-    public static boolean doesAssaultTriggerDuringCharging(AttackModeCombo combo) {
-        return combo == AttackModeCombo.ASSAULT_CHARGED || combo == AttackModeCombo.BURST_ASSAULT_CHARGED;
-    }
-
-    /**
-     * 点射进行中或冷却期间，是否禁止开始充能（近战点射与弹射物点射均适用）：
-     * 近战点射检查点射进行中/连击冷却状态；
-     * 弹射物点射的复制期与攻击冷却全程挂物品冷却，按冷却物品查询
-     */
     public static boolean isChargingDisabledDuringBurstFire(Player player) {
         return BurstFireManager.isInBurstFireState(player)
-            || BurstFireManager.isInComboCooldown(player.getUUID())
-            || ProjectileBurstManager.isInProjectileBurstCooldown(player);
+                || BurstFireManager.isInComboCooldown(player.getUUID())
+                || ProjectileBurstManager.isInProjectileBurstCooldown(player);
     }
 
-    // ===== 充能释放后点射触发 =====
-
-    /** 充能释放后是否需要触发点射 */
-    public static boolean hasPendingBurstFromCharged(UUID uuid) {
-        return PENDING_BURST_FROM_CHARGED.getOrDefault(uuid, false);
-    }
-
-    /** 消费充能释放后的点射触发标记 */
-    public static boolean consumePendingBurstFromCharged(UUID uuid) {
-        Boolean flag = PENDING_BURST_FROM_CHARGED.remove(uuid);
-        return flag != null && flag;
-    }
-
-    // ===== 回调方法 =====
-
-    /**
-     * 点射自动攻击命中后调用。
-     * 根据策略决定是否触发强袭和电能释放。
-     */
-    public static void onBurstFireAutoAttack(ServerPlayer player, LivingEntity target) {
+    /** 近战点射开始时一次性支付该轮强袭自伤。 */
+    public static void onMeleeBurstStarted(ServerPlayer player, int totalCycleTicks) {
         UUID uuid = player.getUUID();
-        AttackModeCombo combo = getCombo(uuid);
-
-        // 点射+强袭：点射自动攻击触发强袭
-        if (doesBurstFireAutoAttackTriggerAssault(combo)) {
-            AssaultManager.triggerAssault(player);
+        if (getCombo(uuid) == AttackModeCombo.BURST_ASSAULT) {
+            getActivity(uuid).assaultAttack = true;
+            AssaultManager.packageBurstSelfDamage(player, totalCycleTicks);
         }
+    }
 
-        // 电能释放：自动攻击也能触发
-        PlayerAttackModes modes = getPlayerModes(uuid);
-        if (modes.hasElectricDischarge) {
+    /** 自动段在各自的执行入口结束后回调一次。 */
+    public static void onBurstFireAutoAttack(ServerPlayer player) {
+        UUID uuid = player.getUUID();
+        if (getCombo(uuid) == AttackModeCombo.BURST_ASSAULT) {
+            AssaultManager.activateAssault(player);
+        }
+        if (getPlayerModes(uuid).hasElectricDischarge()) {
+            AttackActivity activity = getActivity(uuid);
+            activity.attacked = true;
+            activity.electricDischarged = true;
             ElectricDischargeManager.releaseElectric(player);
         }
     }
 
-    // ===== 事件处理 =====
-
-    /**
-     * 攻击事件处理 - HIGHEST优先级
-     * <p>
-     * 充能期间的攻击输入已由客户端从根源阻止，服务端不再禁用攻击逻辑。
-     * 此处仅处理充能释放攻击（chargeValue > 0）的特效触发（电能释放、充能后点射标记）。
-     * 未在充能中时，正常攻击允许通过（包括强袭攻击触发的点射联动）。
-     * 充能的启动由客户端 ChargedAttackMessage(0) 直接触发，不依赖攻击事件。
-     */
     @SubscribeEvent(priority = EventPriority.HIGHEST)
-    public static void onPlayerAttack(AttackEntityEvent event) {
-        if (!(event.getEntity() instanceof ServerPlayer player)) {
-            return;
-        }
-
-        UUID uuid = player.getUUID();
-
-        // 攻击锁定：仅取消对 LivingEntity 的攻击，非 LivingEntity（船、矿车等）允许通过
-        if (PlayerAttackLockManager.isLocked(uuid)) {
-            if (event.getTarget() instanceof LivingEntity) {
-                event.setCanceled(true);
-                return;
-            }
-            // 非生命实体攻击放行，但特殊攻击模式不触发
-            return;
-        }
-        PlayerAttackModes modes = getPlayerModes(uuid);
-        AttackModeCombo combo = getCombo(uuid);
-
-        // 标记本tick玩家进行了攻击（用于挥空检测）
-        PLAYER_ATTACKED_THIS_TICK.add(uuid);
-
-        // ===== 充能释放攻击的特效触发 =====
-        // 客户端 InteractionKeyMappingTriggered 已从根源上阻止充能期间的攻击输入，
-        // 服务端不再需要禁用攻击逻辑。此处仅处理充能释放攻击（chargeValue > 0）的特效触发。
-        double chargeValue = ChargedAttackDamageTracker.getChargeValue(uuid);
-        if (modes.hasChargedAttack && chargeValue > 0) {
-            // 充能释放攻击：触发电能释放
-            triggerElectricDischarge(player);
-            // 点射+充能 / 三合一：充能释放后触发点射
-            if (canBurstFireTriggerFromChargedRelease(combo)) {
-                PENDING_BURST_FROM_CHARGED.put(uuid, true);
-            }
-            return;
-        }
-
-        // ===== 无充能攻击的普通流程 =====
-
-        // 电能释放：正常攻击打到目标时触发
-        triggerElectricDischarge(player);
-
-        // 点射+强袭：强袭攻击后触发点射。
-        // 冷却中不触发（预支的攻击时间尚未付清）；点射循环进行中允许叠加新循环。
-        // 自动攻击段的伤害不进入此处（isAutoAttacking 拦截）——强袭由 onBurstFireAutoAttack 统一触发，
-        // 避免同一攻击事件双重触发强袭/点射，也避免自动攻击段自我繁殖新循环
-        if (doesAssaultAttackTriggerBurstFire(combo) && AttackStateManager.isPlayerHeld(player)
-                && !BurstFireManager.isAutoAttacking(uuid)
-                && !BurstFireManager.isInComboCooldown(uuid)) {
-            if (event.getTarget() instanceof LivingEntity target) {
-                AssaultManager.triggerAssault(player);
-                BurstFireManager.startBurstFromAssault(player, target);
-            }
+    public static void onAttackLock(AttackEntityEvent event) {
+        if (event.getEntity() instanceof ServerPlayer player && PlayerAttackLockManager.isLocked(player)
+                && ChargedAttackSweepHandler.livingTarget(event.getTarget()) != null) {
+            event.setCanceled(true);
         }
     }
 
-    /**
-     * 玩家攻击时触发电能释放（由 ChargedAttackDamageHandler 和挥空检测调用）。
-     */
+    @SubscribeEvent(priority = EventPriority.LOWEST)
+    public static void onAttackAccepted(AttackEntityEvent event) {
+        if (!(event.getEntity() instanceof ServerPlayer player)
+                || PlayerAttackLockManager.isLocked(player)
+                || BurstFireManager.isAutoAttacking(player.getUUID())) {
+            return;
+        }
+        UUID uuid = player.getUUID();
+        if (getPlayerModes(uuid).hasElectricDischarge()) {
+            getActivity(uuid).attacked = true;
+            triggerElectricDischarge(player);
+        }
+        AttackModeCombo combo = getCombo(uuid);
+        if ((combo == AttackModeCombo.ONLY_ASSAULT || combo == AttackModeCombo.BURST_ASSAULT)
+                && AttackStateManager.isPlayerHeld(player)
+                && ChargedAttackSweepHandler.livingTarget(event.getTarget()) != null) {
+            getActivity(uuid).assaultAttack = true;
+            AssaultManager.activateAssault(player);
+        }
+    }
+
+    /** 主动攻击、横扫和挥空共用单刻电能释放记录。 */
     public static void triggerElectricDischarge(ServerPlayer player) {
         UUID uuid = player.getUUID();
-        PlayerAttackModes modes = getPlayerModes(uuid);
-
-        if (modes.hasElectricDischarge && !ELECTRIC_TRIGGERED_THIS_TICK.contains(uuid)) {
+        if (!getPlayerModes(uuid).hasElectricDischarge()) {
+            return;
+        }
+        AttackActivity activity = getActivity(uuid);
+        if (!activity.electricDischarged) {
+            activity.electricDischarged = true;
             ElectricDischargeManager.releaseElectric(player);
-            ELECTRIC_TRIGGERED_THIS_TICK.add(uuid);
         }
     }
 
-    // ===== Tick处理 =====
-
-    @SubscribeEvent
-    public static void onPlayerTick(TickEvent.PlayerTickEvent event) {
-        if (event.phase != TickEvent.Phase.END) {
-            return;
-        }
-
+    // 先投影强袭攻速，正常优先级的充能 tick 随后读取该攻速。
+    @SubscribeEvent(priority = EventPriority.HIGH)
+    public static void onAssaultTick(TickEvent.PlayerTickEvent event) {
+        if (event.phase != TickEvent.Phase.END) return;
         if (!(event.player instanceof ServerPlayer player)) {
             return;
         }
-
         UUID uuid = player.getUUID();
-
-        // ===== 攻击锁定：取消进行中的特殊攻击模式 =====
         if (PlayerAttackLockManager.isLocked(uuid)) {
-            PlayerAttackLockManager.cancelActiveModes(uuid);
-            // 跳过所有特殊攻击模式逻辑
-            PLAYER_ATTACKED_THIS_TICK.remove(uuid);
-            ELECTRIC_TRIGGERED_THIS_TICK.remove(uuid);
+            PlayerAttackLockManager.cancelActiveModes(player);
+            ATTACK_ACTIVITY.remove(uuid);
+            return;
+        }
+        if (player.isAlive() && getPlayerModes(uuid).hasAssault()) {
+            AttackActivity activity = ATTACK_ACTIVITY.get(uuid);
+            tickAssault(player, getCombo(uuid), activity != null && activity.assaultAttack);
+        }
+    }
+
+    @SubscribeEvent(priority = EventPriority.LOWEST)
+    public static void onAttackTickFinished(TickEvent.PlayerTickEvent event) {
+        if (event.phase != TickEvent.Phase.END) return;
+        if (!(event.player instanceof ServerPlayer player) || PlayerAttackLockManager.isLocked(player)) {
+            return;
+        }
+        UUID uuid = player.getUUID();
+        if (!player.isAlive() || !getPlayerModes(uuid).hasElectricDischarge()) {
+            ATTACK_ACTIVITY.remove(uuid);
             return;
         }
 
-        PlayerAttackModes modes = getPlayerModes(uuid);
-        AttackModeCombo combo = getCombo(uuid);
-
-        // ===== 强袭按住维持逻辑 =====
-        if (modes.hasAssault) {
-            handleAssaultHoldLogic(player, combo);
+        AttackActivity activity = getActivity(uuid);
+        float strength = player.getAttackStrengthScale(0.0F);
+        if (!activity.attacked && activity.previousStrength >= 0.9F && strength < activity.previousStrength) {
+            triggerElectricDischarge(player);
         }
-
-        // ===== 充能期间强袭触发逻辑 =====
-        if (doesAssaultTriggerDuringCharging(combo) && ChargedAttackManager.isCharging(player)) {
-            handleChargedAssaultTrigger(player);
-        }
-
-        // ===== 电能释放挥空检测 =====
-        if (modes.hasElectricDischarge) {
-            handleSwingDetection(player);
-        }
-
-        // ===== 清理本tick的临时数据 =====
-        PLAYER_ATTACKED_THIS_TICK.remove(uuid);
-        ELECTRIC_TRIGGERED_THIS_TICK.remove(uuid);
+        activity.previousStrength = strength;
+        activity.attacked = false;
+        activity.assaultAttack = false;
+        activity.electricDischarged = false;
     }
 
-    /**
-     * 处理强袭按住维持逻辑。
-     * 按住左键时强袭叠层维持，松开时根据组合策略决定是否取消。
-     */
-    private static void handleAssaultHoldLogic(ServerPlayer player, AttackModeCombo combo) {
+    private static void tickAssault(ServerPlayer player, AttackModeCombo combo, boolean attackedThisTick) {
         UUID uuid = player.getUUID();
-        boolean isHolding = AttackStateManager.isPlayerHeld(player);
-        boolean isBurstFiring = BurstFireManager.isInBurstFireState(player);
-        boolean isCharging = ChargedAttackManager.isCharging(player);
-        boolean isInCooldown = BurstFireManager.isInComboCooldown(uuid);
+        boolean holdingAttack = AttackStateManager.isPlayerHeld(player);
+        boolean firingBurst = BurstFireManager.isInBurstFireState(player);
+        boolean hasGunCopies = ProjectileBurstManager.hasActiveTaczCopies(player);
+        boolean holdingGun = holdingAttack && TaczCombat.isGun(player.getMainHandItem());
+        boolean gunCycle = hasGunCopies || holdingGun;
 
-        if (!isHolding) {
-            boolean shouldMaintain = false;
-
-            // 点射+强袭：点射期间和冷却期间维持强袭
-            if (combo == AttackModeCombo.BURST_ASSAULT && (isBurstFiring || isInCooldown)) {
-                shouldMaintain = true;
-            }
-
-            // 含充能的组合：充能期间维持强袭
-            if (doesAssaultTriggerDuringCharging(combo) && isCharging) {
-                shouldMaintain = true;
-            }
-
-            // 三合一：点射期间也维持强袭（充能释放后触发的点射）
-            if (combo == AttackModeCombo.BURST_ASSAULT_CHARGED && isBurstFiring) {
-                shouldMaintain = true;
-            }
-
-            if (!shouldMaintain) {
+        if (combo == AttackModeCombo.ASSAULT_CHARGED || combo == AttackModeCombo.BURST_ASSAULT_CHARGED) {
+            if (ChargedAttackManager.isChargingWithHeldInput(player)) {
+                if (player.getAttackStrengthScale(0.0F) >= 1.0F) {
+                    AssaultManager.activateAssault(player);
+                    AssaultManager.tickAssault(player);
+                }
+            } else if (gunCycle && AssaultManager.isActive(player)) {
+                AssaultManager.tickAssault(player);
+            } else {
                 AssaultManager.clearAssault(uuid);
             }
-        }
-    }
-
-    /**
-     * 处理充能期间强袭触发。
-     * 按照玩家当前攻击速度频率触发强袭。
-     */
-    private static void handleChargedAssaultTrigger(ServerPlayer player) {
-        // 攻击强度<1时充能暂停，强袭也同步停止
-        if (player.getAttackStrengthScale(0.0F) < 1.0F) {
             return;
         }
 
-        UUID uuid = player.getUUID();
-        int cooldown = CHARGE_ASSAULT_COOLDOWN.getOrDefault(uuid, 0);
+        boolean meleeBurst = combo == AttackModeCombo.BURST_ASSAULT;
+        if (!holdingAttack && !hasGunCopies && !(meleeBurst && firingBurst)) {
+            AssaultManager.clearAssault(uuid);
+            return;
+        }
+        if (!AssaultManager.isActive(player)) {
+            return;
+        }
+        if (gunCycle) {
+            AssaultManager.tickAssault(player);
+            return;
+        }
 
-        if (cooldown > 0) {
-            CHARGE_ASSAULT_COOLDOWN.put(uuid, cooldown - 1);
-        } else {
-            AssaultManager.triggerAssault(player);
-            double baseAttackSpeed = player.getAttributeValue(Attributes.ATTACK_SPEED);
-            CHARGE_ASSAULT_COOLDOWN.put(uuid, (int) Math.max(1, Math.ceil(20.0 / baseAttackSpeed) - 1));
+        boolean vanillaCooldown = player.getAttackStrengthScale(0.0F) < 1.0F;
+        boolean burstCooldown = meleeBurst && (firingBurst || BurstFireManager.isInComboCooldown(uuid));
+        if (attackedThisTick || vanillaCooldown || burstCooldown) {
+            // 近战点射已一次性支付整轮自伤，后续只推进升温。
+            AssaultManager.tickAssault(player, !meleeBurst);
         }
     }
 
-    /**
-     * 检测玩家攻击挥空。
-     * 当玩家攻击强度从高变低（说明执行了攻击动作），但没有通过 AttackEntityEvent 打到目标，
-     * 则判定为挥空，触发电能释放。
-     */
-    private static void handleSwingDetection(ServerPlayer player) {
-        UUID uuid = player.getUUID();
-        float currentStrength = player.getAttackStrengthScale(0.0F);
-        Float previousStrength = PREVIOUS_ATTACK_STRENGTH.get(uuid);
-
-        if (previousStrength != null && previousStrength >= 0.9F && currentStrength < previousStrength) {
-            if (!PLAYER_ATTACKED_THIS_TICK.contains(uuid)) {
-                triggerElectricDischarge(player);
-            }
-        }
-
-        PREVIOUS_ATTACK_STRENGTH.put(uuid, currentStrength);
+    private static AttackActivity getActivity(UUID uuid) {
+        return ATTACK_ACTIVITY.computeIfAbsent(uuid, ignored -> new AttackActivity());
     }
-
-    // ===== 清理 =====
 
     @SubscribeEvent
     public static void onPlayerLoggedOut(PlayerEvent.PlayerLoggedOutEvent event) {
-        if (!(event.getEntity() instanceof ServerPlayer player)) {
-            return;
-        }
-        UUID uuid = player.getUUID();
+        UUID uuid = event.getEntity().getUUID();
         PLAYER_MODES.remove(uuid);
-        CHARGE_ASSAULT_COOLDOWN.remove(uuid);
-        PENDING_BURST_FROM_CHARGED.remove(uuid);
-        ELECTRIC_TRIGGERED_THIS_TICK.remove(uuid);
-        PLAYER_ATTACKED_THIS_TICK.remove(uuid);
-        PREVIOUS_ATTACK_STRENGTH.remove(uuid);
+        ATTACK_ACTIVITY.remove(uuid);
+    }
+
+    @SubscribeEvent
+    public static void onPlayerRespawn(PlayerEvent.PlayerRespawnEvent event) {
+        ATTACK_ACTIVITY.remove(event.getEntity().getUUID());
     }
 
     public static void clearAllData() {
         PLAYER_MODES.clear();
-        CHARGE_ASSAULT_COOLDOWN.clear();
-        PENDING_BURST_FROM_CHARGED.clear();
-        ELECTRIC_TRIGGERED_THIS_TICK.clear();
-        PLAYER_ATTACKED_THIS_TICK.clear();
-        PREVIOUS_ATTACK_STRENGTH.clear();
+        ATTACK_ACTIVITY.clear();
+    }
+
+    private static final class AttackActivity {
+        boolean attacked;
+        boolean assaultAttack;
+        boolean electricDischarged;
+        float previousStrength;
     }
 }

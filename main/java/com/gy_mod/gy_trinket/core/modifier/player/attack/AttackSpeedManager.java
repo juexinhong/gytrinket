@@ -2,6 +2,7 @@ package com.gy_mod.gy_trinket.core.modifier.player.attack;
 
 import com.gy_mod.gy_trinket.core.attribute.AttributeManager;
 import com.gy_mod.gy_trinket.core.modifier.ModifierHelper;
+import com.gy_mod.gy_trinket.core.attack_mode.assault.AssaultManager;
 import com.gy_mod.gy_trinket.event.AttributeDynamicChangeEvent;
 import com.gy_mod.gy_trinket.event.PlayerAttributesCalculatedEvent;
 import com.gy_mod.gy_trinket.gytrinket;
@@ -33,15 +34,13 @@ public class AttackSpeedManager {
     public static final String FLAT_MODIFIER_NAME = ModifierHelper.MOD_PREFIX + "attack_speed_flat";
     public static final UUID FLAT_MODIFIER_UUID = UUID.fromString("c1d2e3f4-a5b6-7890-cdef-012345678912");
 
+    private static final UUID ASSAULT_MODIFIER_ID = UUID.fromString("c1d2e3f4-a5b6-7890-cdef-012345678922");
+
     private static final Map<UUID, Double> PLAYER_ATTACK_SPEED_MAP = new ConcurrentHashMap<>();
 
     @SubscribeEvent
     public static void onAttributesCalculated(PlayerAttributesCalculatedEvent event) {
         UUID playerUUID = event.getPlayerUUID();
-
-        double attackSpeedPercent = AttributeManager.getPlayerAttribute(playerUUID, "attack_speed_percent");
-        double attackSpeedIndependent = AttributeManager.getPlayerAttribute(playerUUID, "attack_speed_independent");
-        double attackSpeedFlat = AttributeManager.getPlayerAttribute(playerUUID, "attack_speed_flat");
 
         ServerPlayer player = event.getPlayer();
         if (player == null) {
@@ -54,26 +53,7 @@ public class AttackSpeedManager {
             return;
         }
 
-        double totalMultiplier = attackSpeedPercent * attackSpeedIndependent;
-
-        AttributeInstance attribute = player.getAttribute(Attributes.ATTACK_SPEED);
-        if (attribute == null) {
-            return;
-        }
-
-        ModifierHelper.removeAllModModifiers(attribute);
-
-        // 加法贡献（充能攻速修正值等）投影
-        if (attackSpeedFlat != 0.0) {
-            attribute.addTransientModifier(new AttributeModifier(FLAT_MODIFIER_UUID, FLAT_MODIFIER_NAME, attackSpeedFlat, AttributeModifier.Operation.ADDITION));
-        }
-
-        if (totalMultiplier != 1.0) {
-            AttributeModifier modifier = new AttributeModifier(MODIFIER_UUID, MODIFIER_NAME, totalMultiplier - 1, AttributeModifier.Operation.MULTIPLY_TOTAL);
-            attribute.addTransientModifier(modifier);
-        }
-
-        PLAYER_ATTACK_SPEED_MAP.put(playerUUID, player.getAttributeValue(Attributes.ATTACK_SPEED));
+        applyAttackSpeedModifiers(player);
     }
 
     @SubscribeEvent
@@ -95,11 +75,18 @@ public class AttackSpeedManager {
             return;
         }
 
+        applyAttackSpeedModifiers(player);
+    }
+
+    private static void applyAttackSpeedModifiers(ServerPlayer player) {
+        UUID playerUUID = player.getUUID();
         double attackSpeedPercent = AttributeManager.getPlayerAttribute(playerUUID, "attack_speed_percent");
-        double attackSpeedIndependent = AttributeManager.getPlayerAttribute(playerUUID, "attack_speed_independent");
         double attackSpeedFlat = AttributeManager.getPlayerAttribute(playerUUID, "attack_speed_flat");
 
-        double totalMultiplier = attackSpeedPercent * attackSpeedIndependent;
+        double assaultMultiplier = AssaultManager.getSpeedMultiplier(player);
+        double speedIndependentWithoutAssault = AttributeManager.getPlayerAttributeExcludingNamespace(
+                playerUUID, "attack_speed_independent", "assault:");
+        double totalMultiplier = attackSpeedPercent * speedIndependentWithoutAssault;
 
         AttributeInstance attribute = player.getAttribute(Attributes.ATTACK_SPEED);
         if (attribute == null) {
@@ -116,6 +103,11 @@ public class AttackSpeedManager {
         if (totalMultiplier != 1.0) {
             AttributeModifier modifier = new AttributeModifier(MODIFIER_UUID, MODIFIER_NAME, totalMultiplier - 1, AttributeModifier.Operation.MULTIPLY_TOTAL);
             attribute.addTransientModifier(modifier);
+        }
+
+        // 强袭单独投影到原版同步属性，让 TaCZ 客户端取得同一个倍率。
+        if (assaultMultiplier != 1.0) {
+            attribute.addTransientModifier(new AttributeModifier(ASSAULT_MODIFIER_ID, ModifierHelper.MOD_PREFIX + "assault_speed", assaultMultiplier - 1.0, AttributeModifier.Operation.MULTIPLY_TOTAL));
         }
 
         PLAYER_ATTACK_SPEED_MAP.put(playerUUID, player.getAttributeValue(Attributes.ATTACK_SPEED));
@@ -143,6 +135,12 @@ public class AttackSpeedManager {
         AttributeInstance attribute = player.getAttribute(Attributes.ATTACK_SPEED);
         ModifierHelper.removeAllModModifiers(attribute);
         PLAYER_ATTACK_SPEED_MAP.remove(player.getUUID());
+    }
+
+    public static double getAssaultMultiplier(Player player) {
+        AttributeInstance attackSpeed = player.getAttribute(Attributes.ATTACK_SPEED);
+        AttributeModifier modifier = attackSpeed == null ? null : attackSpeed.getModifier(ASSAULT_MODIFIER_ID);
+        return modifier == null ? 1.0 : 1.0 + modifier.getAmount();
     }
 
     public static double getPlayerAttackSpeed(UUID playerUUID) {

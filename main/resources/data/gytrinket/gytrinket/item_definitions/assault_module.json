@@ -7,12 +7,16 @@
       ],
       "values": {
         "assault_items": {
-          "attack_speed_per_stack": {
-            "value": 0.1,
+          "speed_scale": {
+            "value": 1.9,
             "stackable": false
           },
-          "self_damage_per_stack": {
-            "value": 0.02,
+          "base_self_damage_per_second": {
+            "value": 0.24,
+            "stackable": false
+          },
+          "burn_ramp_per_frame60": {
+            "value": 1.006,
             "stackable": false
           },
           "overflow_damage_efficiency": {

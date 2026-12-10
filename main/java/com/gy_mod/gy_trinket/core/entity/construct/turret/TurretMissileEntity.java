@@ -5,6 +5,7 @@ import com.gy_mod.gy_trinket.core.entity.construct.HostileTargetManager;
 import com.gy_mod.gy_trinket.core.entity.construct.drone.ModEntities;
 import com.gy_mod.gy_trinket.core.explosion.SimulatedExplosion;
 import com.gy_mod.gy_trinket.core.projectile.MultipartHitScan;
+import com.gytrinket.shared.combat.TurretLineOfSight;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.damagesource.DamageSource;
@@ -149,14 +150,14 @@ public class TurretMissileEntity extends ThrowableItemProjectile {
 
     @Nullable
     private LivingEntity resolveTarget(@Nullable Player ownerPlayer) {
-        if (cachedTarget != null && isValidMissileTarget(cachedTarget, ownerPlayer)) {
+        if (cachedTarget != null && canHomeOn(cachedTarget, ownerPlayer)) {
             return cachedTarget;
         }
         cachedTarget = null;
 
         if (targetUuid != null && this.level() instanceof ServerLevel serverLevel) {
             Entity found = serverLevel.getEntity(targetUuid);
-            if (found instanceof LivingEntity living && isValidMissileTarget(living, ownerPlayer)) {
+            if (found instanceof LivingEntity living && canHomeOn(living, ownerPlayer)) {
                 cachedTarget = living;
                 return living;
             }
@@ -171,11 +172,16 @@ public class TurretMissileEntity extends ThrowableItemProjectile {
         AABB box = this.getBoundingBox().inflate(REACQUIRE_RANGE);
         List<LivingEntity> candidates = this.level().getEntitiesOfClass(
                 LivingEntity.class, box, e -> isValidMissileTarget(e, ownerPlayer));
+        if (ownerPlayer != null) {
+            HostileTargetManager.includeMarkedTargets(this.level(), ownerPlayer.getUUID(), candidates,
+                    target -> isValidMissileTarget(target, ownerPlayer));
+        }
         LivingEntity nearest = null;
-        double bestDistSqr = REACQUIRE_RANGE * REACQUIRE_RANGE;
+        double maxDistSqr = REACQUIRE_RANGE * REACQUIRE_RANGE;
+        double bestDistSqr = Double.POSITIVE_INFINITY;
         for (LivingEntity c : candidates) {
             double d2 = this.distanceToSqr(c);
-            if (d2 < bestDistSqr) {
+            if (d2 < bestDistSqr && (d2 < maxDistSqr || isMarked(c, ownerPlayer)) && canHomeOn(c, ownerPlayer)) {
                 bestDistSqr = d2;
                 nearest = c;
             }
@@ -185,6 +191,26 @@ public class TurretMissileEntity extends ThrowableItemProjectile {
             targetUuid = nearest.getUUID();
         }
         return nearest;
+    }
+
+    private boolean canHomeOn(LivingEntity target, @Nullable Player ownerPlayer) {
+        if (!isValidMissileTarget(target, ownerPlayer)) {
+            return false;
+        }
+        if (isMarked(target, ownerPlayer)) {
+            return true;
+        }
+        if (getOwner() instanceof TurretConstructEntity turret && !turret.isRemoved()) {
+            Vec3 pivot = turret.getMuzzlePivot();
+            Vec3 aim = turret.resolveTargetAimPoint(pivot, target);
+            return aim != null && TurretLineOfSight.canSee(turret, pivot, aim);
+        }
+        Vec3 aim = target.position().add(0.0D, target.getBbHeight() * 0.5D, 0.0D);
+        return TurretLineOfSight.canSee(this, this.position(), aim);
+    }
+
+    private boolean isMarked(LivingEntity target, @Nullable Player ownerPlayer) {
+        return ownerPlayer != null && HostileTargetManager.isMarkedBy(ownerPlayer.getUUID(), target);
     }
 
     private boolean isValidMissileTarget(Entity candidate, @Nullable Player ownerPlayer) {

@@ -20,6 +20,7 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
+import net.minecraftforge.eventbus.api.EventPriority;
 import net.minecraftforge.fml.ModList;
 import org.jetbrains.annotations.Nullable;
 
@@ -79,6 +80,7 @@ public class TaczCompat {
     public static void init() {
         if (isTaczLoaded()) {
             MinecraftForge.EVENT_BUS.register(TaczCompat.class);
+            MinecraftForge.EVENT_BUS.addListener(EventPriority.LOWEST, false, net.minecraftforge.event.entity.EntityJoinLevelEvent.class, TaczCombat.Guns::onBulletSpawn);
         }
     }
 
@@ -106,6 +108,8 @@ public class TaczCompat {
     public static void onGunFire(GunFireEvent event) {
         if (shouldBlockGunAction(event.getShooter(), event.getGunItemStack())) {
             event.setCanceled(true);
+        } else {
+            TaczCombat.Guns.beginShot(event.getShooter(), event.getGunItemStack());
         }
     }
 
@@ -293,7 +297,7 @@ public class TaczCompat {
             return null;
         }
         try {
-            Entity copy = ProjectileSnapshot.copy(original, level);
+            Entity copy = ProjectileSnapshot.capture(original).restore(level);
             return copy instanceof Projectile projectile ? projectile : null;
         } catch (Throwable throwable) {
             gytrinket.LOGGER.warn("[tacz] 反射护盾克隆子弹失败（本次不反弹）", throwable);

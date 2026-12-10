@@ -14,6 +14,7 @@ import com.gy_mod.gy_trinket.gytrinket;
 import com.gy_mod.gy_trinket.network.NetworkHandler;
 import com.gy_mod.gy_trinket.network.packet.ProjectileScaleMessage;
 import com.gy_mod.gy_trinket.storage.PlayerStoreUtils;
+import com.gytrinket.shared.combat.TurretLineOfSight;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraftforge.registries.ForgeRegistries;
 import net.minecraft.server.MinecraftServer;
@@ -38,7 +39,7 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.eventbus.api.EventPriority;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
-import net.minecraftforge.fml.common.Mod.EventBusSubscriber;
+import net.minecraftforge.fml.common.Mod;
 import net.minecraftforge.event.entity.EntityLeaveLevelEvent;
 import net.minecraftforge.event.entity.living.LivingHurtEvent;
 import net.minecraftforge.event.entity.player.PlayerEvent;
@@ -67,7 +68,7 @@ import java.util.concurrent.ConcurrentHashMap;
  * 炮台子弹命中敌方弹射物时：消耗子弹并叠加削减量，按剩余伤害占比实时缩小弹射物渲染尺寸并削减伤害（箭矢直改 {@code baseDamage}，
  * 其余弹射物在 {@link LivingHurtEvent} 通用截减），当预期伤害被削减至 {@code <= 0} 时立即凌空摧毁该敌方弹射物。
  */
-@EventBusSubscriber(modid = gytrinket.MODID)
+@Mod.EventBusSubscriber(modid = gytrinket.MODID)
 public final class TurretCounterArtilleryManager {
 
     public static final String MECHANIC_SET = "turret_counter_artillery_items";
@@ -205,8 +206,9 @@ public final class TurretCounterArtilleryManager {
         if (ReflectShieldType.isReflectedProjectileEntity(projectile)) {
             return false;
         }
-        // 已停在地面/墙上的箭矢不再视为威胁
-        if (projectile instanceof AbstractArrow arrow && arrow.onGround()) {
+        // 箭矢插进方块时会设置 inGround，但通用触地标记仍可能为 false。
+        if (projectile instanceof AbstractArrow arrow
+                && (arrow.onGround() || HostileTargetManager.isArrowGrounded(arrow))) {
             return false;
         }
         if (projectile.getDeltaMovement().lengthSqr() < 1.0E-4D && projectile.tickCount > 5) {
@@ -315,7 +317,7 @@ public final class TurretCounterArtilleryManager {
         if (pivot.distanceToSqr(pos) > priorityRange * priorityRange) {
             return false;
         }
-        if (!TurretAimMath.isWithinPitchLimit(pivot, pos)) {
+        if (!TurretAimMath.isWithinPitchLimit(pivot, pos) || !TurretLineOfSight.canSee(turret, pivot, pos)) {
             return false;
         }
         Vec3 ownerCenter = owner.position().add(0.0D, owner.getBbHeight() * 0.5D, 0.0D);
@@ -359,7 +361,7 @@ public final class TurretCounterArtilleryManager {
             if (distToTurretSqr > priorityRange * priorityRange) {
                 continue;
             }
-            if (!TurretAimMath.isWithinPitchLimit(pivot, pos)) {
+            if (!TurretAimMath.isWithinPitchLimit(pivot, pos) || !TurretLineOfSight.canSee(turret, pivot, pos)) {
                 continue;
             }
             // 判断该弹射物是否正在逼近玩家或炮台（优先拦截来袭威胁，而非已经飞远的流弹）

@@ -1,8 +1,8 @@
 {
     "blend": {
         "func": "add",
-        "srcrgb": "one",
-        "dstrgb": "oneminussrcalpha"
+        "srcrgb": "srcalpha",
+        "dstrgb": "1-srcalpha"
     },
     "vertex": "gytrinket:gytrinket_bullet_trail",
     "fragment": "gytrinket:gytrinket_bullet_trail",

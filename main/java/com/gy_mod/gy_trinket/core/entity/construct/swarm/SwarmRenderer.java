@@ -1,13 +1,15 @@
 package com.gy_mod.gy_trinket.core.entity.construct.swarm;
 
+import com.gy_mod.gy_trinket.core.entity.construct.ConstructAnimationMath;
+import com.gy_mod.gy_trinket.core.entity.construct.client.ConstructAnimRenderer;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.math.Axis;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.entity.EntityRendererProvider;
 import net.minecraft.client.renderer.entity.LivingEntityRenderer;
 import net.minecraft.core.BlockPos;
-import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.util.Mth;
 import net.minecraft.world.level.LightLayer;
 
 /**
@@ -23,31 +25,59 @@ public class SwarmRenderer extends LivingEntityRenderer<SwarmConstructEntity, Sw
     }
 
     @Override
+    public void render(SwarmConstructEntity entity, float entityYaw, float partialTicks,
+                       PoseStack poseStack, MultiBufferSource bufferSource, int packedLight) {
+        if (entity.isDeathAnimating() || entity.isSpawnAnimating()) {
+            poseStack.pushPose();
+            float entityScale = entity.getScale();
+            poseStack.scale(entityScale, entityScale, entityScale);
+            float bodyYaw = Mth.rotLerp(partialTicks, entity.yBodyRotO, entity.yBodyRot);
+            this.setupRotations(entity, poseStack, this.getBob(entity, partialTicks), bodyYaw, partialTicks);
+            poseStack.scale(-1.0F, -1.0F, 1.0F);
+            this.scale(entity, poseStack, partialTicks);
+            poseStack.translate(0.0F, -1.501F, 0.0F);
+
+            if (entity.isDeathAnimating()) {
+                ConstructAnimRenderer.renderShatterDeath(
+                        entity, this.model.getRootPart(), TEXTURE, null, false,
+                        partialTicks, poseStack, bufferSource, packedLight);
+            } else {
+                ConstructAnimRenderer.renderMechanicalSpawn(
+                        entity, this.model.getRootPart(), ConstructAnimationMath.SpawnStyle.SWARM,
+                        TEXTURE, null, false,
+                        partialTicks, poseStack, bufferSource, packedLight);
+            }
+            poseStack.popPose();
+            return;
+        }
+        super.render(entity, entityYaw, partialTicks, poseStack, bufferSource, packedLight);
+    }
+
+    @Override
     public ResourceLocation getTextureLocation(SwarmConstructEntity entity) {
         return TEXTURE;
     }
 
     @Override
+    protected void renderNameTag(SwarmConstructEntity entity, net.minecraft.network.chat.Component displayName,
+                                 PoseStack poseStack, MultiBufferSource bufferSource, int packedLight) {
+        // 不渲染蜂群上方的名牌
+    }
+
+    @Override
     protected void setupRotations(SwarmConstructEntity entity, PoseStack poseStack, float ageInTicks,
-                                  float rotationYaw, float partialTick) {
+                                  float rotationYaw, float partialTicks) {
         poseStack.translate(0.0D, 0.1D, 0.0D);
         poseStack.mulPose(Axis.YP.rotationDegrees(180.0F - rotationYaw));
-        float pitch = net.minecraft.util.Mth.lerp(partialTick, entity.getVisualPitchO(), entity.getVisualPitch());
+        float pitch = net.minecraft.util.Mth.lerp(partialTicks, entity.getVisualPitchO(), entity.getVisualPitch());
         poseStack.mulPose(Axis.XP.rotationDegrees(-pitch));
     }
 
     @Override
     protected void scale(SwarmConstructEntity entity, PoseStack poseStack, float partialTickTime) {
         // 原 GeckoLib 渲染器 withScale(0.6)。
-        // 1.20.1 的 LivingEntityRenderer 不会自动应用实体大小倍率，这里手动乘上。
-        float scale = 0.6F * (float) entity.getSizeMultiplier();
-        poseStack.scale(scale, scale, scale);
-    }
-
-    @Override
-    protected void renderNameTag(SwarmConstructEntity entity, Component displayName, PoseStack poseStack,
-                                 MultiBufferSource bufferSource, int packedLight) {
-        // 不渲染蜂群上方的名牌
+        // 实体大小倍率由 getScale() 提供，LivingEntityRenderer 已先应用一次。
+        poseStack.scale(0.6F, 0.6F, 0.6F);
     }
 
     @Override

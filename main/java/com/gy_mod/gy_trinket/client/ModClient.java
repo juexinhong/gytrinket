@@ -1,5 +1,14 @@
 package com.gy_mod.gy_trinket.client;
 
+import com.gy_mod.gy_trinket.core.entity.boss.glaucus.GlaucusBossBarHudEvent;
+import com.gy_mod.gy_trinket.core.entity.boss.glaucus.GlaucusBossRenderer;
+import com.gy_mod.gy_trinket.core.entity.boss.glaucus.GlaucusFinEntityModel;
+import com.gy_mod.gy_trinket.core.entity.boss.glaucus.GlaucusFingerEntityModel;
+import com.gy_mod.gy_trinket.core.entity.boss.glaucus.GlaucusHeadEntityModel;
+import com.gy_mod.gy_trinket.core.entity.boss.glaucus.GlaucusMaelstromRenderer;
+import com.gy_mod.gy_trinket.core.entity.boss.glaucus.GlaucusProjectileRenderer;
+import com.gy_mod.gy_trinket.core.entity.boss.glaucus.GlaucusSegmentEntityModel;
+import com.gy_mod.gy_trinket.core.entity.boss.glaucus.GlaucusVenomSpitRenderer;
 import com.gy_mod.gy_trinket.blocks.ModBlockEntities;
 import com.gy_mod.gy_trinket.core.attack_mode.electric_discharge.client.LightningRenderManager;
 import com.gy_mod.gy_trinket.client.effect.particle.ShieldParticleRenderEvent;
@@ -64,6 +73,7 @@ public class ModClient {
                     com.gy_mod.gy_trinket.items.ModMenus.LIGHT_POINT_CORE.get(), com.gy_mod.gy_trinket.client.screen.LightPointCoreScreen::new);
         });
 
+        MinecraftForge.EVENT_BUS.addListener(GlaucusBossBarHudEvent::onCustomizeBossBar);
         MinecraftForge.EVENT_BUS.addListener(LightningRenderManager::onRenderLevelLast);
         MinecraftForge.EVENT_BUS.addListener(WorldEffectRender::onRenderStage);
         // 孤岛天空补画必须在 AFTER_LEVEL 的护盾粒子/能量波/闪电之前（HIGHEST），
@@ -88,6 +98,24 @@ public class ModClient {
      */
     @SubscribeEvent
     public static void onRegisterShaders(RegisterShadersEvent event) throws java.io.IOException {
+        event.registerShader(
+            new ShaderInstance(
+                event.getResourceProvider(),
+                new ResourceLocation(com.gy_mod.gy_trinket.gytrinket.MODID, "gytrinket_glaucus_maelstrom_vol"),
+                DefaultVertexFormat.POSITION_TEX
+            ),
+            ModShaders::setGlaucusMaelstromVolShader
+        );
+
+        event.registerShader(
+            new ShaderInstance(
+                event.getResourceProvider(),
+                new ResourceLocation(com.gy_mod.gy_trinket.gytrinket.MODID, "gytrinket_glaucus_projectile_vol"),
+                DefaultVertexFormat.POSITION_TEX
+            ),
+            ModShaders::setGlaucusProjectileVolShader
+        );
+
         event.registerShader(new ShaderInstance(event.getResourceProvider(),
                 new ResourceLocation(com.gy_mod.gy_trinket.gytrinket.MODID, "shield_field"),
                 DefaultVertexFormat.POSITION_TEX_COLOR), ModShaders::setShieldFieldShader);
@@ -209,6 +237,10 @@ public class ModClient {
         // 注册光点核心方块的渲染器
         event.registerBlockEntityRenderer(ModBlockEntities.LIGHT_POINT_CORE.get(), LightPointCoreBlockRenderer::new);
         // 注册无人机渲染器
+        event.registerEntityRenderer(ModEntities.GLAUCUS.get(), GlaucusBossRenderer::new);
+        event.registerEntityRenderer(ModEntities.GLAUCUS_PROJECTILE.get(), GlaucusProjectileRenderer::new);
+        event.registerEntityRenderer(ModEntities.GLAUCUS_VENOM_SPIT.get(), GlaucusVenomSpitRenderer::new);
+        event.registerEntityRenderer(ModEntities.GLAUCUS_MAELSTROM.get(), GlaucusMaelstromRenderer::new);
         event.registerEntityRenderer(ModEntities.TURRET_CONSTRUCT.get(), TurretRenderer::new);
         event.registerEntityRenderer(ModEntities.TURRET_MISSILE.get(), TurretMissileRenderer::new);
         event.registerEntityRenderer(ModEntities.DRONE_CONSTRUCT.get(), DroneRenderer::new);
@@ -236,6 +268,10 @@ public class ModClient {
      */
     @SubscribeEvent
     public static void registerLayerDefinitions(EntityRenderersEvent.RegisterLayerDefinitions event) {
+        event.registerLayerDefinition(GlaucusHeadEntityModel.LAYER_LOCATION, GlaucusHeadEntityModel::createBodyLayer);
+        event.registerLayerDefinition(GlaucusSegmentEntityModel.LAYER_LOCATION, GlaucusSegmentEntityModel::createBodyLayer);
+        event.registerLayerDefinition(GlaucusFinEntityModel.LAYER_LOCATION, GlaucusFinEntityModel::createBodyLayer);
+        event.registerLayerDefinition(GlaucusFingerEntityModel.LAYER_LOCATION, GlaucusFingerEntityModel::createBodyLayer);
         event.registerLayerDefinition(WingmanEntityModel.LAYER_LOCATION, WingmanEntityModel::createBodyLayer);
         event.registerLayerDefinition(DroneEntityModel.LAYER_LOCATION, DroneEntityModel::createBodyLayer);
         event.registerLayerDefinition(AssaultDroneEntityModel.LAYER_LOCATION, AssaultDroneEntityModel::createBodyLayer);

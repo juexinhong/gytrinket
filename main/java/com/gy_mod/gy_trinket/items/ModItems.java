@@ -1,5 +1,8 @@
 package com.gy_mod.gy_trinket.items;
 
+import net.minecraft.world.item.BlockItem;
+import net.minecraftforge.common.ForgeSpawnEggItem;
+import com.gy_mod.gy_trinket.core.entity.construct.drone.ModEntities;
 import com.gy_mod.gy_trinket.blocks.ModBlocks;
 import net.minecraft.world.item.Item;
 import net.minecraftforge.registries.DeferredRegister;
@@ -225,5 +228,10 @@ public class ModItems {
 
     // 战魂（独立物品，暂无装备逻辑，保留数据驱动兼容）
     public static final RegistryObject<Item> WAR_SOUL = ITEMS.register("war_soul", () -> new Item(new Item.Properties())); // 战魂
+
+    public static final RegistryObject<Item> GLAUCUS_SUMMON_BEACON = ITEMS.register("glaucus_summon_beacon",
+            () -> new BlockItem(ModBlocks.GLAUCUS_SUMMON_BEACON.get(), new Item.Properties()));
+    public static final RegistryObject<Item> GLAUCUS_SPAWN_EGG = ITEMS.register("glaucus_spawn_egg",
+            () -> new ForgeSpawnEggItem(ModEntities.GLAUCUS, 0x0F3286, 0x7CE8FF, new Item.Properties()));
 
 }

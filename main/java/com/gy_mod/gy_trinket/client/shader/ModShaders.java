@@ -190,4 +190,26 @@ public class ModShaders {
     public static void setDroneBeamVolShader(ShaderInstance shader) { droneBeamVolShader = shader; }
     public static ShaderInstance getExplosionVolShader() { return explosionVolShader; }
     public static void setExplosionVolShader(ShaderInstance shader) { explosionVolShader = shader; }
+
+    private static ShaderInstance glaucusMaelstromVolShader;
+    private static ShaderInstance glaucusProjectileVolShader;
+
+    public static void setGlaucusMaelstromVolShader(ShaderInstance shader) {
+        glaucusMaelstromVolShader = shader;
+    }
+
+    @Nullable
+    public static ShaderInstance getGlaucusMaelstromVolShader() {
+        return glaucusMaelstromVolShader;
+    }
+
+    public static void setGlaucusProjectileVolShader(ShaderInstance shader) {
+        glaucusProjectileVolShader = shader;
+    }
+
+    @Nullable
+    public static ShaderInstance getGlaucusProjectileVolShader() {
+        return glaucusProjectileVolShader;
+    }
+
 }

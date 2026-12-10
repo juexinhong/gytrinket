@@ -1,0 +1,40 @@
+{
+    "blend": {
+        "func": "add",
+        "srcrgb": "srcalpha",
+        "dstrgb": "1-srcalpha"
+    },
+    "vertex": "gytrinket:gytrinket_glaucus_projectile_vol",
+    "fragment": "gytrinket:gytrinket_glaucus_projectile_vol",
+    "attributes": [
+        "Position",
+        "UV0"
+    ],
+    "samplers": [
+        { "name": "SceneDepth" }
+    ],
+    "uniforms": [
+        { "name": "ModelViewMat", "type": "matrix4x4", "count": 16, "values": [ 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0 ] },
+        { "name": "ProjMat", "type": "matrix4x4", "count": 16, "values": [ 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0 ] },
+        { "name": "InvModelViewMat", "type": "matrix4x4", "count": 16, "values": [ 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0 ] },
+        { "name": "InvProjMat", "type": "matrix4x4", "count": 16, "values": [ 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0 ] },
+        { "name": "ViewportSize", "type": "float", "count": 2, "values": [ 1920.0, 1080.0 ] },
+        { "name": "UseSceneDepth", "type": "float", "count": 1, "values": [ 0.0 ] },
+        { "name": "DetailScale", "type": "float", "count": 1, "values": [ 1.0 ] },
+        { "name": "RightAxis", "type": "float", "count": 3, "values": [ 1.0, 0.0, 0.0 ] },
+        { "name": "UpAxis", "type": "float", "count": 3, "values": [ 0.0, 1.0, 0.0 ] },
+        { "name": "ForwardAxis", "type": "float", "count": 3, "values": [ 0.0, 0.0, 1.0 ] },
+        { "name": "EffectCenter", "type": "float", "count": 3, "values": [ 0.0, 0.0, 0.0 ] },
+        { "name": "MaxSpan", "type": "float", "count": 1, "values": [ 1.0 ] },
+        { "name": "MaxBack", "type": "float", "count": 1, "values": [ 1.5 ] },
+        { "name": "MaxForward", "type": "float", "count": 1, "values": [ 1.0 ] },
+        { "name": "Kind", "type": "float", "count": 1, "values": [ 0.0 ] },
+        { "name": "Radius", "type": "float", "count": 1, "values": [ 0.3 ] },
+        { "name": "FrontLen", "type": "float", "count": 1, "values": [ 0.45 ] },
+        { "name": "BackLen", "type": "float", "count": 1, "values": [ 1.2 ] },
+        { "name": "Time", "type": "float", "count": 1, "values": [ 0.0 ] },
+        { "name": "Alpha", "type": "float", "count": 1, "values": [ 1.0 ] },
+        { "name": "HuePhase", "type": "float", "count": 1, "values": [ 0.0 ] },
+        { "name": "Seed", "type": "float", "count": 1, "values": [ 0.0 ] }
+    ]
+}

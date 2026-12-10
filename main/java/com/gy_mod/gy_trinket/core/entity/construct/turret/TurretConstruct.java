@@ -55,6 +55,18 @@ public class TurretConstruct extends AbstractConstruct {
         TurretConstructEntity turret = new TurretConstructEntity(level, owner.getUUID(), this);
         turret.setVariantFlags(TurretVariantManager.getVariantFlags(owner.getUUID()));
 
+        placeAtBuildPosition(turret, owner);
+        turret.refreshConstructAttributes();
+        turret.setHealth(turret.getMaxHealth());
+
+        turret.startDeploymentFall();
+        level.addFreshEntity(turret);
+        entityUUID = turret.getUUID();
+
+        ConstructManager.getInstance().registerConstructEntity(owner.getUUID(), constructId, turret);
+    }
+
+    static void placeAtBuildPosition(TurretConstructEntity turret, LivingEntity owner) {
         // 部署在玩家身前略上方悬停（面向玩家当前水平朝向，俯仰归零）
         float ownerYaw = owner.getYRot();
         double yawRad = Math.toRadians(ownerYaw);
@@ -67,12 +79,5 @@ public class TurretConstruct extends AbstractConstruct {
         turret.setYHeadRot(ownerYaw);
         turret.yBodyRot = ownerYaw;
         turret.yHeadRot = ownerYaw;
-        turret.refreshConstructAttributes();
-        turret.setHealth(turret.getMaxHealth());
-
-        level.addFreshEntity(turret);
-        entityUUID = turret.getUUID();
-
-        ConstructManager.getInstance().registerConstructEntity(owner.getUUID(), constructId, turret);
     }
 }

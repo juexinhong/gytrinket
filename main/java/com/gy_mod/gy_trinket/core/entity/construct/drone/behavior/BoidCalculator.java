@@ -19,6 +19,59 @@ public final class BoidCalculator {
     private BoidCalculator() {}
 
     /**
+     * 为全组计算近邻避让，每对构造体只比较一次。完全重叠时沿它们各自的编队位置分开。
+     */
+    public static Vec3[] groupSeparation(List<Vec3> positions, Vec3[] slots, double range) {
+        int count = positions.size();
+        double rangeSquared = range * range;
+        double[] separationX = new double[count];
+        double[] separationY = new double[count];
+        double[] separationZ = new double[count];
+
+        for (int i = 0; i < count; i++) {
+            Vec3 position = positions.get(i);
+            for (int j = i + 1; j < count; j++) {
+                Vec3 other = positions.get(j);
+                double dx = position.x - other.x;
+                double dy = position.y - other.y;
+                double dz = position.z - other.z;
+                double distanceSquared = dx * dx + dy * dy + dz * dz;
+                if (distanceSquared >= rangeSquared) {
+                    continue;
+                }
+
+                double distance = Math.sqrt(distanceSquared);
+                double weight = 1.0D - distance / range;
+                if (distance < 1.0E-4D) {
+                    Vec3 spread = slots[i].subtract(slots[j]);
+                    dx = spread.x;
+                    dy = spread.y;
+                    dz = spread.z;
+                    distance = spread.length();
+                    if (distance < 1.0E-4D) {
+                        continue;
+                    }
+                }
+                double scale = weight * weight / distance;
+                separationX[i] += dx * scale;
+                separationY[i] += dy * scale;
+                separationZ[i] += dz * scale;
+                separationX[j] -= dx * scale;
+                separationY[j] -= dy * scale;
+                separationZ[j] -= dz * scale;
+            }
+        }
+
+        Vec3[] separation = new Vec3[count];
+        for (int i = 0; i < count; i++) {
+            Vec3 force = new Vec3(separationX[i], separationY[i], separationZ[i]);
+            double squared = force.lengthSqr();
+            separation[i] = squared > 1.0D ? force.scale(1.0D / Math.sqrt(squared)) : force;
+        }
+        return separation;
+    }
+
+    /**
      * 计算分离力（带舒适区）
      * <p>
      * 距离 < comfortRange：产生分离力，力度与距离成反比（越近越强）

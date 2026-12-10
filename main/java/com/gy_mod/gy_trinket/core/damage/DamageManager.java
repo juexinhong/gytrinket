@@ -1,9 +1,9 @@
 package com.gy_mod.gy_trinket.core.damage;
 
+import com.gy_mod.gy_trinket.core.attack_mode.GrudgeManager;
 import com.gy_mod.gy_trinket.core.shield.ShieldManager;
 import com.gy_mod.gy_trinket.core.shield.type.ShieldTypeManager;
 import com.gy_mod.gy_trinket.core.shield_transfer.ShieldTransferManager;
-import com.gy_mod.gy_trinket.core.damage.ModDamageTypes;
 import com.gy_mod.gy_trinket.gytrinket;
 import net.minecraft.tags.DamageTypeTags;
 import net.minecraft.world.damagesource.DamageSource;
@@ -80,7 +80,7 @@ public class DamageManager {
             return;
         }
 
-        if (event.getAmount() <= 0) {
+        if (!(event.getAmount() > 0) || !Float.isFinite(event.getAmount())) {
             return;
         }
 
@@ -114,6 +114,7 @@ public class DamageManager {
         DamageContext context = new DamageContext(source, attacker, attackedEntity, shieldOwner, originalDamage);
         DamageHandlerChain.getInstance().process(context);
 
+        double overflowHealthDamage = 0.0;
         if (context.isCanceled()) {
             event.setCanceled(true);
         } else if (context.getCurrentDamage() != originalDamage) {
@@ -124,12 +125,24 @@ public class DamageManager {
             event.setCanceled(true);
             float finalDamage = context.getCurrentDamage();
             if (finalDamage > 0) {
+                float previousHealth = attackedEntity.getHealth();
                 attackedEntity.hurt(ModDamageTypes.getFinalDamageSource(
                     attackedEntity.level(),
                     directEntity,
                     attacker
                 ), finalDamage);
+                if (attackedEntity == shieldOwner) {
+                    overflowHealthDamage = Math.max(0.0, previousHealth - attackedEntity.getHealth());
+                }
             }
+        }
+
+        if (!context.isProtocolSelfDamage()) {
+            // 同一击的护盾、协议分流和过穿合计一次，直接命中的最低叠层也只计算一次。
+            double damageTaken = context.getShieldDamageTaken() + context.getProtocolHealthDamageTaken()
+                    + overflowHealthDamage;
+            AdaptiveArmorManager.getInstance().recordDamage(shieldOwner, source, damageTaken);
+            GrudgeManager.recordDamageTaken(shieldOwner, damageTaken);
         }
     }
 

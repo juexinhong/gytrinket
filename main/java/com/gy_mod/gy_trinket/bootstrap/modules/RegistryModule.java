@@ -1,5 +1,6 @@
 package com.gy_mod.gy_trinket.bootstrap.modules;
 
+import com.gy_mod.gy_trinket.core.entity.boss.glaucus.GlaucusBossEntity;
 import com.gy_mod.gy_trinket.blocks.ModBlockEntities;
 import com.gy_mod.gy_trinket.blocks.ModBlocks;
 import com.gy_mod.gy_trinket.bootstrap.GyModule;
@@ -49,6 +50,7 @@ public final class RegistryModule implements GyModule {
 
     private static void registerEntityAttributes(EntityAttributeCreationEvent event) {
         event.put(ModEntities.TURRET_CONSTRUCT.get(), TurretConstructEntity.createAttributes().build());
+        event.put(ModEntities.GLAUCUS.get(), GlaucusBossEntity.createAttributes().build());
         event.put(ModEntities.DRONE_CONSTRUCT.get(), DroneConstructEntity.createAttributes().build());
         event.put(ModEntities.SWARM_CONSTRUCT.get(), SwarmConstructEntity.createAttributes().build());
         event.put(ModEntities.WINGMAN_CONSTRUCT.get(), WingmanConstructEntity.createAttributes().build());

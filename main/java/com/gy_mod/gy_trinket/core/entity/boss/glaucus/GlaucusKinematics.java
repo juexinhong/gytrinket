@@ -1,6 +1,7 @@
 package com.gy_mod.gy_trinket.core.entity.boss.glaucus;
 
 import net.minecraft.util.Mth;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
 import java.util.HashMap;
@@ -20,8 +21,8 @@ public final class GlaucusKinematics {
     /** 《新星漂移》原版体节数量（seg_0 .. seg_27） */
     public static final int SEGMENT_COUNT = 28;
 
-    /** 整体世界缩放：在 1.15x 基础上再放大 20%（1.38x），全长约 21.6 格、前鳍翼展约 14.2 格 */
-    public static final float WORLD_SCALE = 1.38F;
+    /** 整体世界缩放：在 1.38x 基础上再放大 20%（1.656x），全长约 25.9 格、前鳍翼展约 17.0 格 */
+    public static final float WORLD_SCALE = 1.656F;
 
     /** 1:1 模型基准嵌套步距（13.5 模型单位 = 13.5/16 格，对应原版 sGlaucusSegment 0.588 嵌套比） */
     public static final float BASE_STEP_MODEL_UNITS = 13.5F;
@@ -110,6 +111,15 @@ public final class GlaucusKinematics {
     /** 返回头部中心到 seg_0 的精确世界间距（方块） */
     public static float headToFirstSegmentBlocks() {
         return (HEAD_FORWARD_OFFSET_UNITS / 16.0F) * WORLD_SCALE;
+    }
+
+    /** 返回整条 28 节体链（头部至尾尖）的总弧长（方块） */
+    public static double totalChainLengthBlocks() {
+        double total = headToFirstSegmentBlocks();
+        for (int i = 1; i < SEGMENT_COUNT; i++) {
+            total += segmentStepBlocks(i);
+        }
+        return total;
     }
 
     /** 蓝龙受击部位类别（对齐《新星漂移》oGlaucus / oGlaucusSegment / oEnemySegmentFin / oEnemySegmentFinger） */
@@ -269,6 +279,214 @@ public final class GlaucusKinematics {
     }
 
     /**
+     * 头部三维历史轨迹环形缓冲：
+     * 按精确累计弧长重采样 28 节体节位置，避免大角度紧致盘旋时纯距离拖链向圆心塌缩，
+     * 彻底杜绝中段“断点体节大幅度旋转、尾部体节基本不动”的问题。
+     */
+    public static final class TrailHistory {
+        private static final int CAPACITY = 256;
+        private final double[] xs = new double[CAPACITY];
+        private final double[] ys = new double[CAPACITY];
+        private final double[] zs = new double[CAPACITY];
+        private int headIdx = -1;
+        private int count = 0;
+
+        public void resetLinear(double headX, double headY, double headZ, float headYawDeg) {
+            this.headIdx = -1;
+            this.count = 0;
+            double rad = headYawDeg * Mth.DEG_TO_RAD;
+            double backX = Math.sin(rad);
+            double backZ = -Math.cos(rad);
+            double tailLen = totalChainLengthBlocks() + 8.0D;
+            pushPoint(headX + backX * tailLen, headY, headZ + backZ * tailLen);
+            pushPoint(headX, headY, headZ);
+        }
+
+        public void recordHead(double headX, double headY, double headZ) {
+            if (this.count == 0) {
+                pushPoint(headX, headY, headZ);
+                return;
+            }
+            double dx = headX - this.xs[this.headIdx];
+            double dy = headY - this.ys[this.headIdx];
+            double dz = headZ - this.zs[this.headIdx];
+            if (dx * dx + dy * dy + dz * dz < 1.0E-6D) {
+                return;
+            }
+            pushPoint(headX, headY, headZ);
+        }
+
+        private void pushPoint(double x, double y, double z) {
+            this.headIdx = (this.headIdx + 1) % CAPACITY;
+            this.xs[this.headIdx] = x;
+            this.ys[this.headIdx] = y;
+            this.zs[this.headIdx] = z;
+            if (this.count < CAPACITY) {
+                this.count++;
+            }
+        }
+
+        /** 按单调递增的累计弧长数组一次性采样整条体链的三维轨迹位置 */
+        void sampleSegments(double[] arcLengths, double[] outX, double[] outY, double[] outZ, float fallbackYawDeg) {
+            if (this.count == 0) {
+                return;
+            }
+            double rad = fallbackYawDeg * Mth.DEG_TO_RAD;
+            double fallbackBackX = Math.sin(rad);
+            double fallbackBackZ = -Math.cos(rad);
+
+            int segPtr = 0;
+            double accum = 0.0D;
+            int currIdx = this.headIdx;
+            double lastDirX = fallbackBackX;
+            double lastDirY = 0.0D;
+            double lastDirZ = fallbackBackZ;
+
+            for (int step = 1; step < this.count && segPtr < arcLengths.length; step++) {
+                int prevIdx = (currIdx - 1 + CAPACITY) % CAPACITY;
+                double dx = this.xs[prevIdx] - this.xs[currIdx];
+                double dy = this.ys[prevIdx] - this.ys[currIdx];
+                double dz = this.zs[prevIdx] - this.zs[currIdx];
+                double segLen = Math.sqrt(dx * dx + dy * dy + dz * dz);
+                if (segLen > 1.0E-6D) {
+                    lastDirX = dx / segLen;
+                    lastDirY = dy / segLen;
+                    lastDirZ = dz / segLen;
+                    while (segPtr < arcLengths.length && accum + segLen >= arcLengths[segPtr]) {
+                        double t = (arcLengths[segPtr] - accum) / segLen;
+                        outX[segPtr] = this.xs[currIdx] + dx * t;
+                        outY[segPtr] = this.ys[currIdx] + dy * t;
+                        outZ[segPtr] = this.zs[currIdx] + dz * t;
+                        segPtr++;
+                    }
+                    accum += segLen;
+                }
+                currIdx = prevIdx;
+            }
+
+            // 轨迹不足总身长时沿末段切线平滑外推
+            while (segPtr < arcLengths.length) {
+                double extra = Math.max(0.0D, arcLengths[segPtr] - accum);
+                outX[segPtr] = this.xs[currIdx] + lastDirX * extra;
+                outY[segPtr] = this.ys[currIdx] + lastDirY * extra;
+                outZ[segPtr] = this.zs[currIdx] + lastDirZ * extra;
+                segPtr++;
+            }
+        }
+    }
+
+    /**
+     * 沿头部真实历史轨迹推进 28 节体链：
+     * 无论盘旋半径多小、转角多大，每一节（含后半段与尾尖）均严格沿头部飞过的三维轨迹均匀滑行，
+     * 叠加柔和的侧向蛇形摆动与平滑滚转倾斜，避免拖链塌缩到圆心产生断点甩尾。
+     */
+    public static void stepChainAlongTrail(TrailHistory trail,
+                                           NodePose[] segments,
+                                           double headX, double headY, double headZ,
+                                           float headYawDeg, float headPitchDeg, float headRollDeg,
+                                           float ageTicks, float waveAmplitude) {
+        trail.recordHead(headX, headY, headZ);
+
+        int n = segments.length;
+        double[] arcLengths = new double[n];
+        double total = headToFirstSegmentBlocks();
+        for (int i = 0; i < n; i++) {
+            if (i > 0) {
+                total += segmentStepBlocks(i);
+            }
+            arcLengths[i] = total;
+        }
+        double[] sampleX = new double[n];
+        double[] sampleY = new double[n];
+        double[] sampleZ = new double[n];
+        trail.sampleSegments(arcLengths, sampleX, sampleY, sampleZ, headYawDeg);
+
+        double parentX = headX;
+        double parentY = headY;
+        double parentZ = headZ;
+        float parentYaw = headYawDeg;
+        float parentRoll = Mth.clamp(headRollDeg, -MAX_ROLL_DEG, MAX_ROLL_DEG);
+
+        for (int i = 0; i < n; i++) {
+            NodePose seg = segments[i];
+            seg.recordPrev();
+
+            double baseX = sampleX[i];
+            double baseY = sampleY[i];
+            double baseZ = sampleZ[i];
+
+            // 沿轨迹切线（指向前一节轨迹点）叠加柔和侧向蛇形波
+            double prevBaseX = (i == 0) ? headX : sampleX[i - 1];
+            double prevBaseY = (i == 0) ? headY : sampleY[i - 1];
+            double prevBaseZ = (i == 0) ? headZ : sampleZ[i - 1];
+            double tx = prevBaseX - baseX;
+            double ty = prevBaseY - baseY;
+            double tz = prevBaseZ - baseZ;
+            double tLen = Math.sqrt(tx * tx + ty * ty + tz * tz);
+            if (tLen < 1.0E-5D) {
+                double rad = parentYaw * Mth.DEG_TO_RAD;
+                tx = -Math.sin(rad);
+                ty = 0.0D;
+                tz = Math.cos(rad);
+                tLen = 1.0D;
+            }
+            double fwdX = tx / tLen;
+            double fwdY = ty / tLen;
+            double fwdZ = tz / tLen;
+
+            double posX = baseX;
+            double posY = baseY;
+            double posZ = baseZ;
+            if (waveAmplitude > 0.001F) {
+                float phase = ageTicks * 0.20F - i * 0.34F;
+                float weight = (0.20F + 0.80F * (i / (float) SEGMENT_COUNT)) * waveAmplitude;
+                double lateral = Math.sin(phase) * 0.14D * WORLD_SCALE * weight;
+                double vertical = Math.cos(phase * 0.7F) * 0.045D * WORLD_SCALE * weight;
+                double hLen = Math.max(1.0E-4D, Math.sqrt(fwdX * fwdX + fwdZ * fwdZ));
+                double rightX = fwdZ / hLen;
+                double rightZ = -fwdX / hLen;
+                posX += rightX * lateral;
+                posY += vertical;
+                posZ += rightZ * lateral;
+            }
+
+            seg.x = posX;
+            seg.y = posY;
+            seg.z = posZ;
+
+            // 体节朝向指向前一节（含轻微波荡后的平滑切线方向）
+            double lookX = parentX - posX;
+            double lookY = parentY - posY;
+            double lookZ = parentZ - posZ;
+            double lookHoriz = Math.sqrt(lookX * lookX + lookZ * lookZ);
+            float yaw;
+            float pitch;
+            if (lookX * lookX + lookY * lookY + lookZ * lookZ > 1.0E-6D) {
+                yaw = (float) (Mth.atan2(-lookX, lookZ) * Mth.RAD_TO_DEG);
+                pitch = (float) (-Mth.atan2(lookY, lookHoriz) * Mth.RAD_TO_DEG);
+                pitch = Mth.clamp(pitch, -MAX_PITCH_DEG, MAX_PITCH_DEG);
+            } else {
+                yaw = parentYaw;
+                pitch = Mth.clamp(headPitchDeg, -MAX_PITCH_DEG, MAX_PITCH_DEG);
+            }
+
+            float deltaYaw = Mth.wrapDegrees(parentYaw - yaw);
+            float targetRoll = Mth.clamp(parentRoll * 0.72F + deltaYaw * 1.35F, -MAX_ROLL_DEG, MAX_ROLL_DEG);
+            float roll = Mth.lerp(0.32F, seg.roll, targetRoll);
+
+            seg.yaw = yaw;
+            seg.pitch = pitch;
+            seg.roll = roll;
+
+            parentX = posX;
+            parentY = posY;
+            parentZ = posZ;
+            parentYaw = yaw;
+            parentRoll = roll;
+        }
+    }
+
+    /**
      * 每 tick 推进一次三维跟随链解算：
      * <ul>
      *   <li>每节严格保持到前一节的三维精确间距 {@link #segmentStepBlocks(int)}；</li>
@@ -418,18 +636,40 @@ public final class GlaucusKinematics {
         return nextDir.scale(nextSpeed);
     }
 
+    /** 作战时允许高于地面的最大巡航净空，防止面对飞行目标时互相叠高螺旋升天 */
+    public static final double MAX_COMBAT_HEIGHT_ABOVE_GROUND = 26.0D;
+    /** 蓄力涡流或盘旋期间尝试返回地面时的目标离地高度 */
+    public static final double GROUND_RETURN_HOVER_HEIGHT = 5.5D;
+
     /**
      * 计算三维空间安全作战高度：
-     * 既跟随玩家垂直高度变化（含山谷/浮岛/鞘翅飞行），又强制维持离地间隙，防止蓝龙钻入地下。
+     * 既跟随玩家垂直高度变化（含山谷/浮岛/鞘翅飞行），又强制维持离地间隙；
+     * 当目标已处于空中时自动衰减上方偏置并限制最大相对地面高度，避免与飞行目标互相抬升螺旋飞天。
      */
     public static double desiredCombatAltitude(double targetY,
                                                double groundYAtBoss,
                                                double groundYAtTarget,
                                                double hoverAboveTarget,
                                                double minClearanceAboveGround) {
-        double safeFloor = Math.max(groundYAtBoss, groundYAtTarget) + minClearanceAboveGround;
-        double preferred = targetY + hoverAboveTarget;
-        return Math.max(safeFloor, preferred);
+        double groundRef = Math.max(groundYAtBoss, groundYAtTarget);
+        double safeFloor = groundRef + minClearanceAboveGround;
+        double targetAboveGround = targetY - groundYAtTarget;
+        double effectiveHover = hoverAboveTarget;
+        if (targetAboveGround > 8.0D) {
+            double airFactor = Mth.clamp((targetAboveGround - 8.0D) / 10.0D, 0.0D, 1.0D);
+            effectiveHover = Mth.lerp(airFactor, hoverAboveTarget, -1.5D);
+        }
+        double preferred = targetY + effectiveHover;
+        double maxCeiling = groundRef + MAX_COMBAT_HEIGHT_ABOVE_GROUND;
+        return Mth.clamp(Math.max(safeFloor, preferred), safeFloor, Math.max(safeFloor, maxCeiling));
+    }
+
+    /** 计算蓝龙主动返回地面（蓄力涡流 / 盘旋降落）时的安全目标高度 */
+    public static double desiredGroundReturnAltitude(double groundYAtBoss,
+                                                     double groundYAtTarget,
+                                                     double minClearanceAboveGround) {
+        double groundRef = Math.max(groundYAtBoss, groundYAtTarget);
+        return groundRef + Math.max(minClearanceAboveGround, GROUND_RETURN_HOVER_HEIGHT);
     }
 
     /** 计算由三维速度向量导出的实体偏航角（度，Minecraft 约定） */
@@ -454,9 +694,8 @@ public final class GlaucusKinematics {
     public static final double MAELSTROM_DECAY_AMOUNT_GROWTH = 1.0015D;
     public static final double MAELSTROM_HOMING_SPEED = 0.21D;
     public static final double MAELSTROM_MAX_LAUNCH_SPEED = 0.42D;
-    public static final double MAELSTROM_PULL_RANGE_MULTIPLIER = 1.30D;
+    public static final double MAELSTROM_PULL_RANGE_MULTIPLIER = 1.00D;
     public static final double MAELSTROM_EDGE_PULL_FACTOR = 0.35D;
-    public static final double MAELSTROM_OUTER_PULL_MULTIPLIER = 0.50D * 0.80D;
     public static final double MAELSTROM_BASE_PULL_STRENGTH = 0.036D;
     public static final double MAELSTROM_FLYING_PLAYER_PULL_MULT = 0.72D;
 
@@ -479,16 +718,13 @@ public final class GlaucusKinematics {
         }
         double clampedScale = Math.max(0.25D, scale);
         double pullRadius = radius + 3.0D * Math.max(0.35D, scale);
-        double outerRadius = pullRadius * MAELSTROM_PULL_RANGE_MULTIPLIER;
         Vec3 toCenter = vortexPos.subtract(entityCenter);
         double distSqr = toCenter.lengthSqr();
-        if (distSqr >= outerRadius * outerRadius || distSqr <= 0.30D * 0.30D) {
+        if (distSqr >= pullRadius * pullRadius || distSqr <= 0.30D * 0.30D) {
             return Vec3.ZERO;
         }
         double dist = Math.sqrt(distSqr);
-        double forceFactor = distSqr < pullRadius * pullRadius
-                ? Mth.lerp(dist / pullRadius, 1.0D, MAELSTROM_EDGE_PULL_FACTOR)
-                : MAELSTROM_EDGE_PULL_FACTOR * MAELSTROM_OUTER_PULL_MULTIPLIER;
+        double forceFactor = Mth.lerp(dist / pullRadius, 1.0D, MAELSTROM_EDGE_PULL_FACTOR);
         double strength = MAELSTROM_BASE_PULL_STRENGTH * clampedScale
                 * (flyingPlayer ? MAELSTROM_FLYING_PLAYER_PULL_MULT : 1.0D);
         double pull = strength * forceFactor / dist;
@@ -603,8 +839,93 @@ public final class GlaucusKinematics {
     public static final int VENOM_FIRE_SUB_START = 22;
     public static final int VENOM_FIRE_SUB_END = 24;
     public static final int VENOM_MAX_VOLLEYS = 4;
-    public static final double VENOM_CRUISE_SPEED = 0.50D;
-    public static final double VENOM_FIRE_SLOW_SPEED = 0.10D * 0.65D;
+    public static final double VENOM_CRUISE_SPEED = 0.50D * 1.30D;
+    public static final double VENOM_FIRE_SLOW_SPEED = 0.10D * 0.65D * 1.30D;
+    public static final double VENOM_STANDOFF_DISTANCE = 11.0D;
+    public static final double VENOM_FIRE_MAX_YAW_TURN_DEG = 3.6D;
+    public static final double VENOM_FIRE_MAX_PITCH_TURN_DEG = 2.4D;
+    public static final double VENOM_FIRE_MAX_TOTAL_YAW_DEG = 24.0D;
+    public static final double VENOM_FIRE_MAX_TOTAL_PITCH_DEG = 16.0D;
+
+    /**
+     * 计算 Venom 阶段兼顾身后体节与静止目标的平滑转向方向：
+     * 当目标过近或位于头部后方时，不再原地 180° 折返撞向自身身体，而是顺着远离身后体节的一侧拉出大弧线再回转对准。
+     */
+    public static Vec3 computeVenomSteerDirection(Vec3 bossPos,
+                                                  Vec3 headForward,
+                                                  Vec3 firstSegmentPos,
+                                                  Vec3 targetGoal,
+                                                  int orbitDirection) {
+        Vec3 fwdHoriz = new Vec3(headForward.x, 0.0D, headForward.z);
+        if (fwdHoriz.lengthSqr() < 1.0E-5D) {
+            fwdHoriz = new Vec3(0.0D, 0.0D, 1.0D);
+        } else {
+            fwdHoriz = fwdHoriz.normalize();
+        }
+        Vec3 toTarget = targetGoal.subtract(bossPos);
+        double horizDist = Math.hypot(toTarget.x, toTarget.z);
+        if (horizDist < 0.25D) {
+            double vert = Mth.clamp(toTarget.y * 0.10D, -0.25D, 0.25D);
+            return new Vec3(fwdHoriz.x, vert, fwdHoriz.z).normalize();
+        }
+        Vec3 toTargetHoriz = new Vec3(toTarget.x / horizDist, 0.0D, toTarget.z / horizDist);
+        double forwardDot = fwdHoriz.dot(toTargetHoriz);
+        double targetCrossY = fwdHoriz.x * toTargetHoriz.z - fwdHoriz.z * toTargetHoriz.x;
+
+        if (horizDist >= VENOM_STANDOFF_DISTANCE && forwardDot >= 0.15D) {
+            return toTarget.normalize();
+        }
+
+        // 根据身后体节相对当前朝向的偏侧，选择远离身体内侧的方向划出平滑弧线
+        Vec3 bodyBack = firstSegmentPos.subtract(bossPos);
+        Vec3 bodyBackHoriz = new Vec3(bodyBack.x, 0.0D, bodyBack.z);
+        double turnSign = orbitDirection >= 0 ? 1.0D : -1.0D;
+        if (bodyBackHoriz.lengthSqr() > 1.0E-4D) {
+            bodyBackHoriz = bodyBackHoriz.normalize();
+            double bodyCrossY = fwdHoriz.x * bodyBackHoriz.z - fwdHoriz.z * bodyBackHoriz.x;
+            if (Math.abs(bodyCrossY) > 0.15D) {
+                turnSign = -Math.signum(bodyCrossY);
+            } else if (Math.abs(targetCrossY) > 0.15D) {
+                turnSign = Math.signum(targetCrossY);
+            }
+        } else if (Math.abs(targetCrossY) > 0.15D) {
+            turnSign = Math.signum(targetCrossY);
+        }
+
+        Vec3 sideVec = new Vec3(-fwdHoriz.z * turnSign, 0.0D, fwdHoriz.x * turnSign);
+        Vec3 desiredHoriz;
+        if (horizDist < VENOM_STANDOFF_DISTANCE) {
+            // 距离过近：顺着侧翼弧线拉出安全射距，避免在静止目标正上方原地折返抽搐
+            double pushWeight = Mth.clamp((VENOM_STANDOFF_DISTANCE - horizDist) / VENOM_STANDOFF_DISTANCE, 0.0D, 1.0D);
+            Vec3 awayHoriz = toTargetHoriz.scale(-1.0D);
+            desiredHoriz = fwdHoriz.scale(0.65D)
+                    .add(sideVec.scale(0.75D))
+                    .add(awayHoriz.scale(0.55D * pushWeight))
+                    .normalize();
+        } else {
+            // 距离足够但目标在身后：沿侧向大弧线回转，避免急折进身后体节
+            desiredHoriz = fwdHoriz.scale(0.45D).add(sideVec.scale(0.89D)).normalize();
+        }
+        double vertComp = Mth.clamp(toTarget.y / Math.max(6.0D, horizDist), -0.35D, 0.35D);
+        return new Vec3(desiredHoriz.x, vertComp, desiredHoriz.z).normalize();
+    }
+
+    /** 喷射蛇形火焰弹期间限制转向角度范围（相对本轮开火时的基准偏航/俯仰角） */
+    public static Vec3 clampVenomFiringDirection(Vec3 desiredDir, float anchorYawDeg, float anchorPitchDeg) {
+        Vec3 dir = desiredDir.lengthSqr() > 1.0E-8D ? desiredDir.normalize() : new Vec3(0.0D, 0.0D, 1.0D);
+        double desiredYaw = yawFromVector(dir);
+        double desiredPitch = pitchFromVector(dir);
+        double clampedYaw = anchorYawDeg + Mth.clamp(Mth.wrapDegrees(desiredYaw - anchorYawDeg),
+                -VENOM_FIRE_MAX_TOTAL_YAW_DEG, VENOM_FIRE_MAX_TOTAL_YAW_DEG);
+        double clampedPitch = Mth.clamp(
+                anchorPitchDeg + Mth.clamp(desiredPitch - anchorPitchDeg,
+                        -VENOM_FIRE_MAX_TOTAL_PITCH_DEG, VENOM_FIRE_MAX_TOTAL_PITCH_DEG),
+                -MAX_PITCH_DEG, MAX_PITCH_DEG);
+        double yawRad = Math.toRadians(clampedYaw);
+        double pitchRad = Math.toRadians(clampedPitch);
+        double cosP = Math.cos(pitchRad);
+        return new Vec3(-Math.sin(yawRad) * cosP, -Math.sin(pitchRad), Math.cos(yawRad) * cosP);
+    }
 
     public static final int MAELSTROM_CHARGE_TICKS = 120;
 
@@ -614,6 +935,39 @@ public final class GlaucusKinematics {
     public static final double CONGLOBULATE_SPEED_MAX = 1.24D;
     public static final double CONGLOBULATE_ROT_MAX_DEG = 10.8D;
     public static final double CONGLOBULATE_ROT_MIN_DEG = 2.25D;
+    public static final double CONGLOBULATE_FALLBACK_OFFSET_BLOCKS = 5.0D;
+
+    /** 校验盘旋锚点是否非空且所有坐标分量均为有限数值。 */
+    public static boolean isValidAnchor(Vec3 anchor) {
+        return anchor != null
+                && Double.isFinite(anchor.x)
+                && Double.isFinite(anchor.y)
+                && Double.isFinite(anchor.z);
+    }
+
+    /**
+     * 盘旋位置缺失、损坏或无目标时的兜底坐标：以蓝龙当前位置沿水平朝向延伸 5 格处作为盘旋中心。
+     */
+    public static Vec3 computeConglobulateFallbackAnchor(Vec3 currentPos, Vec3 headForward, float fallbackYawDeg) {
+        double hx = 0.0D;
+        double hz = 0.0D;
+        if (headForward != null && Double.isFinite(headForward.x) && Double.isFinite(headForward.z)) {
+            double hLen = Math.hypot(headForward.x, headForward.z);
+            if (hLen > 1.0E-4D) {
+                hx = headForward.x / hLen;
+                hz = headForward.z / hLen;
+            }
+        }
+        if (hx == 0.0D && hz == 0.0D) {
+            double yawRad = Math.toRadians(Double.isFinite(fallbackYawDeg) ? fallbackYawDeg : 0.0D);
+            hx = -Math.sin(yawRad);
+            hz = Math.cos(yawRad);
+        }
+        return new Vec3(
+                currentPos.x + hx * CONGLOBULATE_FALLBACK_OFFSET_BLOCKS,
+                currentPos.y,
+                currentPos.z + hz * CONGLOBULATE_FALLBACK_OFFSET_BLOCKS);
+    }
 
     /**
      * 蓝龙悬浮鳍的动作驱动姿态：
@@ -829,8 +1183,15 @@ public final class GlaucusKinematics {
 
     public static final float BODY_COLLISION_DAMAGE = 3.0F;
     public static final float FIN_COLLISION_DAMAGE = 4.0F;
+    /** 碰撞伤害检测范围缩放（相对模型受击箱缩小 20%） */
+    public static final double CONTACT_HITBOX_SCALE = 0.80D;
     public static final int COLLISION_COOLDOWN_NORMAL_TICKS = 10;
     public static final int COLLISION_COOLDOWN_FAST_TICKS = 8;
+
+    public static AABB scaleAabbAroundCenter(AABB box, double scale) {
+        double factor = (scale - 1.0D) * 0.5D;
+        return box.inflate(box.getXsize() * factor, box.getYsize() * factor, box.getZsize() * factor);
+    }
 
     public static int computeCollisionCooldownTicks(double speed) {
         return speed > 0.85D ? COLLISION_COOLDOWN_FAST_TICKS : COLLISION_COOLDOWN_NORMAL_TICKS;

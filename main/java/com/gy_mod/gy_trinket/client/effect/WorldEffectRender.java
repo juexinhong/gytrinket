@@ -83,6 +83,7 @@ public final class WorldEffectRender {
         deferred = null;
         DroneBeamVisualManager.clear();
         SimulatedExplosionFXRenderer.clear();
+        GlaucusVfxVolumetricRenderer.clear();
         VolumetricDepthHelper.clear();
     }
 

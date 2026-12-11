@@ -3,6 +3,8 @@ package com.gy_mod.gy_trinket.core.entity.boss.glaucus;
 import com.gy_mod.gy_trinket.client.effect.VolumetricBox;
 import com.gy_mod.gy_trinket.client.effect.WorldEffectRender;
 import com.mojang.blaze3d.pipeline.RenderTarget;
+import com.mojang.blaze3d.pipeline.TextureTarget;
+import com.mojang.blaze3d.platform.GlStateManager;
 import com.gy_mod.gy_trinket.client.effect.VolumetricRenderGeometry;
 import com.gy_mod.gy_trinket.client.shader.ModShaders;
 import com.mojang.blaze3d.vertex.BufferBuilder;
@@ -15,6 +17,10 @@ import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
+import org.joml.Matrix4f;
+import org.lwjgl.opengl.GL11;
+import org.lwjgl.opengl.GL12;
+import org.lwjgl.opengl.GL30;
 
 
 import java.util.ArrayList;
@@ -42,9 +48,47 @@ public final class GlaucusVfxVolumetricRenderer {
     private static final Vec3 AXIS_Y = new Vec3(0.0, 1.0, 0.0);
     private static final Vec3 AXIS_Z = new Vec3(0.0, 0.0, 1.0);
 
-    private static final float MAELSTROM_EXTENT_MULT = 1.26F;
+    private static final float MAELSTROM_EXTENT_MULT = 1.52F;
+    private static TextureTarget sceneColorCopy = null;
 
     private GlaucusVfxVolumetricRenderer() {}
+
+    public static void clear() {
+        if (sceneColorCopy != null) {
+            sceneColorCopy.destroyBuffers();
+            sceneColorCopy = null;
+        }
+    }
+
+    private static int captureSceneColor(RenderTarget source) {
+        if (source == null || source.width <= 0 || source.height <= 0) {
+            return -1;
+        }
+        int w = source.width;
+        int h = source.height;
+        if (sceneColorCopy == null || sceneColorCopy.width != w || sceneColorCopy.height != h) {
+            if (sceneColorCopy != null) {
+                sceneColorCopy.destroyBuffers();
+            }
+            sceneColorCopy = new TextureTarget(w, h, false, Minecraft.ON_OSX);
+        }
+        int texId = sceneColorCopy.getColorTextureId();
+        if (texId <= 0) {
+            return -1;
+        }
+        int prevReadFbo = GL11.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING);
+        int prevTex2D = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
+        GlStateManager._glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, source.frameBufferId);
+        GL11.glBindTexture(GL11.GL_TEXTURE_2D, texId);
+        GL11.glCopyTexSubImage2D(GL11.GL_TEXTURE_2D, 0, 0, 0, 0, 0, w, h);
+        GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_LINEAR);
+        GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_LINEAR);
+        GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_S, GL12.GL_CLAMP_TO_EDGE);
+        GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_T, GL12.GL_CLAMP_TO_EDGE);
+        GL11.glBindTexture(GL11.GL_TEXTURE_2D, prevTex2D);
+        GlStateManager._glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, prevReadFbo);
+        return texId;
+    }
 
     public static boolean hasEffects(Minecraft client) {
         if (client.level == null) {
@@ -68,7 +112,14 @@ public final class GlaucusVfxVolumetricRenderer {
         ShaderInstance maelstrom = ModShaders.getGlaucusMaelstromVolShader();
         ShaderInstance projectile = ModShaders.getGlaucusProjectileVolShader();
         if (maelstrom != null && !batch.maelstroms.isEmpty()) {
+            int sceneColorTex = captureSceneColor(target);
             WorldEffectRender.setupVolumeShader(maelstrom, frame, target, sceneDepth);
+            Matrix4f viewProj = new Matrix4f(frame.projection()).mul(frame.view());
+            if (maelstrom.getUniform("ViewProjMat") != null) {
+                maelstrom.getUniform("ViewProjMat").set(viewProj);
+            }
+            maelstrom.setSampler("SceneColor", Math.max(0, sceneColorTex));
+            setUniformSafe(maelstrom, "UseSceneColor", sceneColorTex > 0 ? 1.0F : 0.0F);
             drawMaelstroms(maelstrom, frame.camera(), frame.up(), batch.maelstroms, sceneDepth);
         }
         if (projectile != null && !batch.projectiles.isEmpty()) {

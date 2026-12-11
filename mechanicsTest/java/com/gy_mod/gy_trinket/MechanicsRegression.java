@@ -678,6 +678,50 @@ public final class MechanicsRegression {
         if (safeY < 72.5D - 1.0E-6D) {
             throw new AssertionError("Glaucus combat altitude failed to keep ground clearance: " + safeY);
         }
+
+        // 5. 校验紧致大角度盘旋下沿轨迹体节链（后半段与尾尖持续滑行且无断点剧烈翻转）
+        GlaucusKinematics.NodePose[] swirlSegs = new GlaucusKinematics.NodePose[GlaucusKinematics.SEGMENT_COUNT];
+        GlaucusKinematics.initChain(swirlSegs, 3.2D, 80.0D, 0.0D, 0.0F);
+        GlaucusKinematics.TrailHistory trail = new GlaucusKinematics.TrailHistory();
+        trail.resetLinear(3.2D, 80.0D, 0.0D, 0.0F);
+        double tailTravel = 0.0D;
+        double maxAdjYawJump = 0.0D;
+        for (int tick = 1; tick <= 120; tick++) {
+            double ang = tick * 0.19D; // ~10.9 deg/tick 紧致盘旋
+            double hx = Math.cos(ang) * 3.2D;
+            double hz = Math.sin(ang) * 3.2D;
+            float hyaw = (float) Math.toDegrees(Math.atan2(Math.sin(ang), Math.cos(ang)));
+            Vec3 prevTail = swirlSegs[swirlSegs.length - 1].pos();
+            GlaucusKinematics.stepChainAlongTrail(trail, swirlSegs, hx, 80.0D, hz, hyaw, 0.0F, 0.0F, tick, 0.35F);
+            if (tick > 60) {
+                tailTravel += swirlSegs[swirlSegs.length - 1].pos().distanceTo(prevTail);
+                for (int i = 1; i < swirlSegs.length; i++) {
+                    double jump = Math.abs(net.minecraft.util.Mth.wrapDegrees(swirlSegs[i - 1].yaw - swirlSegs[i].yaw));
+                    maxAdjYawJump = Math.max(maxAdjYawJump, jump);
+                }
+            }
+        }
+        if (tailTravel < 25.0D || maxAdjYawJump > 42.0D) {
+            throw new AssertionError("Glaucus trail chain broke during tight swirl: tailTravel="
+                    + tailTravel + ", maxAdjYawJump=" + maxAdjYawJump);
+        }
+
+        // 盘旋位置缺失/损坏兜底：以蓝龙当前位置沿水平朝向延伸 5 格处作为盘旋点
+        if (GlaucusKinematics.isValidAnchor(null)
+                || GlaucusKinematics.isValidAnchor(new Vec3(Double.NaN, 64.0D, 0.0D))
+                || GlaucusKinematics.isValidAnchor(new Vec3(0.0D, Double.POSITIVE_INFINITY, 0.0D))) {
+            throw new AssertionError("invalid conglobulate anchors must be rejected");
+        }
+        Vec3 fallbackFromForward = GlaucusKinematics.computeConglobulateFallbackAnchor(
+                new Vec3(10.0D, 75.0D, -20.0D), new Vec3(0.6D, 0.8D, 0.0D), 0.0F);
+        equal(15.0D, fallbackFromForward.x);
+        equal(75.0D, fallbackFromForward.y);
+        equal(-20.0D, fallbackFromForward.z);
+        Vec3 fallbackFromYaw = GlaucusKinematics.computeConglobulateFallbackAnchor(
+                new Vec3(10.0D, 75.0D, -20.0D), new Vec3(0.0D, 1.0D, 0.0D), 90.0F);
+        equal(5.0D, fallbackFromYaw.x);
+        equal(75.0D, fallbackFromYaw.y);
+        equal(-20.0D, fallbackFromYaw.z);
     }
 
     private static void glaucusNovaDriftBehaviors() {
@@ -806,8 +850,8 @@ public final class MechanicsRegression {
         }
 
         // 蓝龙整体缩放、固定部位撞击伤害、冷却与冷色光带拖尾。
-        if (Math.abs(GlaucusKinematics.WORLD_SCALE - 1.38F) > 1.0E-4F) {
-            throw new AssertionError("Glaucus WORLD_SCALE expected 1.38F, got " + GlaucusKinematics.WORLD_SCALE);
+        if (Math.abs(GlaucusKinematics.WORLD_SCALE - 1.656F) > 1.0E-4F) {
+            throw new AssertionError("Glaucus WORLD_SCALE expected 1.656F, got " + GlaucusKinematics.WORLD_SCALE);
         }
         if (GlaucusKinematics.computeCollisionCooldownTicks(0.50D) != 10
                 || GlaucusKinematics.computeCollisionCooldownTicks(1.10D) != 8) {
@@ -875,14 +919,43 @@ public final class MechanicsRegression {
             throw new AssertionError("Maelstrom launch velocity must strictly align with Glaucus facing: " + launchVel);
         }
         Vec3 groundedPull = GlaucusKinematics.computeMaelstromPullImpulse(
-                new Vec3(0.0D, 84.0D, 0.0D), new Vec3(2.0D, 80.0D, 0.0D), 4.8F, 1.0F, true, false);
+                new Vec3(0.0D, 84.0D, 0.0D), new Vec3(2.0D, 80.0D, 0.0D), 6.24F, 1.0F, true, false);
         if (groundedPull.y > 0.0D || groundedPull.x >= 0.0D) {
             throw new AssertionError("Grounded vortex pull must not lift entity off ground: " + groundedPull);
         }
+        Vec3 outOfPullRange = GlaucusKinematics.computeMaelstromPullImpulse(
+                new Vec3(0.0D, 84.0D, 0.0D), new Vec3(9.5D, 84.0D, 0.0D), 6.24F, 1.0F, false, false);
+        if (outOfPullRange.lengthSqr() > 1.0E-10D) {
+            throw new AssertionError("Maelstrom must not pull beyond close pullRadius after removing outer pull: " + outOfPullRange);
+        }
         Vec3 flyingPull = GlaucusKinematics.computeMaelstromPullImpulse(
-                new Vec3(0.0D, 84.0D, 0.0D), new Vec3(0.5D, 84.0D, 0.0D), 4.8F, 1.0F, false, true);
+                new Vec3(0.0D, 84.0D, 0.0D), new Vec3(0.5D, 84.0D, 0.0D), 6.24F, 1.0F, false, true);
         if (!(flyingPull.length() > 0.005D && flyingPull.length() < 0.035D)) {
             throw new AssertionError("Creative flying pull must remain cleanly escapable (< 0.05 flight accel): " + flyingPull.length());
+        }
+
+        // 6b. 校验对空限高/返地高度、碰撞盒缩小 20%、Venom 喷射转向限制与近距弧线避体
+        double highTargetAlt = GlaucusKinematics.desiredCombatAltitude(120.0D, 64.0D, 64.0D, 4.5D, 3.5D);
+        double groundReturnAlt = GlaucusKinematics.desiredGroundReturnAltitude(64.0D, 64.0D, 3.5D);
+        if (!(highTargetAlt <= 64.0D + GlaucusKinematics.MAX_COMBAT_HEIGHT_ABOVE_GROUND + 1.0E-6D
+                && groundReturnAlt < 75.0D)) {
+            throw new AssertionError("Glaucus anti-skyward altitude cap/return failed: high=" + highTargetAlt + ", groundReturn=" + groundReturnAlt);
+        }
+        net.minecraft.world.phys.AABB shrunk = GlaucusKinematics.scaleAabbAroundCenter(
+                new net.minecraft.world.phys.AABB(-1.0D, -1.0D, -1.0D, 1.0D, 1.0D, 1.0D),
+                GlaucusKinematics.CONTACT_HITBOX_SCALE);
+        if (Math.abs(shrunk.getXsize() - 1.6D) > 1.0E-6D || Math.abs(shrunk.getYsize() - 1.6D) > 1.0E-6D) {
+            throw new AssertionError("Contact hitbox scale expected 20% shrink (1.6), got " + shrunk);
+        }
+        Vec3 clampedFireDir = GlaucusKinematics.clampVenomFiringDirection(new Vec3(1.0D, 0.0D, 0.0D), 0.0F, 0.0F);
+        if (Math.abs(GlaucusKinematics.yawFromVector(clampedFireDir)) > GlaucusKinematics.VENOM_FIRE_MAX_TOTAL_YAW_DEG + 0.1D) {
+            throw new AssertionError("Venom firing direction exceeded yaw clamp: " + clampedFireDir);
+        }
+        Vec3 closeSteer = GlaucusKinematics.computeVenomSteerDirection(
+                new Vec3(0.0D, 70.0D, 0.0D), new Vec3(0.0D, 0.0D, 1.0D),
+                new Vec3(-0.3D, 70.0D, -1.5D), new Vec3(0.0D, 70.0D, -2.0D), 1);
+        if (closeSteer.z < -0.2D) {
+            throw new AssertionError("Venom steer should arc smoothly instead of snapping straight back into body: " + closeSteer);
         }
 
         // 7. 校验蓝龙鳍姿态仅响应战斗动作（待机静止不乱摆、涡流蓄力微收/释放微张、毒液减速微张/追击微收、高速螺旋后掠收缩）

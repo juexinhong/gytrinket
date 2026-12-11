@@ -39,7 +39,7 @@ public class GlaucusVenomSpitEntity extends GlaucusEffectEntity {
     public static final float SPIT_MIN_ALIVE_SCALE = 0.015F;      // 原版 0.0125 消散阈值
     public static final int SPIT_DAMAGE_RAMP_TICKS = 20;          // 原版 damageRampingTime=60 帧 = 20 ticks
     private static final int SPIT_AOE_INTERVAL_TICKS = 2;         // 10 Hz 高频静默伤害
-    private static final float SPIT_DAMAGE_MULTIPLIER = 2.25F;
+    private static final float SPIT_DAMAGE_MULTIPLIER = 2.70F;
     private static final double SPIT_FRICTION_PER_TICK = 0.011D;
     private static final double SPIT_MIN_SPEED = 0.09D;
 

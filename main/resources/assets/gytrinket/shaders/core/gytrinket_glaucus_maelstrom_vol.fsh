@@ -3,11 +3,14 @@
 in vec2 texCoord;
 in vec3 viewPos;
 
+uniform mat4 ViewProjMat;
 uniform mat4 InvModelViewMat;
 uniform mat4 InvProjMat;
 uniform sampler2D SceneDepth;
+uniform sampler2D SceneColor;
 uniform vec2 ViewportSize;
 uniform float UseSceneDepth;
+uniform float UseSceneColor;
 uniform float DetailScale;
 
 uniform vec3 MaelstromCenter;
@@ -93,13 +96,14 @@ void main() {
     if (tFar <= tStart) discard;
 
     // Exact pixel-level terrain & entity occlusion (Vanilla & Iris)
+    vec2 screenUv = clamp(gl_FragCoord.xy / max(ViewportSize, vec2(1.0)), vec2(0.0), vec2(1.0));
     bool hasSceneDepth = false;
     float tScene = 1e9;
+    float sceneZ = 1.0;
     if (UseSceneDepth > 0.5) {
-        vec2 depthUv = clamp(gl_FragCoord.xy / max(ViewportSize, vec2(1.0)), vec2(0.0), vec2(1.0));
-        float sceneZ = texture(SceneDepth, depthUv).r;
+        sceneZ = texture(SceneDepth, screenUv).r;
         if (sceneZ < 0.99999) {
-            vec4 clipP = vec4(depthUv * 2.0 - 1.0, sceneZ * 2.0 - 1.0, 1.0);
+            vec4 clipP = vec4(screenUv * 2.0 - 1.0, sceneZ * 2.0 - 1.0, 1.0);
             vec4 viewP = InvProjMat * clipP;
             tScene = length(viewP.xyz / max(abs(viewP.w), 1e-6));
             hasSceneDepth = true;
@@ -114,13 +118,26 @@ void main() {
     float d2 = max(roLen2 - b * b, 0.0);
     float d = sqrt(d2);
 
-    // Early reject outside outer serrated halo sphere (1.24 R)
+    // Outer black-hole gravitational lensing envelope (1.48 R) extends smoothly beyond visible vortex halo (1.24 R)
+    float lensOuterR = R * 1.48;
+    if (d >= lensOuterR) discard;
+    float hLens = sqrt(max(lensOuterR * lensOuterR - d2, 0.0));
+    float sLensStart = max(tStart, b - hLens);
+    float sLensEnd   = min(tFar,   b + hLens);
+    if (sLensEnd <= sLensStart) discard;
+
     float outerR = R * 1.24;
-    if (d >= outerR) discard;
-    float hOuter = sqrt(max(outerR * outerR - d2, 0.0));
-    float sStart = max(tStart, b - hOuter);
-    float sEnd   = min(tFar,   b + hOuter);
-    if (sEnd <= sStart) discard;
+    bool hitVortex = d < outerR;
+    float sStart = 0.0;
+    float sEnd = 0.0;
+    if (hitVortex) {
+        float hOuter = sqrt(max(outerR * outerR - d2, 0.0));
+        sStart = max(tStart, b - hOuter);
+        sEnd   = min(tFar,   b + hOuter);
+        if (sEnd <= sStart) {
+            hitVortex = false;
+        }
+    }
 
     // Keep player vision clear when pulled directly inside the singularity
     float camDist = sqrt(roLen2);
@@ -173,16 +190,17 @@ void main() {
     vec3 wRight2 = normalize(cross(wRef2, wAxis2));
     vec3 wFwd2 = cross(wAxis2, wRight2);
 
-    // ===== 1) Front-to-Back 3D Volumetric Raymarch =====
+    // ===== 1) Front-to-Back 3D Volumetric Raymarch (only inside 1.24 R) =====
+    vec3 accumRgb = vec3(0.0);
+    float accumA = 0.0;
+
+    if (hitVortex) {
     int steps = int(mix(32.0, 48.0, DetailScale));
     float rayLen = sEnd - sStart;
     float dt = rayLen / float(steps);
     float dtNorm = dt / R;
 
     float jitter = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233)) + Seed * 37.0) * 43758.5453);
-
-    vec3 accumRgb = vec3(0.0);
-    float accumA = 0.0;
 
     float spinPrimary = Time * 0.48 + Seed;
     float spinSecondary = Time * 0.68 + Seed * 1.73 + 0.42;
@@ -434,7 +452,80 @@ void main() {
             accumA = clamp(accumA + (1.0 - accumA) * seam * 0.55, 0.0, 1.0);
         }
     }
+    } // end if (hitVortex)
 
-    if (accumA <= 0.002 && dot(accumRgb, accumRgb) <= 0.0001) discard;
-    fragColor = vec4(accumRgb, clamp(accumA, 0.0, 0.98));
+    // ===== 5) Black-Hole Gravitational Lensing & Frame-Dragging Space Distortion =====
+    float lensBlend = 0.0;
+    vec3 lensedBg = vec3(0.0);
+    if (UseSceneColor > 0.5 && b > 0.05) {
+        float u = d / max(R, 1e-4);
+        float outerEnv = smoothstep(1.48, 0.56, u);
+        // Only warp background genuinely behind the vortex center plane:
+        // prevents underground / occluded halves of the vortex from distorting foreground ground blocks.
+        float depthGate = hasSceneDepth
+                ? smoothstep(b - R * 0.05, b + R * 0.65, tScene)
+                : 1.0;
+        float lensPower = outerEnv * outerEnv * depthGate * insideScale * mix(0.45, 1.0, clamp(ChargeProgress, 0.0, 1.0));
+
+        if (lensPower > 0.003) {
+            vec3 pClosest = ro + rd * b;
+            float pLen = length(pClosest);
+            vec3 radialOut = pLen > 1e-4 ? (pClosest / pLen) : vRight;
+            // Kerr-like frame-dragging tangent aligned with vortex spin axis
+            vec3 dragTan = cross(rd, radialOut);
+            float dragLen = length(dragTan);
+            dragTan = dragLen > 1e-4 ? (dragTan / dragLen) : vUp;
+            float spinSense = dot(wAxis, rd) >= 0.0 ? 1.0 : -1.0;
+
+            // Restrained gravitational deflection (~1/r^2 smoothed at core) + subtle frame-dragging swirl
+            float ripple = 1.0 + 0.05 * sin(u * 12.0 - Time * 4.0 + Seed * TAU);
+            float radialBend = clamp((0.085 / (u * u + 0.22)) * lensPower * ripple, 0.0, 0.20);
+            float swirlBend = clamp((0.038 / (u + 0.32)) * lensPower * spinSense, -0.09, 0.09);
+
+            float sampleDist = hasSceneDepth ? max(tScene, b + R * 0.5) : max(b + R * 2.5, 48.0);
+            vec3 rdG = normalize(rd - radialOut * radialBend + dragTan * swirlBend);
+            vec3 rdR = normalize(rd - radialOut * (radialBend * 0.96) + dragTan * (swirlBend * 0.97));
+            vec3 rdB = normalize(rd - radialOut * (radialBend * 1.04) + dragTan * (swirlBend * 1.03));
+
+            vec4 clipG = ViewProjMat * vec4(camWorld + rdG * sampleDist, 1.0);
+            vec4 clipR = ViewProjMat * vec4(camWorld + rdR * sampleDist, 1.0);
+            vec4 clipB = ViewProjMat * vec4(camWorld + rdB * sampleDist, 1.0);
+
+            if (clipG.w > 1e-4 && clipR.w > 1e-4 && clipB.w > 1e-4) {
+                vec2 uvG = clamp((clipG.xy / clipG.w) * 0.5 + 0.5, vec2(0.001), vec2(0.999));
+                vec2 uvR = clamp((clipR.xy / clipR.w) * 0.5 + 0.5, vec2(0.001), vec2(0.999));
+                vec2 uvB = clamp((clipB.xy / clipB.w) * 0.5 + 0.5, vec2(0.001), vec2(0.999));
+
+                // Prevent bleeding foreground terrain/entities that sit in front of the vortex center
+                if (UseSceneDepth > 0.5) {
+                    float zG = texture(SceneDepth, uvG).r;
+                    vec4 cpG = vec4(uvG * 2.0 - 1.0, zG * 2.0 - 1.0, 1.0);
+                    vec4 vpG = InvProjMat * cpG;
+                    float tBent = zG < 0.99999 ? length(vpG.xyz / max(abs(vpG.w), 1e-6)) : 1e9;
+                    float sampleValid = smoothstep(b - R * 0.20, b + R * 0.25, tBent);
+                    uvG = mix(screenUv, uvG, sampleValid);
+                    uvR = mix(screenUv, uvR, sampleValid);
+                    uvB = mix(screenUv, uvB, sampleValid);
+                }
+
+                vec3 warped;
+                warped.r = texture(SceneColor, uvR).r;
+                warped.g = texture(SceneColor, uvG).g;
+                warped.b = texture(SceneColor, uvB).b;
+
+                // Subtle gravitational darkening & cool photon-ring tint
+                float photonRing = smoothstep(0.18, 0.36, u) * smoothstep(0.72, 0.38, u) * lensPower;
+                float gravDim = 1.0 - smoothstep(0.55, 0.16, u) * 0.20 * lensPower;
+                lensedBg = warped * gravDim + vec3(0.08, 0.15, 0.38) * (photonRing * 0.16);
+                lensBlend = clamp(smoothstep(0.003, 0.22, lensPower), 0.0, 1.0);
+            }
+        }
+    }
+
+    // Exact premultiplied-alpha composite: output = accumRgb + (1 - accumA) * mix(dstBg, lensedBg, lensBlend)
+    vec3 outRgb = accumRgb + (1.0 - accumA) * lensBlend * lensedBg;
+    float outA = clamp(1.0 - (1.0 - accumA) * (1.0 - lensBlend), 0.0, 0.995);
+
+    if (outA <= 0.002 && dot(outRgb, outRgb) <= 0.0001) discard;
+    fragColor = vec4(outRgb, outA);
 }

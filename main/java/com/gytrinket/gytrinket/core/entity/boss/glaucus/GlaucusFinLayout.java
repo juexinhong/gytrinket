@@ -128,12 +128,18 @@ record GlaucusFinLayout(int segment, float attachX, float attachY, float attachZ
 
     record FinContact(Vec3 center, AABB palm, List<FingerContact> fingers) {
         boolean intersects(AABB victim) {
-            if (palm.intersects(victim)) {
+            return intersects(victim, 1.0D);
+        }
+
+        boolean intersects(AABB victim, double rangeScale) {
+            AABB scaledPalm = rangeScale == 1.0D ? palm : GlaucusKinematics.scaleAabbAroundCenter(palm, rangeScale);
+            if (scaledPalm.intersects(victim)) {
                 return true;
             }
             for (FingerContact finger : fingers) {
-                AABB padded = victim.inflate(finger.radius);
-                if (padded.contains(finger.base) || padded.clip(finger.base, finger.tip).isPresent()) {
+                Vec3 scaledTip = rangeScale == 1.0D ? finger.tip : finger.base.lerp(finger.tip, rangeScale);
+                AABB padded = victim.inflate(finger.radius * rangeScale);
+                if (padded.contains(finger.base) || padded.clip(finger.base, scaledTip).isPresent()) {
                     return true;
                 }
             }

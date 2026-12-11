@@ -48,8 +48,8 @@ public class GlaucusMaelstromEntity extends GlaucusEffectEntity {
 
     /** 蓄力时长：120 tick = 6.0s（对应原版 fadeCount = 360 @ 60fps） */
     public static final int CHARGE_TICKS = 120;
-    /** 满充能时的漩涡半径（方块，随蓝龙整体放大 20% 同步放大至 4.8 格） */
-    public static final float MAX_RADIUS = 4.8F;
+    /** 满充能时的漩涡半径（方块，在 4.8 格基础上增大 30% 至 6.24 格） */
+    public static final float MAX_RADIUS = 6.24F;
     /** 消散缩放阈值（对应原版 sizeDestroy 的 0.025 / 2.341 ≈ 0.0107） */
     public static final float MIN_SCALE_THRESHOLD = 0.011F;
     /** 原版 60fps 初始衰减系数与步进增量（1 MC tick = 3 ND frames） */
@@ -69,7 +69,6 @@ public class GlaucusMaelstromEntity extends GlaucusEffectEntity {
     private static final String MELT_THROUGH_VULNERABILITY = "glaucus_melt_through";
     private static final float MELT_THROUGH_VULNERABILITY_PER_HIT = 0.01F;
     private static final int MELT_THROUGH_DURATION_TICKS = 20;
-    private static final double PULL_RANGE_MULTIPLIER = GlaucusKinematics.MAELSTROM_PULL_RANGE_MULTIPLIER;
     private static final int RELEASE_BLEND_TICKS = 3;
     private static final int RELEASE_VISUAL_TRANSITION_TICKS = 18;
     private static final int OWNER_DEATH_DECAY_TICKS = 7;
@@ -351,8 +350,7 @@ public class GlaucusMaelstromEntity extends GlaucusEffectEntity {
         Entity owner = this.getOwner();
         LivingEntity livingOwner = owner instanceof LivingEntity living ? living : null;
         double pullRadius = radius + 3.0D * Math.max(0.35D, scale);
-        double outerRadius = pullRadius * PULL_RANGE_MULTIPLIER;
-        AABB box = new AABB(this.position(), this.position()).inflate(outerRadius);
+        AABB box = new AABB(this.position(), this.position()).inflate(pullRadius);
         // 牵引按空间范围生效，伤害仍使用蓝龙的受击生物过滤。
         List<LivingEntity> nearby = this.level().getEntitiesOfClass(LivingEntity.class, box,
                 entity -> entity != owner && entity.isAlive() && !entity.isSpectator());

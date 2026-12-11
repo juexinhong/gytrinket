@@ -6,6 +6,7 @@ import com.gytrinket.gytrinket.client.effect.VolumetricDepthHelper;
 import com.gytrinket.gytrinket.client.effect.VolumetricRenderGeometry;
 import com.gytrinket.gytrinket.client.shader.ModShaders;
 import com.mojang.blaze3d.pipeline.RenderTarget;
+import com.mojang.blaze3d.pipeline.TextureTarget;
 import com.mojang.blaze3d.platform.GlStateManager;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.BufferBuilder;
@@ -27,6 +28,7 @@ import org.joml.Matrix4f;
 import org.joml.Matrix4fStack;
 import org.joml.Vector3f;
 import org.lwjgl.opengl.GL11;
+import org.lwjgl.opengl.GL12;
 
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -52,8 +54,9 @@ public final class GlaucusVfxVolumetricRenderer {
     private static final Vec3 AXIS_Y = new Vec3(0.0, 1.0, 0.0);
     private static final Vec3 AXIS_Z = new Vec3(0.0, 0.0, 1.0);
 
-    private static final float MAELSTROM_EXTENT_MULT = 1.26F;
+    private static final float MAELSTROM_EXTENT_MULT = 1.52F;
 
+    private static TextureTarget sceneColorCopyTarget = null;
     private static Matrix4f savedProjectionMatrix = null;
     private static Matrix4f savedModelViewMatrix = null;
     private static Matrix4f savedPoseStackMatrix = null;
@@ -68,6 +71,16 @@ public final class GlaucusVfxVolumetricRenderer {
         savedPoseStackMatrix = null;
         savedCamUp = AXIS_Y;
         savedPartialTick = 0.0F;
+        TextureTarget old = sceneColorCopyTarget;
+        sceneColorCopyTarget = null;
+        if (old != null) {
+            Runnable release = old::destroyBuffers;
+            if (RenderSystem.isOnRenderThread()) {
+                release.run();
+            } else {
+                RenderSystem.recordRenderCall(release::run);
+            }
+        }
     }
 
     public static void onRenderLevelLast(RenderLevelStageEvent event) {
@@ -119,13 +132,17 @@ public final class GlaucusVfxVolumetricRenderer {
         Matrix4f invProj = new Matrix4f(projMat).invert();
         Matrix4f vertexMatrix = new Matrix4f(event.getPoseStack().last().pose());
         Matrix4f combinedMV = new Matrix4f(RenderSystem.getModelViewStack()).mul(vertexMatrix);
+        Matrix4f viewProjMat = new Matrix4f(projMat).mul(combinedMV);
         Matrix4f invModelView = new Matrix4f(combinedMV).invert();
 
         beginVolumetricPass();
         try {
             if (maelstromShader != null && !batch.maelstroms.isEmpty()) {
                 bindCommonUniforms(maelstromShader, main.width, main.height, sceneDepthTex, invProj, invModelView);
-                drawMaelstroms(maelstromShader, vertexMatrix, camPos, camUp, batch.maelstroms);
+                if (maelstromShader.getUniform("ViewProjMat") != null) {
+                    maelstromShader.getUniform("ViewProjMat").set(viewProjMat);
+                }
+                drawMaelstroms(maelstromShader, main, vertexMatrix, camPos, camUp, batch.maelstroms);
             }
             if (projectileShader != null && !batch.projectiles.isEmpty()) {
                 bindCommonUniforms(projectileShader, main.width, main.height, sceneDepthTex, invProj, invModelView);
@@ -163,13 +180,17 @@ public final class GlaucusVfxVolumetricRenderer {
             RenderSystem.applyModelViewMatrix();
 
             Matrix4f vertexMatrix = new Matrix4f(savedModelViewMatrix).mul(savedPoseStackMatrix);
+            Matrix4f viewProjMat = new Matrix4f(savedProjectionMatrix).mul(vertexMatrix);
             Matrix4f invModelView = new Matrix4f(vertexMatrix).invert();
             Matrix4f invProj = new Matrix4f(savedProjectionMatrix).invert();
 
             beginVolumetricPass();
             if (maelstromShader != null && !batch.maelstroms.isEmpty()) {
                 bindCommonUniforms(maelstromShader, main.width, main.height, irisDepth, invProj, invModelView);
-                drawMaelstroms(maelstromShader, vertexMatrix, camPos, savedCamUp, batch.maelstroms);
+                if (maelstromShader.getUniform("ViewProjMat") != null) {
+                    maelstromShader.getUniform("ViewProjMat").set(viewProjMat);
+                }
+                drawMaelstroms(maelstromShader, main, vertexMatrix, camPos, savedCamUp, batch.maelstroms);
             }
             if (projectileShader != null && !batch.projectiles.isEmpty()) {
                 bindCommonUniforms(projectileShader, main.width, main.height, irisDepth, invProj, invModelView);
@@ -344,10 +365,40 @@ public final class GlaucusVfxVolumetricRenderer {
         out.add(new ProjectileOrChargeItem(box, 2.0F, radius, extent, extent, timeSec, alpha, hueShift, seed));
     }
 
-    private static void drawMaelstroms(ShaderInstance shader, Matrix4f vertexMatrix, Vec3 camPos, Vec3 camUp,
-                                       List<MaelstromItem> items) {
+    private static int captureSceneColor(RenderTarget main) {
+        if (main == null || main.width <= 0 || main.height <= 0) {
+            return -1;
+        }
+        int w = main.width;
+        int h = main.height;
+        if (sceneColorCopyTarget == null || sceneColorCopyTarget.width != w || sceneColorCopyTarget.height != h) {
+            if (sceneColorCopyTarget != null) {
+                sceneColorCopyTarget.destroyBuffers();
+            }
+            sceneColorCopyTarget = new TextureTarget(w, h, false, Minecraft.ON_OSX);
+            sceneColorCopyTarget.setFilterMode(GL11.GL_LINEAR);
+            RenderSystem.bindTexture(sceneColorCopyTarget.getColorTextureId());
+            GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_S, GL12.GL_CLAMP_TO_EDGE);
+            GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_T, GL12.GL_CLAMP_TO_EDGE);
+        }
+        main.bindWrite(false);
+        int texId = sceneColorCopyTarget.getColorTextureId();
+        RenderSystem.bindTexture(texId);
+        GL11.glCopyTexSubImage2D(GL11.GL_TEXTURE_2D, 0, 0, 0, 0, 0, w, h);
+        return texId;
+    }
+
+    private static void drawMaelstroms(ShaderInstance shader, RenderTarget main, Matrix4f vertexMatrix,
+                                       Vec3 camPos, Vec3 camUp, List<MaelstromItem> items) {
         setUniformSafe(shader, "CamUp", (float) camUp.x, (float) camUp.y, (float) camUp.z);
         for (MaelstromItem item : items) {
+            int sceneColorTex = captureSceneColor(main);
+            if (sceneColorTex > 0) {
+                shader.setSampler("SceneColor", sceneColorTex);
+                setUniformSafe(shader, "UseSceneColor", 1.0F);
+            } else {
+                setUniformSafe(shader, "UseSceneColor", 0.0F);
+            }
             Vec3 relCenter = item.center.subtract(camPos);
             setUniformSafe(shader, "MaelstromCenter", (float) relCenter.x, (float) relCenter.y, (float) relCenter.z);
             setUniformSafe(shader, "SpinAxis", (float) item.spinAxis.x, (float) item.spinAxis.y, (float) item.spinAxis.z);

@@ -5,6 +5,7 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import com.mojang.math.Quaternion;
 import com.mojang.math.Vector3f;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -37,9 +38,14 @@ record GlaucusFinLayout(int segment, float attachX, float attachY, float attachZ
         return sweep + posture.sweepDeltaDeg();
     }
 
-    /** 鳍盘静态微拱角（随舒张/收缩仅叠加极克制的张力微调，不做上下拍翼） */
+    /** 鳍盘静态微拱角（随舒张/收缩叠加克制微调，动态上下摆幅按 FIN_VERTICAL_SWING_SCALE 弱化 30%） */
     float archAt(GlaucusKinematics.FinPosture posture) {
-        return arch + (posture.fingerSpread() - 1.0F) * 4.0F;
+        return arch + (posture.fingerSpread() - 1.0F) * (4.0F * GlaucusKinematics.FIN_VERTICAL_SWING_SCALE);
+    }
+
+    /** 悬浮鳍继承宿主节滚转角（上下摆幅弱化 30%，保证渲染与鳍部碰撞箱完全同步） */
+    float hostRollAt(float hostRollDeg) {
+        return hostRollDeg * GlaucusKinematics.FIN_VERTICAL_SWING_SCALE;
     }
 
     float fingerAngle(int index) {
@@ -78,7 +84,7 @@ record GlaucusFinLayout(int segment, float attachX, float attachY, float attachZ
     List<FinContact> contactsAt(GlaucusKinematics.NodePose host, GlaucusKinematics.FinPosture posture) {
         Quaternion hostRotation = Vector3f.YP.rotationDegrees(180.0F - host.yaw);
         hostRotation.mul(Vector3f.XP.rotationDegrees(-host.pitch));
-        hostRotation.mul(Vector3f.ZP.rotationDegrees(host.roll));
+        hostRotation.mul(Vector3f.ZP.rotationDegrees(hostRollAt(host.roll)));
         Vector3f offset = new Vector3f();
         List<FinContact> contacts = new ArrayList<>(2);
         float sweepDeg = sweepAt(posture);
@@ -131,24 +137,60 @@ record GlaucusFinLayout(int segment, float attachX, float attachY, float attachZ
                 + halfThickness * Math.abs(axisComponent);
     }
 
-    record FinContact(Vec3 center, AABB palm, List<FingerContact> fingers) {
-        boolean intersects(AABB victim) {
-            return intersects(victim, 1.0D);
+    record FinHit(Vec3 center, Vec3 velocity) {}
+
+    /** 保留相邻两刻的同侧鳍盘和鳍刺，复用受击箱已有的几何计算。 */
+    static final class FinMotion {
+        private List<FinContact> previous = List.of();
+        private List<FinContact> current = List.of();
+
+        void update(List<FinContact> contacts) {
+            previous = current;
+            current = contacts;
         }
 
-        boolean intersects(AABB victim, double rangeScale) {
+        void reset() {
+            previous = current = List.of();
+        }
+
+        @Nullable
+        FinHit findHit(AABB victim, double rangeScale, Vec3 initialVelocity) {
+            for (int side = 0; side < current.size(); side++) {
+                FinContact old = previous.isEmpty() ? null : previous.get(side);
+                FinHit hit = current.get(side).hit(victim, rangeScale, old, initialVelocity);
+                if (hit != null) {
+                    return hit;
+                }
+            }
+            return null;
+        }
+    }
+
+    record FinContact(Vec3 center, AABB palm, List<FingerContact> fingers) {
+        @Nullable
+        FinHit hit(AABB victim, double rangeScale, @Nullable FinContact old, Vec3 initialVelocity) {
             AABB scaledPalm = rangeScale == 1.0D ? palm : GlaucusKinematics.scaleAabbAroundCenter(palm, rangeScale);
             if (scaledPalm.intersects(victim)) {
-                return true;
+                return new FinHit(center, old == null ? initialVelocity : center.subtract(old.center));
             }
-            for (FingerContact finger : fingers) {
+            for (int i = 0; i < fingers.size(); i++) {
+                FingerContact finger = fingers.get(i);
                 Vec3 scaledTip = rangeScale == 1.0D ? finger.tip : finger.base.lerp(finger.tip, rangeScale);
                 AABB padded = victim.inflate(finger.radius * rangeScale);
                 if (padded.contains(finger.base) || padded.clip(finger.base, scaledTip).isPresent()) {
-                    return true;
+                    if (old == null) {
+                        return new FinHit(center, initialVelocity);
+                    }
+                    // 取离目标中心最近的鳍刺点，在前一刻用相同位置比例，避免把目标自身移动重复算入。
+                    Vec3 axis = finger.tip.subtract(finger.base);
+                    double t = Mth.clamp(victim.getCenter().subtract(finger.base).dot(axis)
+                            / Math.max(1.0E-10D, axis.lengthSqr()), 0.0D, rangeScale);
+                    FingerContact prev = old.fingers.get(i);
+                    Vec3 motion = finger.base.lerp(finger.tip, t).subtract(prev.base.lerp(prev.tip, t));
+                    return new FinHit(center, motion);
                 }
             }
-            return false;
+            return null;
         }
     }
 
@@ -158,6 +200,33 @@ record GlaucusFinLayout(int segment, float attachX, float attachY, float attachZ
 
     float palmHitboxHeight() {
         return Math.max(0.75F, 11.0F * scale * UNIT);
+    }
+
+    /** 计算插值后的左右悬浮鳍体积光锚点（位于鳍盘与晶刺扇面中部，供蓝龙体积光渲染使用）。 */
+    Vec3[] lerpedFinGlowCenters(GlaucusKinematics.NodePose host, float partialTick, GlaucusKinematics.FinPosture posture) {
+        Vec3 pos = host.lerpPos(partialTick);
+        Quaternion hostRotation = Vector3f.YP.rotationDegrees(180.0F - host.lerpYaw(partialTick));
+        hostRotation.mul(Vector3f.XP.rotationDegrees(-host.lerpPitch(partialTick)));
+        hostRotation.mul(Vector3f.ZP.rotationDegrees(hostRollAt(host.lerpRoll(partialTick))));
+        Vector3f offset = new Vector3f();
+        float sweepDeg = sweepAt(posture);
+        float archDeg = archAt(posture);
+        // 锚定在晶刺扇面中外段，使单段胶囊体从躯干平滑覆盖整片鳍盘与全部悬浮晶刺
+        float wingSpanX = (DISC_OFFSET + GlaucusKinematics.FIN_FINGER_MOUNT_RADIUS_UNITS + FINGER_LENGTH * 0.62F) * scale * UNIT;
+        Vec3[] out = new Vec3[2];
+        int idx = 0;
+        for (int side = 1; side >= -1; side -= 2) {
+            offset.set(side * attachXBlocks(), attachY * UNIT, attachZBlocks());
+            offset.transform(hostRotation);
+            Vec3 root = pos.add(offset.x(), offset.y(), offset.z());
+            Quaternion rotation = hostRotation.copy();
+            rotation.mul(Vector3f.YP.rotationDegrees(-side * sweepDeg));
+            rotation.mul(Vector3f.ZP.rotationDegrees(-side * archDeg));
+            offset.set(side * wingSpanX, 0.0F, 0.0F);
+            offset.transform(rotation);
+            out[idx++] = root.add(offset.x(), offset.y(), offset.z());
+        }
+        return out;
     }
 
     record FingerContact(Vec3 base, Vec3 tip, float radius) {}

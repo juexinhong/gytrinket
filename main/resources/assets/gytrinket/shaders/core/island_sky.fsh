@@ -716,11 +716,11 @@ void main() {
     col = mix(col, col * 0.74 + SkyFogColor * 0.12, lowSky * 0.28);
 
     // Exact terrain fog colour seam
-    col = mix(col, SkyFogColor, horizonBand * 0.48);
+    col = mix(col, SkyFogColor, horizonBand * 0.62);
 
     // Soft horizon sheen
-    vec3 hCol = SkyFogColor * 1.22 + vec3(0.010, 0.010, 0.022);
-    col += hCol * 0.34 * exp(-square(horizonDelta / 0.012));
+    vec3 hCol = SkyFogColor * 1.15 + vec3(0.010, 0.012, 0.024);
+    col += hCol * 0.24 * exp(-square(horizonDelta / 0.014));
 
     // Temporal dither to eliminate 8-bit banding in dark gradients
     float dither = (hash13(vec3(gl_FragCoord.xy, mod(t, 100.0))) - 0.5) / 255.0;

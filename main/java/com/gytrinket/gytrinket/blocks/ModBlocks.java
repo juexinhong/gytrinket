@@ -28,6 +28,7 @@ public class ModBlocks {
             () -> new GlaucusSummonBeaconBlock(BlockBehaviour.Properties.of(net.minecraft.world.level.material.Material.METAL)
                     .strength(50.0f, 1200.0f)
                     .requiresCorrectToolForDrops()
+                    .noOcclusion()
                     .lightLevel(state -> state.getValue(GlaucusSummonBeaconBlock.ACTIVE) ? 15 : 10)));
 
 }

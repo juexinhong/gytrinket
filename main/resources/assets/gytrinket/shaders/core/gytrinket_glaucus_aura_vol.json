@@ -1,0 +1,36 @@
+{
+    "blend": {
+        "func": "add",
+        "srcrgb": "one",
+        "dstrgb": "1-srcalpha"
+    },
+    "vertex": "gytrinket:gytrinket_glaucus_aura_vol",
+    "fragment": "gytrinket:gytrinket_glaucus_aura_vol",
+    "attributes": [
+        "Position",
+        "UV0"
+    ],
+    "samplers": [
+        { "name": "SceneDepth" },
+        { "name": "SceneColor" }
+    ],
+    "uniforms": [
+        { "name": "ModelViewMat", "type": "matrix4x4", "count": 16, "values": [ 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0 ] },
+        { "name": "ProjMat", "type": "matrix4x4", "count": 16, "values": [ 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0 ] },
+        { "name": "InvModelViewMat", "type": "matrix4x4", "count": 16, "values": [ 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0 ] },
+        { "name": "InvProjMat", "type": "matrix4x4", "count": 16, "values": [ 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0 ] },
+        { "name": "ViewportSize", "type": "float", "count": 2, "values": [ 1920.0, 1080.0 ] },
+        { "name": "UseSceneDepth", "type": "float", "count": 1, "values": [ 0.0 ] },
+        { "name": "UseSceneColor", "type": "float", "count": 1, "values": [ 0.0 ] },
+        { "name": "DetailScale", "type": "float", "count": 1, "values": [ 1.0 ] },
+        { "name": "BoxMin", "type": "float", "count": 3, "values": [ -10.0, -10.0, -10.0 ] },
+        { "name": "BoxMax", "type": "float", "count": 3, "values": [ 10.0, 10.0, 10.0 ] },
+        { "name": "Spine0", "type": "matrix4x4", "count": 16, "values": [ 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0 ] },
+        { "name": "Spine1", "type": "matrix4x4", "count": 16, "values": [ 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0 ] },
+        { "name": "Fins0", "type": "matrix4x4", "count": 16, "values": [ 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0 ] },
+        { "name": "AuraRadius", "type": "float", "count": 1, "values": [ 4.8 ] },
+        { "name": "Intensity", "type": "float", "count": 1, "values": [ 1.0 ] },
+        { "name": "Time", "type": "float", "count": 1, "values": [ 0.0 ] },
+        { "name": "Seed", "type": "float", "count": 1, "values": [ 0.0 ] }
+    ]
+}

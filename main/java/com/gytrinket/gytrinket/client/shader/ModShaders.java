@@ -193,6 +193,10 @@ public class ModShaders {
 
     private static ShaderInstance glaucusMaelstromVolShader;
     private static ShaderInstance glaucusProjectileVolShader;
+    private static ShaderInstance glaucusAuraVolShader;
+    private static ShaderInstance glaucusBeaconBeamShader;
+    private static ShaderInstance glaucusMetallicShader;
+    private static ShaderInstance glaucusEmissiveShader;
 
     public static void setGlaucusMaelstromVolShader(ShaderInstance shader) {
         glaucusMaelstromVolShader = shader;
@@ -210,6 +214,42 @@ public class ModShaders {
     @Nullable
     public static ShaderInstance getGlaucusProjectileVolShader() {
         return glaucusProjectileVolShader;
+    }
+
+    public static void setGlaucusAuraVolShader(ShaderInstance shader) {
+        glaucusAuraVolShader = shader;
+    }
+
+    @Nullable
+    public static ShaderInstance getGlaucusAuraVolShader() {
+        return glaucusAuraVolShader;
+    }
+
+    public static void setGlaucusBeaconBeamShader(ShaderInstance shader) {
+        glaucusBeaconBeamShader = shader;
+    }
+
+    @Nullable
+    public static ShaderInstance getGlaucusBeaconBeamShader() {
+        return glaucusBeaconBeamShader;
+    }
+
+    public static void setGlaucusMetallicShader(ShaderInstance shader) {
+        glaucusMetallicShader = shader;
+    }
+
+    @Nullable
+    public static ShaderInstance getGlaucusMetallicShader() {
+        return glaucusMetallicShader;
+    }
+
+    public static void setGlaucusEmissiveShader(ShaderInstance shader) {
+        glaucusEmissiveShader = shader;
+    }
+
+    @Nullable
+    public static ShaderInstance getGlaucusEmissiveShader() {
+        return glaucusEmissiveShader;
     }
 
 }

@@ -1,10 +1,11 @@
 package com.gytrinket.gytrinket.blocks;
 
-import net.minecraft.world.InteractionHand;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.BaseEntityBlock;
 import net.minecraft.world.level.block.Block;
@@ -16,6 +17,8 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.StateDefinition;
 import net.minecraft.world.level.block.state.properties.BooleanProperty;
 import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.shapes.CollisionContext;
+import net.minecraft.world.phys.shapes.VoxelShape;
 import org.jetbrains.annotations.Nullable;
 
 /**
@@ -25,6 +28,8 @@ import org.jetbrains.annotations.Nullable;
 public class GlaucusSummonBeaconBlock extends BaseEntityBlock {
 
     public static final BooleanProperty ACTIVE = BooleanProperty.create("active");
+    private static final VoxelShape HOUSING = Block.box(0.5, 0.0, 0.5, 15.5, 16.0, 15.5);
+    private static final VoxelShape EXTENDED = Block.box(0.0, 0.0, 0.0, 16.0, 20.0, 16.0);
 
     public GlaucusSummonBeaconBlock(Properties properties) {
         super(properties);
@@ -38,7 +43,17 @@ public class GlaucusSummonBeaconBlock extends BaseEntityBlock {
 
     @Override
     public RenderShape getRenderShape(BlockState state) {
-        return RenderShape.MODEL;
+        return RenderShape.ENTITYBLOCK_ANIMATED;
+    }
+
+    @Override
+    public VoxelShape getShape(BlockState state, BlockGetter level, BlockPos pos, CollisionContext context) {
+        return state.getValue(ACTIVE) ? EXTENDED : HOUSING;
+    }
+
+    @Override
+    public VoxelShape getCollisionShape(BlockState state, BlockGetter level, BlockPos pos, CollisionContext context) {
+        return HOUSING;
     }
 
     @Nullable

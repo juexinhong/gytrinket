@@ -1,0 +1,10 @@
+{
+  "loader": "neoforge:obj",
+  "model": "gytrinket:models/block/relay/base.obj",
+  "automatic_culling": false,
+  "emissive_ambient": false,
+  "textures": {
+    "skin": "gytrinket:block/glaucus_relay_glow",
+    "particle": "gytrinket:block/glaucus_relay"
+  }
+}

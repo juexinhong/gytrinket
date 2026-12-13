@@ -6,6 +6,9 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.protocol.Packet;
+import net.minecraft.network.protocol.game.ClientGamePacketListener;
+import net.minecraft.network.protocol.game.ClientboundBlockEntityDataPacket;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvents;
@@ -31,13 +34,20 @@ import java.util.UUID;
 public class GlaucusSummonBeaconBlockEntity extends BlockEntity {
 
     public static final int SUMMON_CHARGE_TICKS = 35;
+    public static final int RETRACT_TICKS = 35;
     private static final int RESET_COOLDOWN_TICKS = 60;
     private static final double ARENA_CHECK_RADIUS = 165.0D;
+
+    public enum ClientAnimPhase { IDLE, ACTIVATING, RETRACTING }
 
     private int summonCountdown = 0;
     private int resetCooldownTicks = 0;
     private int pollCounter = 0;
     private float approachAngleRad = 0.0F;
+    private long activatedAt = -1L;
+    private long retractedAt = -1L;
+    private long clientAnimStart = -1L;
+    private ClientAnimPhase clientAnim = ClientAnimPhase.IDLE;
     @Nullable
     private UUID activeBossUuid;
     @Nullable
@@ -220,8 +230,86 @@ public class GlaucusSummonBeaconBlockEntity extends BlockEntity {
         BlockState current = level.getBlockState(this.worldPosition);
         if (current.getBlock() instanceof GlaucusSummonBeaconBlock
                 && current.getValue(GlaucusSummonBeaconBlock.ACTIVE) != active) {
-            level.setBlock(this.worldPosition, current.setValue(GlaucusSummonBeaconBlock.ACTIVE, active), Block.UPDATE_ALL);
+            if (active) {
+                this.activatedAt = level.getGameTime();
+                this.retractedAt = -1L;
+            } else {
+                this.activatedAt = -1L;
+                this.retractedAt = level.getGameTime();
+            }
+            BlockState updated = current.setValue(GlaucusSummonBeaconBlock.ACTIVE, active);
+            level.setBlock(this.worldPosition, updated, Block.UPDATE_ALL);
+            level.sendBlockUpdated(this.worldPosition, current, updated, Block.UPDATE_CLIENTS);
         }
+    }
+
+    public ClientAnimPhase clientAnimPhase() {
+        syncClientAnim();
+        return this.clientAnim;
+    }
+
+    public float clientAnimAge(float partialTick) {
+        syncClientAnim();
+        if (this.level == null || this.clientAnim == ClientAnimPhase.IDLE) {
+            return 0.0F;
+        }
+        return Math.max(0.0F, (this.level.getGameTime() - this.clientAnimStart) + partialTick);
+    }
+
+    private void syncClientAnim() {
+        if (this.level == null) {
+            this.clientAnim = ClientAnimPhase.IDLE;
+            return;
+        }
+        long now = this.level.getGameTime();
+        boolean active = this.getBlockState().getBlock() instanceof GlaucusSummonBeaconBlock
+                && this.getBlockState().getValue(GlaucusSummonBeaconBlock.ACTIVE);
+        if (active) {
+            if (this.clientAnim != ClientAnimPhase.ACTIVATING) {
+                this.clientAnim = ClientAnimPhase.ACTIVATING;
+                this.clientAnimStart = this.activatedAt >= 0L ? this.activatedAt : now;
+            } else if (this.activatedAt >= 0L && this.activatedAt > this.clientAnimStart) {
+                this.clientAnimStart = this.activatedAt;
+            }
+        } else {
+            if (this.clientAnim == ClientAnimPhase.ACTIVATING) {
+                this.clientAnim = ClientAnimPhase.RETRACTING;
+                this.clientAnimStart = this.retractedAt >= 0L ? this.retractedAt : now;
+            } else if (this.clientAnim == ClientAnimPhase.IDLE
+                    && this.retractedAt >= 0L
+                    && now - this.retractedAt < RETRACT_TICKS) {
+                this.clientAnim = ClientAnimPhase.RETRACTING;
+                this.clientAnimStart = this.retractedAt;
+            }
+            if (this.clientAnim == ClientAnimPhase.RETRACTING
+                    && now - this.clientAnimStart >= RETRACT_TICKS) {
+                this.clientAnim = ClientAnimPhase.IDLE;
+            }
+        }
+    }
+
+    @Override
+    public AABB getRenderBoundingBox() {
+        double top = clientAnimPhase() != ClientAnimPhase.IDLE ? 36.0D : 0.5D;
+        return new AABB(this.worldPosition).expandTowards(0.0D, top, 0.0D);
+    }
+
+    @Nullable
+    @Override
+    public Packet<ClientGamePacketListener> getUpdatePacket() {
+        return ClientboundBlockEntityDataPacket.create(this);
+    }
+
+    @Override
+    public CompoundTag getUpdateTag() {
+        CompoundTag tag = super.getUpdateTag();
+        if (this.activatedAt >= 0L) {
+            tag.putLong("ActivatedAt", this.activatedAt);
+        }
+        if (this.retractedAt >= 0L) {
+            tag.putLong("RetractedAt", this.retractedAt);
+        }
+        return tag;
     }
 
     @Override
@@ -230,6 +318,12 @@ public class GlaucusSummonBeaconBlockEntity extends BlockEntity {
         tag.putInt("SummonCountdown", this.summonCountdown);
         tag.putInt("ResetCooldown", this.resetCooldownTicks);
         tag.putFloat("ApproachAngle", this.approachAngleRad);
+        if (this.activatedAt >= 0L) {
+            tag.putLong("ActivatedAt", this.activatedAt);
+        }
+        if (this.retractedAt >= 0L) {
+            tag.putLong("RetractedAt", this.retractedAt);
+        }
         if (this.activeBossUuid != null) {
             tag.putUUID("ActiveBoss", this.activeBossUuid);
         }
@@ -244,6 +338,8 @@ public class GlaucusSummonBeaconBlockEntity extends BlockEntity {
         this.summonCountdown = Math.max(0, tag.getInt("SummonCountdown"));
         this.resetCooldownTicks = Math.max(0, tag.getInt("ResetCooldown"));
         this.approachAngleRad = tag.getFloat("ApproachAngle");
+        this.activatedAt = tag.contains("ActivatedAt") ? tag.getLong("ActivatedAt") : -1L;
+        this.retractedAt = tag.contains("RetractedAt") ? tag.getLong("RetractedAt") : -1L;
         this.activeBossUuid = tag.hasUUID("ActiveBoss") ? tag.getUUID("ActiveBoss") : null;
         this.initiatorUuid = tag.hasUUID("Initiator") ? tag.getUUID("Initiator") : null;
     }

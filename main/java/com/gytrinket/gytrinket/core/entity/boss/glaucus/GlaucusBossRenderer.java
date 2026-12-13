@@ -1,14 +1,20 @@
 package com.gytrinket.gytrinket.core.entity.boss.glaucus;
 
+import com.gytrinket.gytrinket.client.compat.ShaderModCompat;
+import com.gytrinket.gytrinket.client.shader.ModShaders;
 import com.gytrinket.gytrinket.core.entity.construct.ConstructAnimationMath;
 import com.gytrinket.gytrinket.core.entity.construct.client.ConstructAnimRenderer;
 import com.gytrinket.gytrinket.gytrinket;
+import com.mojang.blaze3d.vertex.DefaultVertexFormat;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
+import com.mojang.blaze3d.vertex.VertexFormat;
 import com.mojang.math.Axis;
+import net.minecraft.Util;
 import net.minecraft.client.model.geom.ModelPart;
 import net.minecraft.client.renderer.LightTexture;
 import net.minecraft.client.renderer.MultiBufferSource;
+import net.minecraft.client.renderer.RenderStateShard;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.entity.EntityRenderer;
 import net.minecraft.client.renderer.entity.EntityRendererProvider;
@@ -18,19 +24,58 @@ import net.minecraft.util.FastColor;
 import net.minecraft.util.Mth;
 import net.minecraft.world.phys.Vec3;
 
+import java.util.function.Function;
+
 /**
  * 蓝龙（Glaucus）多体节渲染器。
  * <p>
  * 严格按 {@link RenderType} 分批次提交绘制（MC 1.21 的 {@code MultiBufferSource.BufferSource}
  * 每次切换到新的非固定 RenderType 时会立即结束前一个 {@code BufferBuilder}），因此同一时间只持有
  * 一个 {@link VertexConsumer}，整条蓝龙（头 + 28 体节 + 4 悬浮圆盘 + 30 悬浮晶刺，含自发光层）
- * 仅需 8 个绘制批次。在 Barrage 阶段自动呈现沿 28 节体节向尾推进的蓄能亮光波。
+ * 正常共 8 个绘制批次，光影阴影阶段只绘制 4 个外壳批次。在 Barrage 阶段自动呈现沿 28 节体节向尾推进的蓄能亮光波。
  */
 public class GlaucusBossRenderer extends EntityRenderer<GlaucusBossEntity> {
 
-    /** 蓝龙发光层光照等级（0..15）：使用带光照贴图的透明层确保原版与光影下均准确降至 12 级亮度。 */
+    /** 标准实体管线的发光层光照等级（0..15），原版专用着色器自行计算冰蓝亮度。 */
     public static final int EMISSIVE_LIGHT_LEVEL = 12;
     public static final int EMISSIVE_PACKED_LIGHT = LightTexture.pack(EMISSIVE_LIGHT_LEVEL, EMISSIVE_LIGHT_LEVEL);
+
+    /** 光影开启时由标准实体管线处理外壳和发光贴图。 */
+    public static boolean shouldUseVanillaMetallicPath(boolean shaderPackInUse, boolean metallicShaderReady) {
+        return !shaderPackInUse && metallicShaderReady;
+    }
+
+    private static RenderType hullCutoutType(ResourceLocation texture, boolean vanillaMetallic) {
+        return vanillaMetallic
+                ? GlaucusRenderTypes.METALLIC_CUTOUT.apply(texture)
+                : RenderType.entityCutout(texture);
+    }
+
+    private static RenderType hullTranslucentType(ResourceLocation texture, boolean vanillaMetallic) {
+        return vanillaMetallic
+                ? GlaucusRenderTypes.METALLIC_TRANSLUCENT.apply(texture)
+                : RenderType.entityTranslucent(texture);
+    }
+
+    // 光影包的自发光管线会跳过环境光。用半透明冰蓝叠色保留鳍刺根部的明暗和蓄力余量。
+    private enum Layer {
+        HULL(0xFFFFFFFF), VANILLA_GLOW(0xFFFFFFFF), PACK_GLOW(0x8654A3ED), FALLBACK_GLOW(0xFFFFFFFF);
+
+        final int tint;
+
+        Layer(int tint) {
+            this.tint = tint;
+        }
+
+        RenderType emissiveType(ResourceLocation texture, boolean dying) {
+            return switch (this) {
+                case PACK_GLOW -> RenderType.entityTranslucentEmissive(texture, false);
+                case VANILLA_GLOW -> (dying ? GlaucusRenderTypes.EMISSIVE_FADE : GlaucusRenderTypes.EMISSIVE).apply(texture);
+                case FALLBACK_GLOW -> RenderType.entityTranslucent(texture, false);
+                case HULL -> throw new IllegalStateException("Hull has no emissive render type");
+            };
+        }
+    }
 
     private static final ResourceLocation HEAD_TEX =
             ResourceLocation.fromNamespaceAndPath(gytrinket.MODID, "textures/entity/glaucus_head.png");
@@ -54,6 +99,7 @@ public class GlaucusBossRenderer extends EntityRenderer<GlaucusBossEntity> {
 
     private final ModelPart headPart;
     private final ModelPart segmentPart;
+    private final ModelPart segmentGlowPart;
     private final ModelPart finPart;
     private final ModelPart fingerPart;
 
@@ -72,6 +118,7 @@ public class GlaucusBossRenderer extends EntityRenderer<GlaucusBossEntity> {
 
         this.headPart = headModel.getRootPart().getChild("head");
         this.segmentPart = segModel.getRootPart().getChild("segment");
+        this.segmentGlowPart = GlaucusEmissiveModel.bake(context.getResourceManager(), SEG_EMIS, segmentPart);
         this.finPart = finModel.getRootPart().getChild("fin_palm");
         this.fingerPart = fingerModel.getRootPart().getChild("finger");
     }
@@ -95,44 +142,44 @@ public class GlaucusBossRenderer extends EntityRenderer<GlaucusBossEntity> {
         GlaucusKinematics.FinPosture hindPosture = entity.getFinPosture(true, partialTick);
         GlaucusKinematics.NodePose[] segments = entity.getSegments();
 
+        boolean shadowPass = ShaderModCompat.isRenderingShadows();
+        boolean shaderPack = shadowPass || ShaderModCompat.isShadersEnabled();
+        boolean vanillaMetallic = shouldUseVanillaMetallicPath(shaderPack, ModShaders.getGlaucusMetallicShader() != null);
+        Layer glow = shaderPack ? Layer.PACK_GLOW
+                : vanillaMetallic && ModShaders.getGlaucusEmissiveShader() != null ? Layer.VANILLA_GLOW : Layer.FALLBACK_GLOW;
+
         if (entity.deathTime > 0) {
             renderDeathSequence(entity, partialTick, refX, refY, refZ,
-                    forePosture, hindPosture, discSpin, segments, packedLight, poseStack, bufferSource);
+                    forePosture, hindPosture, discSpin, segments, packedLight, vanillaMetallic, shadowPass, glow, poseStack, bufferSource);
             return;
         }
 
-        // 批次 1 & 2：头部漫反射 -> 头部自发光（12 级亮度）
+        // 先写入完整外壳的深度，遮住后方的发光面。阴影贴图只需要这套几何。
         renderHeadPass(entity, partialTick, refX, refY, refZ,
-                bufferSource.getBuffer(RenderType.entityCutoutNoCull(HEAD_TEX)), packedLight, overlay, poseStack);
+                bufferSource.getBuffer(hullCutoutType(HEAD_TEX, vanillaMetallic)), packedLight, overlay, Layer.HULL, poseStack);
+        renderSegmentsPass(entity, segments, partialTick, refX, refY, refZ, chargeGlow,
+                bufferSource.getBuffer(hullCutoutType(SEG_TEX, vanillaMetallic)), packedLight, overlay, Layer.HULL, poseStack);
+        renderFinsPass(segments, partialTick, refX, refY, refZ, forePosture, hindPosture, discSpin, false,
+                bufferSource.getBuffer(hullCutoutType(FIN_TEX, vanillaMetallic)), packedLight, overlay, Layer.HULL, poseStack);
+        renderFinsPass(segments, partialTick, refX, refY, refZ, forePosture, hindPosture, discSpin, true,
+                bufferSource.getBuffer(hullCutoutType(FINGER_TEX, vanillaMetallic)), packedLight, overlay, Layer.HULL, poseStack);
+        if (shadowPass) {
+            return;
+        }
+
         renderHeadPass(entity, partialTick, refX, refY, refZ,
-                bufferSource.getBuffer(RenderType.entityTranslucent(HEAD_EMIS, false)), EMISSIVE_PACKED_LIGHT, OverlayTexture.NO_OVERLAY, poseStack);
-
-        // 批次 3：全部 28 节身体漫反射
-        renderSegmentsPass(entity, segments, partialTick, refX, refY, refZ, false, chargeGlow,
-                bufferSource.getBuffer(RenderType.entityCutoutNoCull(SEG_TEX)), packedLight, overlay, poseStack);
-        // 批次 4：全部 28 节身体自发光（12 级亮度）
-        renderSegmentsPass(entity, segments, partialTick, refX, refY, refZ, true, chargeGlow,
-                bufferSource.getBuffer(RenderType.entityTranslucent(SEG_EMIS, false)), EMISSIVE_PACKED_LIGHT, OverlayTexture.NO_OVERLAY, poseStack);
-
-        // 批次 5：全部 4 个无柄悬浮鳍圆盘漫反射
+                bufferSource.getBuffer(glow.emissiveType(HEAD_EMIS, false)), EMISSIVE_PACKED_LIGHT, OverlayTexture.NO_OVERLAY, glow, poseStack);
+        renderSegmentsPass(entity, segments, partialTick, refX, refY, refZ, chargeGlow,
+                bufferSource.getBuffer(glow.emissiveType(SEG_EMIS, false)), EMISSIVE_PACKED_LIGHT, OverlayTexture.NO_OVERLAY, glow, poseStack);
         renderFinsPass(segments, partialTick, refX, refY, refZ, forePosture, hindPosture, discSpin, false,
-                bufferSource.getBuffer(RenderType.entityCutoutNoCull(FIN_TEX)), packedLight, overlay, poseStack);
-        // 批次 6：全部 4 个无柄悬浮鳍圆盘自发光（12 级亮度）
-        renderFinsPass(segments, partialTick, refX, refY, refZ, forePosture, hindPosture, discSpin, false,
-                bufferSource.getBuffer(RenderType.entityTranslucent(FIN_EMIS, false)), EMISSIVE_PACKED_LIGHT, OverlayTexture.NO_OVERLAY, poseStack);
-
-        // 批次 7：全部 30 根悬浮晶刺漫反射
+                bufferSource.getBuffer(glow.emissiveType(FIN_EMIS, false)), EMISSIVE_PACKED_LIGHT, OverlayTexture.NO_OVERLAY, glow, poseStack);
         renderFinsPass(segments, partialTick, refX, refY, refZ, forePosture, hindPosture, discSpin, true,
-                bufferSource.getBuffer(RenderType.entityCutoutNoCull(FINGER_TEX)), packedLight, overlay, poseStack);
-        // 批次 8：全部 30 根悬浮晶刺自发光（12 级亮度）
-        renderFinsPass(segments, partialTick, refX, refY, refZ, forePosture, hindPosture, discSpin, true,
-                bufferSource.getBuffer(RenderType.entityTranslucent(FINGER_EMIS, false)), EMISSIVE_PACKED_LIGHT, OverlayTexture.NO_OVERLAY, poseStack);
-        // 喷口亮光与 Barrage 体节蓄力球由 GlaucusVfxVolumetricRenderer 渲染。
+                bufferSource.getBuffer(glow.emissiveType(FINGER_EMIS, false)), EMISSIVE_PACKED_LIGHT, OverlayTexture.NO_OVERLAY, glow, poseStack);
     }
 
     private void renderHeadPass(GlaucusBossEntity entity, float partialTick,
                                 double refX, double refY, double refZ,
-                                VertexConsumer consumer, int light, int overlay, PoseStack poseStack) {
+                                VertexConsumer consumer, int light, int overlay, Layer layer, PoseStack poseStack) {
         GlaucusKinematics.NodePose head = entity.getHeadPose();
         Vec3 pos = head.lerpPos(partialTick);
         float headScale = entity.getHeadRenderScale(partialTick);
@@ -143,21 +190,21 @@ public class GlaucusBossRenderer extends EntityRenderer<GlaucusBossEntity> {
         poseStack.mulPose(Axis.XP.rotationDegrees(-head.lerpPitch(partialTick)));
         poseStack.mulPose(Axis.ZP.rotationDegrees(head.lerpRoll(partialTick)));
         poseStack.scale(-headScale, -headScale, headScale);
-        this.headPart.render(poseStack, consumer, light, overlay, 0xFFFFFFFF);
+        this.headPart.render(poseStack, consumer, light, overlay, layer.tint);
         poseStack.popPose();
     }
 
     private void renderSegmentsPass(GlaucusBossEntity entity, GlaucusKinematics.NodePose[] segments, float partialTick,
                                     double refX, double refY, double refZ,
-                                    boolean emissive, float chargeGlow,
-                                    VertexConsumer consumer, int light, int overlay, PoseStack poseStack) {
+                                    float chargeGlow,
+                                    VertexConsumer consumer, int light, int overlay, Layer layer, PoseStack poseStack) {
         for (int i = 0; i < GlaucusKinematics.SEGMENT_COUNT; i++) {
             GlaucusKinematics.NodePose seg = segments[i];
             Vec3 pos = seg.lerpPos(partialTick);
             float segCharge = entity.getSegmentChargeGlow(i, partialTick);
             float totalScale = GlaucusKinematics.segmentRelScale(i) * GlaucusKinematics.WORLD_SCALE
                     * (1.0F + segCharge * 0.05F);
-            int color = emissive ? computeSegmentEmissiveColor(segCharge, chargeGlow) : 0xFFFFFFFF;
+            int color = computeSegmentColor(layer, segCharge, chargeGlow);
 
             poseStack.pushPose();
             poseStack.translate(pos.x - refX, pos.y - refY, pos.z - refZ);
@@ -165,7 +212,7 @@ public class GlaucusBossRenderer extends EntityRenderer<GlaucusBossEntity> {
             poseStack.mulPose(Axis.XP.rotationDegrees(-seg.lerpPitch(partialTick)));
             poseStack.mulPose(Axis.ZP.rotationDegrees(seg.lerpRoll(partialTick)));
             poseStack.scale(-totalScale, -totalScale, totalScale);
-            this.segmentPart.render(poseStack, consumer, light, overlay, color);
+            (layer == Layer.HULL ? segmentPart : segmentGlowPart).render(poseStack, consumer, light, overlay, color);
             poseStack.popPose();
         }
     }
@@ -174,17 +221,17 @@ public class GlaucusBossRenderer extends EntityRenderer<GlaucusBossEntity> {
                                 double refX, double refY, double refZ,
                                 GlaucusKinematics.FinPosture forePosture, GlaucusKinematics.FinPosture hindPosture,
                                 float spin, boolean fingers,
-                                VertexConsumer consumer, int light, int overlay, PoseStack poseStack) {
+                                VertexConsumer consumer, int light, int overlay, Layer layer, PoseStack poseStack) {
         renderFinPair(GlaucusFinLayout.FORE, segments[GlaucusFinLayout.FORE.segment()], partialTick,
-                refX, refY, refZ, forePosture, spin, fingers, consumer, light, overlay, poseStack);
+                refX, refY, refZ, forePosture, spin, fingers, consumer, light, overlay, layer, poseStack);
         renderFinPair(GlaucusFinLayout.HIND, segments[GlaucusFinLayout.HIND.segment()], partialTick,
-                refX, refY, refZ, hindPosture, spin, fingers, consumer, light, overlay, poseStack);
+                refX, refY, refZ, hindPosture, spin, fingers, consumer, light, overlay, layer, poseStack);
     }
 
     private void renderFinPair(GlaucusFinLayout fin, GlaucusKinematics.NodePose host, float partialTick,
                                double refX, double refY, double refZ,
                                GlaucusKinematics.FinPosture posture, float spin, boolean fingers,
-                               VertexConsumer consumer, int light, int overlay, PoseStack poseStack) {
+                               VertexConsumer consumer, int light, int overlay, Layer layer, PoseStack poseStack) {
         Vec3 pos = host.lerpPos(partialTick);
         float unit = GlaucusFinLayout.UNIT;
         float sweep = fin.sweepAt(posture);
@@ -193,7 +240,7 @@ public class GlaucusBossRenderer extends EntityRenderer<GlaucusBossEntity> {
         poseStack.translate(pos.x - refX, pos.y - refY, pos.z - refZ);
         poseStack.mulPose(Axis.YP.rotationDegrees(180.0F - host.lerpYaw(partialTick)));
         poseStack.mulPose(Axis.XP.rotationDegrees(-host.lerpPitch(partialTick)));
-        poseStack.mulPose(Axis.ZP.rotationDegrees(host.lerpRoll(partialTick)));
+        poseStack.mulPose(Axis.ZP.rotationDegrees(fin.hostRollAt(host.lerpRoll(partialTick))));
 
         for (int side = 1; side >= -1; side -= 2) {
             poseStack.pushPose();
@@ -202,12 +249,12 @@ public class GlaucusBossRenderer extends EntityRenderer<GlaucusBossEntity> {
             poseStack.mulPose(Axis.ZP.rotationDegrees(-side * arch));
             poseStack.translate(side * GlaucusFinLayout.DISC_OFFSET * fin.scale() * unit, 0.0F, 0.0F);
             if (fingers) {
-                renderFinFingers(fin, side, posture, consumer, light, overlay, poseStack);
+                renderFinFingers(fin, side, posture, consumer, light, overlay, layer, poseStack);
             } else {
                 float scale = fin.scale() * GlaucusKinematics.WORLD_SCALE;
                 poseStack.mulPose(Axis.YP.rotationDegrees(side * spin));
                 poseStack.scale(-scale, -scale, scale);
-                this.finPart.render(poseStack, consumer, light, overlay, 0xFFFFFFFF);
+                this.finPart.render(poseStack, consumer, light, overlay, layer.tint);
             }
             poseStack.popPose();
         }
@@ -215,7 +262,7 @@ public class GlaucusBossRenderer extends EntityRenderer<GlaucusBossEntity> {
     }
 
     private void renderFinFingers(GlaucusFinLayout fin, int side, GlaucusKinematics.FinPosture posture,
-                                  VertexConsumer consumer, int light, int overlay, PoseStack poseStack) {
+                                  VertexConsumer consumer, int light, int overlay, Layer layer, PoseStack poseStack) {
         float[] fingerScales = fin.fingerScales();
         float mountRadius = fin.fingerMountRadius();
         for (int i = 0; i < fingerScales.length; i++) {
@@ -230,13 +277,17 @@ public class GlaucusBossRenderer extends EntityRenderer<GlaucusBossEntity> {
             poseStack.mulPose(Axis.ZP.rotationDegrees(-fin.fingerCamber(i)));
             poseStack.translate(0.0F, -0.5F * scale / 16.0F, -0.5F * scale / 16.0F);
             poseStack.scale(-scale, -scale, scale);
-            this.fingerPart.render(poseStack, consumer, light, overlay, 0xFFFFFFFF);
+            this.fingerPart.render(poseStack, consumer, light, overlay, layer.tint);
             poseStack.popPose();
         }
     }
 
-    private static int computeSegmentEmissiveColor(float segCharge, float chargeGlow) {
+    private static int computeSegmentColor(Layer layer, float segCharge, float chargeGlow) {
+        if (layer == Layer.HULL) return layer.tint;
         float boost = Math.max(segCharge, chargeGlow * 0.35F);
+        if (layer == Layer.PACK_GLOW) {
+            return FastColor.ARGB32.lerp(Mth.clamp(boost, 0.0F, 1.0F), layer.tint, 0xD4A0E4FF);
+        }
         float alpha = Mth.clamp(0.76F + boost * 0.24F, 0.0F, 1.0F);
         int a = Mth.clamp((int) (alpha * 255.0F), 0, 255);
         return (a << 24) | 0x00FFFFFF;
@@ -251,6 +302,7 @@ public class GlaucusBossRenderer extends EntityRenderer<GlaucusBossEntity> {
                                      float discSpin,
                                      GlaucusKinematics.NodePose[] segments,
                                      int packedLight,
+                                     boolean vanillaMetallic, boolean shadowPass, Layer glow,
                                      PoseStack poseStack,
                                      MultiBufferSource bufferSource) {
         float deathAgeTicks = (entity.deathTime - 1.0F) + partialTick;
@@ -260,12 +312,14 @@ public class GlaucusBossRenderer extends EntityRenderer<GlaucusBossEntity> {
         float headP = GlaucusKinematics.computeDeathNodeProgress(deathAgeTicks, 0);
         if (headP < 1.0F) {
             RenderType headDiffType = headP > 0.0F
-                    ? RenderType.entityTranslucent(HEAD_TEX)
-                    : RenderType.entityCutoutNoCull(HEAD_TEX);
-            renderDeathHeadPass(entity, partialTick, refX, refY, refZ, headP, baseSeed, false,
+                    ? hullTranslucentType(HEAD_TEX, vanillaMetallic)
+                    : hullCutoutType(HEAD_TEX, vanillaMetallic);
+            renderDeathHeadPass(entity, partialTick, refX, refY, refZ, headP, baseSeed, Layer.HULL,
                     bufferSource.getBuffer(headDiffType), packedLight, poseStack);
-            renderDeathHeadPass(entity, partialTick, refX, refY, refZ, headP, baseSeed, true,
-                    bufferSource.getBuffer(RenderType.entityTranslucent(HEAD_EMIS, false)), EMISSIVE_PACKED_LIGHT, poseStack);
+            if (!shadowPass) {
+                renderDeathHeadPass(entity, partialTick, refX, refY, refZ, headP, baseSeed, glow,
+                        bufferSource.getBuffer(glow.emissiveType(HEAD_EMIS, true)), EMISSIVE_PACKED_LIGHT, poseStack);
+            }
         }
 
         // 批次 3a：尚未轮到碎裂的完整体节（cutout）
@@ -278,23 +332,23 @@ public class GlaucusBossRenderer extends EntityRenderer<GlaucusBossEntity> {
         }
         if (hasIntactSeg) {
             renderDeathSegmentsPass(segments, partialTick, refX, refY, refZ, deathAgeTicks, baseSeed,
-                    false, false, bufferSource.getBuffer(RenderType.entityCutoutNoCull(SEG_TEX)), packedLight, poseStack);
+                    Layer.HULL, false, bufferSource.getBuffer(hullCutoutType(SEG_TEX, vanillaMetallic)), packedLight, poseStack);
         }
         // 批次 3b：正在碎裂飞散中的体节（translucent 支持平滑透明淡出）
         if (hasShatteringSeg) {
             renderDeathSegmentsPass(segments, partialTick, refX, refY, refZ, deathAgeTicks, baseSeed,
-                    false, true, bufferSource.getBuffer(RenderType.entityTranslucent(SEG_TEX)), packedLight, poseStack);
+                    Layer.HULL, true, bufferSource.getBuffer(hullTranslucentType(SEG_TEX, vanillaMetallic)), packedLight, poseStack);
         }
         // 批次 4：体节自发光（完整节含预裂警示亮光 + 碎裂节断电熄灭）
-        if (hasIntactSeg || hasShatteringSeg) {
-            VertexConsumer segEmis = bufferSource.getBuffer(RenderType.entityTranslucent(SEG_EMIS, false));
+        if (!shadowPass && (hasIntactSeg || hasShatteringSeg)) {
+            VertexConsumer segEmis = bufferSource.getBuffer(glow.emissiveType(SEG_EMIS, true));
             if (hasIntactSeg) {
                 renderDeathSegmentsPass(segments, partialTick, refX, refY, refZ, deathAgeTicks, baseSeed,
-                        true, false, segEmis, EMISSIVE_PACKED_LIGHT, poseStack);
+                        glow, false, segEmis, EMISSIVE_PACKED_LIGHT, poseStack);
             }
             if (hasShatteringSeg) {
                 renderDeathSegmentsPass(segments, partialTick, refX, refY, refZ, deathAgeTicks, baseSeed,
-                        true, true, segEmis, EMISSIVE_PACKED_LIGHT, poseStack);
+                        glow, true, segEmis, EMISSIVE_PACKED_LIGHT, poseStack);
             }
         }
 
@@ -305,53 +359,53 @@ public class GlaucusBossRenderer extends EntityRenderer<GlaucusBossEntity> {
         boolean finShattering = (foreP > 0.0F && foreP < 1.0F) || (hindP > 0.0F && hindP < 1.0F);
         if (finIntact) {
             renderDeathFinsPass(segments, partialTick, refX, refY, refZ, forePosture, hindPosture, discSpin,
-                    deathAgeTicks, baseSeed, false, false, false,
-                    bufferSource.getBuffer(RenderType.entityCutoutNoCull(FIN_TEX)), packedLight, poseStack);
+                    deathAgeTicks, baseSeed, false, Layer.HULL, false,
+                    bufferSource.getBuffer(hullCutoutType(FIN_TEX, vanillaMetallic)), packedLight, poseStack);
         }
         if (finShattering) {
             renderDeathFinsPass(segments, partialTick, refX, refY, refZ, forePosture, hindPosture, discSpin,
-                    deathAgeTicks, baseSeed, false, false, true,
-                    bufferSource.getBuffer(RenderType.entityTranslucent(FIN_TEX)), packedLight, poseStack);
+                    deathAgeTicks, baseSeed, false, Layer.HULL, true,
+                    bufferSource.getBuffer(hullTranslucentType(FIN_TEX, vanillaMetallic)), packedLight, poseStack);
         }
-        if (finIntact || finShattering) {
-            VertexConsumer finEmis = bufferSource.getBuffer(RenderType.entityTranslucent(FIN_EMIS, false));
+        if (!shadowPass && (finIntact || finShattering)) {
+            VertexConsumer finEmis = bufferSource.getBuffer(glow.emissiveType(FIN_EMIS, true));
             if (finIntact) {
                 renderDeathFinsPass(segments, partialTick, refX, refY, refZ, forePosture, hindPosture, discSpin,
-                        deathAgeTicks, baseSeed, false, true, false, finEmis, EMISSIVE_PACKED_LIGHT, poseStack);
+                        deathAgeTicks, baseSeed, false, glow, false, finEmis, EMISSIVE_PACKED_LIGHT, poseStack);
             }
             if (finShattering) {
                 renderDeathFinsPass(segments, partialTick, refX, refY, refZ, forePosture, hindPosture, discSpin,
-                        deathAgeTicks, baseSeed, false, true, true, finEmis, EMISSIVE_PACKED_LIGHT, poseStack);
+                        deathAgeTicks, baseSeed, false, glow, true, finEmis, EMISSIVE_PACKED_LIGHT, poseStack);
             }
         }
 
         // 批次 7 & 8：全部 30 根悬浮晶刺（随宿主节同步向四周翻滚飞散并淡出）
         if (finIntact) {
             renderDeathFinsPass(segments, partialTick, refX, refY, refZ, forePosture, hindPosture, discSpin,
-                    deathAgeTicks, baseSeed, true, false, false,
-                    bufferSource.getBuffer(RenderType.entityCutoutNoCull(FINGER_TEX)), packedLight, poseStack);
+                    deathAgeTicks, baseSeed, true, Layer.HULL, false,
+                    bufferSource.getBuffer(hullCutoutType(FINGER_TEX, vanillaMetallic)), packedLight, poseStack);
         }
         if (finShattering) {
             renderDeathFinsPass(segments, partialTick, refX, refY, refZ, forePosture, hindPosture, discSpin,
-                    deathAgeTicks, baseSeed, true, false, true,
-                    bufferSource.getBuffer(RenderType.entityTranslucent(FINGER_TEX)), packedLight, poseStack);
+                    deathAgeTicks, baseSeed, true, Layer.HULL, true,
+                    bufferSource.getBuffer(hullTranslucentType(FINGER_TEX, vanillaMetallic)), packedLight, poseStack);
         }
-        if (finIntact || finShattering) {
-            VertexConsumer fingerEmis = bufferSource.getBuffer(RenderType.entityTranslucent(FINGER_EMIS, false));
+        if (!shadowPass && (finIntact || finShattering)) {
+            VertexConsumer fingerEmis = bufferSource.getBuffer(glow.emissiveType(FINGER_EMIS, true));
             if (finIntact) {
                 renderDeathFinsPass(segments, partialTick, refX, refY, refZ, forePosture, hindPosture, discSpin,
-                        deathAgeTicks, baseSeed, true, true, false, fingerEmis, EMISSIVE_PACKED_LIGHT, poseStack);
+                        deathAgeTicks, baseSeed, true, glow, false, fingerEmis, EMISSIVE_PACKED_LIGHT, poseStack);
             }
             if (finShattering) {
                 renderDeathFinsPass(segments, partialTick, refX, refY, refZ, forePosture, hindPosture, discSpin,
-                        deathAgeTicks, baseSeed, true, true, true, fingerEmis, EMISSIVE_PACKED_LIGHT, poseStack);
+                        deathAgeTicks, baseSeed, true, glow, true, fingerEmis, EMISSIVE_PACKED_LIGHT, poseStack);
             }
         }
     }
 
     private void renderDeathHeadPass(GlaucusBossEntity entity, float partialTick,
                                      double refX, double refY, double refZ,
-                                     float headProgress, long seed, boolean emissive,
+                                     float headProgress, long seed, Layer layer,
                                      VertexConsumer consumer, int light, PoseStack poseStack) {
         GlaucusKinematics.NodePose head = entity.getHeadPose();
         Vec3 pos = head.lerpPos(partialTick);
@@ -364,10 +418,10 @@ public class GlaucusBossRenderer extends EntityRenderer<GlaucusBossEntity> {
         poseStack.mulPose(Axis.ZP.rotationDegrees(head.lerpRoll(partialTick)));
         poseStack.scale(-headScale, -headScale, headScale);
         if (headProgress <= 0.0F) {
-            this.headPart.render(poseStack, consumer, light, OverlayTexture.NO_OVERLAY, 0xFFFFFFFF);
+            this.headPart.render(poseStack, consumer, light, OverlayTexture.NO_OVERLAY, layer.tint);
         } else {
             ConstructAnimRenderer.emitModelPartShatterPass(
-                    this.headPart, headProgress, seed, false, emissive, false, poseStack, consumer, light);
+                    this.headPart, headProgress, seed, false, layer != Layer.HULL, false, poseStack, consumer, light);
         }
         poseStack.popPose();
     }
@@ -375,7 +429,7 @@ public class GlaucusBossRenderer extends EntityRenderer<GlaucusBossEntity> {
     private void renderDeathSegmentsPass(GlaucusKinematics.NodePose[] segments, float partialTick,
                                          double refX, double refY, double refZ,
                                          float deathAgeTicks, long baseSeed,
-                                         boolean emissive, boolean shatteringOnly,
+                                         Layer layer, boolean shatteringOnly,
                                          VertexConsumer consumer, int light, PoseStack poseStack) {
         for (int i = 0; i < GlaucusKinematics.SEGMENT_COUNT; i++) {
             int nodeIndex = i + 1;
@@ -409,11 +463,11 @@ public class GlaucusBossRenderer extends EntityRenderer<GlaucusBossEntity> {
                 poseStack.mulPose(Axis.ZP.rotationDegrees(seg.lerpRoll(partialTick)));
                 poseStack.scale(-totalScale, -totalScale, totalScale);
 
-                int overlay = emissive
+                int overlay = layer != Layer.HULL
                         ? OverlayTexture.NO_OVERLAY
                         : OverlayTexture.pack(OverlayTexture.u(preCrack * 0.65F), OverlayTexture.v(false));
-                int color = emissive ? computeSegmentEmissiveColor(preCrack, preCrack) : 0xFFFFFFFF;
-                this.segmentPart.render(poseStack, consumer, light, overlay, color);
+                int color = computeSegmentColor(layer, preCrack, preCrack);
+                (layer == Layer.HULL ? segmentPart : segmentGlowPart).render(poseStack, consumer, light, overlay, color);
             } else {
                 poseStack.mulPose(Axis.YP.rotationDegrees(180.0F - seg.lerpYaw(partialTick)));
                 poseStack.mulPose(Axis.XP.rotationDegrees(-seg.lerpPitch(partialTick)));
@@ -421,7 +475,7 @@ public class GlaucusBossRenderer extends EntityRenderer<GlaucusBossEntity> {
                 poseStack.scale(-totalScale, -totalScale, totalScale);
                 long segSeed = baseSeed ^ (nodeIndex * 0x517CC1B727220A95L);
                 ConstructAnimRenderer.emitModelPartShatterPass(
-                        this.segmentPart, p, segSeed, false, emissive, false, poseStack, consumer, light);
+                        this.segmentPart, p, segSeed, false, layer != Layer.HULL, false, poseStack, consumer, light);
             }
             poseStack.popPose();
         }
@@ -432,21 +486,21 @@ public class GlaucusBossRenderer extends EntityRenderer<GlaucusBossEntity> {
                                      GlaucusKinematics.FinPosture forePosture,
                                      GlaucusKinematics.FinPosture hindPosture,
                                      float spin, float deathAgeTicks, long baseSeed,
-                                     boolean fingers, boolean emissive, boolean shatteringOnly,
+                                     boolean fingers, Layer layer, boolean shatteringOnly,
                                      VertexConsumer consumer, int light, PoseStack poseStack) {
         renderDeathFinPair(GlaucusFinLayout.FORE, segments[GlaucusFinLayout.FORE.segment()],
                 partialTick, refX, refY, refZ, forePosture, spin, deathAgeTicks, baseSeed,
-                fingers, emissive, shatteringOnly, consumer, light, poseStack);
+                fingers, layer, shatteringOnly, consumer, light, poseStack);
         renderDeathFinPair(GlaucusFinLayout.HIND, segments[GlaucusFinLayout.HIND.segment()],
                 partialTick, refX, refY, refZ, hindPosture, spin, deathAgeTicks, baseSeed,
-                fingers, emissive, shatteringOnly, consumer, light, poseStack);
+                fingers, layer, shatteringOnly, consumer, light, poseStack);
     }
 
     private void renderDeathFinPair(GlaucusFinLayout fin, GlaucusKinematics.NodePose host, float partialTick,
                                     double refX, double refY, double refZ,
                                     GlaucusKinematics.FinPosture posture, float spin,
                                     float deathAgeTicks, long baseSeed,
-                                    boolean fingers, boolean emissive, boolean shatteringOnly,
+                                    boolean fingers, Layer layer, boolean shatteringOnly,
                                     VertexConsumer consumer, int light, PoseStack poseStack) {
         int nodeIndex = 1 + fin.segment();
         float p = GlaucusKinematics.computeDeathNodeProgress(deathAgeTicks, nodeIndex);
@@ -463,7 +517,7 @@ public class GlaucusBossRenderer extends EntityRenderer<GlaucusBossEntity> {
         float sweep = fin.sweepAt(posture);
         float arch = fin.archAt(posture);
         float preCrack = isShattering ? 0.0F : GlaucusKinematics.computeDeathNodePreCrackGlow(deathAgeTicks, nodeIndex);
-        int intactOverlay = emissive
+        int intactOverlay = layer != Layer.HULL
                 ? OverlayTexture.NO_OVERLAY
                 : OverlayTexture.pack(OverlayTexture.u(preCrack * 0.65F), OverlayTexture.v(false));
 
@@ -471,7 +525,7 @@ public class GlaucusBossRenderer extends EntityRenderer<GlaucusBossEntity> {
         poseStack.translate(pos.x - refX, pos.y - refY, pos.z - refZ);
         poseStack.mulPose(Axis.YP.rotationDegrees(180.0F - host.lerpYaw(partialTick)));
         poseStack.mulPose(Axis.XP.rotationDegrees(-host.lerpPitch(partialTick)));
-        poseStack.mulPose(Axis.ZP.rotationDegrees(host.lerpRoll(partialTick)));
+        poseStack.mulPose(Axis.ZP.rotationDegrees(fin.hostRollAt(host.lerpRoll(partialTick))));
 
         for (int side = 1; side >= -1; side -= 2) {
             poseStack.pushPose();
@@ -482,19 +536,19 @@ public class GlaucusBossRenderer extends EntityRenderer<GlaucusBossEntity> {
             long finSeed = baseSeed ^ (nodeIndex * 31L + (side > 0 ? 17L : 53L));
             if (fingers) {
                 if (!isShattering) {
-                    renderFinFingers(fin, side, posture, consumer, light, intactOverlay, poseStack);
+                    renderFinFingers(fin, side, posture, consumer, light, intactOverlay, layer, poseStack);
                 } else {
-                    renderDeathFinFingers(fin, side, posture, p, finSeed, emissive, consumer, light, poseStack);
+                    renderDeathFinFingers(fin, side, posture, p, finSeed, layer != Layer.HULL, consumer, light, poseStack);
                 }
             } else {
                 float scale = fin.scale() * GlaucusKinematics.WORLD_SCALE;
                 poseStack.mulPose(Axis.YP.rotationDegrees(side * spin));
                 poseStack.scale(-scale, -scale, scale);
                 if (!isShattering) {
-                    this.finPart.render(poseStack, consumer, light, intactOverlay, 0xFFFFFFFF);
+                    this.finPart.render(poseStack, consumer, light, intactOverlay, layer.tint);
                 } else {
                     ConstructAnimRenderer.emitModelPartShatterPass(
-                            this.finPart, p, finSeed, false, emissive, false, poseStack, consumer, light);
+                            this.finPart, p, finSeed, false, layer != Layer.HULL, false, poseStack, consumer, light);
                 }
             }
             poseStack.popPose();
@@ -571,5 +625,75 @@ public class GlaucusBossRenderer extends EntityRenderer<GlaucusBossEntity> {
     @Override
     public ResourceLocation getTextureLocation(GlaucusBossEntity entity) {
         return HEAD_TEX;
+    }
+
+    /** 仅在无光影（原版渲染）时使用的金属装甲与纯净冰蓝发光 RenderType，完全不干扰 Iris/Solas 等光影包。 */
+    private static final class GlaucusRenderTypes extends RenderType {
+        private static final RenderStateShard.ShaderStateShard METALLIC_SHADER =
+                new RenderStateShard.ShaderStateShard(ModShaders::getGlaucusMetallicShader);
+        private static final RenderStateShard.ShaderStateShard EMISSIVE_SHADER =
+                new RenderStateShard.ShaderStateShard(ModShaders::getGlaucusEmissiveShader);
+
+        private static final Function<ResourceLocation, RenderType> METALLIC_CUTOUT = Util.memoize(texture ->
+                RenderType.create(
+                        "gytrinket_glaucus_metallic_cutout",
+                        DefaultVertexFormat.NEW_ENTITY,
+                        VertexFormat.Mode.QUADS,
+                        1536,
+                        true,
+                        false,
+                        CompositeState.builder()
+                                .setShaderState(METALLIC_SHADER)
+                                .setTextureState(new RenderStateShard.TextureStateShard(texture, false, false))
+                                .setTransparencyState(NO_TRANSPARENCY)
+                                .setCullState(CULL)
+                                .setLightmapState(LIGHTMAP)
+                                .setOverlayState(OVERLAY)
+                                .createCompositeState(false)
+                ));
+
+        private static final Function<ResourceLocation, RenderType> METALLIC_TRANSLUCENT = Util.memoize(texture ->
+                RenderType.create(
+                        "gytrinket_glaucus_metallic_translucent",
+                        DefaultVertexFormat.NEW_ENTITY,
+                        VertexFormat.Mode.QUADS,
+                        1536,
+                        true,
+                        true,
+                        CompositeState.builder()
+                                .setShaderState(METALLIC_SHADER)
+                                .setTextureState(new RenderStateShard.TextureStateShard(texture, false, false))
+                                .setTransparencyState(TRANSLUCENT_TRANSPARENCY)
+                                .setCullState(NO_CULL)
+                                .setLightmapState(LIGHTMAP)
+                                .setOverlayState(OVERLAY)
+                                .createCompositeState(false)
+                ));
+
+        // 完整模型的发光面与已写入深度的外壳重合，不需要逐面排序。死亡碎片仍需双面透明排序。
+        private static final Function<ResourceLocation, RenderType> EMISSIVE =
+                Util.memoize(texture -> emissive(texture, false));
+        private static final Function<ResourceLocation, RenderType> EMISSIVE_FADE =
+                Util.memoize(texture -> emissive(texture, true));
+
+        private static RenderType emissive(ResourceLocation texture, boolean dying) {
+            return RenderType.create(
+                    dying ? "gytrinket_glaucus_emissive_fade" : "gytrinket_glaucus_emissive",
+                    DefaultVertexFormat.NEW_ENTITY, VertexFormat.Mode.QUADS, 1536, true, dying,
+                    CompositeState.builder()
+                            .setShaderState(EMISSIVE_SHADER)
+                            .setTextureState(new RenderStateShard.TextureStateShard(texture, false, false))
+                            .setTransparencyState(TRANSLUCENT_TRANSPARENCY)
+                            .setCullState(dying ? NO_CULL : CULL)
+                            .setLightmapState(LIGHTMAP)
+                            .setOverlayState(OVERLAY)
+                            .createCompositeState(false)
+            );
+        }
+
+        private GlaucusRenderTypes(String name, VertexFormat format, VertexFormat.Mode mode, int bufferSize,
+                                   boolean affectsCrumbling, boolean sortOnUpload, Runnable setup, Runnable clear) {
+            super(name, format, mode, bufferSize, affectsCrumbling, sortOnUpload, setup, clear);
+        }
     }
 }

@@ -100,9 +100,9 @@ public class ModEntities {
     public static final DeferredHolder<EntityType<?>, EntityType<GlaucusBossEntity>> GLAUCUS = ENTITIES.register(
             "glaucus",
             () -> EntityType.Builder.<GlaucusBossEntity>of(GlaucusBossEntity::new, MobCategory.MONSTER)
-                    .sized(2.4f, 1.6f)
+                    .sized(4.068f, 2.712f)
                     .clientTrackingRange(16)
-                    .updateInterval(2)
+                    .updateInterval(1)
                     .fireImmune()
                     .build("glaucus")
     );
@@ -120,7 +120,7 @@ public class ModEntities {
     public static final DeferredHolder<EntityType<?>, EntityType<GlaucusVenomSpitEntity>> GLAUCUS_VENOM_SPIT = ENTITIES.register(
             "glaucus_venom_spit",
             () -> EntityType.Builder.<GlaucusVenomSpitEntity>of(GlaucusVenomSpitEntity::new, MobCategory.MISC)
-                    .sized(0.45f, 0.45f)
+                    .sized(0.585f, 0.585f)
                     .clientTrackingRange(64)
                     .updateInterval(1)
                     .fireImmune()
@@ -130,7 +130,7 @@ public class ModEntities {
     public static final DeferredHolder<EntityType<?>, EntityType<GlaucusMaelstromEntity>> GLAUCUS_MAELSTROM = ENTITIES.register(
             "glaucus_maelstrom",
             () -> EntityType.Builder.<GlaucusMaelstromEntity>of(GlaucusMaelstromEntity::new, MobCategory.MISC)
-                    .sized(1.4f, 1.4f)
+                    .sized(2.1f, 2.1f)
                     .clientTrackingRange(64)
                     .updateInterval(2)
                     .fireImmune()

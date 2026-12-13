@@ -27,6 +27,8 @@ import net.neoforged.neoforge.event.tick.ServerTickEvent;
 @EventBusSubscriber(modid = gytrinket.MODID)
 public final class MeteorSpawner {
 
+    /** 暂行开关：当前暂停孤岛维度陨石自然生成（指令手动生成不受影响）。 */
+    private static final boolean NATURAL_SPAWN_ENABLED = false;
     private static final int CHECK_INTERVAL_TICKS = 40;
     /** 为提高可见性暂时提高到 13%/2 秒/玩家。 */
     private static final double SPAWN_CHANCE = 0.13;
@@ -55,6 +57,9 @@ public final class MeteorSpawner {
 
     @SubscribeEvent
     public static void onServerTick(ServerTickEvent.Post event) {
+        if (!NATURAL_SPAWN_ENABLED) {
+            return;
+        }
         if (event.getServer().getTickCount() % CHECK_INTERVAL_TICKS != 0) {
             return;
         }

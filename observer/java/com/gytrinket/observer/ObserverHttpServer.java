@@ -52,6 +52,14 @@ public final class ObserverHttpServer {
                 onServer(server, () -> renderTop(server, query))));
         routes.put("/dump", (query, body) -> new SimpleHttpServer.Response(200, "application/x-nbt",
                 onServer(server, () -> dumpNbt(server, query))));
+        routes.put("/lair/place", (query, body) -> SimpleHttpServer.Response.json(
+                onServer(server, () -> ObserverLairApi.placeLair(server, level(server, query), query))));
+        routes.put("/lair/export", (query, body) -> SimpleHttpServer.Response.json(
+                onServer(server, () -> ObserverLairApi.exportLair(server, level(server, query), query))));
+        routes.put("/blocks", (query, body) -> SimpleHttpServer.Response.json(
+                onServer(server, () -> ObserverLairApi.batchBlocks(level(server, query), query, body))));
+        routes.put("/slice", (query, body) -> SimpleHttpServer.Response.json(
+                onServer(server, () -> ObserverLairApi.sliceJson(level(server, query), query))));
         try {
             http = new SimpleHttpServer(port, routes);
         } catch (Exception exception) {
@@ -142,14 +150,28 @@ public final class ObserverHttpServer {
         int x1 = intParam(query, "x1");
         int y1 = intParam(query, "y1");
         int z1 = intParam(query, "z1");
-        int limit = Math.min(1_000_000, Integer.parseInt(query.getOrDefault("limit", "200000")));
-        Map<String, Integer> histogram = ObserverRenderer.scan(level, x0, y0, z0, x1, y1, z1, limit);
-        int total = histogram.values().stream().mapToInt(Integer::intValue).sum();
+        int limit = Math.min(2_000_000, Integer.parseInt(query.getOrDefault("limit", "200000")));
+        boolean includeStates = Boolean.parseBoolean(query.getOrDefault("states", "false"));
+        Map<String, Integer> histogram = ObserverRenderer.scan(level, x0, y0, z0, x1, y1, z1, limit, includeStates);
+        int total = 0;
+        int stairs = 0, slabs = 0, walls = 0, panes = 0;
         StringJoiner blocks = new StringJoiner(",");
         for (Map.Entry<String, Integer> entry : ObserverRenderer.sorted(histogram)) {
-            blocks.add("{\"id\":\"" + SimpleHttpServer.escape(entry.getKey()) + "\",\"n\":" + entry.getValue() + "}");
+            String key = entry.getKey();
+            int n = entry.getValue();
+            total += n;
+            String baseId = key.contains("[") ? key.substring(0, key.indexOf('[')) : key;
+            if (baseId.endsWith("_stairs")) stairs += n;
+            else if (baseId.endsWith("_slab")) slabs += n;
+            else if (baseId.endsWith("_wall")) walls += n;
+            else if (baseId.endsWith("_pane") || baseId.equals("minecraft:iron_bars")) panes += n;
+            blocks.add("{\"id\":\"" + SimpleHttpServer.escape(key) + "\",\"n\":" + n + "}");
         }
-        return "{\"count\":" + total + ",\"blocks\":[" + blocks + "]}";
+        return "{\"count\":" + total
+                + ",\"unique\":" + histogram.size()
+                + ",\"states\":" + includeStates
+                + ",\"detail\":{\"stairs\":" + stairs + ",\"slabs\":" + slabs + ",\"walls\":" + walls + ",\"panes\":" + panes + "}"
+                + ",\"blocks\":[" + blocks + "]}";
     }
 
     private static String commandJson(MinecraftServer server, Map<String, String> query, String body) {

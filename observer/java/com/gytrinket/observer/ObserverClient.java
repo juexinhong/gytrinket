@@ -108,6 +108,8 @@ public final class ObserverClient {
         Map<String, SimpleHttpServer.Handler> routes = new HashMap<>();
         routes.put("/pos", (query, body) -> SimpleHttpServer.Response.json(onClient(minecraft, () -> posJson(minecraft))));
         routes.put("/camera", (query, body) -> SimpleHttpServer.Response.json(onClient(minecraft, () -> camera(minecraft, query))));
+        routes.put("/lookat", (query, body) -> SimpleHttpServer.Response.json(onClient(minecraft, () -> lookAt(minecraft, query))));
+        routes.put("/snap", (query, body) -> SimpleHttpServer.Response.json(snap(minecraft, query)));
         routes.put("/screenshot", (query, body) -> SimpleHttpServer.Response.json(screenshot(minecraft, query.getOrDefault("name", "obs_" + System.currentTimeMillis()))));
         routes.put("/fov", (query, body) -> SimpleHttpServer.Response.json(onClient(minecraft, () -> fov(minecraft, query))));
         routes.put("/hud", (query, body) -> SimpleHttpServer.Response.json(onClient(minecraft, () -> hud(minecraft, query))));
@@ -267,6 +269,57 @@ public final class ObserverClient {
         float pitch = Float.parseFloat(query.getOrDefault("pitch", String.valueOf(minecraft.player.getXRot())));
         setCamera(minecraft, x, y, z, yaw, pitch);
         return "{\"ok\":true}";
+    }
+
+    /** 将镜头移动到 (x,y,z) 并自动计算朝向对准目标点 (tx,ty,tz)，同时可选设置 fov/hud/hand。 */
+    private static String lookAt(Minecraft minecraft, Map<String, String> query) {
+        double x = Double.parseDouble(query.getOrDefault("x", String.valueOf(minecraft.player.getX())));
+        double y = Double.parseDouble(query.getOrDefault("y", String.valueOf(minecraft.player.getY())));
+        double z = Double.parseDouble(query.getOrDefault("z", String.valueOf(minecraft.player.getZ())));
+        double tx = Double.parseDouble(query.getOrDefault("tx", "0"));
+        double ty = Double.parseDouble(query.getOrDefault("ty", String.valueOf(y)));
+        double tz = Double.parseDouble(query.getOrDefault("tz", "0"));
+        double eyeY = y + minecraft.player.getEyeHeight();
+        double dx = tx - x;
+        double dy = ty - eyeY;
+        double dz = tz - z;
+        double horiz = Math.hypot(dx, dz);
+        float yaw = (float) Math.toDegrees(Math.atan2(-dx, dz));
+        float pitch = (float) Math.toDegrees(-Math.atan2(dy, Math.max(1.0E-5, horiz)));
+        setCamera(minecraft, x, y, z, yaw, pitch);
+        if (query.containsKey("fov")) {
+            minecraft.options.fov().set(Integer.parseInt(query.get("fov")));
+        }
+        if (query.containsKey("hud")) {
+            String v = query.get("hud");
+            minecraft.options.hideGui = v.equalsIgnoreCase("off") || v.equalsIgnoreCase("false") || v.equalsIgnoreCase("hidden");
+        }
+        if (query.containsKey("hand")) {
+            String v = query.get("hand");
+            boolean hide = v.equalsIgnoreCase("off") || v.equalsIgnoreCase("false") || v.equalsIgnoreCase("hidden");
+            minecraft.gameRenderer.setRenderHand(!hide);
+        }
+        return "{\"ok\":true,\"x\":" + x + ",\"y\":" + y + ",\"z\":" + z
+                + ",\"tx\":" + tx + ",\"ty\":" + ty + ",\"tz\":" + tz
+                + ",\"yaw\":" + yaw + ",\"pitch\":" + pitch + "}";
+    }
+
+    /** 一步到位：对准目标点 -> 等待数帧渲染稳定 -> 截屏返回完整路径。 */
+    private static String snap(Minecraft minecraft, Map<String, String> query) {
+        Map<String, String> lookQuery = new HashMap<>(query);
+        lookQuery.putIfAbsent("hud", "off");
+        lookQuery.putIfAbsent("hand", "off");
+        onClient(minecraft, () -> lookAt(minecraft, lookQuery));
+        int waitMs = Math.max(0, Math.min(5000, Integer.parseInt(query.getOrDefault("waitMs", "350"))));
+        if (waitMs > 0) {
+            try {
+                Thread.sleep(waitMs);
+            } catch (InterruptedException ignored) {
+                Thread.currentThread().interrupt();
+            }
+        }
+        String name = query.getOrDefault("name", "snap_" + System.currentTimeMillis());
+        return screenshot(minecraft, name);
     }
 
     private static String fov(Minecraft minecraft, Map<String, String> query) {

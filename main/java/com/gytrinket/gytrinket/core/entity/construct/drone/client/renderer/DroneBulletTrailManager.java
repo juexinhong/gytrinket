@@ -1,6 +1,7 @@
 package com.gytrinket.gytrinket.core.entity.construct.drone.client.renderer;
 
 import com.gytrinket.gytrinket.client.compat.ShaderModCompat;
+import com.gytrinket.gytrinket.client.effect.VolumetricDepthHelper;
 import com.gytrinket.gytrinket.client.shader.ModShaders;
 import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.mojang.blaze3d.platform.GlStateManager;
@@ -84,6 +85,7 @@ public class DroneBulletTrailManager {
         if (mc.level == null) return;
 
         boolean shaderActive = ShaderModCompat.isShaderPackInUse();
+        boolean fabulous = !shaderActive && mc.levelRenderer.getCloudsTarget() != null;
 
         if (shaderActive) {
             if (stage == RenderLevelStageEvent.Stage.AFTER_PARTICLES) {
@@ -102,6 +104,22 @@ public class DroneBulletTrailManager {
                 savedPartialTicks = partialTicks;
             } else if (stage == RenderLevelStageEvent.Stage.AFTER_LEVEL) {
                 renderBatchedIris(mc);
+            }
+        } else if (fabulous) {
+            if (stage == RenderLevelStageEvent.Stage.AFTER_WEATHER) {
+                VolumetricDepthHelper.getSceneDepth(event, mc.getMainRenderTarget());
+            } else if (stage == RenderLevelStageEvent.Stage.AFTER_LEVEL) {
+                float partialTicks = event.getPartialTick().getGameTimeDeltaPartialTick(false);
+                updateTrails(partialTicks);
+                if (trailMap.isEmpty()) return;
+
+                Camera camera = event.getCamera();
+                Vector3f left = camera.getLeftVector();
+                Vector3f up = camera.getUpVector();
+                Vec3 cameraPos = camera.getPosition();
+                Vec3 camRight = new Vec3(-left.x(), -left.y(), -left.z()).normalize();
+                Vec3 camUp = new Vec3(up.x(), up.y(), up.z()).normalize();
+                renderBatchedFabulous(mc, event, cameraPos, camRight, camUp, partialTicks);
             }
         } else if (stage == RenderLevelStageEvent.Stage.AFTER_WEATHER) {
             float partialTicks = event.getPartialTick().getGameTimeDeltaPartialTick(false);
@@ -167,6 +185,61 @@ public class DroneBulletTrailManager {
             RenderSystem.enableCull();
             RenderSystem.defaultBlendFunc();
             RenderSystem.disableBlend();
+        }
+    }
+
+    private static void renderBatchedFabulous(Minecraft mc, RenderLevelStageEvent event,
+                                              Vec3 cameraPos, Vec3 camRight, Vec3 camUp, float partialTicks) {
+        ShaderInstance shader = ModShaders.getBulletTrailShader();
+        if (shader == null) return;
+
+        BufferBuilder buffer = Tesselator.getInstance().begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_TEX_COLOR);
+        for (DroneBulletTrail trail : trailMap.values()) {
+            trail.appendVertices(buffer, cameraPos, camRight, camUp, partialTicks);
+        }
+        MeshData mesh = buffer.build();
+        if (mesh == null) return;
+
+        RenderTarget main = mc.getMainRenderTarget();
+        int sceneDepth = VolumetricDepthHelper.getCapturedDepthTexture(main);
+
+        Matrix4f prevProj = new Matrix4f(RenderSystem.getProjectionMatrix());
+        Matrix4fStack mvStack = RenderSystem.getModelViewStack();
+        mvStack.pushMatrix();
+        try {
+            RenderSystem.setProjectionMatrix(event.getProjectionMatrix(), VertexSorting.DISTANCE_TO_ORIGIN);
+            mvStack.identity();
+            mvStack.mul(event.getModelViewMatrix());
+            RenderSystem.applyModelViewMatrix();
+
+            setUniformSafe(shader, "ViewportSize", (float) main.width, (float) main.height);
+            if (sceneDepth > 0) {
+                shader.setSampler("SceneDepth", sceneDepth);
+                setUniformSafe(shader, "UseSceneDepth", 1.0F);
+                RenderSystem.disableDepthTest();
+            } else {
+                setUniformSafe(shader, "UseSceneDepth", 0.0F);
+                RenderSystem.enableDepthTest();
+            }
+
+            RenderSystem.enableBlend();
+            RenderSystem.blendFuncSeparate(
+                    GlStateManager.SourceFactor.ONE, GlStateManager.DestFactor.ONE_MINUS_SRC_ALPHA,
+                    GlStateManager.SourceFactor.ZERO, GlStateManager.DestFactor.ONE);
+            RenderSystem.depthMask(false);
+            RenderSystem.disableCull();
+
+            RenderSystem.setShader(() -> shader);
+            BufferUploader.drawWithShader(mesh);
+        } finally {
+            RenderSystem.enableDepthTest();
+            RenderSystem.depthMask(true);
+            RenderSystem.enableCull();
+            RenderSystem.defaultBlendFunc();
+            RenderSystem.disableBlend();
+            mvStack.popMatrix();
+            RenderSystem.applyModelViewMatrix();
+            RenderSystem.setProjectionMatrix(prevProj, VertexSorting.DISTANCE_TO_ORIGIN);
         }
     }
 

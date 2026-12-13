@@ -41,8 +41,10 @@ public class GameRendererMixin {
     @Inject(method = "renderLevel", at = @At("TAIL"))
     private void gytrinket$afterLevel(DeltaTracker deltaTracker, CallbackInfo ci) {
         IslandSky.onGameRendererTail();
-        // 天空是最后补画的，会盖掉 AFTER_LEVEL 阶段的护盾地面特效与粒子 —— 在它之后补画
+        // 天空是最后补画的，会盖掉 AFTER_LEVEL 阶段的护盾地面特效、粒子、蓝龙体积光与信标光束 —— 在它之后补画
         com.gytrinket.gytrinket.client.shield.type.ShieldGroundRenderer.renderAfterSky();
         com.gytrinket.gytrinket.client.effect.particle.ShieldParticleRenderEvent.renderAfterSky();
+        com.gytrinket.gytrinket.core.entity.boss.glaucus.GlaucusVfxVolumetricRenderer.renderAfterSky();
+        com.gytrinket.gytrinket.client.GlaucusBeaconRenderer.renderAfterSky();
     }
 }

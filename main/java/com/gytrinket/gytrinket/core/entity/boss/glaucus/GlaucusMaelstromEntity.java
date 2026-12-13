@@ -2,6 +2,7 @@ package com.gytrinket.gytrinket.core.entity.boss.glaucus;
 
 import com.gytrinket.gytrinket.core.damage.ModDamageTypes;
 import com.gytrinket.gytrinket.core.entity.construct.drone.ModEntities;
+import com.gytrinket.gytrinket.core.projectile.MultipartHitScan;
 import com.gytrinket.gytrinket.core.vulnerability.VulnerabilityManager;
 import com.gytrinket.gytrinket.gytrinket;
 import net.minecraft.nbt.CompoundTag;
@@ -48,8 +49,8 @@ public class GlaucusMaelstromEntity extends GlaucusEffectEntity {
 
     /** 蓄力时长：120 tick = 6.0s（对应原版 fadeCount = 360 @ 60fps） */
     public static final int CHARGE_TICKS = 120;
-    /** 满充能时的漩涡半径（方块，在 4.8 格基础上增大 30% 至 6.24 格） */
-    public static final float MAX_RADIUS = 6.24F;
+    /** 满充能时的漩涡半径（方块，在 6.24 格基础上增大 50% 至 9.36 格） */
+    public static final float MAX_RADIUS = 9.36F;
     /** 消散缩放阈值（对应原版 sizeDestroy 的 0.025 / 2.341 ≈ 0.0107） */
     public static final float MIN_SCALE_THRESHOLD = 0.011F;
     /** 原版 60fps 初始衰减系数与步进增量（1 MC tick = 3 ND frames） */
@@ -304,7 +305,7 @@ public class GlaucusMaelstromEntity extends GlaucusEffectEntity {
             this.ownerDied = true;
         }
         if (target != null) {
-            Vec3 aim = target.getBoundingBox().getCenter().subtract(this.position());
+            Vec3 aim = MultipartHitScan.closestHitboxCenter(target, this.position()).subtract(this.position());
             if (aim.lengthSqr() > 0.16D) {
                 vel = GlaucusKinematics.steerVelocity3D(
                         vel, aim, HOMING_SPEED, HOMING_YAW_TURN_DEG, HOMING_PITCH_TURN_DEG, 0.08D);
@@ -349,16 +350,12 @@ public class GlaucusMaelstromEntity extends GlaucusEffectEntity {
         }
         Entity owner = this.getOwner();
         LivingEntity livingOwner = owner instanceof LivingEntity living ? living : null;
+        Vec3 center = this.position();
         double pullRadius = radius + 3.0D * Math.max(0.35D, scale);
-        AABB box = new AABB(this.position(), this.position()).inflate(pullRadius);
+        AABB pullBox = new AABB(center, center).inflate(pullRadius);
         // 牵引按空间范围生效，伤害仍使用蓝龙的受击生物过滤。
-        List<LivingEntity> nearby = this.level().getEntitiesOfClass(LivingEntity.class, box,
+        List<LivingEntity> nearby = this.level().getEntitiesOfClass(LivingEntity.class, pullBox,
                 entity -> entity != owner && entity.isAlive() && !entity.isSpectator());
-
-        boolean doDamage = this.tickCount % SILENT_AOE_INTERVAL_TICKS == 0;
-        DamageSource aoeSource = null;
-        double damageRadiusSqr = (radius + 0.35D) * (radius + 0.35D);
-        float tickDamage = BASE_TICK_DAMAGE * (0.35F + 0.65F * scale);
 
         for (LivingEntity entity : nearby) {
             // 玩家（及其所控载具）由客户端 applyClientPlayerPull 做纯增量牵引，
@@ -366,17 +363,34 @@ public class GlaucusMaelstromEntity extends GlaucusEffectEntity {
             if (!(entity instanceof Player) && !(entity.getControllingPassenger() instanceof Player)) {
                 boolean grounded = entity.onGround() && !entity.isNoGravity() && !entity.isInWater();
                 Vec3 impulse = GlaucusKinematics.computeMaelstromPullImpulse(
-                        this.position(), entity.getBoundingBox().getCenter(), radius, scale, grounded, false);
+                        center, entity.getBoundingBox().getCenter(), radius, scale, grounded, false);
                 if (impulse.lengthSqr() > 1.0E-10D) {
                     entity.push(impulse.x, impulse.y, impulse.z);
                 }
             }
-            if (doDamage && this.position().distanceToSqr(entity.getBoundingBox().getCenter()) <= damageRadiusSqr
-                    && GlaucusBossEntity.isValidCombatTarget(entity, owner)) {
-                if (aoeSource == null) {
-                    aoeSource = ModDamageTypes.getGlaucusAoeDamageSource(this.level(), this, livingOwner);
-                }
-                entity.hurt(aoeSource, tickDamage);
+        }
+
+        if (this.tickCount % SILENT_AOE_INTERVAL_TICKS != 0) {
+            return;
+        }
+
+        double damageRadius = radius + 0.35D;
+        AABB damageBox = new AABB(center, center).inflate(damageRadius);
+        List<MultipartHitScan.Hit> hits = MultipartHitScan.collectAllHitboxesInRegion(
+                this.level(),
+                damageBox,
+                entity -> GlaucusBossEntity.isValidCombatTarget(entity, owner),
+                hitbox -> GlaucusKinematics.isMaelstromHitboxInRange(center, radius, hitbox),
+                true);
+        if (hits.isEmpty()) {
+            return;
+        }
+
+        float tickDamage = BASE_TICK_DAMAGE * (0.35F + 0.65F * scale);
+        DamageSource aoeSource = ModDamageTypes.getGlaucusAoeDamageSource(this.level(), this, livingOwner);
+        for (MultipartHitScan.Hit hit : hits) {
+            if (hit.target().isAlive()) {
+                hit.hitbox().hurt(aoeSource, tickDamage);
             }
         }
     }

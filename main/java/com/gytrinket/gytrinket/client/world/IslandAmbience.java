@@ -50,8 +50,8 @@ public final class IslandAmbience {
         // Keep the far plane just short of the client render distance: chunks
         // are already fully fogged when they appear, so they cannot pop in.
         float renderDistance = minecraft.options.getEffectiveRenderDistance() * 16.0F;
-        float far = Math.max(96.0F, renderDistance - 16.0F);
-        event.setNearPlaneDistance(Math.min(48.0F, far * 0.15F));
+        float far = Math.max(96.0F, renderDistance - 12.0F);
+        event.setNearPlaneDistance(far * 0.42F);
         event.setFarPlaneDistance(far);
         event.setCanceled(true);
     }

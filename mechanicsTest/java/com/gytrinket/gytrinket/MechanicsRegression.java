@@ -12,11 +12,14 @@ import com.gytrinket.gytrinket.core.attack_mode.electric_discharge.LightningRend
 import com.gytrinket.gytrinket.core.damage.AdaptiveArmorManager;
 import com.gytrinket.gytrinket.core.defs.MechanicValueDefs;
 import com.gytrinket.gytrinket.core.entity.boss.glaucus.GlaucusBossBarHudEvent;
+import com.gytrinket.gytrinket.core.entity.boss.glaucus.GlaucusBossEntity;
 import com.gytrinket.gytrinket.core.entity.boss.glaucus.GlaucusBossRenderer;
+import com.gytrinket.gytrinket.core.entity.boss.glaucus.GlaucusContactRegression;
 import com.gytrinket.gytrinket.core.entity.boss.glaucus.GlaucusKinematics;
 import com.gytrinket.gytrinket.core.entity.boss.glaucus.GlaucusMaelstromEntity;
 import com.gytrinket.gytrinket.core.entity.boss.glaucus.GlaucusProjectileEntity;
 import com.gytrinket.gytrinket.core.entity.boss.glaucus.GlaucusVenomSpitEntity;
+import com.gytrinket.gytrinket.core.projectile.MultipartHitScan;
 import com.gytrinket.gytrinket.core.world.terrain.GlaucusLairLayout;
 import com.gytrinket.gytrinket.core.entity.construct.ConstructAnimationMath;
 import com.gytrinket.gytrinket.core.entity.construct.ConstructAttributeApplier;
@@ -57,8 +60,9 @@ public final class MechanicsRegression {
         com.gytrinket.gytrinket.core.defs.DefsSnapshotRegression.run();
         attributes();
         displayedAttributes();
-        equal(3, GlaucusKinematics.BODY_COLLISION_DAMAGE);
-        equal(4, GlaucusKinematics.FIN_COLLISION_DAMAGE);
+        equal(1000.0D, GlaucusBossEntity.MAX_HEALTH);
+        equal(2, GlaucusKinematics.BODY_COLLISION_DAMAGE);
+        equal(3, GlaucusKinematics.FIN_COLLISION_DAMAGE);
         constructDefinitions();
         lightning();
         shieldCells();
@@ -74,6 +78,7 @@ public final class MechanicsRegression {
         droneBeamCollision();
         constructSpawnAndDeathAnimations();
         glaucusKinematicsAnd3DNavigation();
+        GlaucusContactRegression.run();
         glaucusNovaDriftBehaviors();
         BattlefieldTerrain terrain = new BattlefieldTerrain(42);
         if (!terrain.sample(-132, 110).equals(new BattlefieldTerrain.Sample(32, 0, 0, 0, 1))) {
@@ -89,9 +94,14 @@ public final class MechanicsRegression {
         if (Math.abs(peak - 1.0F) > 1.0E-4F || first < 0.72F || first > 0.76F || tail < 0.09F || tail > 0.12F) {
             throw new AssertionError("Glaucus segment scale curve drifted: first=" + first + ", peak=" + peak + ", tail=" + tail);
         }
-        // 2. 校验悬浮鳍刺留隙（安装半径必须显著大于圆盘外甲半径）
+        // 2. 校验悬浮鳍刺留隙（安装半径必须显著大于圆盘外甲半径）与鳍上下摆幅 / 移动微抖 30% 弱化常量
         if (GlaucusKinematics.FIN_FINGER_MOUNT_RADIUS_UNITS - GlaucusKinematics.FIN_DISC_OUTER_RADIUS_UNITS < 2.5F) {
             throw new AssertionError("Glaucus fin fingers should maintain a visible floating gap outside the fin disc");
+        }
+        if (Math.abs(GlaucusKinematics.FIN_VERTICAL_SWING_SCALE - 0.70F) > 1.0E-5F
+                || Math.abs(GlaucusKinematics.CHAIN_WAVE_LATERAL_AMPLITUDE - 0.065D * 0.70D) > 1.0E-7D
+                || Math.abs(GlaucusKinematics.CHAIN_WAVE_VERTICAL_AMPLITUDE - 0.022D * 0.70D) > 1.0E-7D) {
+            throw new AssertionError("Glaucus fin vertical swing or movement wave damping drifted from 0.70x");
         }
         // 3. 校验三维跟随链在螺旋上升/盘旋运动中严格保持节距与俯仰/滚转限幅
         GlaucusKinematics.NodePose[] segs = new GlaucusKinematics.NodePose[GlaucusKinematics.SEGMENT_COUNT];
@@ -125,31 +135,117 @@ public final class MechanicsRegression {
             throw new AssertionError("Glaucus combat altitude failed to keep ground clearance: " + safeY);
         }
 
-        // 5. 校验紧致大角度盘旋下沿轨迹体节链（后半段与尾尖持续滑行且无断点剧烈翻转）
+        // 5. 校验紧致大角度盘旋下弹性自适应拉绳体链（严格保节距、后半段与尾尖持续滑行、无断点剧烈翻转且不向圆心塌缩）
         GlaucusKinematics.NodePose[] swirlSegs = new GlaucusKinematics.NodePose[GlaucusKinematics.SEGMENT_COUNT];
         GlaucusKinematics.initChain(swirlSegs, 3.2D, 80.0D, 0.0D, 0.0F);
         GlaucusKinematics.TrailHistory trail = new GlaucusKinematics.TrailHistory();
         trail.resetLinear(3.2D, 80.0D, 0.0D, 0.0F);
         double tailTravel = 0.0D;
         double maxAdjYawJump = 0.0D;
+        double maxTickYawJump = 0.0D;
+        double minSwirlRadius = Double.POSITIVE_INFINITY;
         for (int tick = 1; tick <= 120; tick++) {
             double ang = tick * 0.19D; // ~10.9 deg/tick 紧致盘旋
             double hx = Math.cos(ang) * 3.2D;
             double hz = Math.sin(ang) * 3.2D;
             float hyaw = (float) Math.toDegrees(Math.atan2(Math.sin(ang), Math.cos(ang)));
+            Vec3 headPosNow = new Vec3(hx, 80.0D, hz);
             Vec3 prevTail = swirlSegs[swirlSegs.length - 1].pos();
-            GlaucusKinematics.stepChainAlongTrail(trail, swirlSegs, hx, 80.0D, hz, hyaw, 0.0F, 0.0F, tick, 0.35F);
+            GlaucusKinematics.stepChainAlongTrail(trail, swirlSegs, hx, 80.0D, hz, hyaw, 0.0F, 0.0F, tick, 0.55F);
             if (tick > 60) {
                 tailTravel += swirlSegs[swirlSegs.length - 1].pos().distanceTo(prevTail);
-                for (int i = 1; i < swirlSegs.length; i++) {
-                    double jump = Math.abs(net.minecraft.util.Mth.wrapDegrees(swirlSegs[i - 1].yaw - swirlSegs[i].yaw));
-                    maxAdjYawJump = Math.max(maxAdjYawJump, jump);
+                for (int i = 0; i < swirlSegs.length; i++) {
+                    Vec3 prev = (i == 0) ? headPosNow : swirlSegs[i - 1].pos();
+                    double expected = (i == 0) ? GlaucusKinematics.headToFirstSegmentBlocks() : GlaucusKinematics.segmentStepBlocks(i);
+                    double actual = swirlSegs[i].pos().distanceTo(prev);
+                    if (Math.abs(actual - expected) > 1.0E-3D) {
+                        throw new AssertionError("Glaucus adaptive chain spacing broke during tight swirl at seg " + i
+                                + ": actual=" + actual + " expected=" + expected);
+                    }
+                    double tickJump = Math.abs(net.minecraft.util.Mth.wrapDegrees(swirlSegs[i].yaw - swirlSegs[i].prevYaw));
+                    maxTickYawJump = Math.max(maxTickYawJump, tickJump);
+                    minSwirlRadius = Math.min(minSwirlRadius, Math.hypot(swirlSegs[i].x, swirlSegs[i].z));
+                    if (i > 0) {
+                        double jump = Math.abs(net.minecraft.util.Mth.wrapDegrees(swirlSegs[i - 1].yaw - swirlSegs[i].yaw));
+                        maxAdjYawJump = Math.max(maxAdjYawJump, jump);
+                    }
+                    if (Math.abs(swirlSegs[i].pitch) > GlaucusKinematics.MAX_PITCH_DEG + 0.01F
+                            || Math.abs(swirlSegs[i].roll) > GlaucusKinematics.MAX_ROLL_DEG + 0.01F) {
+                        throw new AssertionError("Glaucus adaptive chain attitude exceeded limits at seg " + i);
+                    }
                 }
             }
         }
-        if (tailTravel < 25.0D || maxAdjYawJump > 42.0D) {
+        if (tailTravel < 25.0D || maxAdjYawJump > 40.0D || maxTickYawJump > 18.0D || minSwirlRadius < 2.0D) {
             throw new AssertionError("Glaucus trail chain broke during tight swirl: tailTravel="
-                    + tailTravel + ", maxAdjYawJump=" + maxAdjYawJump);
+                    + tailTravel + ", maxAdjYawJump=" + maxAdjYawJump
+                    + ", maxTickYawJump=" + maxTickYawJump + ", minRadius=" + minSwirlRadius);
+        }
+
+        // 5b. 校验中半径盘旋（R=6.5，纯拉绳历史塌缩区）同样不塌缩、不断裂、无单刻急转且尾尖持续滑行
+        GlaucusKinematics.NodePose[] medSegs = new GlaucusKinematics.NodePose[GlaucusKinematics.SEGMENT_COUNT];
+        GlaucusKinematics.initChain(medSegs, 6.5D, 80.0D, 0.0D, 0.0F);
+        GlaucusKinematics.TrailHistory medTrail = new GlaucusKinematics.TrailHistory();
+        medTrail.resetLinear(6.5D, 80.0D, 0.0D, 0.0F);
+        double medTailTravel = 0.0D;
+        double medMaxAdjYaw = 0.0D;
+        double medMaxTickYaw = 0.0D;
+        double medMinRadius = Double.POSITIVE_INFINITY;
+        for (int tick = 1; tick <= 140; tick++) {
+            double ang = tick * 0.10D;
+            double hx = Math.cos(ang) * 6.5D;
+            double hz = Math.sin(ang) * 6.5D;
+            float hyaw = (float) Math.toDegrees(Math.atan2(Math.sin(ang), Math.cos(ang)));
+            Vec3 prevTail = medSegs[medSegs.length - 1].pos();
+            GlaucusKinematics.stepChainAlongTrail(medTrail, medSegs, hx, 80.0D, hz, hyaw, 0.0F, 0.0F, tick, 0.55F);
+            if (tick > 60) {
+                medTailTravel += medSegs[medSegs.length - 1].pos().distanceTo(prevTail);
+                for (int i = 0; i < medSegs.length; i++) {
+                    medMaxTickYaw = Math.max(medMaxTickYaw,
+                            Math.abs(net.minecraft.util.Mth.wrapDegrees(medSegs[i].yaw - medSegs[i].prevYaw)));
+                    medMinRadius = Math.min(medMinRadius, Math.hypot(medSegs[i].x, medSegs[i].z));
+                    if (i > 0) {
+                        medMaxAdjYaw = Math.max(medMaxAdjYaw,
+                                Math.abs(net.minecraft.util.Mth.wrapDegrees(medSegs[i - 1].yaw - medSegs[i].yaw)));
+                    }
+                }
+            }
+        }
+        if (medTailTravel < 40.0D || medMaxAdjYaw > 26.0D || medMaxTickYaw > 14.0D || medMinRadius < 4.0D) {
+            throw new AssertionError("Glaucus adaptive chain broke during medium swirl: tailTravel="
+                    + medTailTravel + ", maxAdjYaw=" + medMaxAdjYaw
+                    + ", maxTickYaw=" + medMaxTickYaw + ", minRadius=" + medMinRadius);
+        }
+
+        // 5c. 校验宽半径绕飞（R=20）保留逐节拉绳的自然切弯与灵动甩尾，而非僵硬锁死在历史轨迹轨道上
+        GlaucusKinematics.NodePose[] wideSegs = new GlaucusKinematics.NodePose[GlaucusKinematics.SEGMENT_COUNT];
+        GlaucusKinematics.initChain(wideSegs, 20.0D, 80.0D, 0.0D, 0.0F);
+        GlaucusKinematics.TrailHistory wideTrail = new GlaucusKinematics.TrailHistory();
+        wideTrail.resetLinear(20.0D, 80.0D, 0.0D, 0.0F);
+        double wideMaxAdjYaw = 0.0D;
+        double wideMaxTickYaw = 0.0D;
+        for (int tick = 1; tick <= 160; tick++) {
+            double ang = tick * 0.03D;
+            double hx = Math.cos(ang) * 20.0D;
+            double hy = 80.0D + Math.sin(tick * 0.09D) * 1.4D;
+            double hz = Math.sin(ang) * 20.0D;
+            float hyaw = (float) Math.toDegrees(Math.atan2(Math.sin(ang), Math.cos(ang)));
+            GlaucusKinematics.stepChainAlongTrail(wideTrail, wideSegs, hx, hy, hz, hyaw, 0.0F, 0.0F, tick, 1.0F);
+            if (tick > 80) {
+                for (int i = 0; i < wideSegs.length; i++) {
+                    wideMaxTickYaw = Math.max(wideMaxTickYaw,
+                            Math.abs(net.minecraft.util.Mth.wrapDegrees(wideSegs[i].yaw - wideSegs[i].prevYaw)));
+                    if (i > 0) {
+                        wideMaxAdjYaw = Math.max(wideMaxAdjYaw,
+                                Math.abs(net.minecraft.util.Mth.wrapDegrees(wideSegs[i - 1].yaw - wideSegs[i].yaw)));
+                    }
+                }
+            }
+        }
+        double wideTailRadius = Math.hypot(wideSegs[wideSegs.length - 1].x, wideSegs[wideSegs.length - 1].z);
+        if (wideMaxAdjYaw > 15.0D || wideMaxTickYaw > 12.0D || wideTailRadius > 18.8D || wideTailRadius < 15.5D) {
+            throw new AssertionError("Glaucus wide-orbit chain lost rope-like corner-cutting or smoothness: tailRadius="
+                    + wideTailRadius + ", maxAdjYaw=" + wideMaxAdjYaw + ", maxTickYaw=" + wideMaxTickYaw);
         }
 
         // 盘旋位置缺失/损坏兜底：以蓝龙当前位置沿水平朝向延伸 5 格处作为盘旋点
@@ -277,17 +373,17 @@ public final class MechanicsRegression {
             throw new AssertionError("Wingman attack recoil should decay smoothly mid-cycle: " + midRecoil);
         }
 
-        // 6. 蓝龙自头向尾 0.3 秒（6 tick）逐节碎裂时序校验
-        equal(6, GlaucusKinematics.DEATH_NODE_INTERVAL_TICKS);
+        // 6. 蓝龙自头向尾 0.1 秒（2 tick）逐节碎裂时序校验
+        equal(2, GlaucusKinematics.DEATH_NODE_INTERVAL_TICKS);
         equal(29, GlaucusKinematics.DEATH_NODE_COUNT);
         equal(0, GlaucusKinematics.deathNodeStartTick(0));
-        equal(6, GlaucusKinematics.deathNodeStartTick(1));
-        equal(168, GlaucusKinematics.deathNodeStartTick(GlaucusKinematics.DEATH_NODE_COUNT - 1));
-        equal(186, GlaucusKinematics.DEATH_TOTAL_TICKS);
-        if (!(GlaucusKinematics.computeDeathNodeProgress(3.0F, 0) > 0.0F
-                && GlaucusKinematics.computeDeathNodeProgress(3.0F, 1) < 0.0F
-                && GlaucusKinematics.computeDeathNodePreCrackGlow(3.0F, 1) > 0.2F)) {
-            throw new AssertionError("Glaucus head should shatter first while segment 0 pre-cracks before 0.3s");
+        equal(2, GlaucusKinematics.deathNodeStartTick(1));
+        equal(56, GlaucusKinematics.deathNodeStartTick(GlaucusKinematics.DEATH_NODE_COUNT - 1));
+        equal(74, GlaucusKinematics.DEATH_TOTAL_TICKS);
+        if (!(GlaucusKinematics.computeDeathNodeProgress(1.0F, 0) > 0.0F
+                && GlaucusKinematics.computeDeathNodeProgress(1.0F, 1) < 0.0F
+                && GlaucusKinematics.computeDeathNodePreCrackGlow(1.0F, 1) > 0.2F)) {
+            throw new AssertionError("Glaucus head should shatter first while segment 0 pre-cracks before 2 ticks");
         }
         if (!(GlaucusKinematics.computeDeathNodeProgress(GlaucusKinematics.DEATH_TOTAL_TICKS, GlaucusKinematics.DEATH_NODE_COUNT - 1) >= 1.0F)) {
             throw new AssertionError("Glaucus tail tip must be fully vanished at DEATH_TOTAL_TICKS");
@@ -428,8 +524,15 @@ public final class MechanicsRegression {
         }
 
         // 蓝龙整体缩放、固定部位撞击伤害、冷却与冷色光带拖尾。
-        if (Math.abs(GlaucusKinematics.WORLD_SCALE - 1.656F) > 1.0E-4F) {
-            throw new AssertionError("Glaucus WORLD_SCALE expected 1.656F, got " + GlaucusKinematics.WORLD_SCALE);
+        if (Math.abs(GlaucusKinematics.WORLD_SCALE - 2.484F) > 1.0E-4F) {
+            throw new AssertionError("Glaucus WORLD_SCALE expected 2.484F, got " + GlaucusKinematics.WORLD_SCALE);
+        }
+        if (Math.abs(GlaucusMaelstromEntity.MAX_RADIUS - 9.36F) > 1.0E-4F) {
+            throw new AssertionError("GlaucusMaelstrom MAX_RADIUS expected 9.36F, got " + GlaucusMaelstromEntity.MAX_RADIUS);
+        }
+        if (Math.abs(GlaucusVenomSpitEntity.SPIT_MIN_SCALE - 1.04F) > 1.0E-4F
+                || Math.abs(GlaucusVenomSpitEntity.SPIT_MAX_SCALE - 2.275F) > 1.0E-4F) {
+            throw new AssertionError("GlaucusVenomSpit scale range expected [1.04, 2.275]");
         }
         if (GlaucusKinematics.computeCollisionCooldownTicks(0.50D) != 10
                 || GlaucusKinematics.computeCollisionCooldownTicks(1.10D) != 8) {
@@ -519,11 +622,39 @@ public final class MechanicsRegression {
                 && groundReturnAlt < 75.0D)) {
             throw new AssertionError("Glaucus anti-skyward altitude cap/return failed: high=" + highTargetAlt + ", groundReturn=" + groundReturnAlt);
         }
-        net.minecraft.world.phys.AABB shrunk = GlaucusKinematics.scaleAabbAroundCenter(
+        net.minecraft.world.phys.AABB enlargedHitbox = GlaucusKinematics.scaleAabbAroundCenter(
                 new net.minecraft.world.phys.AABB(-1.0D, -1.0D, -1.0D, 1.0D, 1.0D, 1.0D),
-                GlaucusKinematics.CONTACT_HITBOX_SCALE);
+                GlaucusKinematics.HITBOX_SCALE);
+        net.minecraft.world.phys.AABB shrunk = GlaucusKinematics.scaleAabbAroundCenter(
+                enlargedHitbox, GlaucusKinematics.CONTACT_HITBOX_SCALE);
         if (Math.abs(shrunk.getXsize() - 1.6D) > 1.0E-6D || Math.abs(shrunk.getYsize() - 1.6D) > 1.0E-6D) {
-            throw new AssertionError("Contact hitbox scale expected 20% shrink (1.6), got " + shrunk);
+            throw new AssertionError("Enlarged (+13%) hitbox scaled by CONTACT_HITBOX_SCALE must preserve 1.6 contact box, got " + shrunk);
+        }
+        // 校验蓝龙全阶段飞行速度整体提升 30%
+        equal(0.52D * 1.30D, GlaucusKinematics.ENTRANCE_MIN_SPEED);
+        equal(1.05D * 1.30D, GlaucusKinematics.ENTRANCE_MAX_SPEED);
+        equal(0.30D * 1.30D, GlaucusKinematics.MAELSTROM_ORBIT_SPEED);
+        equal(0.56D * 1.30D, GlaucusKinematics.BARRAGE_ORBIT_SPEED);
+        equal(0.50D * 1.30D * 1.30D, GlaucusKinematics.VENOM_CRUISE_SPEED);
+        equal(0.10D * 0.65D * 1.30D * 1.30D, GlaucusKinematics.VENOM_FIRE_SLOW_SPEED);
+        equal(0.60D * 1.30D, GlaucusKinematics.CONGLOBULATE_SPEED_MIN);
+        equal(1.24D * 1.30D, GlaucusKinematics.CONGLOBULATE_SPEED_MAX);
+        // 校验相对速度撞击机制：从 0 速度开始，每 0.1 格/刻提升 20% 并按 ^0.9 亚线性增长，且击退随相对速度递增
+        equal(1.0D, GlaucusKinematics.computeRelativeImpactDamageMultiplier(0.0D));
+        equal(1.20D, GlaucusKinematics.computeRelativeImpactDamageMultiplier(0.1D));
+        equal(2.4F, GlaucusKinematics.computeRelativeImpactDamage(GlaucusKinematics.BODY_COLLISION_DAMAGE, 0.1D));
+        equal(3.6F, GlaucusKinematics.computeRelativeImpactDamage(GlaucusKinematics.FIN_COLLISION_DAMAGE, 0.1D));
+        double mult05 = GlaucusKinematics.computeRelativeImpactDamageMultiplier(0.5D);
+        double mult10 = GlaucusKinematics.computeRelativeImpactDamageMultiplier(1.0D);
+        if (!(mult05 > 1.80D && mult05 < 1.90D && mult10 > 2.55D && mult10 < 2.65D && mult10 < 3.00D)) {
+            throw new AssertionError("Relative impact damage multiplier should start at 0 with +20% per 0.1 block/tick sublinearly (^0.9): m0.5="
+                    + mult05 + ", m1.0=" + mult10);
+        }
+        double kb0 = GlaucusKinematics.computeRelativeImpactKnockback(0.0D);
+        double kb05 = GlaucusKinematics.computeRelativeImpactKnockback(0.5D);
+        double kb12 = GlaucusKinematics.computeRelativeImpactKnockback(1.2D);
+        if (!(kb0 < kb05 && kb05 < kb12)) {
+            throw new AssertionError("Relative impact knockback must increase with relative speed: " + kb0 + ", " + kb05 + ", " + kb12);
         }
         Vec3 clampedFireDir = GlaucusKinematics.clampVenomFiringDirection(new Vec3(1.0D, 0.0D, 0.0D), 0.0F, 0.0F);
         if (Math.abs(GlaucusKinematics.yawFromVector(clampedFireDir)) > GlaucusKinematics.VENOM_FIRE_MAX_TOTAL_YAW_DEG + 0.1D) {
@@ -534,6 +665,46 @@ public final class MechanicsRegression {
                 new Vec3(-0.3D, 70.0D, -1.5D), new Vec3(0.0D, 70.0D, -2.0D), 1);
         if (closeSteer.z < -0.2D) {
             throw new AssertionError("Venom steer should arc smoothly instead of snapping straight back into body: " + closeSteer);
+        }
+        // 校验 Venom 曲率受限平滑转向：低速时不折出急角（度/格 <= 上限），且巡航转向能缓入缓出并完整到达目标角
+        var slowTurn = GlaucusKinematics.steerVenomVelocity3D(
+                new Vec3(0.0D, 0.0D, GlaucusKinematics.VENOM_FIRE_SLOW_SPEED),
+                new Vec3(1.0D, 0.0D, 0.0D),
+                GlaucusKinematics.VENOM_FIRE_SLOW_SPEED,
+                GlaucusKinematics.VENOM_FIRE_MAX_YAW_TURN_DEG,
+                GlaucusKinematics.VENOM_FIRE_MAX_PITCH_TURN_DEG,
+                0.24D, 0.0D, 0.0D);
+        double slowCurvatureDegPerBlock = Math.abs(slowTurn.yawRateDeg()) / Math.max(1.0E-4D, slowTurn.velocity().length());
+        if (slowCurvatureDegPerBlock > GlaucusKinematics.VENOM_MAX_YAW_DEG_PER_BLOCK + 1.0E-6D) {
+            throw new AssertionError("Venom low-speed curvature exceeded cap: " + slowCurvatureDegPerBlock);
+        }
+        Vec3 simVel = new Vec3(0.0D, 0.0D, GlaucusKinematics.VENOM_CRUISE_SPEED);
+        double simYawRate = 0.0D;
+        double simPitchRate = 0.0D;
+        double maxCurvature = 0.0D;
+        double firstTickTurn = 0.0D;
+        double peakTickTurn = 0.0D;
+        for (int t = 0; t < 45; t++) {
+            var step = GlaucusKinematics.steerVenomVelocity3D(
+                    simVel, new Vec3(1.0D, 0.0D, 0.0D),
+                    GlaucusKinematics.VENOM_CRUISE_SPEED, 5.5D, 4.2D, 0.24D, simYawRate, simPitchRate);
+            simVel = step.velocity();
+            simYawRate = step.yawRateDeg();
+            simPitchRate = step.pitchRateDeg();
+            double absRate = Math.abs(simYawRate);
+            if (t == 0) {
+                firstTickTurn = absRate;
+            }
+            peakTickTurn = Math.max(peakTickTurn, absRate);
+            maxCurvature = Math.max(maxCurvature, absRate / Math.max(1.0E-4D, simVel.length()));
+        }
+        double finalYawError = Math.abs(net.minecraft.util.Mth.wrapDegrees(
+                GlaucusKinematics.yawFromVector(new Vec3(1.0D, 0.0D, 0.0D)) - GlaucusKinematics.yawFromVector(simVel)));
+        if (!(firstTickTurn < peakTickTurn * 0.55D
+                && maxCurvature <= GlaucusKinematics.VENOM_MAX_YAW_DEG_PER_BLOCK + 1.0E-6D
+                && finalYawError < 5.0D)) {
+            throw new AssertionError("Venom smooth steering failed ramp/curvature/convergence: first="
+                    + firstTickTurn + ", peak=" + peakTickTurn + ", maxCurv=" + maxCurvature + ", finalErr=" + finalYawError);
         }
 
         // 7. 校验蓝龙鳍姿态仅响应战斗动作（待机静止不乱摆、涡流蓄力微收/释放微张、毒液减速微张/追击微收、高速螺旋后掠收缩）
@@ -589,12 +760,61 @@ public final class MechanicsRegression {
             throw new AssertionError("GlaucusProjectileEntity (barrage dart) must remain a Projectile");
         }
 
-        // 9. 校验发光层亮度 12、纯白无装饰血条常量、入场流线鳍姿与孤岛蓝龙巢穴范围/避让城镇规则
+        // 9. 校验发光层亮度 12、原版专属金属着色路径（光影包激活时严格回退标准渲染）、纯白无装饰血条常量、入场流线鳍姿与孤岛蓝龙巢穴范围/避让城镇规则
         if (GlaucusBossRenderer.EMISSIVE_LIGHT_LEVEL != 12) {
             throw new AssertionError("Glaucus emissive light level expected 12, got " + GlaucusBossRenderer.EMISSIVE_LIGHT_LEVEL);
         }
-        if (GlaucusBossBarHudEvent.BAR_COLOR_ARGB != 0xFFFFFFFF) {
-            throw new AssertionError("Glaucus boss bar color must be pure opaque white");
+        if (!GlaucusBossRenderer.shouldUseVanillaMetallicPath(false, true)
+                || GlaucusBossRenderer.shouldUseVanillaMetallicPath(true, true)
+                || GlaucusBossRenderer.shouldUseVanillaMetallicPath(false, false)) {
+            throw new AssertionError("Glaucus vanilla metallic path must activate only when no shader pack is active and shader is loaded");
+        }
+        // 校验客户端速度引导平滑飞行：在 [0, 2] 与 [2, 0] 包抖动下保持匀速无明显时快时慢
+        int[] jitterArrivals = {1, 1, 1, 2, 0, 1, 1, 0, 2, 1, 0, 0, 3, 1, 1};
+        Vec3 simSrv = Vec3.ZERO;
+        Vec3 simCli = Vec3.ZERO;
+        Vec3 simNet = Vec3.ZERO;
+        Vec3 constVel = new Vec3(0.0D, 0.0D, 1.0D);
+        int simNoPkt = 0;
+        double minCliStep = Double.POSITIVE_INFINITY;
+        double maxCliStep = 0.0D;
+        for (int idx = 0; idx < jitterArrivals.length; idx++) {
+            int arrivals = jitterArrivals[idx];
+            boolean pkt = arrivals > 0;
+            if (pkt) {
+                simSrv = simSrv.add(constVel.scale(arrivals));
+                simNet = simSrv;
+                simNoPkt = 0;
+            } else {
+                simNoPkt++;
+            }
+            Vec3 next = GlaucusKinematics.stepClientFlightPosition(simCli, constVel, simNet, pkt, simNoPkt);
+            double stepDist = next.distanceTo(simCli);
+            if (idx >= 3) {
+                minCliStep = Math.min(minCliStep, stepDist);
+                maxCliStep = Math.max(maxCliStep, stepDist);
+            }
+            simCli = next;
+        }
+        if (!(minCliStep >= 0.94D && maxCliStep <= 1.16D)) {
+            throw new AssertionError("Glaucus client flight smoothing drifted under packet jitter: minStep="
+                    + minCliStep + ", maxStep=" + maxCliStep);
+        }
+        if (GlaucusBossBarHudEvent.BAR_WIDTH != 182
+                || GlaucusBossBarHudEvent.BAR_HEIGHT != 3
+                || Math.abs(GlaucusBossBarHudEvent.BANNER_DURATION_SEC - 2.4F) > 1.0E-5F
+                || GlaucusBossBarHudEvent.BAR_COLOR_ARGB != 0xFF2FA8FF
+                || GlaucusBossBarHudEvent.BAR_BG_COLOR_ARGB != 0xFF0A1D3D) {
+            throw new AssertionError("Glaucus boss bar dimensions, banner duration, or colors drifted");
+        }
+        if (!(GlaucusBossBarHudEvent.computeBannerAlpha(0.0F) == 0.0F
+                && GlaucusBossBarHudEvent.computeBannerAlpha(0.5F) == 1.0F
+                && GlaucusBossBarHudEvent.computeBannerAlpha(1.0F) == 0.0F
+                && GlaucusBossBarHudEvent.computeBannerColorRgb(0.0F) == 0xFFFFFF
+                && GlaucusBossBarHudEvent.computeBannerColorRgb(1.0F) == 0xFF2020
+                && GlaucusBossBarHudEvent.computeBannerShakeAmplitude(0.8F)
+                > GlaucusBossBarHudEvent.computeBannerShakeAmplitude(0.2F))) {
+            throw new AssertionError("Glaucus entrance title banner animation curves drifted");
         }
         GlaucusKinematics.FinPosture entranceFin = GlaucusKinematics.computeTargetFinPosture(
                 GlaucusKinematics.PHASE_ENTRANCE, 10.0F, false);
@@ -607,6 +827,31 @@ public final class MechanicsRegression {
                 || GlaucusLairLayout.isValidSite(250, 250)
                 || !GlaucusLairLayout.isValidSite(450, 0)) {
             throw new AssertionError("Glaucus lair arena geometry or site validation drifted");
+        }
+
+        // 10. 校验多体节技能几何判定（涡流全段球体判定、多体节父盒可选中过滤、流弹线段裁剪）
+        Vec3 vortexCenter = new Vec3(0.0D, 80.0D, 0.0D);
+        AABB largePartTouchingSphere = new AABB(8.5D, 78.0D, -2.0D, 13.5D, 82.0D, 2.0D);
+        AABB partOutsideVortex = new AABB(11.0D, 78.0D, -1.0D, 13.0D, 82.0D, 1.0D);
+        if (!MultipartHitScan.intersectsSphere(vortexCenter, 9.36D, largePartTouchingSphere)
+                || !GlaucusKinematics.isMaelstromHitboxInRange(vortexCenter, 9.36F, largePartTouchingSphere)
+                || GlaucusKinematics.isMaelstromHitboxInRange(vortexCenter, 9.36F, partOutsideVortex)) {
+            throw new AssertionError("Glaucus maelstrom sphere-hitbox multipart range check failed");
+        }
+        if (!MultipartHitScan.shouldIncludeParentBox(true, false, false)
+                || MultipartHitScan.shouldIncludeParentBox(true, true, false)
+                || !MultipartHitScan.shouldIncludeParentBox(true, true, true)
+                || !MultipartHitScan.shouldIncludeParentBox(false, true, false)) {
+            throw new AssertionError("Multipart parent hitbox inclusion rules drifted");
+        }
+        AABB partBox = new AABB(4.0D, 79.0D, -1.0D, 6.0D, 81.0D, 1.0D);
+        Vec3 dartHit = MultipartHitScan.clipSegmentToBox(new Vec3(0.0D, 80.0D, 0.0D), new Vec3(10.0D, 80.0D, 0.0D), partBox, 0.18D);
+        Vec3 dartInside = MultipartHitScan.clipSegmentToBox(new Vec3(5.0D, 80.0D, 0.0D), new Vec3(6.0D, 80.0D, 0.0D), partBox, 0.18D);
+        Vec3 dartMiss = MultipartHitScan.clipSegmentToBox(new Vec3(0.0D, 85.0D, 0.0D), new Vec3(10.0D, 85.0D, 0.0D), partBox, 0.18D);
+        if (dartHit == null || Math.abs(dartHit.x - 3.82D) > 1.0E-5D
+                || dartInside == null || dartInside.distanceToSqr(new Vec3(5.0D, 80.0D, 0.0D)) > 1.0E-9D
+                || dartMiss != null) {
+            throw new AssertionError("Glaucus dart segment-to-part clip failed: hit=" + dartHit + ", inside=" + dartInside + ", miss=" + dartMiss);
         }
     }
 

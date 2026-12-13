@@ -78,7 +78,10 @@ public class ModClient {
         NeoForge.EVENT_BUS.addListener(DroneBeamVisualManager::onRenderLevelLast);
         NeoForge.EVENT_BUS.addListener(DroneBulletTrailManager::onRenderLevelLast);
         NeoForge.EVENT_BUS.addListener(GlaucusVfxVolumetricRenderer::onRenderLevelLast);
+        NeoForge.EVENT_BUS.addListener(GlaucusBeaconRenderer::onRenderLevelStage);
+        NeoForge.EVENT_BUS.addListener(GlaucusBeaconRenderer::onLevelUnload);
         NeoForge.EVENT_BUS.addListener(GlaucusBossBarHudEvent::onCustomizeBossBar);
+        NeoForge.EVENT_BUS.addListener(GlaucusBossBarHudEvent::onRenderGuiPost);
         ShieldParticleRenderEvent.init();
         ShieldParticleTickEvent.init();
     }
@@ -218,6 +221,40 @@ public class ModClient {
                 DefaultVertexFormat.POSITION_TEX
             ),
             ModShaders::setGlaucusProjectileVolShader
+        );
+        if (GlaucusVfxVolumetricRenderer.ENABLE_BOSS_AURA_VOLUMETRIC) {
+            event.registerShader(
+                new ShaderInstance(
+                    event.getResourceProvider(),
+                    ResourceLocation.fromNamespaceAndPath(com.gytrinket.gytrinket.gytrinket.MODID, "gytrinket_glaucus_aura_vol"),
+                    DefaultVertexFormat.POSITION_TEX
+                ),
+                ModShaders::setGlaucusAuraVolShader
+            );
+        }
+        event.registerShader(
+            new ShaderInstance(
+                event.getResourceProvider(),
+                ResourceLocation.fromNamespaceAndPath(com.gytrinket.gytrinket.gytrinket.MODID, "gytrinket_beacon_beam"),
+                DefaultVertexFormat.POSITION_TEX_COLOR
+            ),
+            ModShaders::setGlaucusBeaconBeamShader
+        );
+        event.registerShader(
+            new ShaderInstance(
+                event.getResourceProvider(),
+                ResourceLocation.fromNamespaceAndPath(com.gytrinket.gytrinket.gytrinket.MODID, "gytrinket_glaucus_metallic"),
+                DefaultVertexFormat.NEW_ENTITY
+            ),
+            ModShaders::setGlaucusMetallicShader
+        );
+        event.registerShader(
+            new ShaderInstance(
+                event.getResourceProvider(),
+                ResourceLocation.fromNamespaceAndPath(com.gytrinket.gytrinket.gytrinket.MODID, "gytrinket_glaucus_emissive"),
+                DefaultVertexFormat.NEW_ENTITY
+            ),
+            ModShaders::setGlaucusEmissiveShader
         );
     }
 

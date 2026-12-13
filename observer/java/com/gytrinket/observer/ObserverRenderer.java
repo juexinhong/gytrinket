@@ -126,6 +126,11 @@ public final class ObserverRenderer {
 
     /** 区域方块直方图（只统计非空气）。 */
     public static Map<String, Integer> scan(ServerLevel level, int x0, int y0, int z0, int x1, int y1, int z1, int limit) {
+        return scan(level, x0, y0, z0, x1, y1, z1, limit, false);
+    }
+
+    /** 区域方块/完整 BlockState 直方图（只统计非空气）。 */
+    public static Map<String, Integer> scan(ServerLevel level, int x0, int y0, int z0, int x1, int y1, int z1, int limit, boolean includeStates) {
         int minX = Math.min(x0, x1);
         int maxX = Math.max(x0, x1);
         int minY = Math.min(y0, y1);
@@ -143,8 +148,10 @@ public final class ObserverRenderer {
                     if (state.isAir()) {
                         continue;
                     }
-                    String id = BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString();
-                    histogram.merge(id, 1, Integer::sum);
+                    String key = includeStates
+                            ? stateString(state)
+                            : BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString();
+                    histogram.merge(key, 1, Integer::sum);
                     if (++count >= limit) {
                         return histogram;
                     }

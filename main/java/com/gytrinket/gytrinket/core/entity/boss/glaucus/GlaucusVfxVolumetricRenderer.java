@@ -5,6 +5,9 @@ import com.gytrinket.gytrinket.client.effect.VolumetricBox;
 import com.gytrinket.gytrinket.client.effect.VolumetricDepthHelper;
 import com.gytrinket.gytrinket.client.effect.VolumetricRenderGeometry;
 import com.gytrinket.gytrinket.client.shader.ModShaders;
+import com.gytrinket.gytrinket.client.world.IslandSky;
+import com.gytrinket.gytrinket.core.entity.construct.drone.client.renderer.DroneBulletTrailManager;
+import com.gytrinket.gytrinket.core.entity.construct.drone.client.renderer.TrailType;
 import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.mojang.blaze3d.pipeline.TextureTarget;
 import com.mojang.blaze3d.platform.GlStateManager;
@@ -27,8 +30,10 @@ import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 import org.joml.Matrix4f;
 import org.joml.Matrix4fStack;
 import org.joml.Vector3f;
+import org.joml.Vector4f;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL12;
+import org.lwjgl.opengl.GL30;
 
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -55,12 +60,22 @@ public final class GlaucusVfxVolumetricRenderer {
     private static final Vec3 AXIS_Z = new Vec3(0.0, 0.0, 1.0);
 
     private static final float MAELSTROM_EXTENT_MULT = 1.52F;
+    // 本体光晕需要复制整屏颜色并逐像素步进整条龙。保留原效果供对照，默认只绘制技能体积特效。
+    public static final boolean ENABLE_BOSS_AURA_VOLUMETRIC = false;
+    private static final float BOSS_AURA_RADIUS = 6.2F;
+    private static final int[] AURA_SPINE_SEGMENTS = {
+            -1, GlaucusKinematics.FORE_FIN_SEGMENT, 5, GlaucusKinematics.HIND_FIN_SEGMENT,
+            12, 16, 21, 26
+    };
 
     private static TextureTarget sceneColorCopyTarget = null;
+    private static TextureTarget maelstromVolumeTarget;
+    private static final float[] TRANSPARENT_BLACK = {0, 0, 0, 0};
     private static Matrix4f savedProjectionMatrix = null;
     private static Matrix4f savedModelViewMatrix = null;
     private static Matrix4f savedPoseStackMatrix = null;
     private static Vec3 savedCamUp = AXIS_Y;
+    private static Frustum savedFrustum = null;
     private static float savedPartialTick = 0.0F;
 
     private GlaucusVfxVolumetricRenderer() {}
@@ -70,9 +85,15 @@ public final class GlaucusVfxVolumetricRenderer {
         savedModelViewMatrix = null;
         savedPoseStackMatrix = null;
         savedCamUp = AXIS_Y;
+        savedFrustum = null;
         savedPartialTick = 0.0F;
-        TextureTarget old = sceneColorCopyTarget;
+        releaseTarget(sceneColorCopyTarget);
+        releaseTarget(maelstromVolumeTarget);
         sceneColorCopyTarget = null;
+        maelstromVolumeTarget = null;
+    }
+
+    private static void releaseTarget(TextureTarget old) {
         if (old != null) {
             Runnable release = old::destroyBuffers;
             if (RenderSystem.isOnRenderThread()) {
@@ -85,7 +106,8 @@ public final class GlaucusVfxVolumetricRenderer {
 
     public static void onRenderLevelLast(RenderLevelStageEvent event) {
         RenderLevelStageEvent.Stage stage = event.getStage();
-        if (stage != RenderLevelStageEvent.Stage.AFTER_PARTICLES
+        if (stage != RenderLevelStageEvent.Stage.AFTER_ENTITIES
+                && stage != RenderLevelStageEvent.Stage.AFTER_PARTICLES
                 && stage != RenderLevelStageEvent.Stage.AFTER_WEATHER
                 && stage != RenderLevelStageEvent.Stage.AFTER_LEVEL) {
             return;
@@ -94,27 +116,68 @@ public final class GlaucusVfxVolumetricRenderer {
         if (mc.level == null) return;
         if (ShaderModCompat.isRenderingShadows()) return;
 
+        if (stage == RenderLevelStageEvent.Stage.AFTER_ENTITIES) {
+            // Sodium 在关闭光影时不会触发 Iris 阴影通道的实体剔除豁免，空中弹射物可能被区块可见性剔除而跳过
+            // EntityRenderer.render，导致拖尾漏注册。此处直接按客户端活跃实体兜底注册流弹与蛇形火焰弹拖尾。
+            registerProjectileTrails(mc);
+            return;
+        }
+
         boolean shaderActive = ShaderModCompat.isShaderPackInUse();
+        boolean fabulous = !shaderActive && mc.levelRenderer.getCloudsTarget() != null;
         if (shaderActive) {
             if (stage == RenderLevelStageEvent.Stage.AFTER_PARTICLES) {
                 savedProjectionMatrix = new Matrix4f(RenderSystem.getProjectionMatrix());
                 savedModelViewMatrix = new Matrix4f(RenderSystem.getModelViewStack());
                 savedPoseStackMatrix = new Matrix4f(event.getPoseStack().last().pose());
                 savedPartialTick = event.getPartialTick().getGameTimeDeltaPartialTick(false);
+                savedFrustum = event.getFrustum();
                 Vector3f up = event.getCamera().getUpVector();
                 savedCamUp = new Vec3(up.x(), up.y(), up.z()).normalize();
             } else if (stage == RenderLevelStageEvent.Stage.AFTER_LEVEL) {
-                renderIris(event, mc);
+                if (IslandSky.willPaintAfterLevel()) {
+                    return;
+                }
+                renderIris(mc, event.getCamera().getPosition(), event.getFrustum());
+            }
+        } else if (fabulous) {
+            if (stage == RenderLevelStageEvent.Stage.AFTER_WEATHER) {
+                // 极佳画质的 transparencyChain.process() 末尾 blit 会清空主缓冲深度；
+                // 必须在 AFTER_WEATHER（合成前）先复制完整主场景深度，供 AFTER_LEVEL 采样裁剪。
+                VolumetricDepthHelper.getSceneDepth(event, mc.getMainRenderTarget());
+            } else if (stage == RenderLevelStageEvent.Stage.AFTER_LEVEL) {
+                renderFabulous(event, mc);
             }
         } else if (stage == RenderLevelStageEvent.Stage.AFTER_WEATHER) {
-            renderVanilla(event, mc);
+            renderVanilla(event, mc, VolumetricDepthHelper.getSceneDepth(event, mc.getMainRenderTarget()));
         }
     }
 
-    private static void renderVanilla(RenderLevelStageEvent event, Minecraft mc) {
+    private static void registerProjectileTrails(Minecraft mc) {
+        for (Entity entity : mc.level.entitiesForRendering()) {
+            if (entity instanceof GlaucusProjectileEntity proj) {
+                DroneBulletTrailManager.registerTrail(proj, TrailType.GLAUCUS_BARRAGE_DART);
+            } else if (entity instanceof GlaucusVenomSpitEntity spit) {
+                DroneBulletTrailManager.registerTrail(spit, TrailType.GLAUCUS_VENOM_SPIT,
+                        GlaucusVenomSpitRenderer.VENOM_SCALE);
+            }
+        }
+    }
+
+    /** 孤岛维度开启光影时，待 IslandSky.onGameRendererTail 补画完天空后再补画蓝龙体积光与技能体积特效。 */
+    public static void renderAfterSky() {
+        if (ShaderModCompat.isRenderingShadows() || !ShaderModCompat.isShaderPackInUse()) return;
+        if (!IslandSky.willPaintAfterLevel()) return;
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.level == null) return;
+        renderIris(mc, mc.gameRenderer.getMainCamera().getPosition(), savedFrustum);
+    }
+
+    private static void renderVanilla(RenderLevelStageEvent event, Minecraft mc, int sceneDepthTex) {
+        ShaderInstance auraShader = ENABLE_BOSS_AURA_VOLUMETRIC ? ModShaders.getGlaucusAuraVolShader() : null;
         ShaderInstance maelstromShader = ModShaders.getGlaucusMaelstromVolShader();
         ShaderInstance projectileShader = ModShaders.getGlaucusProjectileVolShader();
-        if (maelstromShader == null && projectileShader == null) return;
+        if (auraShader == null && maelstromShader == null && projectileShader == null) return;
 
         float partialTick = event.getPartialTick().getGameTimeDeltaPartialTick(false);
         Camera camera = event.getCamera();
@@ -126,7 +189,6 @@ public final class GlaucusVfxVolumetricRenderer {
         if (batch.isEmpty()) return;
 
         RenderTarget main = mc.getMainRenderTarget();
-        int sceneDepthTex = VolumetricDepthHelper.getSceneDepth(event, main);
 
         Matrix4f projMat = new Matrix4f(RenderSystem.getProjectionMatrix());
         Matrix4f invProj = new Matrix4f(projMat).invert();
@@ -137,6 +199,10 @@ public final class GlaucusVfxVolumetricRenderer {
 
         beginVolumetricPass();
         try {
+            if (auraShader != null && !batch.bossAuras.isEmpty()) {
+                bindCommonUniforms(auraShader, main.width, main.height, sceneDepthTex, invProj, invModelView);
+                drawBossAuras(auraShader, main, vertexMatrix, camPos, batch.bossAuras);
+            }
             if (maelstromShader != null && !batch.maelstroms.isEmpty()) {
                 bindCommonUniforms(maelstromShader, main.width, main.height, sceneDepthTex, invProj, invModelView);
                 if (maelstromShader.getUniform("ViewProjMat") != null) {
@@ -153,16 +219,35 @@ public final class GlaucusVfxVolumetricRenderer {
         }
     }
 
-    private static void renderIris(RenderLevelStageEvent event, Minecraft mc) {
+    private static void renderFabulous(RenderLevelStageEvent event, Minecraft mc) {
+        RenderTarget main = mc.getMainRenderTarget();
+        int sceneDepthTex = VolumetricDepthHelper.getCapturedDepthTexture(main);
+        Matrix4f prevProj = new Matrix4f(RenderSystem.getProjectionMatrix());
+        Matrix4fStack mvStack = RenderSystem.getModelViewStack();
+        mvStack.pushMatrix();
+        try {
+            RenderSystem.setProjectionMatrix(event.getProjectionMatrix(), VertexSorting.DISTANCE_TO_ORIGIN);
+            mvStack.identity();
+            mvStack.mul(event.getModelViewMatrix());
+            RenderSystem.applyModelViewMatrix();
+            renderVanilla(event, mc, sceneDepthTex);
+        } finally {
+            mvStack.popMatrix();
+            RenderSystem.applyModelViewMatrix();
+            RenderSystem.setProjectionMatrix(prevProj, VertexSorting.DISTANCE_TO_ORIGIN);
+        }
+    }
+
+    private static void renderIris(Minecraft mc, Vec3 camPos, Frustum frustum) {
         if (savedProjectionMatrix == null || savedModelViewMatrix == null || savedPoseStackMatrix == null) {
             return;
         }
+        ShaderInstance auraShader = ENABLE_BOSS_AURA_VOLUMETRIC ? ModShaders.getGlaucusAuraVolShader() : null;
         ShaderInstance maelstromShader = ModShaders.getGlaucusMaelstromVolShader();
         ShaderInstance projectileShader = ModShaders.getGlaucusProjectileVolShader();
-        if (maelstromShader == null && projectileShader == null) return;
+        if (auraShader == null && maelstromShader == null && projectileShader == null) return;
 
-        Vec3 camPos = event.getCamera().getPosition();
-        SceneBatch batch = collectVisible(mc, event.getFrustum(), camPos, savedPartialTick);
+        SceneBatch batch = collectVisible(mc, frustum, camPos, savedPartialTick);
         if (batch.isEmpty()) return;
 
         RenderTarget main = mc.getMainRenderTarget();
@@ -185,6 +270,10 @@ public final class GlaucusVfxVolumetricRenderer {
             Matrix4f invProj = new Matrix4f(savedProjectionMatrix).invert();
 
             beginVolumetricPass();
+            if (auraShader != null && !batch.bossAuras.isEmpty()) {
+                bindCommonUniforms(auraShader, main.width, main.height, irisDepth, invProj, invModelView);
+                drawBossAuras(auraShader, main, vertexMatrix, camPos, batch.bossAuras);
+            }
             if (maelstromShader != null && !batch.maelstroms.isEmpty()) {
                 bindCommonUniforms(maelstromShader, main.width, main.height, irisDepth, invProj, invModelView);
                 if (maelstromShader.getUniform("ViewProjMat") != null) {
@@ -205,6 +294,7 @@ public final class GlaucusVfxVolumetricRenderer {
     }
 
     private static SceneBatch collectVisible(Minecraft mc, Frustum frustum, Vec3 camPos, float partialTick) {
+        List<BossAuraItem> bossAuras = ENABLE_BOSS_AURA_VOLUMETRIC ? new ArrayList<>() : List.of();
         List<MaelstromItem> maelstroms = new ArrayList<>();
         List<ProjectileOrChargeItem> projectiles = new ArrayList<>();
 
@@ -294,6 +384,9 @@ public final class GlaucusVfxVolumetricRenderer {
                         box, 1.0F, radius, frontLen, backLen, timeSec, alpha, huePhase, seed
                 ));
             } else if (entity instanceof GlaucusBossEntity boss) {
+                if (ENABLE_BOSS_AURA_VOLUMETRIC) {
+                    collectBossAura(boss, frustum, partialTick, bossAuras);
+                }
                 collectBossChargeOrbs(boss, frustum, partialTick, projectiles);
             }
         }
@@ -304,7 +397,94 @@ public final class GlaucusVfxVolumetricRenderer {
         if (projectiles.size() > 1) {
             projectiles.sort(Comparator.comparingDouble((ProjectileOrChargeItem p) -> p.box.origin().distanceToSqr(camPos)).reversed());
         }
-        return new SceneBatch(maelstroms, projectiles);
+        return new SceneBatch(bossAuras, maelstroms, projectiles);
+    }
+
+    /** 收集蓝龙本体的浅蓝色 3D 体积光包围体（沿头部、28 节脊柱与前后两对悬浮鳍构建连续体积光场）。 */
+    private static void collectBossAura(GlaucusBossEntity boss, Frustum frustum, float partialTick,
+                                        List<BossAuraItem> out) {
+        if (!boss.isChainInitialized()) {
+            return;
+        }
+        boolean dying = boss.deathTime > 0 || !boss.isAlive();
+        float deathAgeTicks = dying ? ((boss.deathTime - 1.0F) + partialTick) : 0.0F;
+        GlaucusKinematics.NodePose[] segments = boss.getSegments();
+
+        Vec3[] spinePos = new Vec3[8];
+        float[] spineRad = new float[8];
+        boolean anyActive = false;
+
+        double minX = Double.POSITIVE_INFINITY, minY = Double.POSITIVE_INFINITY, minZ = Double.POSITIVE_INFINITY;
+        double maxX = Double.NEGATIVE_INFINITY, maxY = Double.NEGATIVE_INFINITY, maxZ = Double.NEGATIVE_INFINITY;
+
+        for (int k = 0; k < AURA_SPINE_SEGMENTS.length; k++) {
+            int segIdx = AURA_SPINE_SEGMENTS[k];
+            GlaucusKinematics.NodePose pose = segIdx < 0 ? boss.getHeadPose() : segments[segIdx];
+            Vec3 pos = pose.lerpPos(partialTick);
+            float baseRad = segIdx < 0
+                    ? 1.05F * GlaucusKinematics.HEAD_SCALE * GlaucusKinematics.WORLD_SCALE
+                    : Math.max(0.32F, 0.92F * GlaucusKinematics.segmentRelScale(segIdx) * GlaucusKinematics.WORLD_SCALE);
+            float alive = dying
+                    ? Mth.clamp(1.0F - GlaucusKinematics.computeDeathNodeProgress(deathAgeTicks, segIdx + 1), 0.0F, 1.0F)
+                    : 1.0F;
+            float rad = baseRad * alive;
+            spinePos[k] = pos;
+            spineRad[k] = rad;
+            if (rad > 0.01F) {
+                anyActive = true;
+                double reach = rad + BOSS_AURA_RADIUS;
+                minX = Math.min(minX, pos.x - reach);
+                minY = Math.min(minY, pos.y - reach);
+                minZ = Math.min(minZ, pos.z - reach);
+                maxX = Math.max(maxX, pos.x + reach);
+                maxY = Math.max(maxY, pos.y + reach);
+                maxZ = Math.max(maxZ, pos.z + reach);
+            }
+        }
+
+        Vec3[] foreCenters = GlaucusFinLayout.FORE.lerpedFinGlowCenters(
+                segments[GlaucusFinLayout.FORE.segment()], partialTick, boss.getFinPosture(false, partialTick));
+        Vec3[] hindCenters = GlaucusFinLayout.HIND.lerpedFinGlowCenters(
+                segments[GlaucusFinLayout.HIND.segment()], partialTick, boss.getFinPosture(true, partialTick));
+        float foreAlive = dying
+                ? Mth.clamp(1.0F - GlaucusKinematics.computeDeathNodeProgress(deathAgeTicks, 1 + GlaucusFinLayout.FORE.segment()), 0.0F, 1.0F)
+                : 1.0F;
+        float hindAlive = dying
+                ? Mth.clamp(1.0F - GlaucusKinematics.computeDeathNodeProgress(deathAgeTicks, 1 + GlaucusFinLayout.HIND.segment()), 0.0F, 1.0F)
+                : 1.0F;
+        Vec3[] finPos = { foreCenters[0], foreCenters[1], hindCenters[0], hindCenters[1] };
+        float[] finRad = {
+                1.85F * GlaucusFinLayout.FORE.scale() * foreAlive,
+                1.85F * GlaucusFinLayout.FORE.scale() * foreAlive,
+                1.55F * GlaucusFinLayout.HIND.scale() * hindAlive,
+                1.55F * GlaucusFinLayout.HIND.scale() * hindAlive
+        };
+        for (int f = 0; f < 4; f++) {
+            if (finRad[f] > 0.01F) {
+                anyActive = true;
+                Vec3 p = finPos[f];
+                double reach = finRad[f] + BOSS_AURA_RADIUS;
+                minX = Math.min(minX, p.x - reach);
+                minY = Math.min(minY, p.y - reach);
+                minZ = Math.min(minZ, p.z - reach);
+                maxX = Math.max(maxX, p.x + reach);
+                maxY = Math.max(maxY, p.y + reach);
+                maxZ = Math.max(maxZ, p.z + reach);
+            }
+        }
+        if (!anyActive) {
+            return;
+        }
+
+        AABB bounds = new AABB(minX, minY, minZ, maxX, maxY, maxZ);
+        if (!VolumetricRenderGeometry.isVisible(frustum, bounds)) {
+            return;
+        }
+        float chargeGlow = dying ? 0.25F : boss.getChargeGlowRatio(partialTick);
+        float intensity = 0.92F + 0.28F * chargeGlow;
+        float timeSec = (boss.tickCount + partialTick) * 0.05F;
+        float seed = ((boss.getId() * 0.618034F) % 1.0F + 1.0F) % 1.0F;
+        out.add(new BossAuraItem(bounds, spinePos, spineRad, finPos, finRad, BOSS_AURA_RADIUS, intensity, timeSec, seed));
     }
 
     /** 收集体节蓄力球和蛇形火焰弹的喷口亮光。 */
@@ -388,6 +568,82 @@ public final class GlaucusVfxVolumetricRenderer {
         return texId;
     }
 
+    private static void drawBossAuras(ShaderInstance shader, RenderTarget main, Matrix4f vertexMatrix,
+                                      Vec3 camPos, List<BossAuraItem> items) {
+        Matrix4f spine0 = new Matrix4f();
+        Matrix4f spine1 = new Matrix4f();
+        Matrix4f fins0 = new Matrix4f();
+        Vector4f colTmp = new Vector4f();
+        for (BossAuraItem item : items) {
+            int sceneColorTex = captureSceneColor(main);
+            if (sceneColorTex > 0) {
+                shader.setSampler("SceneColor", sceneColorTex);
+                setUniformSafe(shader, "UseSceneColor", 1.0F);
+            } else {
+                setUniformSafe(shader, "UseSceneColor", 0.0F);
+            }
+
+            for (int c = 0; c < 4; c++) {
+                Vec3 p0 = item.spinePos[c].subtract(camPos);
+                spine0.setColumn(c, colTmp.set((float) p0.x, (float) p0.y, (float) p0.z, item.spineRad[c]));
+                Vec3 p1 = item.spinePos[c + 4].subtract(camPos);
+                spine1.setColumn(c, colTmp.set((float) p1.x, (float) p1.y, (float) p1.z, item.spineRad[c + 4]));
+                Vec3 pf = item.finPos[c].subtract(camPos);
+                fins0.setColumn(c, colTmp.set((float) pf.x, (float) pf.y, (float) pf.z, item.finRad[c]));
+            }
+            if (shader.getUniform("Spine0") != null) shader.getUniform("Spine0").set(spine0);
+            if (shader.getUniform("Spine1") != null) shader.getUniform("Spine1").set(spine1);
+            if (shader.getUniform("Fins0") != null) shader.getUniform("Fins0").set(fins0);
+
+            float minX = (float) (item.bounds.minX - camPos.x);
+            float minY = (float) (item.bounds.minY - camPos.y);
+            float minZ = (float) (item.bounds.minZ - camPos.z);
+            float maxX = (float) (item.bounds.maxX - camPos.x);
+            float maxY = (float) (item.bounds.maxY - camPos.y);
+            float maxZ = (float) (item.bounds.maxZ - camPos.z);
+
+            setUniformSafe(shader, "BoxMin", minX, minY, minZ);
+            setUniformSafe(shader, "BoxMax", maxX, maxY, maxZ);
+            setUniformSafe(shader, "AuraRadius", item.auraRadius);
+            setUniformSafe(shader, "Intensity", item.intensity);
+            setUniformSafe(shader, "Time", item.timeSec);
+            setUniformSafe(shader, "Seed", item.seed);
+            setUniformSafe(shader, "DetailScale", VolumetricRenderGeometry.detailScale(item.bounds, camPos));
+
+            BufferBuilder buffer = Tesselator.getInstance().begin(
+                    VertexFormat.Mode.TRIANGLES, DefaultVertexFormat.POSITION_TEX);
+            emitAxisAlignedRightHandedBox(vertexMatrix, buffer, minX, minY, minZ, maxX, maxY, maxZ);
+
+            RenderSystem.setShader(() -> shader);
+            BufferUploader.drawWithShader(buffer.buildOrThrow());
+        }
+    }
+
+    private static void emitAxisAlignedRightHandedBox(Matrix4f matrix, BufferBuilder buffer,
+                                                      float minX, float minY, float minZ,
+                                                      float maxX, float maxY, float maxZ) {
+        // 严格右手系外向 CCW 绕序（与 GL_FRONT 背面步进一致）
+        emitTriQuad(matrix, buffer, minX, minY, maxZ, maxX, minY, maxZ, maxX, maxY, maxZ, minX, maxY, maxZ); // +Z
+        emitTriQuad(matrix, buffer, maxX, minY, minZ, minX, minY, minZ, minX, maxY, minZ, maxX, maxY, minZ); // -Z
+        emitTriQuad(matrix, buffer, maxX, minY, maxZ, maxX, minY, minZ, maxX, maxY, minZ, maxX, maxY, maxZ); // +X
+        emitTriQuad(matrix, buffer, minX, minY, minZ, minX, minY, maxZ, minX, maxY, maxZ, minX, maxY, minZ); // -X
+        emitTriQuad(matrix, buffer, minX, maxY, maxZ, maxX, maxY, maxZ, maxX, maxY, minZ, minX, maxY, minZ); // +Y
+        emitTriQuad(matrix, buffer, minX, minY, minZ, maxX, minY, minZ, maxX, minY, maxZ, minX, minY, maxZ); // -Y
+    }
+
+    private static void emitTriQuad(Matrix4f matrix, BufferBuilder buffer,
+                                    float ax, float ay, float az,
+                                    float bx, float by, float bz,
+                                    float cx, float cy, float cz,
+                                    float dx, float dy, float dz) {
+        buffer.addVertex(matrix, ax, ay, az).setUv(0.0F, 0.0F);
+        buffer.addVertex(matrix, bx, by, bz).setUv(1.0F, 0.0F);
+        buffer.addVertex(matrix, cx, cy, cz).setUv(1.0F, 1.0F);
+        buffer.addVertex(matrix, ax, ay, az).setUv(0.0F, 0.0F);
+        buffer.addVertex(matrix, cx, cy, cz).setUv(1.0F, 1.0F);
+        buffer.addVertex(matrix, dx, dy, dz).setUv(0.0F, 1.0F);
+    }
+
     private static void drawMaelstroms(ShaderInstance shader, RenderTarget main, Matrix4f vertexMatrix,
                                        Vec3 camPos, Vec3 camUp, List<MaelstromItem> items) {
         setUniformSafe(shader, "CamUp", (float) camUp.x, (float) camUp.y, (float) camUp.z);
@@ -402,7 +658,6 @@ public final class GlaucusVfxVolumetricRenderer {
             Vec3 relCenter = item.center.subtract(camPos);
             setUniformSafe(shader, "MaelstromCenter", (float) relCenter.x, (float) relCenter.y, (float) relCenter.z);
             setUniformSafe(shader, "SpinAxis", (float) item.spinAxis.x, (float) item.spinAxis.y, (float) item.spinAxis.z);
-            setUniformSafe(shader, "MaxExtent", item.maxExtent);
             setUniformSafe(shader, "VortexRadius", item.radius);
             setUniformSafe(shader, "Time", item.timeSec);
             setUniformSafe(shader, "ChargeProgress", item.chargeProgress);
@@ -410,15 +665,50 @@ public final class GlaucusVfxVolumetricRenderer {
             setUniformSafe(shader, "Seed", item.seed);
             setUniformSafe(shader, "DetailScale", VolumetricRenderGeometry.detailScale(item.bounds, camPos));
 
-            BufferBuilder buffer = Tesselator.getInstance().begin(
-                    VertexFormat.Mode.TRIANGLES, DefaultVertexFormat.POSITION_TEX);
-            VolumetricRenderGeometry.emitRightHandedBox(
-                    vertexMatrix, buffer, relCenter, AXIS_X, AXIS_Y, AXIS_Z,
-                    item.maxExtent, item.maxExtent, item.maxExtent);
-
-            RenderSystem.setShader(() -> shader);
-            BufferUploader.drawWithShader(buffer.buildOrThrow());
+            // 小涡流直接绘制。大涡流仅降低体积积分分辨率，核心双环、地形交界和引力透镜仍逐像素绘制。
+            boolean split = item.radius * main.height >= 128.0 * relCenter.length()
+                    && shader.getUniform("VolumePass") != null;
+            shader.setSampler("VolumeLayer", 0);
+            if (split) {
+                try {
+                    TextureTarget volume = getMaelstromVolumeTarget(main);
+                    volume.bindWrite(true);
+                    GL30.glClearBufferfv(GL11.GL_COLOR, 0, TRANSPARENT_BLACK);
+                    // 积分本身输出预乘色和不透明度，主场景的混合模式会丢弃源 alpha。
+                    RenderSystem.disableBlend();
+                    setUniformSafe(shader, "ViewportSize", volume.width, volume.height);
+                    setUniformSafe(shader, "VolumePass", 1.0F);
+                    drawMaelstromBox(shader, vertexMatrix, relCenter, item.maxExtent);
+                } finally {
+                    main.bindWrite(true);
+                    RenderSystem.enableBlend();
+                    setUniformSafe(shader, "ViewportSize", main.width, main.height);
+                }
+                shader.setSampler("VolumeLayer", maelstromVolumeTarget);
+            }
+            setUniformSafe(shader, "VolumePass", split ? 2.0F : 0.0F);
+            drawMaelstromBox(shader, vertexMatrix, relCenter, item.maxExtent);
         }
+    }
+
+    private static TextureTarget getMaelstromVolumeTarget(RenderTarget main) {
+        int width = (main.width + 1) / 2;
+        int height = (main.height + 1) / 2;
+        if (maelstromVolumeTarget == null || maelstromVolumeTarget.width != width || maelstromVolumeTarget.height != height) {
+            releaseTarget(maelstromVolumeTarget);
+            maelstromVolumeTarget = new TextureTarget(width, height, false, Minecraft.ON_OSX);
+            maelstromVolumeTarget.setFilterMode(GL11.GL_LINEAR);
+        }
+        return maelstromVolumeTarget;
+    }
+
+    private static void drawMaelstromBox(ShaderInstance shader, Matrix4f vertexMatrix, Vec3 center, float extent) {
+        BufferBuilder buffer = Tesselator.getInstance().begin(
+                VertexFormat.Mode.TRIANGLES, DefaultVertexFormat.POSITION_TEX);
+        VolumetricRenderGeometry.emitRightHandedBox(
+                vertexMatrix, buffer, center, AXIS_X, AXIS_Y, AXIS_Z, extent, extent, extent);
+        RenderSystem.setShader(() -> shader);
+        BufferUploader.drawWithShader(buffer.buildOrThrow());
     }
 
     private static void drawProjectilesAndCharges(ShaderInstance shader, Matrix4f vertexMatrix, Vec3 camPos,
@@ -507,15 +797,19 @@ public final class GlaucusVfxVolumetricRenderer {
         if (shader.getUniform(name) != null) shader.getUniform(name).set(v0, v1, v2);
     }
 
+    private record BossAuraItem(AABB bounds, Vec3[] spinePos, float[] spineRad, Vec3[] finPos, float[] finRad,
+                                float auraRadius, float intensity, float timeSec, float seed) {}
+
     private record MaelstromItem(Vec3 center, AABB bounds, Vec3 spinAxis, float radius, float maxExtent,
                                  float timeSec, float chargeProgress, float isReleased, float seed) {}
 
     private record ProjectileOrChargeItem(VolumetricBox box, float kind, float radius, float frontLen, float backLen,
                                           float timeSec, float alpha, float huePhase, float seed) {}
 
-    private record SceneBatch(List<MaelstromItem> maelstroms, List<ProjectileOrChargeItem> projectiles) {
+    private record SceneBatch(List<BossAuraItem> bossAuras, List<MaelstromItem> maelstroms,
+                              List<ProjectileOrChargeItem> projectiles) {
         boolean isEmpty() {
-            return maelstroms.isEmpty() && projectiles.isEmpty();
+            return bossAuras.isEmpty() && maelstroms.isEmpty() && projectiles.isEmpty();
         }
     }
 }

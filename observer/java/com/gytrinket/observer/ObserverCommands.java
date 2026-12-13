@@ -68,7 +68,23 @@ public final class ObserverCommands {
                                 .executes(context -> defs(context.getSource(),
                                         StringArgumentType.getString(context, "item")))))
                 .then(Commands.literal("reloaddefs")
-                        .executes(context -> reloadDefs(context.getSource()))));
+                        .executes(context -> reloadDefs(context.getSource())))
+                .then(Commands.literal("lair")
+                        .then(Commands.literal("place")
+                                .then(Commands.argument("center", BlockPosArgument.blockPos())
+                                        .executes(context -> lairPlace(context.getSource(),
+                                                BlockPosArgument.getBlockPos(context, "center"), false))
+                                        .then(Commands.literal("fixshapes")
+                                                .executes(context -> lairPlace(context.getSource(),
+                                                        BlockPosArgument.getBlockPos(context, "center"), true)))))
+                        .then(Commands.literal("export")
+                                .then(Commands.argument("center", BlockPosArgument.blockPos())
+                                        .executes(context -> lairExport(context.getSource(),
+                                                BlockPosArgument.getBlockPos(context, "center"), null))
+                                        .then(Commands.argument("out", StringArgumentType.greedyString())
+                                                .executes(context -> lairExport(context.getSource(),
+                                                        BlockPosArgument.getBlockPos(context, "center"),
+                                                        StringArgumentType.getString(context, "out"))))))));
     }
 
     /** 从当前 ResourceManager 重读 item_definitions 并立即应用（开发期改数据文件后无需重启） */
@@ -168,6 +184,40 @@ public final class ObserverCommands {
             return 1;
         } catch (Exception exception) {
             source.sendFailure(Component.literal("dump failed: " + exception));
+            return 0;
+        }
+    }
+
+    private static int lairPlace(CommandSourceStack source, BlockPos center, boolean fixShapes) {
+        try {
+            Map<String, String> query = Map.of(
+                    "cx", String.valueOf(center.getX()),
+                    "cy", String.valueOf(center.getY()),
+                    "cz", String.valueOf(center.getZ()),
+                    "fixShapes", String.valueOf(fixShapes));
+            String json = ObserverLairApi.placeLair(source.getServer(), source.getLevel(), query);
+            source.sendSuccess(() -> Component.literal(json), false);
+            return 1;
+        } catch (Exception exception) {
+            source.sendFailure(Component.literal("lair place failed: " + exception.getMessage()));
+            return 0;
+        }
+    }
+
+    private static int lairExport(CommandSourceStack source, BlockPos center, String outPath) {
+        try {
+            Map<String, String> query = new java.util.HashMap<>();
+            query.put("cx", String.valueOf(center.getX()));
+            query.put("cy", String.valueOf(center.getY()));
+            query.put("cz", String.valueOf(center.getZ()));
+            if (outPath != null && !outPath.isBlank()) {
+                query.put("out", outPath.trim());
+            }
+            String json = ObserverLairApi.exportLair(source.getServer(), source.getLevel(), query);
+            source.sendSuccess(() -> Component.literal(json), false);
+            return 1;
+        } catch (Exception exception) {
+            source.sendFailure(Component.literal("lair export failed: " + exception.getMessage()));
             return 0;
         }
     }

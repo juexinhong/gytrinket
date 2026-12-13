@@ -1,8 +1,47 @@
 {
-  "parent": "minecraft:block/cube_bottom_top",
+  "loader": "neoforge:obj",
+  "model": "gytrinket:models/block/relay/item.obj",
+  "automatic_culling": false,
+  "emissive_ambient": false,
   "textures": {
-    "top": "gytrinket:block/glaucus_summon_beacon_top",
-    "bottom": "gytrinket:block/glaucus_summon_beacon_side",
-    "side": "gytrinket:block/glaucus_summon_beacon_side"
+    "skin": "gytrinket:block/glaucus_relay",
+    "particle": "gytrinket:block/glaucus_relay"
+  },
+  "parent": "minecraft:block/block",
+  "display": {
+    "gui": {
+      "rotation": [
+        28,
+        225,
+        0
+      ],
+      "translation": [
+        0,
+        -1.45,
+        0
+      ],
+      "scale": [
+        0.49,
+        0.49,
+        0.49
+      ]
+    },
+    "ground": {
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "translation": [
+        0,
+        2,
+        0
+      ],
+      "scale": [
+        0.25,
+        0.25,
+        0.25
+      ]
+    }
   }
 }

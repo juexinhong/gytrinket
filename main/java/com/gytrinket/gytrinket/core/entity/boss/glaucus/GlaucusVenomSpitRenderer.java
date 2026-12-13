@@ -18,7 +18,7 @@ public class GlaucusVenomSpitRenderer extends EntityRenderer<GlaucusVenomSpitEnt
 
     private static final ResourceLocation WHITE_TEX =
             ResourceLocation.withDefaultNamespace("textures/misc/white.png");
-    private static final DroneBulletTrail.DissipatingScale VENOM_SCALE =
+    static final DroneBulletTrail.DissipatingScale VENOM_SCALE =
             (entity, partialTicks) -> ((GlaucusVenomSpitEntity) entity).getRenderScale(partialTicks);
 
     public GlaucusVenomSpitRenderer(EntityRendererProvider.Context context) {

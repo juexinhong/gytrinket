@@ -41,7 +41,7 @@ import org.slf4j.LoggerFactory;
 public final class IslandSky {
 
     /** 与地形雾共享的颜色（线性空间，�?FogRenderer 使用同一组数值） */
-    public static final Vec3 FOG_COLOR = new Vec3(0.048, 0.075, 0.115);
+    public static final Vec3 FOG_COLOR = new Vec3(0.115, 0.165, 0.255);
 
     /** 天空镜面海的参考高度（维度 sea level）。 */
     private static final double SKY_SEA_LEVEL = 0.0;

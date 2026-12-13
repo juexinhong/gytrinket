@@ -7,6 +7,7 @@ import net.minecraft.core.HolderLookup;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.protocol.game.ClientboundBlockEntityDataPacket;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvents;
@@ -32,13 +33,25 @@ import java.util.UUID;
 public class GlaucusSummonBeaconBlockEntity extends BlockEntity {
 
     public static final int SUMMON_CHARGE_TICKS = 35;
+    public static final int RETRACT_TICKS = 35;
     private static final int RESET_COOLDOWN_TICKS = 60;
     private static final double ARENA_CHECK_RADIUS = 165.0D;
+
+    public enum ClientAnimPhase {
+        IDLE,
+        ACTIVATING,
+        RETRACTING
+    }
 
     private int summonCountdown = 0;
     private int resetCooldownTicks = 0;
     private int pollCounter = 0;
     private float approachAngleRad = 0.0F;
+    // 仅客户端使用：由 BlockEntity 更新包驱动动画状态机，不依赖提前到达的 BlockState.ACTIVE，
+    // 避免新放置信标首次激活时在方块状态包与方块实体包之间跳变出一帧完全激活姿态。
+    private ClientAnimPhase clientPhase = ClientAnimPhase.IDLE;
+    private long clientPhaseStart;
+    private int pendingClientElapsed = -1;
     @Nullable
     private UUID activeBossUuid;
     @Nullable
@@ -92,7 +105,6 @@ public class GlaucusSummonBeaconBlockEntity extends BlockEntity {
 
         if (be.summonCountdown > 0) {
             be.summonCountdown--;
-            be.spawnChargeParticles(serverLevel);
             if (be.summonCountdown == 0) {
                 be.spawnGlaucusFromOutsideView(serverLevel);
             }
@@ -123,22 +135,6 @@ public class GlaucusSummonBeaconBlockEntity extends BlockEntity {
                     be.activeBossUuid = active.getUUID();
                 }
             }
-        }
-    }
-
-    private void spawnChargeParticles(ServerLevel level) {
-        double cx = this.worldPosition.getX() + 0.5D;
-        double cy = this.worldPosition.getY() + 1.0D;
-        double cz = this.worldPosition.getZ() + 0.5D;
-        float progress = 1.0F - (this.summonCountdown / (float) SUMMON_CHARGE_TICKS);
-        double beamHeight = 4.0D + progress * 32.0D;
-        for (int i = 0; i < 6; i++) {
-            double y = cy + level.random.nextDouble() * beamHeight;
-            level.sendParticles(ParticleTypes.END_ROD, cx, y, cz, 1, 0.18D, 0.25D, 0.18D, 0.02D);
-        }
-        level.sendParticles(ParticleTypes.SOUL_FIRE_FLAME, cx, cy + 0.5D, cz, 4, 0.6D, 0.4D, 0.6D, 0.08D);
-        if (this.summonCountdown % 5 == 0) {
-            level.sendParticles(ParticleTypes.ELECTRIC_SPARK, cx, cy + 1.2D, cz, 10, 1.2D, 0.6D, 1.2D, 0.12D);
         }
     }
 
@@ -226,6 +222,47 @@ public class GlaucusSummonBeaconBlockEntity extends BlockEntity {
     }
 
     @Override
+    public ClientboundBlockEntityDataPacket getUpdatePacket() {
+        return ClientboundBlockEntityDataPacket.create(this);
+    }
+
+    @Override
+    public CompoundTag getUpdateTag(HolderLookup.Provider registries) {
+        CompoundTag tag = new CompoundTag();
+        boolean active = getBlockState().getValue(GlaucusSummonBeaconBlock.ACTIVE);
+        tag.putBoolean("RelayActive", active);
+        tag.putInt("RelayElapsed", active ? Math.max(0, SUMMON_CHARGE_TICKS - this.summonCountdown) : 0);
+        return tag;
+    }
+
+    private void resolveClientClock() {
+        if (this.level == null) {
+            return;
+        }
+        long now = this.level.getGameTime();
+        if (this.pendingClientElapsed >= 0) {
+            this.clientPhaseStart = now - this.pendingClientElapsed;
+            this.pendingClientElapsed = -1;
+        }
+        if (this.clientPhase == ClientAnimPhase.RETRACTING && now - this.clientPhaseStart >= RETRACT_TICKS) {
+            this.clientPhase = ClientAnimPhase.IDLE;
+        }
+    }
+
+    public ClientAnimPhase clientAnimPhase() {
+        resolveClientClock();
+        return this.clientPhase;
+    }
+
+    public float clientAnimAge(float partialTick) {
+        resolveClientClock();
+        if (this.level == null || this.clientPhase == ClientAnimPhase.IDLE) {
+            return 0.0F;
+        }
+        return Math.max(0.0F, (this.level.getGameTime() - this.clientPhaseStart) + partialTick);
+    }
+
+    @Override
     protected void saveAdditional(CompoundTag tag, HolderLookup.Provider registries) {
         super.saveAdditional(tag, registries);
         tag.putInt("SummonCountdown", this.summonCountdown);
@@ -242,6 +279,33 @@ public class GlaucusSummonBeaconBlockEntity extends BlockEntity {
     @Override
     protected void loadAdditional(CompoundTag tag, HolderLookup.Provider registries) {
         super.loadAdditional(tag, registries);
+        if (tag.contains("RelayActive")) {
+            boolean active = tag.getBoolean("RelayActive");
+            int elapsed = Math.max(0, tag.getInt("RelayElapsed"));
+            if (active) {
+                if (this.clientPhase != ClientAnimPhase.ACTIVATING) {
+                    this.clientPhase = ClientAnimPhase.ACTIVATING;
+                    if (this.level != null) {
+                        this.clientPhaseStart = this.level.getGameTime() - elapsed;
+                        this.pendingClientElapsed = -1;
+                    } else {
+                        this.pendingClientElapsed = elapsed;
+                    }
+                }
+            } else if (this.clientPhase == ClientAnimPhase.ACTIVATING) {
+                this.clientPhase = ClientAnimPhase.RETRACTING;
+                if (this.level != null) {
+                    this.clientPhaseStart = this.level.getGameTime();
+                    this.pendingClientElapsed = -1;
+                } else {
+                    this.pendingClientElapsed = 0;
+                }
+            } else {
+                this.clientPhase = ClientAnimPhase.IDLE;
+                this.pendingClientElapsed = -1;
+            }
+            return;
+        }
         this.summonCountdown = Math.max(0, tag.getInt("SummonCountdown"));
         this.resetCooldownTicks = Math.max(0, tag.getInt("ResetCooldown"));
         this.approachAngleRad = tag.getFloat("ApproachAngle");

@@ -1,0 +1,23 @@
+{
+    "vertex": "gytrinket:gytrinket_beacon_beam",
+    "fragment": "gytrinket:gytrinket_beacon_beam",
+    "attributes": [
+        "Position",
+        "UV0",
+        "Color"
+    ],
+    "samplers": [
+        { "name": "Sampler0" },
+        { "name": "SceneDepth" },
+        { "name": "CloudsDepth" }
+    ],
+    "uniforms": [
+        { "name": "ModelViewMat", "type": "matrix4x4", "count": 16, "values": [ 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0 ] },
+        { "name": "ProjMat", "type": "matrix4x4", "count": 16, "values": [ 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0 ] },
+        { "name": "ViewportSize", "type": "float", "count": 2, "values": [ 1920.0, 1080.0 ] },
+        { "name": "UseSceneDepth", "type": "float", "count": 1, "values": [ 0.0 ] },
+        { "name": "UseCloudsDepth", "type": "float", "count": 1, "values": [ 0.0 ] },
+        { "name": "BeamFogStart", "type": "float", "count": 1, "values": [ 64.0 ] },
+        { "name": "BeamFogEnd", "type": "float", "count": 1, "values": [ 256.0 ] }
+    ]
+}

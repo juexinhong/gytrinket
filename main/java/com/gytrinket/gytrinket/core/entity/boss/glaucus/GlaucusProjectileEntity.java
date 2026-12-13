@@ -2,6 +2,7 @@ package com.gytrinket.gytrinket.core.entity.boss.glaucus;
 
 import com.gytrinket.gytrinket.core.damage.ModDamageTypes;
 import com.gytrinket.gytrinket.core.entity.construct.drone.ModEntities;
+import com.gytrinket.gytrinket.core.projectile.MultipartHitScan;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.syncher.EntityDataAccessor;
 import net.minecraft.network.syncher.EntityDataSerializers;
@@ -20,6 +21,9 @@ import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.EntityHitResult;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
+import net.neoforged.neoforge.entity.PartEntity;
+import net.neoforged.neoforge.event.EventHooks;
+import org.jetbrains.annotations.Nullable;
 
 /**
  * 蓝龙半追踪飞镖弹射物（对应《新星漂移》{@code oGlaucusProjectile}）：
@@ -105,16 +109,34 @@ public class GlaucusProjectileEntity extends GlaucusVisualProjectile {
         Vec3 end = start.add(vel);
         BlockHitResult blockHit = clipBlocks(start, end);
         Vec3 reach = blockHit.getLocation();
-        EntityHitResult entityHit = ProjectileUtil.getEntityHitResult(this.level(), this, start, reach,
-                new AABB(start, reach).inflate(BARRAGE_HIT_MARGIN), this::canHitEntity, BARRAGE_HIT_MARGIN);
+        EntityHitResult entityHit = findEntityHitOnPath(start, reach);
         if (entityHit != null) {
-            this.onHit(entityHit);
+            if (!EventHooks.onProjectileImpact(this, entityHit)) {
+                this.onHit(entityHit);
+            }
         } else if (blockHit.getType() != HitResult.Type.MISS) {
-            this.onHit(blockHit);
+            if (!EventHooks.onProjectileImpact(this, blockHit)) {
+                this.onHit(blockHit);
+            }
         }
         if (!this.isRemoved()) {
             moveAlong(vel);
         }
+    }
+
+    @Nullable
+    private EntityHitResult findEntityHitOnPath(Vec3 start, Vec3 reach) {
+        MultipartHitScan.Hit livingHit = MultipartHitScan.findFirstOnPath(
+                this.level(), start, reach, BARRAGE_HIT_MARGIN, this::canHitLivingTarget);
+        Vec3 nonLivingEnd = livingHit != null ? livingHit.position() : reach;
+        EntityHitResult nonLivingHit = ProjectileUtil.getEntityHitResult(
+                this.level(), this, start, nonLivingEnd,
+                new AABB(start, nonLivingEnd).inflate(BARRAGE_HIT_MARGIN),
+                this::canHitNonLivingEntity, BARRAGE_HIT_MARGIN);
+        if (nonLivingHit != null) {
+            return nonLivingHit;
+        }
+        return livingHit != null ? new EntityHitResult(livingHit.hitbox(), livingHit.position()) : null;
     }
 
     private Vec3 stepBarrageVelocity(Vec3 velocity) {
@@ -126,7 +148,7 @@ public class GlaucusProjectileEntity extends GlaucusVisualProjectile {
         if (turnDeg > 1.0E-4D) {
             LivingEntity target = this.getOwner() instanceof GlaucusBossEntity boss ? boss.getCombatTarget() : null;
             if (target != null) {
-                Vec3 aim = target.getBoundingBox().getCenter().subtract(this.position());
+                Vec3 aim = MultipartHitScan.closestHitboxCenter(target, this.position()).subtract(this.position());
                 if (aim.lengthSqr() > 0.16D) {
                     return GlaucusKinematics.steerVelocity3D(
                             velocity, aim, this.barrageSpeed, turnDeg, turnDeg * 0.85D, 1.0D);
@@ -145,21 +167,54 @@ public class GlaucusProjectileEntity extends GlaucusVisualProjectile {
         this.updateRotation();
     }
 
+    private boolean canHitLivingTarget(Entity candidate) {
+        if (!(candidate instanceof LivingEntity living) || !living.isAlive() || living.isSpectator()) {
+            return false;
+        }
+        if (isExcludedTargetOrOwner(living)) {
+            return false;
+        }
+        // 多体节父实体（如末影龙、蓝龙）自身可能 isPickable()==false，由 MultipartHitScan 逐体节校验可选中状态。
+        Entity[] parts = living.getParts();
+        if (living.isMultipartEntity() || (parts != null && parts.length > 0)) {
+            return true;
+        }
+        return super.canHitEntity(living);
+    }
+
+    private boolean canHitNonLivingEntity(Entity candidate) {
+        if (candidate instanceof LivingEntity) {
+            return false;
+        }
+        if (candidate instanceof PartEntity<?> part && part.getParent() instanceof LivingEntity) {
+            return false;
+        }
+        return canHitEntity(candidate);
+    }
+
+    private boolean isExcludedTargetOrOwner(Entity entity) {
+        Entity owner = this.getOwner();
+        if (owner != null && (entity == owner || entity.is(owner))) {
+            return true;
+        }
+        return entity instanceof GlaucusProjectileEntity
+                || entity instanceof GlaucusMaelstromEntity
+                || entity instanceof GlaucusVenomSpitEntity;
+    }
+
     @Override
     protected boolean canHitEntity(Entity entity) {
         if (!super.canHitEntity(entity)) {
             return false;
         }
-        Entity owner = this.getOwner();
-        if (owner != null && (entity == owner || entity.is(owner))) {
-            return false;
+        if (entity instanceof PartEntity<?> part) {
+            Entity parent = part.getParent();
+            if (parent == null || !parent.isAlive() || parent.isSpectator()) {
+                return false;
+            }
+            return !isExcludedTargetOrOwner(parent);
         }
-        if (entity instanceof GlaucusPartEntity part && part.getParent() == owner) {
-            return false;
-        }
-        return !(entity instanceof GlaucusProjectileEntity)
-                && !(entity instanceof GlaucusMaelstromEntity)
-                && !(entity instanceof GlaucusVenomSpitEntity);
+        return !isExcludedTargetOrOwner(entity);
     }
 
     @Override

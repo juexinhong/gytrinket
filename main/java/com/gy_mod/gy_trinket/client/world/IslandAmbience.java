@@ -49,8 +49,8 @@ public final class IslandAmbience {
         }
         // 远平面略小于客户端渲染距离：区块在出现时已经被雾完全遮住，不会突然弹出。
         float renderDistance = minecraft.options.getEffectiveRenderDistance() * 16.0F;
-        float far = Math.max(96.0F, renderDistance - 16.0F);
-        event.setNearPlaneDistance(Math.min(48.0F, far * 0.15F));
+        float far = Math.max(96.0F, renderDistance - 12.0F);
+        event.setNearPlaneDistance(far * 0.42F);
         event.setFarPlaneDistance(far);
         event.setCanceled(true);
     }

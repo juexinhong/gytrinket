@@ -49,7 +49,7 @@ import org.slf4j.LoggerFactory;
 public final class IslandSky {
 
     /** 与地形雾共享的颜色（线性空间，与 FogRenderer 使用同一组数值） */
-    public static final Vec3 FOG_COLOR = new Vec3(0.048, 0.075, 0.115);
+    public static final Vec3 FOG_COLOR = new Vec3(0.115, 0.165, 0.255);
 
     private static final int GL_LEQUAL = 515;
     private static final Logger LOGGER = LoggerFactory.getLogger("IslandSky");

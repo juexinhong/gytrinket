@@ -21,6 +21,6 @@
         { "name": "SkyCameraRight", "type": "float", "count": 3, "values": [ 1.0, 0.0, 0.0 ] },
         { "name": "SkyCameraUp", "type": "float", "count": 3, "values": [ 0.0, 1.0, 0.0 ] },
         { "name": "SkyCameraForward", "type": "float", "count": 3, "values": [ 0.0, 0.0, 1.0 ] },
-        { "name": "SkyFogColor", "type": "float", "count": 3, "values": [ 0.048, 0.075, 0.115 ] }
+        { "name": "SkyFogColor", "type": "float", "count": 3, "values": [ 0.115, 0.165, 0.255 ] }
     ]
 }

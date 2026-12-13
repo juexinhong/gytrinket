@@ -2,8 +2,10 @@ package com.gy_mod.gy_trinket.core.entity.boss.glaucus;
 
 import com.gy_mod.gy_trinket.core.damage.InvincibilityMarkerManager;
 import com.gy_mod.gy_trinket.core.damage.ModDamageTypes;
+import com.gy_mod.gy_trinket.core.entity.construct.IConstructEntity;
 import com.gy_mod.gy_trinket.core.explosion.EnergyWaveExplosion;
 import com.gy_mod.gy_trinket.core.explosion.SimulatedExplosion;
+import com.gy_mod.gy_trinket.core.projectile.MultipartHitScan;
 import com.gy_mod.gy_trinket.core.sound.ModSounds;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.nbt.CompoundTag;
@@ -82,7 +84,7 @@ public class GlaucusBossEntity extends Monster {
     public static final double TARGET_RANGE = 120.0D;
     public static final int ENTRANCE_MAX_TICKS = 180;
     public static final double ENTRANCE_ARRIVAL_RADIUS = 32.0D;
-    public static final double ENTRANCE_SPEED = 1.05D;
+    public static final double ENTRANCE_SPEED = GlaucusKinematics.ENTRANCE_MAX_SPEED;
     private static final double VENOM_AIM_TURN_MULTIPLIER = 0.65D;
     private static final double CONTACT_KNOCKBACK_MULTIPLIER = 2.0D * 0.65D;
 
@@ -108,8 +110,8 @@ public class GlaucusBossEntity extends Monster {
     /** Conglobulate（中心螺旋盘旋）速度上升与转向衰减参数（原版 390 帧 / 540 帧） */
     public static final int CONGLOBULATE_SPEED_RAMP_TICKS = 130;
     public static final int CONGLOBULATE_ROT_RAMP_TICKS = 180;
-    public static final double CONGLOBULATE_SPEED_MIN = 0.60D;
-    public static final double CONGLOBULATE_SPEED_MAX = 1.24D;
+    public static final double CONGLOBULATE_SPEED_MIN = GlaucusKinematics.CONGLOBULATE_SPEED_MIN;
+    public static final double CONGLOBULATE_SPEED_MAX = GlaucusKinematics.CONGLOBULATE_SPEED_MAX;
     public static final double CONGLOBULATE_ROT_MAX_DEG = 10.8D;
     public static final double CONGLOBULATE_ROT_MIN_DEG = 2.25D;
 
@@ -148,6 +150,8 @@ public class GlaucusBossEntity extends Monster {
     private int venomFireLockVolley = -1;
     private float venomFireAnchorYaw = 0.0F;
     private float venomFireAnchorPitch = 0.0F;
+    private double venomYawRateDeg = 0.0D;
+    private double venomPitchRateDeg = 0.0D;
     @Nullable
     private UUID activeChargingMaelstromUuid;
     private float currentRoll = 0.0F;
@@ -166,8 +170,22 @@ public class GlaucusBossEntity extends Monster {
     private float hindFinSpread = 1.0F;
     private float prevFinDiscSpin = 0.0F;
     private float finDiscSpin = 0.0F;
+    // 客户端速度引导平滑飞行状态（替代 LivingEntity lerpSteps=3 避免包抖动导致的时快时慢）
+    private Vec3 clientNetPos = Vec3.ZERO;
+    private float clientNetYaw = 0.0F;
+    private float clientNetPitch = 0.0F;
+    private boolean clientHasNetPose = false;
+    private boolean clientPacketReceived = false;
+    private int clientTicksWithoutPacket = 0;
+    private Vec3 clientSyncedVelocity = Vec3.ZERO;
+    private boolean clientHasSyncedVelocity = false;
+    @Nullable
+    private Vec3 clientLastNetPos;
     private final GlaucusKinematics.AreaDamageGuard areaDamageGuard = new GlaucusKinematics.AreaDamageGuard();
     private final Map<UUID, Integer> contactCooldowns = new HashMap<>();
+    private final Map<UUID, GlaucusKinematics.PlayerMotion> playerMotions = new HashMap<>();
+    private final GlaucusFinLayout.FinMotion foreMotion = new GlaucusFinLayout.FinMotion();
+    private final GlaucusFinLayout.FinMotion hindMotion = new GlaucusFinLayout.FinMotion();
     private final TargetingConditions activeTargetConditions =
             TargetingConditions.forCombat().ignoreLineOfSight().ignoreInvisibilityTesting();
 
@@ -182,8 +200,10 @@ public class GlaucusBossEntity extends Monster {
         }
 
         List<GlaucusPartEntity> partList = new ArrayList<>();
+        float hitboxScale = GlaucusKinematics.HITBOX_SCALE;
         this.headPart = new GlaucusPartEntity(this, "head", GlaucusKinematics.PartKind.HEAD, -1,
-                1.95F * GlaucusKinematics.WORLD_SCALE, 1.35F * GlaucusKinematics.WORLD_SCALE);
+                1.95F * GlaucusKinematics.WORLD_SCALE * hitboxScale,
+                1.35F * GlaucusKinematics.WORLD_SCALE * hitboxScale);
         partList.add(this.headPart);
 
         this.segmentParts = new GlaucusPartEntity[HITBOX_SEGMENT_INDICES.length];
@@ -193,8 +213,8 @@ public class GlaucusBossEntity extends Monster {
         for (int idx = 0; idx < HITBOX_SEGMENT_INDICES.length; idx++) {
             int segIdx = HITBOX_SEGMENT_INDICES[idx];
             float rel = GlaucusKinematics.segmentRelScale(segIdx);
-            float w = Math.max(0.65F, 1.90F * GlaucusKinematics.WORLD_SCALE * rel);
-            float h = Math.max(0.55F, 1.15F * GlaucusKinematics.WORLD_SCALE * rel);
+            float w = Math.max(0.65F, 1.90F * GlaucusKinematics.WORLD_SCALE * rel) * hitboxScale;
+            float h = Math.max(0.55F, 1.15F * GlaucusKinematics.WORLD_SCALE * rel) * hitboxScale;
             GlaucusPartEntity part = new GlaucusPartEntity(this, "seg_" + segIdx,
                     GlaucusKinematics.PartKind.SEGMENT, segIdx, w, h);
             this.segmentParts[idx] = part;
@@ -223,11 +243,12 @@ public class GlaucusBossEntity extends Monster {
         GlaucusPartEntity[] palms = new GlaucusPartEntity[2];
         List<List<FinBladeSample>> bladeSamplesBySide = new ArrayList<>(2);
         String[] sideTags = {"l", "r"};
+        float hitboxScale = GlaucusKinematics.HITBOX_SCALE;
         for (int s = 0; s < 2; s++) {
             GlaucusPartEntity palm = new GlaucusPartEntity(this,
                     prefix + "_fin_palm_" + sideTags[s],
                     GlaucusKinematics.PartKind.FIN_PALM, layout.segment(),
-                    layout.palmHitboxWidth(), layout.palmHitboxHeight());
+                    layout.palmHitboxWidth() * hitboxScale, layout.palmHitboxHeight() * hitboxScale);
             palms[s] = palm;
             out.add(palm);
 
@@ -236,7 +257,8 @@ public class GlaucusBossEntity extends Monster {
                 FinBladeSpec spec = bladeSpecs[b];
                 GlaucusPartEntity blade = new GlaucusPartEntity(this,
                         prefix + "_fin_" + sideTags[s] + "_blade_" + b,
-                        GlaucusKinematics.PartKind.FIN_FINGER, layout.segment(), spec.width(), spec.height());
+                        GlaucusKinematics.PartKind.FIN_FINGER, layout.segment(),
+                        spec.width() * hitboxScale, spec.height() * hitboxScale);
                 out.add(blade);
                 sideSamples.add(new FinBladeSample(blade, spec.fingerA(), spec.fingerB(), spec.lerpT()));
             }
@@ -251,12 +273,14 @@ public class GlaucusBossEntity extends Monster {
 
     private record FinHitboxPair(GlaucusPartEntity[] palms, List<List<FinBladeSample>> bladeSamplesBySide) {}
 
+    public static final double MAX_HEALTH = 1000.0D;
+
     public static AttributeSupplier.Builder createAttributes() {
         return Monster.createMonsterAttributes()
-                .add(Attributes.MAX_HEALTH, 700.0D)
+                .add(Attributes.MAX_HEALTH, MAX_HEALTH)
                 .add(Attributes.ARMOR, 8.0D)
                 .add(Attributes.ATTACK_DAMAGE, 12.0D)
-                .add(Attributes.MOVEMENT_SPEED, 0.55D)
+                .add(Attributes.MOVEMENT_SPEED, 0.55D * GlaucusKinematics.GLOBAL_SPEED_MULTIPLIER)
                 .add(Attributes.FOLLOW_RANGE, TARGET_RANGE)
                 .add(Attributes.KNOCKBACK_RESISTANCE, 1.0D);
     }
@@ -367,6 +391,45 @@ public class GlaucusBossEntity extends Monster {
     }
 
     @Override
+    public void lerpMotion(double x, double y, double z) {
+        if (this.level().isClientSide) {
+            this.clientSyncedVelocity = new Vec3(x, y, z);
+            this.clientHasSyncedVelocity = true;
+        }
+    }
+
+    @Override
+    public void lerpTo(double x, double y, double z, float yRot, float xRot, int steps, boolean teleport) {
+        if (!this.level().isClientSide) {
+            super.lerpTo(x, y, z, yRot, xRot, steps, teleport);
+            return;
+        }
+        Vec3 incoming = new Vec3(x, y, z);
+        if (!this.clientHasNetPose) {
+            this.clientHasNetPose = true;
+            this.clientNetPos = incoming;
+            this.clientLastNetPos = incoming;
+            this.clientNetYaw = yRot;
+            this.clientNetPitch = xRot;
+            this.setPos(x, y, z);
+            this.setYRot(yRot);
+            this.setXRot(xRot);
+            this.yBodyRot = yRot;
+            this.yHeadRot = yRot;
+            this.setOldPosAndRot();
+        } else {
+            this.clientLastNetPos = this.clientNetPos;
+            this.clientNetPos = incoming;
+            this.clientNetYaw = yRot;
+            this.clientNetPitch = xRot;
+        }
+        this.clientPacketReceived = true;
+        this.clientTicksWithoutPacket = 0;
+        // 禁用 LivingEntity 默认 lerpSteps=3 步进，防止与 1 tick 网络包频率耦合产生时快时慢的震荡。
+        this.lerpSteps = 0;
+    }
+
+    @Override
     public void move(MoverType type, Vec3 movement) {
     }
 
@@ -409,7 +472,7 @@ public class GlaucusBossEntity extends Monster {
 
     @Override
     public AABB getBoundingBoxForCulling() {
-        return this.getBoundingBox().inflate(36.0D, 24.0D, 36.0D);
+        return this.getBoundingBox().inflate(54.0D, 36.0D, 54.0D);
     }
 
     @Override
@@ -483,6 +546,14 @@ public class GlaucusBossEntity extends Monster {
             return false;
         }
         return true;
+    }
+
+    /**
+     * 撞击判定受击生物过滤：
+     * 在 {@link #isValidCombatTarget(Entity, Entity)} 基础上忽略构造体实体，不对其造成碰撞伤害。
+     */
+    public static boolean isValidContactTarget(@Nullable Entity candidate, @Nullable Entity selfOwner) {
+        return !(candidate instanceof IConstructEntity) && isValidCombatTarget(candidate, selfOwner);
     }
 
     private final class GlaucusNearestTargetGoal<T extends LivingEntity> extends NearestAttackableTargetGoal<T> {
@@ -636,7 +707,9 @@ public class GlaucusBossEntity extends Monster {
             this.homeAnchor = this.position().add(0.0D, 6.0D, 0.0D);
             this.homeAnchorSet = true;
         }
-        if (!this.chainInitialized || this.headPose.pos().distanceToSqr(this.position()) > 256.0D) {
+        // 服务端只有飞行控制器移动本体；两次 AI 步之间的外部移位不能作为部位速度。
+        if (!this.chainInitialized || this.headPose.pos().distanceToSqr(this.position())
+                > (this.level().isClientSide ? 256.0D : 1.0E-8D)) {
             float initYaw = this.getYRot();
             this.bodyYawSmooth = initYaw;
             this.bodyPitchSmooth = 0.0F;
@@ -644,6 +717,7 @@ public class GlaucusBossEntity extends Monster {
             this.headPose.snapTo(this.getX(), this.getY(), this.getZ(), initYaw, 0.0F, 0.0F);
             GlaucusKinematics.initChain(this.segments, this.getX(), this.getY(), this.getZ(), initYaw);
             this.trailHistory.resetLinear(this.getX(), this.getY(), this.getZ(), initYaw);
+            resetContactMotion();
             this.chainInitialized = true;
         }
 
@@ -690,6 +764,7 @@ public class GlaucusBossEntity extends Monster {
         this.headPose.snapTo(this.getX(), this.getY(), this.getZ(), initYaw, initPitch, 0.0F);
         GlaucusKinematics.initChain(this.segments, this.getX(), this.getY(), this.getZ(), initYaw);
         this.trailHistory.resetLinear(this.getX(), this.getY(), this.getZ(), initYaw);
+        resetContactMotion();
         this.chainInitialized = true;
 
         if (initiator != null && isValidCombatTarget(initiator, this)) {
@@ -765,6 +840,8 @@ public class GlaucusBossEntity extends Monster {
             this.playSound(SoundEvents.TRIDENT_RIPTIDE_2, 1.25F, 1.35F);
         } else if (newPhase == PHASE_VENOM) {
             this.venomFireLockVolley = -1;
+            this.venomYawRateDeg = 0.0D;
+            this.venomPitchRateDeg = 0.0D;
             this.playSound(SoundEvents.GUARDIAN_ATTACK, 1.20F, 0.85F);
         } else if (newPhase == PHASE_CONGLOBULATE) {
             LivingEntity target = getCombatTarget();
@@ -798,7 +875,7 @@ public class GlaucusBossEntity extends Monster {
         }
 
         double speedFactor = Mth.clamp((horizDist - 18.0D) / 52.0D, 0.0D, 1.0D);
-        double speed = Mth.lerp(speedFactor, 0.52D, ENTRANCE_SPEED);
+        double speed = Mth.lerp(speedFactor, GlaucusKinematics.ENTRANCE_MIN_SPEED, ENTRANCE_SPEED);
         steerToward(swoopGoal, speed, 6.0D, 5.5D, 0.16D);
 
         if ((horizDist <= ENTRANCE_ARRIVAL_RADIUS && Math.abs(this.getY() - this.homeAnchor.y) <= 22.0D)
@@ -827,7 +904,7 @@ public class GlaucusBossEntity extends Monster {
         double swimMod = 1.0D + Math.sin(this.phaseTicks * 0.08D) * 0.14D;
         boolean charging = this.phaseTicks <= GlaucusMaelstromEntity.CHARGE_TICKS;
         // 蓄力涡流期间必须尝试返回地面附近高度，防止与空中目标持续滞留高空
-        steerCircle(center, 18.5D, 0.30D * swimMod, 4.5D, charging ? 6.0D : 3.5D, 4.5D, 3.5D, charging);
+        steerCircle(center, 18.5D, GlaucusKinematics.MAELSTROM_ORBIT_SPEED * swimMod, 4.5D, charging ? 6.0D : 3.5D, 4.5D, 3.5D, charging);
 
         if (this.phaseTicks == 1) {
             GlaucusMaelstromEntity orb = GlaucusMaelstromEntity.createCharging(this);
@@ -859,7 +936,7 @@ public class GlaucusBossEntity extends Monster {
      */
     private void tickBarragePhase(Vec3 center, @Nullable LivingEntity target) {
         double swimMod = 1.0D + Math.sin(this.phaseTicks * 0.10D) * 0.10D;
-        steerCircle(center, 20.0D, 0.56D * swimMod, 9.0D, 5.0D, 5.2D, 3.8D);
+        steerCircle(center, 20.0D, GlaucusKinematics.BARRAGE_ORBIT_SPEED * swimMod, 9.0D, 5.0D, 5.2D, 3.8D);
 
         for (int i = 0; i < GlaucusKinematics.SEGMENT_COUNT; i++) {
             if (this.phaseTicks == barrageFireTick(i)) {
@@ -877,7 +954,7 @@ public class GlaucusBossEntity extends Monster {
         // 计算朝向玩家的温和垂向倾角，确保三维空间中飞镖能平滑进入玩家高度层
         double verticalBias = -Math.sin(segPitchRad * 0.35D);
         if (target != null) {
-            Vec3 toTarget = target.getBoundingBox().getCenter().subtract(segPos);
+            Vec3 toTarget = MultipartHitScan.closestHitboxCenter(target, segPos).subtract(segPos);
             verticalBias = Mth.clamp(toTarget.y / Math.max(1.0D, toTarget.horizontalDistance()), -0.32D, 0.36D);
         }
 
@@ -953,9 +1030,12 @@ public class GlaucusBossEntity extends Monster {
             }
         }
 
-        Vec3 nextVel = GlaucusKinematics.steerVelocity3D(
-                this.getDeltaMovement(), steerDir, targetSpeed, maxYawTurn, maxPitchTurn, 0.24D);
-        applyVelocityAndMove(nextVel);
+        GlaucusKinematics.VenomSteerResult steerResult = GlaucusKinematics.steerVenomVelocity3D(
+                this.getDeltaMovement(), steerDir, targetSpeed, maxYawTurn, maxPitchTurn, 0.24D,
+                this.venomYawRateDeg, this.venomPitchRateDeg);
+        this.venomYawRateDeg = steerResult.yawRateDeg();
+        this.venomPitchRateDeg = steerResult.pitchRateDeg();
+        applyVelocityAndMove(steerResult.velocity());
 
         if (firing) {
             int inVolley = (this.phaseTicks - VENOM_INITIAL_APPROACH_TICKS) % VENOM_CYCLE_TICKS;
@@ -1017,11 +1097,11 @@ public class GlaucusBossEntity extends Monster {
                 swirlOrigin.y,
                 bossGround,
                 centerGround,
-                2.4D + Math.sin(this.phaseTicks * 0.07D) * 1.4D,
+                2.4D + Math.sin(this.phaseTicks * 0.07D) * 0.98D,
                 2.8D
         );
         double groundReturnY = GlaucusKinematics.desiredGroundReturnAltitude(bossGround, centerGround, 2.8D)
-                + Math.sin(this.phaseTicks * 0.07D) * 1.0D;
+                + Math.sin(this.phaseTicks * 0.07D) * 0.70D;
         // 盘旋期间若锚点位于高空，逐步将盘旋高度拉回地面附近
         double descentT = Mth.clamp(this.phaseTicks / 90.0D, 0.0D, 1.0D);
         double swirlY = desiredY > groundReturnY ? Mth.lerp(descentT, desiredY, groundReturnY) : desiredY;
@@ -1066,12 +1146,12 @@ public class GlaucusBossEntity extends Monster {
         double goalGround = sampleGroundY(goalX, goalZ);
         double goalY = returnToGround
                 ? GlaucusKinematics.desiredGroundReturnAltitude(bossGround, goalGround, minClearance)
-                        + Math.sin(this.tickCount * 0.09D) * 0.8D
+                        + Math.sin(this.tickCount * 0.09D) * 0.56D
                 : GlaucusKinematics.desiredCombatAltitude(
                         center.y,
                         bossGround,
                         goalGround,
-                        hoverAboveTarget + Math.sin(this.tickCount * 0.09D) * 1.4D,
+                        hoverAboveTarget + Math.sin(this.tickCount * 0.09D) * 0.98D,
                         minClearance
                 );
         steerToward(new Vec3(goalX, goalY, goalZ), speed, maxYawTurnDeg, maxPitchTurnDeg, 0.16D);
@@ -1106,16 +1186,34 @@ public class GlaucusBossEntity extends Monster {
         }
     }
 
+    private void resetContactMotion() {
+        foreMotion.reset();
+        hindMotion.reset();
+        playerMotions.clear();
+    }
+
+    private void samplePlayerMotion(AABB bounds) {
+        // 在首次碰撞前就开始采样，且不受接触冷却和受击筛选影响。
+        AABB nearby = bounds.inflate(12.0D);
+        for (Player player : this.level().players()) {
+            if (player instanceof ServerPlayer && nearby.intersects(player.getBoundingBox())) {
+                playerMotions.computeIfAbsent(player.getUUID(), id -> new GlaucusKinematics.PlayerMotion())
+                        .sample(this.tickCount, player.position(), player.isFallFlying());
+            }
+        }
+        playerMotions.values().removeIf(motion -> !motion.sampledAt(this.tickCount));
+    }
+
     private void applyContactDamage() {
         if (this.tickCount % 40 == 0 && !this.contactCooldowns.isEmpty()) {
             this.contactCooldowns.entrySet().removeIf(e -> this.tickCount - e.getValue() > 40);
         }
 
-        Vec3 velocity = this.getDeltaMovement();
-        double speed = velocity.length();
+        double speed = this.getDeltaMovement().length();
         int cooldown = GlaucusKinematics.computeCollisionCooldownTicks(speed);
-        double contactScale = GlaucusKinematics.CONTACT_HITBOX_SCALE;
-        double inflate = (speed > 0.85D ? 0.45D : 0.25D) * contactScale;
+        double bodyContactScale = GlaucusKinematics.CONTACT_HITBOX_SCALE;
+        double finContactScale = GlaucusKinematics.FIN_CONTACT_RANGE_SCALE;
+        double inflate = (speed > 0.85D ? 0.45D : 0.25D) * finContactScale;
         GlaucusKinematics.NodePose foreHost = this.segments[GlaucusFinLayout.FORE.segment()];
         GlaucusKinematics.NodePose hindHost = this.segments[GlaucusFinLayout.HIND.segment()];
         AABB foreBounds = GlaucusFinLayout.FORE.contactBounds(foreHost);
@@ -1125,70 +1223,68 @@ public class GlaucusBossEntity extends Monster {
             bounds = bounds.minmax(part.getBoundingBox());
         }
 
+        samplePlayerMotion(bounds);
         List<LivingEntity> candidates = this.level().getEntitiesOfClass(LivingEntity.class, bounds.inflate(inflate),
-                victim -> isValidCombatTarget(victim, this)
+                victim -> isValidContactTarget(victim, this)
                         && this.tickCount - this.contactCooldowns.getOrDefault(victim.getUUID(), -cooldown) >= cooldown);
         if (candidates.isEmpty()) {
             return;
         }
 
-        GlaucusKinematics.FinPosture forePosture = getFinPosture(false, 1.0F);
-        GlaucusKinematics.FinPosture hindPosture = getFinPosture(true, 1.0F);
-        Vec3 forwardPush = velocity.normalize().scale(0.35D);
-        float speedFactor = Mth.clamp((float) ((speed - 0.25D) / 0.95D), 0.0F, 1.0F);
-        double knockback = Mth.lerp(speedFactor, 0.75D, 1.65D);
         DamageSource source = this.damageSources().mobAttack(this);
-        List<GlaucusFinLayout.FinContact> foreContacts = null;
-        List<GlaucusFinLayout.FinContact> hindContacts = null;
         for (LivingEntity victim : candidates) {
             if (!victim.isAlive()) {
                 continue;
             }
             AABB victimBox = victim.getBoundingBox();
-            // Fins take priority when their contact overlaps the body.
+            // 鳍与身体重叠时仍优先判鳍，前后鳍各自保留原有击退系数。
             if (foreBounds.intersects(victimBox)) {
-                if (foreContacts == null) {
-                    foreContacts = GlaucusFinLayout.FORE.contactsAt(foreHost, forePosture);
-                }
-                Vec3 center = findFinContact(foreContacts, victimBox, contactScale);
-                if (center != null) {
-                    hurtByContact(victim, source, center, GlaucusKinematics.FIN_COLLISION_DAMAGE, knockback * 0.9D, forwardPush);
+                GlaucusFinLayout.FinHit hit = foreMotion.findHit(victimBox, finContactScale, foreHost.velocity());
+                if (hit != null) {
+                    hurtByContact(victim, source, hit.center(), hit.velocity(), GlaucusKinematics.FIN_COLLISION_DAMAGE, 0.9D);
                     continue;
                 }
             }
             if (hindBounds.intersects(victimBox)) {
-                if (hindContacts == null) {
-                    hindContacts = GlaucusFinLayout.HIND.contactsAt(hindHost, hindPosture);
-                }
-                Vec3 center = findFinContact(hindContacts, victimBox, contactScale);
-                if (center != null) {
-                    hurtByContact(victim, source, center, GlaucusKinematics.FIN_COLLISION_DAMAGE, knockback * 0.85D, forwardPush);
+                GlaucusFinLayout.FinHit hit = hindMotion.findHit(victimBox, finContactScale, hindHost.velocity());
+                if (hit != null) {
+                    hurtByContact(victim, source, hit.center(), hit.velocity(), GlaucusKinematics.FIN_COLLISION_DAMAGE, 0.85D);
                     continue;
                 }
             }
             AABB padded = victimBox.inflate(inflate);
             for (GlaucusPartEntity part : this.bodyParts) {
-                AABB contactBox = GlaucusKinematics.scaleAabbAroundCenter(part.getBoundingBox(), contactScale);
+                AABB contactBox = GlaucusKinematics.scaleAabbAroundCenter(part.getBoundingBox(), bodyContactScale);
                 if (padded.intersects(contactBox)) {
-                    hurtByContact(victim, source, part.position(), GlaucusKinematics.BODY_COLLISION_DAMAGE, knockback, forwardPush);
+                    GlaucusKinematics.NodePose pose = part == headPart ? headPose : segments[part.segmentIndex];
+                    hurtByContact(victim, source, part.position(), pose.velocity(), GlaucusKinematics.BODY_COLLISION_DAMAGE, 1.0D);
                     break;
                 }
             }
         }
     }
 
-    @Nullable
-    private static Vec3 findFinContact(List<GlaucusFinLayout.FinContact> contacts, AABB victim, double rangeScale) {
-        for (GlaucusFinLayout.FinContact contact : contacts) {
-            if (contact.intersects(victim, rangeScale)) {
-                return contact.center();
-            }
+    private Vec3 resolveTargetVelocity(LivingEntity target) {
+        if (target instanceof ServerPlayer player) {
+            GlaucusKinematics.PlayerMotion motion = playerMotions.get(player.getUUID());
+            return motion != null ? motion.velocity() : Vec3.ZERO;
         }
-        return null;
+        Vec3 deltaVel = target.getDeltaMovement();
+        Vec3 stepVel = target.position().subtract(target.xo, target.yo, target.zo);
+        return GlaucusKinematics.validStep(stepVel) && stepVel.lengthSqr() > deltaVel.lengthSqr() ? stepVel : deltaVel;
     }
 
-    private void hurtByContact(LivingEntity victim, DamageSource source, Vec3 center, float damage,
-                               double knockback, Vec3 forwardPush) {
+    private void hurtByContact(LivingEntity victim, DamageSource source, Vec3 center, Vec3 partVelocity,
+                               float baseDamage, double knockbackScale) {
+        Vec3 targetVelocity = resolveTargetVelocity(victim);
+        GlaucusKinematics.ContactImpact impact = GlaucusKinematics.contactImpact(
+                partVelocity, targetVelocity, baseDamage);
+        Vec3 relative = impact.relativeVelocity();
+        Vec3 impactDir = relative.lengthSqr() > 1.0E-8D ? relative.normalize()
+                : (partVelocity.lengthSqr() > 1.0E-8D ? partVelocity.normalize() : getHeadForwardVec());
+        Vec3 forwardPush = impactDir.scale(0.35D);
+        double knockback = impact.knockback() * knockbackScale;
+        float damage = impact.damage();
         this.contactCooldowns.put(victim.getUUID(), this.tickCount);
         // 撞击使用普通受击反馈，独立于原版无敌刻与模组护盾无敌标记。
         victim.invulnerableTime = 0;
@@ -1215,7 +1311,8 @@ public class GlaucusBossEntity extends Monster {
         this.clientVisualPhase = phase;
         this.clientPhaseTicks = phaseTicks;
 
-        // LivingEntity already interpolates the server rotation. Inferring it from each position step adds packet jitter.
+        stepClientFlight();
+
         float yaw = this.getYRot();
         float yawDelta = Mth.wrapDegrees(yaw - this.bodyYawSmooth);
         this.bodyYawSmooth = yaw;
@@ -1223,6 +1320,54 @@ public class GlaucusBossEntity extends Monster {
         float rollBoost = phase == PHASE_CONGLOBULATE ? 2.5F : 1.85F;
         float targetRoll = Mth.clamp(yawDelta * rollBoost, -GlaucusKinematics.MAX_ROLL_DEG, GlaucusKinematics.MAX_ROLL_DEG);
         this.currentRoll = Mth.lerp(0.28F, this.currentRoll, targetRoll);
+    }
+
+    private void stepClientFlight() {
+        if (!this.clientHasNetPose) {
+            return;
+        }
+        boolean received = this.clientPacketReceived;
+        this.clientPacketReceived = false;
+        if (!received) {
+            this.clientTicksWithoutPacket++;
+        }
+
+        if (this.deathTime > 0 || !this.isAlive()) {
+            this.clientSyncedVelocity = Vec3.ZERO;
+            Vec3 settled = this.position().lerp(this.clientNetPos, 0.35D);
+            this.setPos(settled.x, settled.y, settled.z);
+            return;
+        }
+
+        Vec3 vel;
+        if (this.clientHasSyncedVelocity) {
+            vel = this.clientSyncedVelocity;
+        } else if (received && this.clientLastNetPos != null) {
+            vel = this.clientNetPos.subtract(this.clientLastNetPos);
+            if (vel.lengthSqr() > 4.0D) {
+                vel = Vec3.ZERO;
+            }
+        } else {
+            vel = Vec3.ZERO;
+        }
+
+        Vec3 currentPos = this.position();
+        Vec3 nextPos = GlaucusKinematics.stepClientFlightPosition(
+                currentPos, vel, this.clientNetPos, received, this.clientTicksWithoutPacket);
+        if (nextPos == this.clientNetPos && currentPos.distanceToSqr(this.clientNetPos) > GlaucusKinematics.CLIENT_FLIGHT_TELEPORT_DIST_SQR) {
+            this.setPos(nextPos.x, nextPos.y, nextPos.z);
+            this.setOldPosAndRot();
+        } else {
+            this.setPos(nextPos.x, nextPos.y, nextPos.z);
+        }
+
+        float rotAlpha = received ? 0.55F : 0.35F;
+        float nextYaw = Mth.rotLerp(rotAlpha, this.getYRot(), this.clientNetYaw);
+        float nextPitch = Mth.lerp(rotAlpha, this.getXRot(), this.clientNetPitch);
+        this.setYRot(nextYaw);
+        this.setXRot(nextPitch);
+        this.yBodyRot = nextYaw;
+        this.yHeadRot = nextYaw;
     }
 
     private void updateKinematicChain() {
@@ -1243,8 +1388,8 @@ public class GlaucusBossEntity extends Monster {
         this.headPose.roll = this.currentRoll;
 
         int phase = getPhase();
-        float waveAmp = (phase == PHASE_CONGLOBULATE) ? 0.35F
-                : (phase == PHASE_VENOM ? 0.65F : 1.0F);
+        float waveAmp = (phase == PHASE_CONGLOBULATE) ? 0.55F
+                : (phase == PHASE_VENOM ? 0.75F : 1.0F);
         GlaucusKinematics.stepChainAlongTrail(
                 this.trailHistory,
                 this.segments,
@@ -1308,10 +1453,16 @@ public class GlaucusBossEntity extends Monster {
             GlaucusKinematics.NodePose seg = this.segments[HITBOX_SEGMENT_INDICES[idx]];
             syncPartPose(part, seg.x, seg.y - part.getBbHeight() * 0.5D, seg.z);
         }
-        syncFinHitboxes(this.foreFinParts,
-                GlaucusFinLayout.FORE.contactsAt(this.segments[GlaucusFinLayout.FORE.segment()], getFinPosture(false, 1.0F)));
-        syncFinHitboxes(this.hindFinParts,
-                GlaucusFinLayout.HIND.contactsAt(this.segments[GlaucusFinLayout.HIND.segment()], getFinPosture(true, 1.0F)));
+        List<GlaucusFinLayout.FinContact> fore = GlaucusFinLayout.FORE.contactsAt(
+                this.segments[GlaucusFinLayout.FORE.segment()], getFinPosture(false, 1.0F));
+        List<GlaucusFinLayout.FinContact> hind = GlaucusFinLayout.HIND.contactsAt(
+                this.segments[GlaucusFinLayout.HIND.segment()], getFinPosture(true, 1.0F));
+        syncFinHitboxes(this.foreFinParts, fore);
+        syncFinHitboxes(this.hindFinParts, hind);
+        if (!this.level().isClientSide) {
+            foreMotion.update(fore);
+            hindMotion.update(hind);
+        }
     }
 
     private static void syncFinHitboxes(FinHitboxPair pair, List<GlaucusFinLayout.FinContact> contacts) {

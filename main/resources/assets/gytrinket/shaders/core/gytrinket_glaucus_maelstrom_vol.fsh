@@ -16,7 +16,8 @@ uniform float DetailScale;
 uniform vec3 MaelstromCenter;
 uniform vec3 CamUp;
 uniform vec3 SpinAxis;
-uniform float MaxExtent;
+uniform sampler2D VolumeLayer;
+uniform float VolumePass; // 0: direct, 1: half-resolution volume, 2: full-resolution composite
 uniform float VortexRadius;
 uniform float Time;
 uniform float ChargeProgress;
@@ -77,22 +78,16 @@ void main() {
     vec3 ro = camWorld - MaelstromCenter;
     vec3 rd = normalize(worldPos - camWorld);
 
-    // Exact ray-AABB intersection (GL_FRONT culling -> 1 fragment per ray even when camera is inside)
-    vec3 boxMin = vec3(-MaxExtent);
-    vec3 boxMax = vec3( MaxExtent);
-    vec3 safeRd = vec3(
-        abs(rd.x) < 1e-6 ? (rd.x < 0.0 ? -1e-6 : 1e-6) : rd.x,
-        abs(rd.y) < 1e-6 ? (rd.y < 0.0 ? -1e-6 : 1e-6) : rd.y,
-        abs(rd.z) < 1e-6 ? (rd.z < 0.0 ? -1e-6 : 1e-6) : rd.z
-    );
-    vec3 t0v = (boxMin - ro) / safeRd;
-    vec3 t1v = (boxMax - ro) / safeRd;
-    vec3 tMinV = min(t0v, t1v);
-    vec3 tMaxV = max(t0v, t1v);
-    float tNear = max(max(tMinV.x, tMinV.y), tMinV.z);
-    float tFar  = min(min(tMaxV.x, tMaxV.y), tMaxV.z);
-
-    float tStart = max(tNear, 0.0);
+    // The entire effect fits inside the lens sphere, itself inside the rasterized box.
+    float R = VortexRadius;
+    float b = -dot(ro, rd);
+    float roLen2 = dot(ro, ro);
+    float d2 = max(roLen2 - b * b, 0.0);
+    float lensOuterR = R * 1.48;
+    if (d2 >= lensOuterR * lensOuterR) discard;
+    float hLens = sqrt(lensOuterR * lensOuterR - d2);
+    float tStart = max(b - hLens, 0.0);
+    float tFar = b + hLens;
     if (tFar <= tStart) discard;
 
     // Exact pixel-level terrain & entity occlusion (Vanilla & Iris)
@@ -112,20 +107,7 @@ void main() {
         }
     }
 
-    float R = VortexRadius;
-    float b = -dot(ro, rd);
-    float roLen2 = dot(ro, ro);
-    float d2 = max(roLen2 - b * b, 0.0);
     float d = sqrt(d2);
-
-    // Outer black-hole gravitational lensing envelope (1.48 R) extends smoothly beyond visible vortex halo (1.24 R)
-    float lensOuterR = R * 1.48;
-    if (d >= lensOuterR) discard;
-    float hLens = sqrt(max(lensOuterR * lensOuterR - d2, 0.0));
-    float sLensStart = max(tStart, b - hLens);
-    float sLensEnd   = min(tFar,   b + hLens);
-    if (sLensEnd <= sLensStart) discard;
-
     float outerR = R * 1.24;
     bool hitVortex = d < outerR;
     float sStart = 0.0;
@@ -194,9 +176,11 @@ void main() {
     vec3 accumRgb = vec3(0.0);
     float accumA = 0.0;
 
-    if (hitVortex) {
-    int steps = int(mix(32.0, 48.0, DetailScale));
+    if (hitVortex && VolumePass < 1.5) {
+    // Hold the sampling interval roughly constant instead of paying for 48 samples
+    // even on grazing rays, inside the vortex or when clipped by a foreground surface.
     float rayLen = sEnd - sStart;
+    int steps = int(clamp(ceil(rayLen / R * mix(13.0, 18.0, DetailScale)), 8.0, 45.0));
     float dt = rayLen / float(steps);
     float dtNorm = dt / R;
 
@@ -214,7 +198,10 @@ void main() {
     float chargeRippleR1 = mix(1.06, 0.22, fract(Time * 0.56 + Seed));
     float chargeRippleR2 = mix(1.06, 0.22, fract(Time * 0.56 + Seed + 0.50));
 
-    for (int i = 0; i < 48; i++) {
+    // ro is parallel to viewZ, so the projected angle stays constant along a ray.
+    float theta = atan(dot(rd, vUp), dot(rd, vRight));
+    float rimShimmer = 0.88 + 0.16 * sin(theta * 3.0 - Time * 2.2 + Seed * TAU);
+    for (int i = 0; i < 45; i++) {
         if (i >= steps || accumA > 0.978) break;
 
         float t = sStart + (float(i) + jitter) * dt;
@@ -222,10 +209,7 @@ void main() {
         float r3d = length(p) / R;
         if (r3d >= 1.18) continue;
 
-        float vx = dot(p, vRight) / R;
-        float vy = dot(p, vUp) / R;
         float vz = dot(p, viewZ) / R;
-        float theta = atan(vy, vx);
         // Front-hemisphere (+vz) catches bright cobalt rim lighting; far-hemisphere (-vz) cools into deep indigo
         float frontShade = smoothstep(-0.78, 0.72, vz);
 
@@ -291,7 +275,6 @@ void main() {
             float innerRingEnv = smoothstep(0.32, 0.42, r3d) * smoothstep(0.68, 0.45, r3d);
             vec2 b3 = evalSpiralBlade(r3d, theta + helicalPhase * 0.40, 3.0, 2.65, spinInner, 0.13);
             // Swept serrated outer petal blades with gentle living shimmer variation
-            float rimShimmer = 0.88 + 0.16 * sin(theta * 3.0 - Time * 2.2 + Seed * TAU);
             float outerPetalEnv = smoothstep(0.62, 0.80, r3d) * outerFadeV * rimShimmer;
             float petalBody = gearProfile * outerPetalEnv;
             float petalCrest = max(gearV.y, gearV2.y * 0.70) * outerPetalEnv;
@@ -410,6 +393,18 @@ void main() {
         }
     }
 
+    }
+    if (VolumePass == 1.0) {
+        fragColor = vec4(accumRgb, accumA);
+        return;
+    }
+    if (hitVortex) {
+    if (VolumePass == 2.0) {
+        vec4 volume = texture(VolumeLayer, screenUv);
+        accumRgb = volume.rgb;
+        accumA = volume.a;
+    }
+
     // ===== 2) Analytical Crisp Double Concentric Royal-Cobalt Containment Rim Around Singularity Eye =====
     float rRing1Out = R * 0.232 * pulse;
     float rRing1In  = R * 0.206 * pulse;
@@ -479,13 +474,13 @@ void main() {
 
             // Restrained gravitational deflection (~1/r^2 smoothed at core) + subtle frame-dragging swirl
             float ripple = 1.0 + 0.05 * sin(u * 12.0 - Time * 4.0 + Seed * TAU);
-            float radialBend = clamp((0.085 / (u * u + 0.22)) * lensPower * ripple, 0.0, 0.20);
-            float swirlBend = clamp((0.038 / (u + 0.32)) * lensPower * spinSense, -0.09, 0.09);
+            float radialBend = clamp((0.0595 / (u * u + 0.22)) * lensPower * ripple, 0.0, 0.14);
+            float swirlBend = clamp((0.0266 / (u + 0.32)) * lensPower * spinSense, -0.063, 0.063);
 
             float sampleDist = hasSceneDepth ? max(tScene, b + R * 0.5) : max(b + R * 2.5, 48.0);
             vec3 rdG = normalize(rd - radialOut * radialBend + dragTan * swirlBend);
-            vec3 rdR = normalize(rd - radialOut * (radialBend * 0.96) + dragTan * (swirlBend * 0.97));
-            vec3 rdB = normalize(rd - radialOut * (radialBend * 1.04) + dragTan * (swirlBend * 1.03));
+            vec3 rdR = normalize(rd - radialOut * (radialBend * 0.972) + dragTan * (swirlBend * 0.979));
+            vec3 rdB = normalize(rd - radialOut * (radialBend * 1.028) + dragTan * (swirlBend * 1.021));
 
             vec4 clipG = ViewProjMat * vec4(camWorld + rdG * sampleDist, 1.0);
             vec4 clipR = ViewProjMat * vec4(camWorld + rdR * sampleDist, 1.0);
@@ -515,8 +510,8 @@ void main() {
 
                 // Subtle gravitational darkening & cool photon-ring tint
                 float photonRing = smoothstep(0.18, 0.36, u) * smoothstep(0.72, 0.38, u) * lensPower;
-                float gravDim = 1.0 - smoothstep(0.55, 0.16, u) * 0.20 * lensPower;
-                lensedBg = warped * gravDim + vec3(0.08, 0.15, 0.38) * (photonRing * 0.16);
+                float gravDim = 1.0 - smoothstep(0.55, 0.16, u) * 0.14 * lensPower;
+                lensedBg = warped * gravDim + vec3(0.08, 0.15, 0.38) * (photonRing * 0.112);
                 lensBlend = clamp(smoothstep(0.003, 0.22, lensPower), 0.0, 1.0);
             }
         }

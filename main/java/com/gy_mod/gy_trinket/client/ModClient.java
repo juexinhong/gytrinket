@@ -74,6 +74,9 @@ public class ModClient {
         });
 
         MinecraftForge.EVENT_BUS.addListener(GlaucusBossBarHudEvent::onCustomizeBossBar);
+        MinecraftForge.EVENT_BUS.addListener(GlaucusBossBarHudEvent::onRenderGuiPost);
+        MinecraftForge.EVENT_BUS.addListener(GlaucusBeaconRenderer::onRenderLevelStage);
+        MinecraftForge.EVENT_BUS.addListener(GlaucusBeaconRenderer::onLevelUnload);
         MinecraftForge.EVENT_BUS.addListener(LightningRenderManager::onRenderLevelLast);
         MinecraftForge.EVENT_BUS.addListener(WorldEffectRender::onRenderStage);
         // 孤岛天空补画必须在 AFTER_LEVEL 的护盾粒子/能量波/闪电之前（HIGHEST），
@@ -98,6 +101,44 @@ public class ModClient {
      */
     @SubscribeEvent
     public static void onRegisterShaders(RegisterShadersEvent event) throws java.io.IOException {
+        if (com.gy_mod.gy_trinket.core.entity.boss.glaucus.GlaucusVfxVolumetricRenderer.ENABLE_BOSS_AURA_VOLUMETRIC) {
+            event.registerShader(
+                new ShaderInstance(
+                    event.getResourceProvider(),
+                    new ResourceLocation(com.gy_mod.gy_trinket.gytrinket.MODID, "gytrinket_glaucus_aura_vol"),
+                    DefaultVertexFormat.POSITION_TEX
+                ),
+                ModShaders::setGlaucusAuraVolShader
+            );
+        }
+
+        event.registerShader(
+            new ShaderInstance(
+                event.getResourceProvider(),
+                new ResourceLocation(com.gy_mod.gy_trinket.gytrinket.MODID, "gytrinket_beacon_beam"),
+                DefaultVertexFormat.POSITION_TEX_COLOR
+            ),
+            ModShaders::setGlaucusBeaconBeamShader
+        );
+
+        event.registerShader(
+            new ShaderInstance(
+                event.getResourceProvider(),
+                new ResourceLocation(com.gy_mod.gy_trinket.gytrinket.MODID, "gytrinket_glaucus_metallic"),
+                DefaultVertexFormat.NEW_ENTITY
+            ),
+            ModShaders::setGlaucusMetallicShader
+        );
+
+        event.registerShader(
+            new ShaderInstance(
+                event.getResourceProvider(),
+                new ResourceLocation(com.gy_mod.gy_trinket.gytrinket.MODID, "gytrinket_glaucus_emissive"),
+                DefaultVertexFormat.NEW_ENTITY
+            ),
+            ModShaders::setGlaucusEmissiveShader
+        );
+
         event.registerShader(
             new ShaderInstance(
                 event.getResourceProvider(),

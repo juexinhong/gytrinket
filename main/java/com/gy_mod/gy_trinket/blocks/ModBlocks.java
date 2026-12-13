@@ -25,6 +25,7 @@ public class ModBlocks {
     public static final RegistryObject<Block> GLAUCUS_SUMMON_BEACON = BLOCKS.register("glaucus_summon_beacon",
             () -> new GlaucusSummonBeaconBlock(BlockBehaviour.Properties.of()
                     .strength(50.0f, 1200.0f)
+                    .noOcclusion()
                     .requiresCorrectToolForDrops()
                     .lightLevel(state -> state.getValue(GlaucusSummonBeaconBlock.ACTIVE) ? 15 : 10)));
 

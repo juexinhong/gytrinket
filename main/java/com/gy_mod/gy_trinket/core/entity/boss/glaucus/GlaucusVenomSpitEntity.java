@@ -2,6 +2,7 @@ package com.gy_mod.gy_trinket.core.entity.boss.glaucus;
 
 import com.gy_mod.gy_trinket.core.damage.ModDamageTypes;
 import com.gy_mod.gy_trinket.core.entity.construct.drone.ModEntities;
+import com.gy_mod.gy_trinket.core.projectile.MultipartHitScan;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.syncher.EntityDataAccessor;
 import net.minecraft.network.syncher.EntityDataSerializers;
@@ -32,11 +33,12 @@ public class GlaucusVenomSpitEntity extends GlaucusEffectEntity {
     private static final EntityDataAccessor<Float> DATA_SCALE =
             SynchedEntityData.defineId(GlaucusVenomSpitEntity.class, EntityDataSerializers.FLOAT);
 
-    public static final float SPIT_MIN_SCALE = 0.80F;
-    public static final float SPIT_MAX_SCALE = 1.75F;
+    public static final float SPIT_SIZE_MULTIPLIER = 1.30F;
+    public static final float SPIT_MIN_SCALE = 0.80F * SPIT_SIZE_MULTIPLIER;
+    public static final float SPIT_MAX_SCALE = 1.75F * SPIT_SIZE_MULTIPLIER;
     public static final int SPIT_FADE_DELAY_TICKS = 7;            // 原版 alarm[2]=20 帧 ≈ 6.67 ticks
-    public static final float SPIT_SCALE_DECAY_PER_TICK = 0.0225F; // 原版 0.0075/帧 * 3 帧
-    public static final float SPIT_MIN_ALIVE_SCALE = 0.015F;      // 原版 0.0125 消散阈值
+    public static final float SPIT_SCALE_DECAY_PER_TICK = 0.0225F * SPIT_SIZE_MULTIPLIER; // 随体型同比缩放以保持原存活时长
+    public static final float SPIT_MIN_ALIVE_SCALE = 0.015F * SPIT_SIZE_MULTIPLIER;       // 随体型同比缩放的消散阈值
     public static final int SPIT_DAMAGE_RAMP_TICKS = 20;          // 原版 damageRampingTime=60 帧 = 20 ticks
     private static final int SPIT_AOE_INTERVAL_TICKS = 2;         // 10 Hz 高频静默伤害
     private static final float SPIT_DAMAGE_MULTIPLIER = 2.70F;
@@ -91,7 +93,7 @@ public class GlaucusVenomSpitEntity extends GlaucusEffectEntity {
     }
 
     public void setVisualScale(float scale) {
-        this.entityData.set(DATA_SCALE, Mth.clamp(scale, 0.01F, 2.5F));
+        this.entityData.set(DATA_SCALE, Mth.clamp(scale, 0.01F, 3.0F));
     }
 
     public float getRenderScale(float partialTick) {
@@ -161,17 +163,24 @@ public class GlaucusVenomSpitEntity extends GlaucusEffectEntity {
         );
         Entity owner = this.getOwner();
         LivingEntity livingOwner = owner instanceof LivingEntity l ? l : null;
-        List<LivingEntity> victims = this.level().getEntitiesOfClass(LivingEntity.class, box,
-                e -> GlaucusBossEntity.isValidCombatTarget(e, owner));
-        if (victims.isEmpty()) {
+        List<MultipartHitScan.Hit> hits = MultipartHitScan.collectInRegion(
+                this.level(),
+                box,
+                this.position(),
+                e -> GlaucusBossEntity.isValidCombatTarget(e, owner),
+                box::intersects,
+                true);
+        if (hits.isEmpty()) {
             return;
         }
         float ramp = Mth.clamp(this.tickCount / (float) SPIT_DAMAGE_RAMP_TICKS, 0.12F, 1.0F);
-        float scaleFactor = Mth.clamp(0.55F + 0.45F * scale, 0.45F, 1.40F);
+        float scaleFactor = Mth.clamp(0.55F + 0.45F * (scale / SPIT_SIZE_MULTIPLIER), 0.45F, 1.40F);
         float tickDamage = Math.max(0.15F, this.baseDamage * ramp * scaleFactor) * SPIT_DAMAGE_MULTIPLIER;
         DamageSource source = ModDamageTypes.getGlaucusAoeDamageSource(this.level(), this, livingOwner);
-        for (LivingEntity victim : victims) {
-            victim.hurt(source, tickDamage);
+        for (MultipartHitScan.Hit hit : hits) {
+            if (hit.target().isAlive()) {
+                hit.hitbox().hurt(source, tickDamage);
+            }
         }
     }
 

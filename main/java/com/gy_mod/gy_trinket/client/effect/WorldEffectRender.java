@@ -52,6 +52,7 @@ public final class WorldEffectRender {
         long time = mc.level.getGameTime();
         boolean energy = EnergyWaveVisualManager.hasWaves(time);
         boolean reflect = ReflectShieldVisualManager.hasWaves(time);
+        GlaucusVfxVolumetricRenderer.registerProjectileTrails(mc);
         boolean trails = DroneBulletTrailManager.advance(event.getPartialTick());
         long now = System.nanoTime();
         boolean beam = DroneBeamVisualManager.hasBeams(time);

@@ -1,0 +1,30 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "pattern": [
+    "~M~",
+    "LTL",
+    "~B~"
+  ],
+  "key": {
+    "M": {
+      "item": "gytrinket:movement_frame"
+    },
+    "L": {
+      "item": "minecraft:white_wool"
+    },
+    "T": {
+      "item": "gytrinket:thruster"
+    },
+    "B": {
+      "item": "minecraft:blue_wool"
+    },
+    "~": {
+      "item": "minecraft:string"
+    }
+  },
+  "result": {
+    "id": "gytrinket:thrust_boost_module",
+    "count": 1
+  }
+}

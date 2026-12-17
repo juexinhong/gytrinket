@@ -1,0 +1,20 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "pattern": [
+    " L ",
+    " A "
+  ],
+  "key": {
+    "L": {
+      "item": "minecraft:lapis_block"
+    },
+    "A": {
+      "item": "minecraft:clock"
+    }
+  },
+  "result": {
+    "id": "gytrinket:clock",
+    "count": 1
+  }
+}

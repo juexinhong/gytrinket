@@ -34,5 +34,70 @@
       { "name": "gytrinket:construct/construct_death_2", "volume": 0.65 },
       { "name": "gytrinket:construct/construct_death_3", "volume": 0.65 }
     ]
+  },
+  "glaucus_summon": {
+    "subtitle": "subtitles.gytrinket.glaucus_summon",
+    "sounds": [
+      { "name": "gytrinket:glaucus/summon", "attenuation_distance": 64 }
+    ]
+  },
+  "glaucus_arrival": {
+    "subtitle": "subtitles.gytrinket.glaucus_arrival",
+    "sounds": [
+      { "name": "gytrinket:glaucus/arrival", "attenuation_distance": 96 }
+    ]
+  },
+  "glaucus_maelstrom_charge": {
+    "subtitle": "subtitles.gytrinket.glaucus_maelstrom_charge",
+    "sounds": [
+      { "name": "gytrinket:glaucus/maelstrom_charge", "attenuation_distance": 72 }
+    ]
+  },
+  "glaucus_maelstrom_loop": {
+    "subtitle": "subtitles.gytrinket.glaucus_maelstrom_loop",
+    "sounds": [
+      { "name": "gytrinket:glaucus/maelstrom_loop", "attenuation_distance": 48 }
+    ]
+  },
+  "glaucus_venom_spit": {
+    "subtitle": "subtitles.gytrinket.glaucus_venom_spit",
+    "sounds": [
+      { "name": "gytrinket:glaucus/venom_spit_1", "attenuation_distance": 64 },
+      { "name": "gytrinket:glaucus/venom_spit_2", "attenuation_distance": 64 }
+    ]
+  },
+  "glaucus_impact": {
+    "subtitle": "subtitles.gytrinket.glaucus_impact",
+    "sounds": [
+      { "name": "gytrinket:glaucus/impact_1", "attenuation_distance": 32 },
+      { "name": "gytrinket:glaucus/impact_2", "attenuation_distance": 32 }
+    ]
+  },
+  "glaucus_hurt": {
+    "subtitle": "subtitles.gytrinket.glaucus_hurt",
+    "sounds": [
+      { "name": "gytrinket:glaucus/hurt_1", "attenuation_distance": 40 },
+      { "name": "gytrinket:glaucus/hurt_2", "attenuation_distance": 40 }
+    ]
+  },
+  "glaucus_death": {
+    "subtitle": "subtitles.gytrinket.glaucus_death",
+    "sounds": [
+      { "name": "gytrinket:glaucus/death", "attenuation_distance": 96 }
+    ]
+  },
+  "glaucus_shatter": {
+    "subtitle": "subtitles.gytrinket.glaucus_shatter",
+    "sounds": [
+      { "name": "gytrinket:glaucus/shatter_1", "attenuation_distance": 56, "preload": true },
+      { "name": "gytrinket:glaucus/shatter_2", "attenuation_distance": 56, "preload": true },
+      { "name": "gytrinket:glaucus/shatter_3", "attenuation_distance": 56, "preload": true }
+    ]
+  },
+  "glaucus_collapse": {
+    "subtitle": "subtitles.gytrinket.glaucus_collapse",
+    "sounds": [
+      { "name": "gytrinket:glaucus/collapse", "attenuation_distance": 96 }
+    ]
   }
 }

@@ -28,4 +28,22 @@ public class ModSounds {
 
     public static final DeferredHolder<SoundEvent, SoundEvent> CONSTRUCT_DEATH = SOUND_EVENTS.register("construct_death",
             () -> SoundEvent.createVariableRangeEvent(ResourceLocation.fromNamespaceAndPath(gytrinket.MODID, "construct_death")));
+
+    public static final DeferredHolder<SoundEvent, SoundEvent> GLAUCUS_SUMMON = glaucus("summon", 64);
+    public static final DeferredHolder<SoundEvent, SoundEvent> GLAUCUS_ARRIVAL = glaucus("arrival", 96);
+    public static final DeferredHolder<SoundEvent, SoundEvent> GLAUCUS_MAELSTROM_CHARGE = glaucus("maelstrom_charge", 72);
+    public static final DeferredHolder<SoundEvent, SoundEvent> GLAUCUS_MAELSTROM_LOOP = glaucus("maelstrom_loop", 48);
+    public static final DeferredHolder<SoundEvent, SoundEvent> GLAUCUS_VENOM_SPIT = glaucus("venom_spit", 64);
+    public static final DeferredHolder<SoundEvent, SoundEvent> GLAUCUS_IMPACT = glaucus("impact", 32);
+    public static final DeferredHolder<SoundEvent, SoundEvent> GLAUCUS_HURT = glaucus("hurt", 40);
+    public static final DeferredHolder<SoundEvent, SoundEvent> GLAUCUS_DEATH = glaucus("death", 96);
+    public static final DeferredHolder<SoundEvent, SoundEvent> GLAUCUS_SHATTER = glaucus("shatter", 56);
+    public static final DeferredHolder<SoundEvent, SoundEvent> GLAUCUS_COLLAPSE = glaucus("collapse", 96);
+
+    // 服务端广播半径与 sounds.json 的客户端衰减距离一致，远距离提示无需提高近处音量。
+    private static DeferredHolder<SoundEvent, SoundEvent> glaucus(String name, int range) {
+        String id = "glaucus_" + name;
+        return SOUND_EVENTS.register(id, () -> SoundEvent.createFixedRangeEvent(
+                ResourceLocation.fromNamespaceAndPath(gytrinket.MODID, id), range));
+    }
 }

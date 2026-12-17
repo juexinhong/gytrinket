@@ -1,0 +1,33 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "pattern": [
+    "ATA",
+    "ECE",
+    "IRI"
+  ],
+  "key": {
+    "A": {
+      "item": "minecraft:amethyst_block"
+    },
+    "T": {
+      "item": "minecraft:redstone_block"
+    },
+    "E": {
+      "item": "minecraft:end_crystal"
+    },
+    "C": {
+      "item": "gytrinket:turret_part"
+    },
+    "I": {
+      "item": "minecraft:gold_block"
+    },
+    "R": {
+      "item": "minecraft:diamond"
+    }
+  },
+  "result": {
+    "id": "gytrinket:turret_counter_artillery_part",
+    "count": 1
+  }
+}

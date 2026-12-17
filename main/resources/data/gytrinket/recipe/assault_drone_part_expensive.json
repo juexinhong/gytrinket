@@ -1,0 +1,23 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "pattern": [
+    "$%$",
+    "%#%"
+  ],
+  "key": {
+    "#": {
+      "item": "gytrinket:drone_part"
+    },
+    "$": {
+      "item": "minecraft:diamond"
+    },
+    "%": {
+      "item": "minecraft:glowstone"
+    }
+  },
+  "result": {
+    "id": "gytrinket:assault_drone_part",
+    "count": 1
+  }
+}

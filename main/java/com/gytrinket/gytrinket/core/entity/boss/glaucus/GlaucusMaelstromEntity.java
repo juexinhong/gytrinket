@@ -9,7 +9,6 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.syncher.EntityDataAccessor;
 import net.minecraft.network.syncher.EntityDataSerializers;
 import net.minecraft.network.syncher.SynchedEntityData;
-import net.minecraft.sounds.SoundEvents;
 import net.minecraft.util.Mth;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.Entity;
@@ -64,9 +63,9 @@ public class GlaucusMaelstromEntity extends GlaucusEffectEntity {
     private static final double HOMING_YAW_TURN_DEG = 4.0D;
     private static final double HOMING_PITCH_TURN_DEG = 3.0D;
 
-    /** 高频静默伤害间隔（2 tick = 10 Hz）与满尺寸单跳伤害。 */
+    /** 高频静默伤害间隔（2 tick = 10 Hz）与满尺寸单跳伤害（较原基准降低 30%）。 */
     private static final int SILENT_AOE_INTERVAL_TICKS = 2;
-    private static final float BASE_TICK_DAMAGE = 1.80F;
+    public static final float BASE_TICK_DAMAGE = 1.80F * 0.70F;
     private static final String MELT_THROUGH_VULNERABILITY = "glaucus_melt_through";
     private static final float MELT_THROUGH_VULNERABILITY_PER_HIT = 0.01F;
     private static final int MELT_THROUGH_DURATION_TICKS = 20;
@@ -189,7 +188,6 @@ public class GlaucusMaelstromEntity extends GlaucusEffectEntity {
         this.setDeltaMovement(GlaucusKinematics.computeMaelstromLaunchVelocity(forward, inheritedSpeed));
         setReleased(true);
         this.hasImpulse = true;
-        this.playSound(SoundEvents.TRIDENT_THUNDER.value(), 1.25F, 1.35F);
     }
 
     void onOwnerDeath() {
@@ -284,10 +282,6 @@ public class GlaucusMaelstromEntity extends GlaucusEffectEntity {
 
         applyVortexField(radius, this.normalizedScale);
 
-        if (this.tickCount % 25 == 0) {
-            this.playSound(SoundEvents.BEACON_AMBIENT, 0.75F, 0.95F + chargeProgress * 0.55F);
-        }
-
         if (this.chargeRemainingTicks <= 0) {
             releaseFromOwner();
         }
@@ -338,10 +332,6 @@ public class GlaucusMaelstromEntity extends GlaucusEffectEntity {
 
         // 3. 持续牵引 + 10 Hz 高频静默伤害
         applyVortexField(radius, this.normalizedScale);
-
-        if (this.tickCount % 30 == 0 && this.normalizedScale > 0.15F) {
-            this.playSound(SoundEvents.BEACON_AMBIENT, 0.55F * this.normalizedScale, 1.1F + this.normalizedScale * 0.35F);
-        }
     }
 
     private void applyVortexField(float radius, float scale) {
@@ -374,6 +364,11 @@ public class GlaucusMaelstromEntity extends GlaucusEffectEntity {
             return;
         }
 
+        float damageScale = owner instanceof GlaucusBossEntity boss ? boss.getDamageOutputMultiplier() : 1.0F;
+        if (damageScale <= 0.0F) {
+            return;
+        }
+
         double damageRadius = radius + 0.35D;
         AABB damageBox = new AABB(center, center).inflate(damageRadius);
         List<MultipartHitScan.Hit> hits = MultipartHitScan.collectAllHitboxesInRegion(
@@ -386,7 +381,7 @@ public class GlaucusMaelstromEntity extends GlaucusEffectEntity {
             return;
         }
 
-        float tickDamage = BASE_TICK_DAMAGE * (0.35F + 0.65F * scale);
+        float tickDamage = BASE_TICK_DAMAGE * (0.35F + 0.65F * scale) * damageScale;
         DamageSource aoeSource = ModDamageTypes.getGlaucusAoeDamageSource(this.level(), this, livingOwner);
         for (MultipartHitScan.Hit hit : hits) {
             if (hit.target().isAlive()) {

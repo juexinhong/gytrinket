@@ -49,9 +49,15 @@ import java.util.Set;
 public class Config {
     private static final ModConfigSpec.Builder BUILDER = new ModConfigSpec.Builder();
 
+    // ===== 首次运行配置 (first_run) =====
+    /** 首次运行游玩模式选择：true 时 H 键面板限制为游玩模式选择界面，选择后自动应用对应配置并关闭本项 */
+    public static final ModConfigSpec.BooleanValue FIRST_RUN_ENABLED;
+
     // ===== 合成禁用 (crafting_disable) =====
     /** 合成禁用模式：0=不禁用，1=禁用本模组命名空间下注册了实际效果的物品合成，2=禁用所有注册了实际效果的物品合成 */
     public static final ModConfigSpec.IntValue DISABLE_CRAFTING_MODE;
+    /** 昂贵配方：启用后使用独立的昂贵版本配方替换本模组物品普通配方 */
+    public static final ModConfigSpec.BooleanValue EXPENSIVE_RECIPES_ENABLED;
 
     /** 整合包可选规则：护盾只能在唯一的 Curios shield 槽生效。 */
     public static final ModConfigSpec.BooleanValue CURIOS_SHIELD_SLOT_ONLY;
@@ -178,19 +184,16 @@ public class Config {
 
     // ===== 24. 最后指令 (near_death_explosion) =====
 
-    public static final ModConfigSpec.IntValue NEAR_DEATH_EXPLOSION_INVINCIBLE_DURATION;
+    public static final ModConfigSpec.IntValue NEAR_DEATH_EXPLOSION_TIMEOUT_TICKS;
     public static final ModConfigSpec.DoubleValue NEAR_DEATH_EXPLOSION_COEFFICIENT;
     public static final ModConfigSpec.DoubleValue NEAR_DEATH_EXPLOSION_RADIUS;
     public static final ModConfigSpec.DoubleValue NEAR_DEATH_EXPLOSION_SEARCH_RADIUS;
-    public static final ModConfigSpec.DoubleValue NEAR_DEATH_EXPLOSION_INITIAL_SPEED;
-    public static final ModConfigSpec.DoubleValue NEAR_DEATH_EXPLOSION_SPEED_ACCELERATION;
-    public static final ModConfigSpec.DoubleValue NEAR_DEATH_EXPLOSION_TURN_SPEED_BASE;
-    public static final ModConfigSpec.DoubleValue NEAR_DEATH_EXPLOSION_TURN_SPEED_GROWTH_PER_SECOND;
+    public static final ModConfigSpec.DoubleValue NEAR_DEATH_EXPLOSION_BASE_ROT_SPEED;
 
     // ===== 24.5 自毁装置 (self_destruct) =====
 
     public static final ModConfigSpec.DoubleValue SELF_DESTRUCT_DAMAGE_PER_MAX_HEALTH;
-    public static final ModConfigSpec.DoubleValue SELF_DESTRUCT_RADIUS_PER_MAX_HEALTH;
+    public static final ModConfigSpec.DoubleValue SELF_DESTRUCT_RADIUS_SCALE;
 
     // ===== 24.5.2 次级攻击伤害合并 (secondary_damage_merge) =====
 
@@ -257,16 +260,37 @@ public class Config {
     public static final ModConfigSpec.DoubleValue NATURAL_RECOVERY_ATTACK_COOLDOWN_PENALTY;
     public static final ModConfigSpec.IntValue HOSTILE_TARGET_MARK_DURATION;
 
+    // ===== 蓝龙 Boss 配置 =====
+    public static final ModConfigSpec.DoubleValue GLAUCUS_MAX_HEALTH;
+    public static final ModConfigSpec.DoubleValue GLAUCUS_ATTACK_DAMAGE;
+
     public static final ModConfigSpec SPEC;
 
     private static boolean initialized = false;
 
     static {
+        // ===== 首次运行配置 (first_run) =====
+        BUILDER.comment("首次运行游玩模式选择").push("first_run");
+        FIRST_RUN_ENABLED = BUILDER.comment(
+            "是否为首次运行（需要玩家选择游玩模式）",
+            "启用时：进入游戏后按 H 打开的面板只显示游玩模式选择，不显示常规面板功能",
+            "玩家做出选择后会自动应用对应配置，并将本项写为 false",
+            "若配置启用了代币机制（random_build.tokenEnabled = true），则无视本项，不询问游玩模式",
+            "默认 true"
+        ).define("enabled", true);
+        BUILDER.pop();
+
         // ===== 合成禁用 (crafting_disable) =====
         BUILDER.comment("合成禁用模式：0=不禁用合成，1=禁用本模组命名空间下注册了本模组实际效果（属性或特殊机制）的物品的合成，2=禁用所有注册了本模组实际效果的物品的合成")
             .push("crafting_disable");
         DISABLE_CRAFTING_MODE = BUILDER.comment("0=不禁用，1=仅本模组物品，2=全部注册物品")
             .defineInRange("disableCraftingMode", 1, 0, 2);
+        EXPENSIVE_RECIPES_ENABLED = BUILDER.comment(
+            "是否启用昂贵配方版本（物品合成模式（重度）/ 构建池与物品合成模式使用）",
+            "启用后，本模组物品合成使用独立的昂贵版本配方替换普通配方（更昂贵的材料与配方）",
+            "修改后需 /reload 生效（首次运行选择模式时会自动应用）",
+            "默认 false"
+        ).define("expensiveRecipes", false);
         BUILDER.pop();
 
         // ===== 33.5 随机构建系统 =====
@@ -565,16 +589,17 @@ public class Config {
         // ===== 24. 最后指令 =====
         BUILDER.comment("濒死自爆系统配置").push("near_death_explosion");
 
-        NEAR_DEATH_EXPLOSION_INVINCIBLE_DURATION = BUILDER.comment(
-            "最后指令无敌持续时间（tick）",
-            "触发濒死自爆后的无敌持续时间（也是自爆飞行时间）",
-            "默认100tick（5秒）"
-        ).defineInRange("nearDeathExplosionInvincibleDuration", 100, 20, 6000);
+        NEAR_DEATH_EXPLOSION_TIMEOUT_TICKS = BUILDER.comment(
+            "最后指令持续/超时时间（tick）",
+            "计入 kamikaze 状态后的追踪飞行时间，归零时强制触发最终指令爆炸",
+            "默认80tick（4秒，对应原版 240 帧）"
+        ).defineInRange("nearDeathExplosionTimeoutTicks", 80, 20, 6000);
 
         NEAR_DEATH_EXPLOSION_COEFFICIENT = BUILDER.comment(
             "最后指令爆炸系数",
-            "爆炸伤害 = 无人机最大生命值 × 当前速度 × 爆炸系数"
-        ).defineInRange("nearDeathExplosionCoefficient", 2.0, 0.1, 100.0);
+            "爆炸伤害 = 最大生命值 × 当前速度 × 爆炸系数",
+            "按原版公式 0.7 × (生命1/5缩放) ÷ (伤害1/100缩放) ÷ (0.06 格/tick = 1 原版速度单位) 折算，默认约0.5833"
+        ).defineInRange("nearDeathExplosionCoefficient", 0.5833333333333334, 0.001, 100.0);
 
         NEAR_DEATH_EXPLOSION_RADIUS = BUILDER.comment(
             "最后指令爆炸半径（格）"
@@ -584,24 +609,11 @@ public class Config {
             "最后指令搜索危险物半径（格）"
         ).defineInRange("nearDeathExplosionSearchRadius", 50.0, 5.0, 100.0);
 
-        NEAR_DEATH_EXPLOSION_INITIAL_SPEED = BUILDER.comment(
-            "最后指令初始速度（格/tick）"
-        ).defineInRange("nearDeathExplosionInitialSpeed", 0.15, 0.01, 2.0);
-
-        NEAR_DEATH_EXPLOSION_SPEED_ACCELERATION = BUILDER.comment(
-            "最后指令速度加速度（格/tick²）",
-            "每tick增加的速度"
-        ).defineInRange("nearDeathExplosionSpeedAcceleration", 0.05, 0.001, 1.0);
-
-        NEAR_DEATH_EXPLOSION_TURN_SPEED_BASE = BUILDER.comment(
-            "最后指令基础转向速度（度/tick）"
-        ).defineInRange("nearDeathExplosionTurnSpeedBase", 20.0, 1.0, 90.0);
-
-        NEAR_DEATH_EXPLOSION_TURN_SPEED_GROWTH_PER_SECOND = BUILDER.comment(
-            "最后指令转向速度每秒提升比例",
-            "实际转向速度 = 基础转向速度 × (1 + 每秒提升比例 × 已过去秒数)",
-            "默认0.1（每秒提升10%）"
-        ).defineInRange("nearDeathExplosionTurnSpeedGrowthPerSecond", 0.1, 0.0, 2.0);
+        NEAR_DEATH_EXPLOSION_BASE_ROT_SPEED = BUILDER.comment(
+            "最后指令基础旋转速度（原版 rotSpeed 初始值）",
+            "使用原版单位：转向每帧按 angleDifference × rotSpeed/128 比例收敛，并受构造体转向速度倍率影响",
+            "原版基础无人机约为 5（与 moveSpeed 同量级），默认5.0"
+        ).defineInRange("nearDeathExplosionBaseRotSpeed", 5.0, 0.1, 100.0);
 
         BUILDER.pop();
 
@@ -610,13 +622,16 @@ public class Config {
 
         SELF_DESTRUCT_DAMAGE_PER_MAX_HEALTH = BUILDER.comment(
             "自毁装置每点最大生命值增加的爆炸伤害",
-            "默认1.0"
-        ).defineInRange("selfDestructDamagePerMaxHealth", 1.0, 0.0, 100.0);
+            "原版每点机体值 +3 伤害，按生命 1/5、伤害 1/100 折算为每点最大生命值 +0.15",
+            "默认0.15"
+        ).defineInRange("selfDestructDamagePerMaxHealth", 0.15, 0.0, 100.0);
 
-        SELF_DESTRUCT_RADIUS_PER_MAX_HEALTH = BUILDER.comment(
-            "自毁装置每点最大生命值增加的爆炸半径（格）",
-            "默认0.3"
-        ).defineInRange("selfDestructRadiusPerMaxHealth", 0.3, 0.0, 10.0);
+        SELF_DESTRUCT_RADIUS_SCALE = BUILDER.comment(
+            "自毁装置半径开方项系数",
+            "半径（格）= 基础半径 + sqrt(最大生命值 × 本系数) × 爆炸半径乘区",
+            "原版 sqrt(hull × 0.004)，按 hull = 最大生命值 × 5 折算为 sqrt(最大生命值 × 0.02)",
+            "默认0.02"
+        ).defineInRange("selfDestructRadiusScale", 0.02, 0.0, 10.0);
 
         BUILDER.pop();
 
@@ -735,9 +750,11 @@ public class Config {
         BUILDER.comment("快速装备配置").push("quick_equip");
 
         QUICK_EQUIP_UPGRADE_POINTS_COST = BUILDER.comment(
-            "快速装备每次消耗的升级点数量",
-            "每次触发快速装备时消耗的升级点数量",
-            "默认1"
+            "快速装备升级点消耗",
+            "0 = 免费快速装备",
+            "大于 0 时，每次快速装备消耗的升级点数量直接跟随随机构建池单次兑换消耗",
+            "（基础 1 点 × random_build.upgradePointsMultiplier，默认 8 点）",
+            "默认 1"
         ).defineInRange("upgradePointsCost", 1, 0, 100);
 
         BUILDER.pop();
@@ -843,6 +860,26 @@ public class Config {
             "受到玩家伤害源伤害的实体会被标记为威胁，斩杀伤害除外",
             "20 tick = 1秒，默认6000 tick = 5分钟"
         ).defineInRange("markDuration", PlayerTargetMarks.DEFAULT_DURATION_TICKS, 1, 10000);
+
+        BUILDER.pop();
+
+        // ===== 蓝龙 Boss 配置 =====
+        BUILDER.comment("蓝龙 Boss 配置").push("glaucus");
+
+        GLAUCUS_MAX_HEALTH = BUILDER.comment(
+            "蓝龙最大生命值",
+            "默认 600",
+            "修改时按当前生命比例同步现有蓝龙的生命值，不会因改配置直接回满/暴毙",
+            "范围：1.0 ~ 100000.0"
+        ).defineInRange("maxHealth", 600.0, 1.0, 100000.0);
+
+        GLAUCUS_ATTACK_DAMAGE = BUILDER.comment(
+            "蓝龙基础近战伤害，同时作为全部伤害的水平缩放基准",
+            "默认 30；蓝龙全部伤害 = 原伤害 × (当前近战伤害 / 30)",
+            "力量/虚弱等外部修饰符仍会叠加在基础近战伤害上",
+            "设为 0 时蓝龙无法造成伤害",
+            "范围：0.0 ~ 100000.0"
+        ).defineInRange("attackDamage", 30.0, 0.0, 100000.0);
 
         BUILDER.pop();
 
@@ -1317,7 +1354,7 @@ public class Config {
      */
     public static Object getValue(String name) {
         return switch (name) {
-            case "nearDeathExplosionInvincibleDuration" -> NEAR_DEATH_EXPLOSION_INVINCIBLE_DURATION.get();
+            case "nearDeathExplosionTimeoutTicks" -> NEAR_DEATH_EXPLOSION_TIMEOUT_TICKS.get();
             case "nearDeathExplosionCoefficient" -> NEAR_DEATH_EXPLOSION_COEFFICIENT.get();
             case "nearDeathExplosionRadius" -> NEAR_DEATH_EXPLOSION_RADIUS.get();
             case "coatingReductionPerLayer" -> getCoatingReductionPerLayer();
@@ -1329,6 +1366,8 @@ public class Config {
             case "commanderAppointDelay" -> COMMANDER_APPOINT_DELAY.get();
             case "wingmanShockwaveDamageMultiplier" -> getWingmanShockwaveDamageMultiplier();
             case "wingmanShockwaveSplashLengthMultiplier" -> getWingmanShockwaveSplashLengthMultiplier();
+            case "glaucusMaxHealth" -> GLAUCUS_MAX_HEALTH.get();
+            case "glaucusAttackDamage" -> GLAUCUS_ATTACK_DAMAGE.get();
             default -> 0;
         };
     }
@@ -1651,6 +1690,16 @@ public class Config {
         return QUICK_EQUIP_UPGRADE_POINTS_COST.get();
     }
 
+    /** 是否需要首次运行游玩模式选择（启用代币机制时无视首次运行配置） */
+    public static boolean isFirstRunEnabled() {
+        return FIRST_RUN_ENABLED.get();
+    }
+
+    /** 是否启用昂贵配方版本 */
+    public static boolean areExpensiveRecipesEnabled() {
+        return EXPENSIVE_RECIPES_ENABLED.get();
+    }
+
     public static boolean isRandomBuildEnabled() {
         return RANDOM_BUILD_ENABLED.get();
     }
@@ -1681,6 +1730,16 @@ public class Config {
 
     public static boolean isHardcoreModeEnabled() {
         return HARDCORE_MODE_ENABLED.get();
+    }
+
+    // ===== 蓝龙 Boss 配置方法 =====
+
+    public static double getGlaucusMaxHealth() {
+        return GLAUCUS_MAX_HEALTH.get();
+    }
+
+    public static double getGlaucusAttackDamage() {
+        return GLAUCUS_ATTACK_DAMAGE.get();
     }
 
     public static String getShieldHitSound() {

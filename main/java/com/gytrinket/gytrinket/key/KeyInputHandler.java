@@ -1,6 +1,7 @@
 package com.gytrinket.gytrinket.key;
 
 import com.gytrinket.gytrinket.client.screen.ConfigPanelScreen;
+import com.gytrinket.gytrinket.client.screen.FirstRunModeScreen;
 import com.gytrinket.gytrinket.client.screen.PlayerPanelScreen;
 import com.gytrinket.gytrinket.client.screen.UpgradeSelectScreen;
 import com.gytrinket.gytrinket.client.screen.UpgradeTargetScreen;
@@ -45,7 +46,8 @@ public class KeyInputHandler {
                 if (minecraft.screen instanceof PlayerPanelScreen
                         || minecraft.screen instanceof UpgradeTargetScreen
                         || minecraft.screen instanceof UpgradeSelectScreen
-                        || minecraft.screen instanceof ConfigPanelScreen) {
+                        || minecraft.screen instanceof ConfigPanelScreen
+                        || minecraft.screen instanceof FirstRunModeScreen) {
                     minecraft.setScreen(null);
                 } else if (minecraft.screen == null) {
                     PacketDistributor.sendToServer(new RequestPanelDataPayload());

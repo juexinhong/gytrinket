@@ -1,0 +1,24 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "pattern": [
+    " RR",
+    "RCE",
+    " RR"
+  ],
+  "key": {
+    "R": {
+      "item": "minecraft:obsidian"
+    },
+    "C": {
+      "item": "minecraft:redstone_block"
+    },
+    "E": {
+      "item": "minecraft:redstone_block"
+    }
+  },
+  "result": {
+    "id": "gytrinket:thruster",
+    "count": 1
+  }
+}

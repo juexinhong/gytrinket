@@ -1,0 +1,30 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "pattern": [
+    "~%~",
+    "#@#",
+    "~*~"
+  ],
+  "key": {
+    "#": {
+      "item": "minecraft:white_wool"
+    },
+    "%": {
+      "item": "gytrinket:construct_frame"
+    },
+    "@": {
+      "item": "gytrinket:wingman_part"
+    },
+    "*": {
+      "item": "minecraft:blue_wool"
+    },
+    "~": {
+      "item": "minecraft:string"
+    }
+  },
+  "result": {
+    "id": "gytrinket:wingman_module",
+    "count": 1
+  }
+}

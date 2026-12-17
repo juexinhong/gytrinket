@@ -1,0 +1,23 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "key": {
+    "E": {
+      "item": "minecraft:ender_eye"
+    },
+    "S": {
+      "item": "gytrinket:shield_gy"
+    },
+    "R": {
+      "item": "minecraft:redstone_block"
+    }
+  },
+  "pattern": [
+    " E ",
+    " S ",
+    " R "
+  ],
+  "result": {
+    "id": "gytrinket:shield_warp"
+  }
+}

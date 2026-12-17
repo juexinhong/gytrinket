@@ -1,0 +1,19 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "pattern": [
+    " A ",
+    "AGA"
+  ],
+  "key": {
+    "A": {
+      "item": "minecraft:hopper"
+    },
+    "G": {
+      "item": "gytrinket:shield_gy"
+    }
+  },
+  "result": {
+    "id": "gytrinket:shield_siphon"
+  }
+}

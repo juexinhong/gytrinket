@@ -744,7 +744,7 @@ public class WingmanConstructEntity extends AbstractConstructEntity {
         fireExplosiveProjectiles(this, owner, target);
 
         float attackInterval = getBaseAttackInterval();
-        int cooldown = (int) (attackInterval * 20.0f / this.attackSpeedMultiplier);
+        int cooldown = (int) (attackInterval * 20.0f / this.getAttackSpeedMultiplier());
         this.attackCooldown = Math.max(1, cooldown);
     }
 

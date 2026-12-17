@@ -271,11 +271,222 @@ public final class ClientConsole {
                             .getInstance().clear();
                     gytrinket.LOGGER.info("[cmd] shieldclear");
                 }
+                case "ui" -> handleUiPreview(mc, p.length > 1 ? p[1] : "close");
                 default -> gytrinket.LOGGER.warn("[cmd] unknown {}", p[0]);
             }
         } catch (Exception e) {
             gytrinket.LOGGER.warn("[cmd] failed: {} ({})", line, e.getMessage());
         }
+    }
+
+    private static Boolean savedTokenMode;
+    private static Boolean savedRandomBuild;
+    private static Integer savedDisableCrafting;
+    private static Boolean savedExpensive;
+
+    /** 开发预览命令：快速打开各 UI 界面与游玩模式特化供游戏内截图校验（不写入 TOML 磁盘） */
+    private static void handleUiPreview(Minecraft mc, String target) {
+        mc.options.pauseOnLostFocus = false;
+        if ("close".equals(target)) {
+            mc.setScreen(null);
+            restorePreviewConfig();
+            return;
+        }
+        snapshotPreviewConfig();
+        switch (target) {
+            case "first_run" -> mc.setScreen(new com.gytrinket.gytrinket.client.screen.FirstRunModeScreen());
+            case "panel_pool" -> {
+                com.gytrinket.gytrinket.config.Config.RANDOM_BUILD_TOKEN_ENABLED.set(false);
+                com.gytrinket.gytrinket.config.Config.RANDOM_BUILD_ENABLED.set(true);
+                com.gytrinket.gytrinket.config.Config.DISABLE_CRAFTING_MODE.set(1);
+                com.gytrinket.gytrinket.config.Config.EXPENSIVE_RECIPES_ENABLED.set(false);
+                openDemoPlayerPanel(mc, 16, 5, 0);
+            }
+            case "panel_token" -> {
+                com.gytrinket.gytrinket.config.Config.RANDOM_BUILD_TOKEN_ENABLED.set(true);
+                com.gytrinket.gytrinket.config.Config.RANDOM_BUILD_ENABLED.set(true);
+                com.gytrinket.gytrinket.config.Config.DISABLE_CRAFTING_MODE.set(1);
+                com.gytrinket.gytrinket.config.Config.EXPENSIVE_RECIPES_ENABLED.set(false);
+                openDemoPlayerPanel(mc, 12, 4, 7);
+            }
+            case "panel_craft_heavy" -> {
+                com.gytrinket.gytrinket.config.Config.RANDOM_BUILD_TOKEN_ENABLED.set(false);
+                com.gytrinket.gytrinket.config.Config.RANDOM_BUILD_ENABLED.set(false);
+                com.gytrinket.gytrinket.config.Config.DISABLE_CRAFTING_MODE.set(0);
+                com.gytrinket.gytrinket.config.Config.EXPENSIVE_RECIPES_ENABLED.set(true);
+                openDemoPlayerPanel(mc, 0, 5, 0);
+            }
+            case "panel_craft_light" -> {
+                com.gytrinket.gytrinket.config.Config.RANDOM_BUILD_TOKEN_ENABLED.set(false);
+                com.gytrinket.gytrinket.config.Config.RANDOM_BUILD_ENABLED.set(false);
+                com.gytrinket.gytrinket.config.Config.DISABLE_CRAFTING_MODE.set(0);
+                com.gytrinket.gytrinket.config.Config.EXPENSIVE_RECIPES_ENABLED.set(false);
+                openDemoPlayerPanel(mc, 16, 5, 0);
+            }
+            case "panel_hybrid" -> {
+                com.gytrinket.gytrinket.config.Config.RANDOM_BUILD_TOKEN_ENABLED.set(false);
+                com.gytrinket.gytrinket.config.Config.RANDOM_BUILD_ENABLED.set(true);
+                com.gytrinket.gytrinket.config.Config.DISABLE_CRAFTING_MODE.set(0);
+                com.gytrinket.gytrinket.config.Config.EXPENSIVE_RECIPES_ENABLED.set(true);
+                openDemoPlayerPanel(mc, 24, 3, 0);
+            }
+            case "upgrade_target" -> mc.setScreen(new com.gytrinket.gytrinket.client.screen.UpgradeTargetScreen(null, demoUpgradeTargets()));
+            case "upgrade_select" -> {
+                var targets = demoUpgradeTargets();
+                var first = targets.getCompound(0);
+                mc.setScreen(new com.gytrinket.gytrinket.client.screen.UpgradeSelectScreen(
+                        null, first.getString("baseItemKey"), first.getString("upgradedItemKey"),
+                        first.getList("ingredients", 10)));
+            }
+            default -> gytrinket.LOGGER.warn("[cmd] unknown ui preview {}", target);
+        }
+        gytrinket.LOGGER.info("[cmd] ui {}", target);
+    }
+
+    private static void snapshotPreviewConfig() {
+        if (savedTokenMode != null) return;
+        savedTokenMode = com.gytrinket.gytrinket.config.Config.RANDOM_BUILD_TOKEN_ENABLED.get();
+        savedRandomBuild = com.gytrinket.gytrinket.config.Config.RANDOM_BUILD_ENABLED.get();
+        savedDisableCrafting = com.gytrinket.gytrinket.config.Config.DISABLE_CRAFTING_MODE.get();
+        savedExpensive = com.gytrinket.gytrinket.config.Config.EXPENSIVE_RECIPES_ENABLED.get();
+    }
+
+    private static void restorePreviewConfig() {
+        if (savedTokenMode == null) return;
+        com.gytrinket.gytrinket.config.Config.RANDOM_BUILD_TOKEN_ENABLED.set(savedTokenMode);
+        com.gytrinket.gytrinket.config.Config.RANDOM_BUILD_ENABLED.set(savedRandomBuild);
+        com.gytrinket.gytrinket.config.Config.DISABLE_CRAFTING_MODE.set(savedDisableCrafting);
+        com.gytrinket.gytrinket.config.Config.EXPENSIVE_RECIPES_ENABLED.set(savedExpensive);
+        savedTokenMode = null;
+        savedRandomBuild = null;
+        savedDisableCrafting = null;
+        savedExpensive = null;
+    }
+
+    private static void openDemoPlayerPanel(Minecraft mc, int upgradePoints, int randomPoints, int tokenCount) {
+        com.gytrinket.gytrinket.client.datacenter.ClientDataCenter.updateModLevel(14, 24, upgradePoints, randomPoints);
+        com.gytrinket.gytrinket.client.datacenter.ClientDataCenter.updateTokenCount(tokenCount);
+
+        java.util.Map<String, Double> attrs = new java.util.LinkedHashMap<>();
+        attrs.put("shield_base", 120.0);
+        attrs.put("shield_cooldown_reduction_percent", 18.0);
+        attrs.put("shield_effect_percent", 24.0);
+        attrs.put("shield_damage_reduction", 15.0);
+        attrs.put("construct_drone_count_base", 3.0);
+        attrs.put("construct_damage_percent", 20.0);
+        attrs.put("coating", 3.0);
+        attrs.put("attack_damage", 14.0);
+        attrs.put("attack_speed_percent", 22.0);
+        attrs.put("player_health", 8.0);
+        attrs.put("movement_speed_percent", 15.0);
+        attrs.put("explosion_radius_percent", 16.0);
+        // 玩家面板展示属性（与服务端 PanelStatSummary 同键）
+        attrs.put(com.gytrinket.gytrinket.core.attribute.PanelStatSummary.SHIELD_VALUE, 120.0);
+        attrs.put(com.gytrinket.gytrinket.core.attribute.PanelStatSummary.SHIELD_REGEN, 2.0);
+        attrs.put(com.gytrinket.gytrinket.core.attribute.PanelStatSummary.SHIELD_DAMAGE_REDUCTION, 15.0);
+        attrs.put(com.gytrinket.gytrinket.core.attribute.PanelStatSummary.SHIELD_SELF_DAMAGE_REDUCTION, 5.0);
+        attrs.put(com.gytrinket.gytrinket.core.attribute.PanelStatSummary.SHIELD_EFFECT_POWER, 24.0);
+        attrs.put(com.gytrinket.gytrinket.core.attribute.PanelStatSummary.SHIELD_EFFECT_RADIUS, 10.0);
+        attrs.put(com.gytrinket.gytrinket.core.attribute.PanelStatSummary.SHIELD_COOLDOWN, 5.5);
+        attrs.put(com.gytrinket.gytrinket.core.attribute.PanelStatSummary.CONSTRUCT_TURRET_LIMIT, 2.0);
+        attrs.put(com.gytrinket.gytrinket.core.attribute.PanelStatSummary.CONSTRUCT_DRONE_LIMIT, 3.0);
+        attrs.put(com.gytrinket.gytrinket.core.attribute.PanelStatSummary.CONSTRUCT_WINGMAN_LIMIT, 1.0);
+        attrs.put(com.gytrinket.gytrinket.core.attribute.PanelStatSummary.CONSTRUCT_SWARM_LIMIT, 4.0);
+        attrs.put(com.gytrinket.gytrinket.core.attribute.PanelStatSummary.CONSTRUCT_HULL_MODIFIER, 20.0);
+        attrs.put(com.gytrinket.gytrinket.core.attribute.PanelStatSummary.CONSTRUCT_BUILD_SPEED_MODIFIER, 15.0);
+        attrs.put(com.gytrinket.gytrinket.core.attribute.PanelStatSummary.CONSTRUCT_ATTACK_SPEED_MODIFIER, 22.0);
+        attrs.put(com.gytrinket.gytrinket.core.attribute.PanelStatSummary.PLAYER_HEALTH, 28.0);
+        attrs.put(com.gytrinket.gytrinket.core.attribute.PanelStatSummary.PLAYER_REGEN, 2.0);
+        attrs.put(com.gytrinket.gytrinket.core.attribute.PanelStatSummary.PLAYER_DAMAGE_REDUCTION, 10.0);
+        attrs.put(com.gytrinket.gytrinket.core.attribute.PanelStatSummary.PLAYER_SELF_DAMAGE_REDUCTION, 20.0);
+        attrs.put(com.gytrinket.gytrinket.core.attribute.PanelStatSummary.PLAYER_KNOCKBACK_RESISTANCE, 20.0);
+        attrs.put(com.gytrinket.gytrinket.core.attribute.PanelStatSummary.PLAYER_KNOCKBACK_POWER, 0.0);
+        attrs.put(com.gytrinket.gytrinket.core.attribute.PanelStatSummary.PLAYER_THRUST, 15.0);
+        attrs.put(com.gytrinket.gytrinket.core.attribute.PanelStatSummary.PLAYER_COATING, 3.0);
+        attrs.put(com.gytrinket.gytrinket.core.attribute.PanelStatSummary.PLAYER_ADAPTIVE_ARMOR_DURATION, 0.0);
+        attrs.put(com.gytrinket.gytrinket.core.attribute.PanelStatSummary.ATTACK_DAMAGE, 14.0);
+        attrs.put(com.gytrinket.gytrinket.core.attribute.PanelStatSummary.ATTACK_SPEED, 4.0);
+        attrs.put(com.gytrinket.gytrinket.core.attribute.PanelStatSummary.WEAPON_PROJECTILE_COUNT, 0.0);
+        attrs.put(com.gytrinket.gytrinket.core.attribute.PanelStatSummary.WEAPON_PROJECTILE_SPEED, 0.0);
+        attrs.put(com.gytrinket.gytrinket.core.attribute.PanelStatSummary.WEAPON_PROJECTILE_SIZE, 0.0);
+        attrs.put(com.gytrinket.gytrinket.core.attribute.PanelStatSummary.WEAPON_SPREAD_ANGLE, 0.0);
+        attrs.put(com.gytrinket.gytrinket.core.attribute.PanelStatSummary.WEAPON_HOMING_ANGLE, 0.0);
+        attrs.put(com.gytrinket.gytrinket.core.attribute.PanelStatSummary.WEAPON_EXPLOSION_RADIUS, 0.0);
+        attrs.put(com.gytrinket.gytrinket.core.attribute.PanelStatSummary.WEAPON_EXTRA_DAMAGE, 0.0);
+        attrs.put(com.gytrinket.gytrinket.core.attribute.PanelStatSummary.EXPLOSION_DAMAGE, 0.0);
+        attrs.put(com.gytrinket.gytrinket.core.attribute.PanelStatSummary.EXPLOSION_RADIUS, 16.0);
+        attrs.put(com.gytrinket.gytrinket.core.attribute.PanelStatSummary.COMBO, 0.0);
+
+        String[] itemIds = {
+                "gytrinket:shield_aura_ring",
+                "gytrinket:shield_gy",
+                "gytrinket:architect_fuselage",
+                "gytrinket:barrier_shield_module",
+                "gytrinket:shield_quick_charge_module",
+                "gytrinket:shield_cooldown_reduction_module",
+                "gytrinket:assault_drone_module",
+                "gytrinket:defense_drone_module",
+                "gytrinket:coating_module",
+                "gytrinket:adaptive_armor_module",
+                "gytrinket:burst_fire_module"
+        };
+        net.minecraft.nbt.ListTag items = new net.minecraft.nbt.ListTag();
+        var reg = mc.level.registryAccess();
+        for (int i = 0; i < itemIds.length; i++) {
+            var item = net.minecraft.core.registries.BuiltInRegistries.ITEM.get(net.minecraft.resources.ResourceLocation.parse(itemIds[i]));
+            if (item != null && item != net.minecraft.world.item.Items.AIR) {
+                var saved = (net.minecraft.nbt.CompoundTag) new net.minecraft.world.item.ItemStack(item).save(reg);
+                saved.putInt("slot", i);
+                items.add(saved);
+            }
+        }
+        String[] disabled = new String[27];
+        disabled[9] = "缺少前置依赖模块";
+
+        var screen = new com.gytrinket.gytrinket.client.screen.PlayerPanelScreen(
+                attrs, items, 27, new net.minecraft.nbt.CompoundTag(), demoUpgradeTargets(),
+                14, 24, upgradePoints, randomPoints, tokenCount, disabled);
+        mc.setScreen(screen);
+        screen.updateRandomPool(java.util.List.of(
+                "gytrinket:reflect_shield_module",
+                "gytrinket:explosive_shield_module",
+                "gytrinket:charged_attack_module",
+                "gytrinket:assault_module",
+                "gytrinket:core_armor_module",
+                "gytrinket:shield_amplifier_module",
+                "gytrinket:binary_protocol_module"
+        ));
+    }
+
+    private static net.minecraft.nbt.ListTag demoUpgradeTargets() {
+        net.minecraft.nbt.ListTag list = new net.minecraft.nbt.ListTag();
+        list.add(demoTarget("gytrinket:shield_aura_ring", "gytrinket:shield_aura_ring1",
+                new String[]{"minecraft:diamond", "minecraft:quartz", "minecraft:gold_ingot"},
+                new int[]{2, 4, 2}, new int[]{2, 2, 0}));
+        list.add(demoTarget("gytrinket:shield_gy", "gytrinket:shield_gy1",
+                new String[]{"minecraft:iron_ingot", "minecraft:redstone"},
+                new int[]{2, 2}, new int[]{2, 2}));
+        list.add(demoTarget("gytrinket:shield_reflect", "gytrinket:shield_reflect1",
+                new String[]{"minecraft:diamond", "minecraft:amethyst_shard"},
+                new int[]{3, 2}, new int[]{1, 0}));
+        return list;
+    }
+
+    private static net.minecraft.nbt.CompoundTag demoTarget(String baseKey, String upgKey,
+                                                            String[] ingKeys, int[] reqs, int[] cols) {
+        net.minecraft.nbt.CompoundTag tag = new net.minecraft.nbt.CompoundTag();
+        tag.putString("baseItemKey", baseKey);
+        tag.putString("upgradedItemKey", upgKey);
+        net.minecraft.nbt.ListTag ings = new net.minecraft.nbt.ListTag();
+        for (int i = 0; i < ingKeys.length; i++) {
+            net.minecraft.nbt.CompoundTag ing = new net.minecraft.nbt.CompoundTag();
+            ing.putString("itemKey", ingKeys[i]);
+            ing.putInt("required", reqs[i]);
+            ing.putInt("collected", cols[i]);
+            ings.add(ing);
+        }
+        tag.put("ingredients", ings);
+        return tag;
     }
 
     private static BlockState blockByName(String id) {

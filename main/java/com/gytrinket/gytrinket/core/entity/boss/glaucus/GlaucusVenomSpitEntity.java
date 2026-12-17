@@ -156,12 +156,16 @@ public class GlaucusVenomSpitEntity extends GlaucusEffectEntity {
     }
 
     private void applyVenomSilentAoeDamage(float scale) {
+        Entity owner = this.getOwner();
+        float damageScale = owner instanceof GlaucusBossEntity boss ? boss.getDamageOutputMultiplier() : 1.0F;
+        if (damageScale <= 0.0F) {
+            return;
+        }
         double hitRadius = Math.max(0.28D, 0.46D * scale);
         AABB box = new AABB(
                 this.getX() - hitRadius, this.getY() - hitRadius, this.getZ() - hitRadius,
                 this.getX() + hitRadius, this.getY() + hitRadius, this.getZ() + hitRadius
         );
-        Entity owner = this.getOwner();
         LivingEntity livingOwner = owner instanceof LivingEntity l ? l : null;
         List<MultipartHitScan.Hit> hits = MultipartHitScan.collectInRegion(
                 this.level(),
@@ -175,7 +179,7 @@ public class GlaucusVenomSpitEntity extends GlaucusEffectEntity {
         }
         float ramp = Mth.clamp(this.tickCount / (float) SPIT_DAMAGE_RAMP_TICKS, 0.12F, 1.0F);
         float scaleFactor = Mth.clamp(0.55F + 0.45F * (scale / SPIT_SIZE_MULTIPLIER), 0.45F, 1.40F);
-        float tickDamage = Math.max(0.15F, this.baseDamage * ramp * scaleFactor) * SPIT_DAMAGE_MULTIPLIER;
+        float tickDamage = Math.max(0.15F, this.baseDamage * ramp * scaleFactor) * SPIT_DAMAGE_MULTIPLIER * damageScale;
         DamageSource source = ModDamageTypes.getGlaucusAoeDamageSource(this.level(), this, livingOwner);
         for (MultipartHitScan.Hit hit : hits) {
             if (hit.target().isAlive()) {

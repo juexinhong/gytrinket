@@ -2,8 +2,6 @@ package com.gytrinket.gytrinket.core.entity.construct.drone.behavior;
 
 import com.gytrinket.gytrinket.config.Config;
 import com.gytrinket.gytrinket.core.attribute.AttributeManager;
-import com.gytrinket.gytrinket.core.burn.BurnManager;
-import com.gytrinket.gytrinket.core.burn.IBurnSource;
 import com.gytrinket.gytrinket.core.defs.DefsManager;
 import com.gytrinket.gytrinket.core.entity.construct.IConstructEntity;
 import com.gytrinket.gytrinket.core.entity.construct.drone.DroneConstructEntity;
@@ -29,8 +27,9 @@ import java.util.UUID;
  * 自毁装置行为
  * <p>
  * 当构造体被摧毁时产生爆炸。
- * 爆炸基础伤害为1，基础半径为1。
- * 每点最大生命值增加1点爆炸伤害和0.3格爆炸半径。
+ * 对齐《新星漂移》自毁装置并按项目缩放口径折算：
+ * 伤害 = 1.2 + 最大生命值 × 0.15 × 爆炸伤害乘区；
+ * 半径 = 1.4 + sqrt(最大生命值 × 0.02) × 爆炸半径乘区。
  * <p>
  * 兼容性：
  * - 宽限协议触发时，死亡判定失效，不触发自毁装置
@@ -95,21 +94,27 @@ public class SelfDestructBehavior implements IDroneSpecialBehavior {
         double baseDamage = DefsManager.resolveMechanicValue(server, ownerUUID,
                 "self_destruct_items", "base_damage",
                 com.gytrinket.gytrinket.core.defs.MechanicValueDefs.defaultValueOf(
-                        "self_destruct_items", "base_damage", 1.0));
+                        "self_destruct_items", "base_damage", 1.2));
         double baseRadius = DefsManager.resolveMechanicValue(server, ownerUUID,
                 "self_destruct_items", "base_radius",
                 com.gytrinket.gytrinket.core.defs.MechanicValueDefs.defaultValueOf(
-                        "self_destruct_items", "base_radius", 1.0));
+                        "self_destruct_items", "base_radius", 1.4));
         double damagePerHealth = Config.SELF_DESTRUCT_DAMAGE_PER_MAX_HEALTH.get();
-        double radiusPerHealth = Config.SELF_DESTRUCT_RADIUS_PER_MAX_HEALTH.get();
-
-        float damage = (float) (baseDamage + maxHealth * damagePerHealth);
-        double radius = baseRadius + maxHealth * radiusPerHealth;
+        double radiusScale = Config.SELF_DESTRUCT_RADIUS_SCALE.get();
 
         Vec3 pos = construct.position();
 
         Entity owner = ownerUUID != null ? construct.level().getPlayerByUUID(ownerUUID) : null;
         Player playerOwner = owner instanceof Player p ? p : null;
+
+        // 原版 multBlastDamage / blastRadiusGlobal 只作用于机体值/开方项，基础伤害与基础半径不吃乘区。
+        // 这里自行计算最终值，并携带 PREPROCESSED 标记让爆炸管理器跳过统一增幅。
+        double explosionDamageMultiplier = playerOwner != null
+                ? AttributeManager.getGroupAttribute(playerOwner.getUUID(), "explosion_damage") : 1.0;
+        double explosionRadiusMultiplier = playerOwner != null
+                ? AttributeManager.getGroupAttribute(playerOwner.getUUID(), "explosion_radius") : 1.0;
+        float damage = (float) (baseDamage + maxHealth * damagePerHealth * explosionDamageMultiplier);
+        double radius = baseRadius + Math.sqrt(Math.max(0.0, maxHealth) * radiusScale) * explosionRadiusMultiplier;
         DamageSource damageSource = construct.damageSources().explosion(construct, owner);
 
         SimulatedExplosion.execute(
@@ -125,17 +130,12 @@ public class SelfDestructBehavior implements IDroneSpecialBehavior {
                 true,
                 playerOwner,
                 -1.0,
-                "simulated_explosion"
+                "simulated_explosion",
+                Set.of(SimulatedExplosion.ExplosionMarker.PREPROCESSED)
         );
 
-        // 炉心融解模块：自毁附带等量灼烧并默认点燃
+        // 炉心融解模块：自毁命中时附加标准点燃（默认 1.2/秒、3 秒；同名刷新、不再额外结算一份 BurnManager 等额灼烧）
         if (playerOwner != null && PlayerStoreUtils.hasActiveItem(playerOwner, Config::isFurnaceCoreItem)) {
-            float burnDamage = damage;
-            if (playerOwner != null) {
-                double explosionDamageMultiplier = AttributeManager.getGroupAttribute(playerOwner.getUUID(), "explosion_damage");
-                burnDamage = (float) (damage * explosionDamageMultiplier);
-            }
-            IBurnSource burnSource = new IBurnSource.DefaultBurnSource(playerOwner);
             IIgniteSource igniteSource = new IIgniteSource.DefaultIgniteSource(playerOwner);
 
             AABB aabb = new AABB(
@@ -143,7 +143,7 @@ public class SelfDestructBehavior implements IDroneSpecialBehavior {
                     pos.x + radius, pos.y + radius, pos.z + radius
             );
             // 多体节：体节不注册进 level 实体列表，只查父实体会漏掉伸出的身体节段；
-            // 灼烧/点燃按生物结算，每个父实体只记一次
+            // 点燃按生物结算，每个父实体只记一次
             for (MultipartHitScan.Hit hit : MultipartHitScan.collectInRegion(
                     construct.level(), aabb, pos,
                     entity -> entity != construct && entity.isAlive() && !(entity instanceof Player)
@@ -152,8 +152,8 @@ public class SelfDestructBehavior implements IDroneSpecialBehavior {
                     box -> box.getCenter().distanceTo(pos) <= radius,
                     false)) {
                 LivingEntity entity = hit.target();
-                BurnManager.applyBurnCharge(entity, burnDamage, burnSource);
-                IgniteManager.applyIgnite(entity, igniteSource, "self_destruct", true);
+                // 同源点燃刷新持续时间，不叠层；原版默认点燃为 120/秒、3 秒，按 1/100 缩放为 1.2/秒、3 秒
+                IgniteManager.applyOrRefreshIgnite(entity, igniteSource, "self_destruct");
             }
         }
     }

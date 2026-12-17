@@ -2,6 +2,7 @@ package com.gytrinket.gytrinket.blocks;
 
 import com.gytrinket.gytrinket.core.entity.boss.glaucus.GlaucusBossEntity;
 import com.gytrinket.gytrinket.core.entity.construct.drone.ModEntities;
+import com.gytrinket.gytrinket.core.sound.ModSounds;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.core.particles.ParticleTypes;
@@ -28,7 +29,7 @@ import java.util.List;
 import java.util.UUID;
 
 /**
- * 蓝龙召唤信标方块实体：管理激活蓄能脉冲、蓝龙从视野外高空入场以及战后自动复位。
+ * 蓝龙召唤信标方块实体：管理激活蓄能脉冲、蓝龙从玩家视线前方高空入场以及战后自动复位。
  */
 public class GlaucusSummonBeaconBlockEntity extends BlockEntity {
 
@@ -76,20 +77,19 @@ public class GlaucusSummonBeaconBlockEntity extends BlockEntity {
             return false;
         }
 
-        // 选取玩家当前视线反方向高空（±25° 微调），确保蓝龙从视野外夜空俯冲入场
+        // 选取玩家当前视线正前方高空（±25° 微调），让蓝龙从玩家身前俯冲入场
         float yawRad = player.getYRot() * Mth.DEG_TO_RAD;
         double lookX = -Math.sin(yawRad);
         double lookZ = Math.cos(yawRad);
         float jitter = (level.random.nextFloat() - 0.5F) * 0.85F;
-        this.approachAngleRad = (float) (Math.atan2(-lookZ, -lookX) + jitter);
+        this.approachAngleRad = (float) (Math.atan2(lookZ, lookX) + jitter);
         this.summonCountdown = SUMMON_CHARGE_TICKS;
         this.resetCooldownTicks = 0;
         this.initiatorUuid = player.getUUID();
         setBeaconActive(level, true);
         setChanged();
 
-        level.playSound(null, this.worldPosition, SoundEvents.BEACON_ACTIVATE, SoundSource.BLOCKS, 1.5F, 1.15F);
-        level.playSound(null, this.worldPosition, SoundEvents.WARDEN_SONIC_CHARGE, SoundSource.BLOCKS, 1.15F, 1.35F);
+        level.playSound(null, this.worldPosition, ModSounds.GLAUCUS_SUMMON.get(), SoundSource.BLOCKS, 0.85F, 1.0F);
 
         Component notice = Component.translatable("message.gytrinket.glaucus_summon_started");
         for (ServerPlayer nearby : level.getPlayers(p -> p.distanceToSqr(Vec3.atCenterOf(this.worldPosition)) <= 120.0D * 120.0D)) {
@@ -154,8 +154,6 @@ public class GlaucusSummonBeaconBlockEntity extends BlockEntity {
 
         if (level.addFreshEntity(boss)) {
             this.activeBossUuid = boss.getUUID();
-            level.playSound(null, this.worldPosition, SoundEvents.TRIDENT_THUNDER.value(), SoundSource.HOSTILE, 1.8F, 0.65F);
-            level.playSound(null, this.worldPosition, SoundEvents.BEACON_POWER_SELECT, SoundSource.BLOCKS, 1.4F, 0.85F);
             level.sendParticles(ParticleTypes.SONIC_BOOM,
                     this.worldPosition.getX() + 0.5D, this.worldPosition.getY() + 2.5D, this.worldPosition.getZ() + 0.5D,
                     1, 0.0D, 0.0D, 0.0D, 0.0D);
@@ -166,8 +164,8 @@ public class GlaucusSummonBeaconBlockEntity extends BlockEntity {
     }
 
     /**
-     * 计算蓝龙的视野外入场出生点：
-     * 位于触发者视线后方高空且超出或贴近战场外缘（同时保证落在服务端活跃模拟区块内，不会因区块未 tick 而冻结）。
+     * 计算蓝龙的入场出生点：
+     * 位于触发者视线前方高空且超出或贴近战场外缘（同时保证落在服务端活跃模拟区块内，不会因区块未 tick 而冻结）。
      */
     public static Vec3 computeOutOfViewSpawnPos(ServerLevel level, BlockPos beaconPos, float angleRad) {
         int simChunks = level.getServer().getPlayerList().getSimulationDistance();

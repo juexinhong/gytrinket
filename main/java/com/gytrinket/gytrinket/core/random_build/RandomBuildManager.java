@@ -54,8 +54,9 @@ public class RandomBuildManager {
     public static final int EQUIP_COST = 1;
 
     /**
-     * 从随机池获取 1 件物品的升级点消耗 = 基础 1 点 × 配置的消耗倍数（升级点惩罚，默认 5）。
+     * 从随机池获取 1 件物品的升级点消耗 = 基础 1 点 × 配置的消耗倍数（升级点惩罚，默认 8）。
      * 代币模式不消耗升级点，不受此倍数影响。
+     * 快速装备在非免费模式下也跟随此消耗。
      */
     public static int getEquipUpgradePointCost() {
         return EQUIP_COST * Config.getRandomBuildUpgradePointsMultiplier();

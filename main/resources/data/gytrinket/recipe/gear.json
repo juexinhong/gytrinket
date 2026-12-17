@@ -2,18 +2,14 @@
   "type": "minecraft:crafting_shaped",
   "category": "misc",
   "pattern": [
-    "CTC",
-    "TGT"
+    "TAT"
   ],
   "key": {
-    "C": {
-      "item": "gytrinket:clock"
-    },
     "T": {
       "item": "minecraft:iron_ingot"
     },
-    "G": {
-      "item": "minecraft:ghast_tear"
+    "A": {
+      "item": "minecraft:redstone"
     }
   },
   "result": {

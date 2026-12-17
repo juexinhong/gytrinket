@@ -3,7 +3,9 @@ package com.gytrinket.gytrinket.network;
 import com.gytrinket.gytrinket.compat.CuriosCompat;
 import com.gytrinket.gytrinket.config.Config;
 import com.gytrinket.gytrinket.config.ConfigValueRegistry;
+import com.gytrinket.gytrinket.config.PlayModeManager;
 import com.gytrinket.gytrinket.core.attribute.AttributeManager;
+import com.gytrinket.gytrinket.core.attribute.PanelStatSummary;
 import com.gytrinket.gytrinket.core.defs.DefsManager;
 import com.gytrinket.gytrinket.core.shield.cooldown.ShieldCooldownManager;
 import com.gytrinket.gytrinket.core.shield.ShieldManager;
@@ -29,6 +31,7 @@ import net.neoforged.neoforge.network.registration.PayloadRegistrar;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -45,6 +48,7 @@ public class NetworkHandler {
         registrar.playToServer(SwitchDroneArrayPayload.TYPE, SwitchDroneArrayPayload.STREAM_CODEC, SwitchDroneArrayPayload::handle);
         registrar.playToServer(ElectricDischargePayload.TYPE, ElectricDischargePayload.STREAM_CODEC, ElectricDischargePayload::handle);
         registrar.playToServer(RequestPanelDataPayload.TYPE, RequestPanelDataPayload.STREAM_CODEC, RequestPanelDataPayload::handle);
+        registrar.playToServer(SelectPlayModePayload.TYPE, SelectPlayModePayload.STREAM_CODEC, SelectPlayModePayload::handle);
         registrar.playToServer(RequestConfigDataPayload.TYPE, RequestConfigDataPayload.STREAM_CODEC, RequestConfigDataPayload::handle);
         registrar.playToServer(ConfigResetPayload.TYPE, ConfigResetPayload.STREAM_CODEC, ConfigResetPayload::handle);
         registrar.playToServer(AssaultAttackPayload.TYPE, AssaultAttackPayload.STREAM_CODEC, AssaultAttackPayload::handle);
@@ -86,6 +90,7 @@ public class NetworkHandler {
         registrar.optional().playToClient(SiphonInfallPayload.TYPE, SiphonInfallPayload.STREAM_CODEC, SiphonInfallPayload::handle);
         registrar.playToClient(SyncPlayerDataSnapshotPayload.TYPE, SyncPlayerDataSnapshotPayload.STREAM_CODEC, SyncPlayerDataSnapshotPayload::handle);
         registrar.playToClient(ResponsePanelDataPayload.TYPE, ResponsePanelDataPayload.STREAM_CODEC, ResponsePanelDataPayload::handle);
+        registrar.playToClient(FirstRunModeRequiredPayload.TYPE, FirstRunModeRequiredPayload.STREAM_CODEC, FirstRunModeRequiredPayload::handle);
         registrar.playToClient(ResponseConfigDataPayload.TYPE, ResponseConfigDataPayload.STREAM_CODEC, ResponseConfigDataPayload::handle);
         registrar.playToClient(SyncChargedAttackPayload.TYPE, SyncChargedAttackPayload.STREAM_CODEC, SyncChargedAttackPayload::handle);
         registrar.playToClient(SyncBurstFiringPayload.TYPE, SyncBurstFiringPayload.STREAM_CODEC, SyncBurstFiringPayload::handle);
@@ -466,7 +471,13 @@ public class NetworkHandler {
     }
 
     public static void sendPanelUpdate(ServerPlayer player) {
-        var attributes = AttributeManager.getActivePlayerAttributes(player.getUUID());
+        // 首次运行配置尚未决定时限制 H 键面板：只下发游玩模式选择界面，不发送常规面板数据
+        if (PlayModeManager.isSelectionRequired()) {
+            PacketDistributor.sendToPlayer(player, new FirstRunModeRequiredPayload());
+            return;
+        }
+        Map<String, Double> attributes = new HashMap<>(AttributeManager.getActivePlayerAttributes(player.getUUID()));
+        attributes.putAll(PanelStatSummary.build(player));
         PlayerStore store = PlayerStoreManager.getPlayerStore(player);
         ListTag items = new ListTag();
         int slotCount = 0;

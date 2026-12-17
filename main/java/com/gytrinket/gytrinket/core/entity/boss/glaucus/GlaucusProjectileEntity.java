@@ -37,7 +37,7 @@ public class GlaucusProjectileEntity extends GlaucusVisualProjectile {
     private static final EntityDataAccessor<Float> DATA_SCALE =
             SynchedEntityData.defineId(GlaucusProjectileEntity.class, EntityDataSerializers.FLOAT);
 
-    public static final int BARRAGE_MAX_LIFE_TICKS = 134; // ~6.7s (原版 alarm[2]=400)
+    public static final int BARRAGE_MAX_LIFE_TICKS = 120; // 6.0s
     public static final float BARRAGE_SIZE_MULTIPLIER = 0.60F;
     private static final float BARRAGE_DAMAGE_MULTIPLIER = 0.40F;
     private static final float BARRAGE_HIT_MARGIN = 0.30F * BARRAGE_SIZE_MULTIPLIER;
@@ -226,8 +226,13 @@ public class GlaucusProjectileEntity extends GlaucusVisualProjectile {
         Entity hit = result.getEntity();
         Entity owner = this.getOwner();
         LivingEntity livingOwner = owner instanceof LivingEntity l ? l : null;
-        hit.hurt(ModDamageTypes.getGlaucusDartDamageSource(this.level(), this, livingOwner),
-                this.baseDamage * BARRAGE_DAMAGE_MULTIPLIER);
+        float damage = this.baseDamage * BARRAGE_DAMAGE_MULTIPLIER;
+        if (owner instanceof GlaucusBossEntity boss) {
+            damage *= boss.getDamageOutputMultiplier();
+        }
+        if (damage > 0.0F) {
+            hit.hurt(ModDamageTypes.getGlaucusDartDamageSource(this.level(), this, livingOwner), damage);
+        }
         this.discard();
     }
 

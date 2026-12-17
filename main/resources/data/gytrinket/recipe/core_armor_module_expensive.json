@@ -1,0 +1,30 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "pattern": [
+    "~B~",
+    "ADA",
+    "~E~"
+  ],
+  "key": {
+    "A": {
+      "item": "minecraft:white_wool"
+    },
+    "B": {
+      "item": "gytrinket:modular_framework"
+    },
+    "D": {
+      "item": "gytrinket:core_armor"
+    },
+    "E": {
+      "item": "minecraft:blue_wool"
+    },
+    "~": {
+      "item": "minecraft:string"
+    }
+  },
+  "result": {
+    "id": "gytrinket:core_armor_module",
+    "count": 1
+  }
+}

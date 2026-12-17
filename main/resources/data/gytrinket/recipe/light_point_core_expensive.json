@@ -1,0 +1,30 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "key": {
+    "#": {
+      "item": "minecraft:netherite_ingot"
+    },
+    "X": {
+      "item": "minecraft:sea_lantern"
+    },
+    "Y": {
+      "item": "minecraft:diamond"
+    },
+    "Z": {
+      "item": "minecraft:diamond_block"
+    },
+    "Q": {
+      "item": "minecraft:gold_block"
+    }
+  },
+  "pattern": [
+    "QXQ",
+    "QYQ",
+    "Z#Z"
+  ],
+  "result": {
+    "id": "gytrinket:light_point_core",
+    "count": 1
+  }
+}

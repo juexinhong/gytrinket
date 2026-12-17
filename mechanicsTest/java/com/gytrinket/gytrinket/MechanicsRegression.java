@@ -60,7 +60,14 @@ public final class MechanicsRegression {
         com.gytrinket.gytrinket.core.defs.DefsSnapshotRegression.run();
         attributes();
         displayedAttributes();
-        equal(1000.0D, GlaucusBossEntity.MAX_HEALTH);
+        equal(600.0D, GlaucusBossEntity.MAX_HEALTH);
+        equal(30.0D, GlaucusKinematics.BASE_ATTACK_DAMAGE);
+        equal(1.0F, GlaucusKinematics.computeDamageOutputMultiplier(30.0D));
+        equal(2.0F, GlaucusKinematics.computeDamageOutputMultiplier(60.0D));
+        equal(0.5F, GlaucusKinematics.computeDamageOutputMultiplier(15.0D));
+        equal(0.0F, GlaucusKinematics.computeDamageOutputMultiplier(0.0D));
+        equal(0.0F, GlaucusKinematics.computeDamageOutputMultiplier(-5.0D));
+        equal(1.80F * 0.70F, GlaucusMaelstromEntity.BASE_TICK_DAMAGE);
         equal(2, GlaucusKinematics.BODY_COLLISION_DAMAGE);
         equal(3, GlaucusKinematics.FIN_COLLISION_DAMAGE);
         constructDefinitions();
@@ -80,9 +87,53 @@ public final class MechanicsRegression {
         glaucusKinematicsAnd3DNavigation();
         GlaucusContactRegression.run();
         glaucusNovaDriftBehaviors();
+        glaucusSounds();
         BattlefieldTerrain terrain = new BattlefieldTerrain(42);
         if (!terrain.sample(-132, 110).equals(new BattlefieldTerrain.Sample(32, 0, 0, 0, 1))) {
             throw new AssertionError("central town platform changed");
+        }
+    }
+
+    private static void glaucusSounds() {
+        try (var in = MechanicsRegression.class.getResourceAsStream("/assets/gytrinket/sounds.json")) {
+            if (in == null) throw new AssertionError("Missing gytrinket sounds.json");
+            var events = com.google.gson.JsonParser.parseReader(
+                    new java.io.InputStreamReader(in, java.nio.charset.StandardCharsets.UTF_8)).getAsJsonObject();
+            for (String removed : List.of("maelstrom_release", "barrage_charge", "venom_charge",
+                    "flight", "dart", "spiral")) {
+                if (events.has("glaucus_" + removed)) {
+                    throw new AssertionError("Removed Glaucus sound still present: " + removed);
+                }
+            }
+            for (String cue : List.of("summon", "arrival", "maelstrom_charge", "maelstrom_loop",
+                    "venom_spit", "impact", "hurt", "death", "shatter", "collapse")) {
+                var event = events.getAsJsonObject("glaucus_" + cue);
+                if (event == null || event.getAsJsonArray("sounds").isEmpty()) {
+                    throw new AssertionError("Missing Glaucus sound: " + cue);
+                }
+                for (var entry : event.getAsJsonArray("sounds")) {
+                    var sound = entry.getAsJsonObject();
+                    if (!sound.has("attenuation_distance") || sound.get("attenuation_distance").getAsInt() <= 20) {
+                        throw new AssertionError("Glaucus sound falls silent at orbit distance: " + cue);
+                    }
+                    checkPositionalSound(sound.get("name").getAsString());
+                }
+            }
+        } catch (java.io.IOException e) {
+            throw new AssertionError("Failed to load Glaucus sounds", e);
+        }
+    }
+
+    private static void checkPositionalSound(String name) throws java.io.IOException {
+        var id = net.minecraft.resources.ResourceLocation.parse(name);
+        String path = "/assets/" + id.getNamespace() + "/sounds/" + id.getPath() + ".ogg";
+        try (var data = MechanicsRegression.class.getResourceAsStream(path)) {
+            if (data == null) throw new AssertionError("Missing sound resource: " + path);
+            try (var stream = new net.minecraft.client.sounds.JOrbisAudioStream(data)) {
+                if (stream.getFormat().getChannels() != 1 || stream.readAll().remaining() < 1024) {
+                    throw new AssertionError("Expected positional mono audio: " + path);
+                }
+            }
         }
     }
 
@@ -499,6 +550,14 @@ public final class MechanicsRegression {
             throw new AssertionError("Venom must slow down to fire then resume moving: approach=" + vApproach + ", fire=" + vFire + ", resume=" + vResume);
         }
         int fireStart = GlaucusKinematics.VENOM_INITIAL_APPROACH_TICKS + GlaucusKinematics.VENOM_FIRE_SUB_START;
+        int chargeCount = 0;
+        for (int tick = 0; tick <= GlaucusKinematics.VENOM_DURATION_TICKS; tick++) {
+            if (GlaucusKinematics.startsVenomChargeAt(tick)) {
+                equal(fireStart + chargeCount * GlaucusKinematics.VENOM_CYCLE_TICKS - 12, tick);
+                chargeCount++;
+            }
+        }
+        equal(4, chargeCount);
         if (GlaucusKinematics.isVenomFiringAt(fireStart - 1)
                 || !GlaucusKinematics.isVenomFiringAt(fireStart)
                 || !GlaucusKinematics.isVenomFiringAt(fireStart + 2)
@@ -630,26 +689,37 @@ public final class MechanicsRegression {
         if (Math.abs(shrunk.getXsize() - 1.6D) > 1.0E-6D || Math.abs(shrunk.getYsize() - 1.6D) > 1.0E-6D) {
             throw new AssertionError("Enlarged (+13%) hitbox scaled by CONTACT_HITBOX_SCALE must preserve 1.6 contact box, got " + shrunk);
         }
-        // 校验蓝龙全阶段飞行速度整体提升 30%
+        // 校验蓝龙全阶段飞行速度整体提升 30%，Venom 阶段额外提升 30%（减速喷吐速度不变），涡流速度减慢 20%
         equal(0.52D * 1.30D, GlaucusKinematics.ENTRANCE_MIN_SPEED);
         equal(1.05D * 1.30D, GlaucusKinematics.ENTRANCE_MAX_SPEED);
         equal(0.30D * 1.30D, GlaucusKinematics.MAELSTROM_ORBIT_SPEED);
         equal(0.56D * 1.30D, GlaucusKinematics.BARRAGE_ORBIT_SPEED);
-        equal(0.50D * 1.30D * 1.30D, GlaucusKinematics.VENOM_CRUISE_SPEED);
+        equal(0.50D * 1.30D * 1.30D * 1.30D, GlaucusKinematics.VENOM_CRUISE_SPEED);
         equal(0.10D * 0.65D * 1.30D * 1.30D, GlaucusKinematics.VENOM_FIRE_SLOW_SPEED);
         equal(0.60D * 1.30D, GlaucusKinematics.CONGLOBULATE_SPEED_MIN);
         equal(1.24D * 1.30D, GlaucusKinematics.CONGLOBULATE_SPEED_MAX);
-        // 校验相对速度撞击机制：从 0 速度开始，每 0.1 格/刻提升 20% 并按 ^0.9 亚线性增长，且击退随相对速度递增
+        equal(0.21D * 0.80D, GlaucusKinematics.MAELSTROM_HOMING_SPEED);
+        equal(0.42D * 0.80D, GlaucusKinematics.MAELSTROM_MAX_LAUNCH_SPEED);
+        // 校验 Venom 阶段转向限制放宽 30%
+        equal(1.30D, GlaucusKinematics.VENOM_TURN_LIMIT_RELAXATION);
+        equal(3.6D * 1.30D, GlaucusKinematics.VENOM_FIRE_MAX_YAW_TURN_DEG);
+        equal(2.4D * 1.30D, GlaucusKinematics.VENOM_FIRE_MAX_PITCH_TURN_DEG);
+        equal(24.0D * 1.30D, GlaucusKinematics.VENOM_FIRE_MAX_TOTAL_YAW_DEG);
+        equal(16.0D * 1.30D, GlaucusKinematics.VENOM_FIRE_MAX_TOTAL_PITCH_DEG);
+        equal(6.2D * 1.30D, GlaucusKinematics.VENOM_MAX_YAW_DEG_PER_BLOCK);
+        equal(4.5D * 1.30D, GlaucusKinematics.VENOM_MAX_PITCH_DEG_PER_BLOCK);
+        // 校验相对速度撞击机制：蓝龙自身速度仅记录 50%，每 0.1 格/刻提升 30% 并按 ^0.9 亚线性增长，且击退随相对速度递增
         equal(1.0D, GlaucusKinematics.computeRelativeImpactDamageMultiplier(0.0D));
-        equal(1.20D, GlaucusKinematics.computeRelativeImpactDamageMultiplier(0.1D));
-        equal(2.4F, GlaucusKinematics.computeRelativeImpactDamage(GlaucusKinematics.BODY_COLLISION_DAMAGE, 0.1D));
-        equal(3.6F, GlaucusKinematics.computeRelativeImpactDamage(GlaucusKinematics.FIN_COLLISION_DAMAGE, 0.1D));
+        equal(1.50D, GlaucusKinematics.computeRelativeImpactDamageMultiplier(0.1D));
+        equal(3.0F, GlaucusKinematics.computeRelativeImpactDamage(GlaucusKinematics.BODY_COLLISION_DAMAGE, 0.1D));
+        equal(4.5F, GlaucusKinematics.computeRelativeImpactDamage(GlaucusKinematics.FIN_COLLISION_DAMAGE, 0.1D));
         double mult05 = GlaucusKinematics.computeRelativeImpactDamageMultiplier(0.5D);
         double mult10 = GlaucusKinematics.computeRelativeImpactDamageMultiplier(1.0D);
-        if (!(mult05 > 1.80D && mult05 < 1.90D && mult10 > 2.55D && mult10 < 2.65D && mult10 < 3.00D)) {
-            throw new AssertionError("Relative impact damage multiplier should start at 0 with +20% per 0.1 block/tick sublinearly (^0.9): m0.5="
+        if (!(mult05 > 3.10D && mult05 < 3.16D && mult10 > 4.90D && mult10 < 5.05D)) {
+            throw new AssertionError("Relative impact damage multiplier should start at 0 with +50% per 0.1 block/tick sublinearly (^0.9): m0.5="
                     + mult05 + ", m1.0=" + mult10);
         }
+        equal(0.25D, GlaucusKinematics.RELATIVE_IMPACT_GLAUCUS_SPEED_WEIGHT);
         double kb0 = GlaucusKinematics.computeRelativeImpactKnockback(0.0D);
         double kb05 = GlaucusKinematics.computeRelativeImpactKnockback(0.5D);
         double kb12 = GlaucusKinematics.computeRelativeImpactKnockback(1.2D);
@@ -687,7 +757,10 @@ public final class MechanicsRegression {
         for (int t = 0; t < 45; t++) {
             var step = GlaucusKinematics.steerVenomVelocity3D(
                     simVel, new Vec3(1.0D, 0.0D, 0.0D),
-                    GlaucusKinematics.VENOM_CRUISE_SPEED, 5.5D, 4.2D, 0.24D, simYawRate, simPitchRate);
+                    GlaucusKinematics.VENOM_CRUISE_SPEED,
+                    5.5D * GlaucusKinematics.VENOM_TURN_LIMIT_RELAXATION,
+                    4.2D * GlaucusKinematics.VENOM_TURN_LIMIT_RELAXATION,
+                    0.24D, simYawRate, simPitchRate);
             simVel = step.velocity();
             simYawRate = step.yawRateDeg();
             simPitchRate = step.pitchRateDeg();

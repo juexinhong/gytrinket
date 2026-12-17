@@ -1,0 +1,21 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "pattern": [
+    "$#$",
+    "$#$",
+    "$#$"
+  ],
+  "key": {
+    "#": {
+      "item": "minecraft:book"
+    },
+    "$": {
+      "item": "minecraft:glowstone"
+    }
+  },
+  "result": {
+    "id": "gytrinket:wide_protocol",
+    "count": 1
+  }
+}

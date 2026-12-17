@@ -137,9 +137,16 @@ public final class ConfigValueRegistry {
 
     static {
         // ==================== 特殊机制 ====================
+        // 首次运行游玩模式选择
+        b("first_run.enabled", GROUP_MECHANICS,
+                () -> Config.FIRST_RUN_ENABLED.get() ? 1.0 : 0.0,
+                v -> Config.FIRST_RUN_ENABLED.set(v != 0.0));
         // 合成禁用
         i("crafting_disable.disableCraftingMode", GROUP_MECHANICS,
                 () -> Config.DISABLE_CRAFTING_MODE.get(), v -> Config.DISABLE_CRAFTING_MODE.set((int) Math.round(v)), 0, 2);
+        b("crafting_disable.expensiveRecipes", GROUP_MECHANICS,
+                () -> Config.EXPENSIVE_RECIPES_ENABLED.get() ? 1.0 : 0.0,
+                v -> Config.EXPENSIVE_RECIPES_ENABLED.set(v != 0.0));
         b("equipment.curiosShieldSlotOnly", GROUP_MECHANICS,
                 () -> Config.CURIOS_SHIELD_SLOT_ONLY.get() ? 1.0 : 0.0,
                 v -> Config.CURIOS_SHIELD_SLOT_ONLY.set(v != 0.0));
@@ -178,9 +185,9 @@ public final class ConfigValueRegistry {
         d("reshaping.baseDamageReduction", GROUP_MECHANICS, () -> Config.RESHAPING_BASE_DAMAGE_REDUCTION.get(), v -> Config.RESHAPING_BASE_DAMAGE_REDUCTION.set(v), 0.0, 100.0);
         i("reshaping.damageReductionDuration", GROUP_MECHANICS, () -> Config.RESHAPING_DAMAGE_REDUCTION_DURATION.get(), v -> Config.RESHAPING_DAMAGE_REDUCTION_DURATION.set((int) Math.round(v)), 20, 6000);
 
-        // 自毁装置：基础伤害/半径已迁移到 values 段；每点最大生命增量仍为全局
+        // 自毁装置：基础伤害/半径已迁移到 values 段；每点最大生命增伤与开方系数仍为全局
         d("self_destruct.selfDestructDamagePerMaxHealth", GROUP_MECHANICS, () -> Config.SELF_DESTRUCT_DAMAGE_PER_MAX_HEALTH.get(), v -> Config.SELF_DESTRUCT_DAMAGE_PER_MAX_HEALTH.set(v), 0.0, 100.0);
-        d("self_destruct.selfDestructRadiusPerMaxHealth", GROUP_MECHANICS, () -> Config.SELF_DESTRUCT_RADIUS_PER_MAX_HEALTH.get(), v -> Config.SELF_DESTRUCT_RADIUS_PER_MAX_HEALTH.set(v), 0.0, 10.0);
+        d("self_destruct.selfDestructRadiusScale", GROUP_MECHANICS, () -> Config.SELF_DESTRUCT_RADIUS_SCALE.get(), v -> Config.SELF_DESTRUCT_RADIUS_SCALE.set(v), 0.0, 10.0);
 
         // 积怨：数值已迁移到 values 段，无全局配置项
 
@@ -204,12 +211,11 @@ public final class ConfigValueRegistry {
         // 濒死保护：数值已迁移到 values 段，无全局配置项
 
         // 濒死爆炸
-        i("near_death_explosion.nearDeathExplosionInvincibleDuration", GROUP_MECHANICS, () -> Config.NEAR_DEATH_EXPLOSION_INVINCIBLE_DURATION.get(), v -> Config.NEAR_DEATH_EXPLOSION_INVINCIBLE_DURATION.set((int) Math.round(v)), 20, 6000);
-        d("near_death_explosion.nearDeathExplosionCoefficient", GROUP_MECHANICS, () -> Config.NEAR_DEATH_EXPLOSION_COEFFICIENT.get(), v -> Config.NEAR_DEATH_EXPLOSION_COEFFICIENT.set(v), 0.1, 100.0);
+        i("near_death_explosion.nearDeathExplosionTimeoutTicks", GROUP_MECHANICS, () -> Config.NEAR_DEATH_EXPLOSION_TIMEOUT_TICKS.get(), v -> Config.NEAR_DEATH_EXPLOSION_TIMEOUT_TICKS.set((int) Math.round(v)), 20, 6000);
+        d("near_death_explosion.nearDeathExplosionCoefficient", GROUP_MECHANICS, () -> Config.NEAR_DEATH_EXPLOSION_COEFFICIENT.get(), v -> Config.NEAR_DEATH_EXPLOSION_COEFFICIENT.set(v), 0.001, 100.0);
         d("near_death_explosion.nearDeathExplosionRadius", GROUP_MECHANICS, () -> Config.NEAR_DEATH_EXPLOSION_RADIUS.get(), v -> Config.NEAR_DEATH_EXPLOSION_RADIUS.set(v), 0.5, 20.0);
         d("near_death_explosion.nearDeathExplosionSearchRadius", GROUP_MECHANICS, () -> Config.NEAR_DEATH_EXPLOSION_SEARCH_RADIUS.get(), v -> Config.NEAR_DEATH_EXPLOSION_SEARCH_RADIUS.set(v), 5.0, 100.0);
-        d("near_death_explosion.nearDeathExplosionInitialSpeed", GROUP_MECHANICS, () -> Config.NEAR_DEATH_EXPLOSION_INITIAL_SPEED.get(), v -> Config.NEAR_DEATH_EXPLOSION_INITIAL_SPEED.set(v), 0.01, 2.0);
-        d("near_death_explosion.nearDeathExplosionSpeedAcceleration", GROUP_MECHANICS, () -> Config.NEAR_DEATH_EXPLOSION_SPEED_ACCELERATION.get(), v -> Config.NEAR_DEATH_EXPLOSION_SPEED_ACCELERATION.set(v), 0.001, 1.0);
+        d("near_death_explosion.nearDeathExplosionBaseRotSpeed", GROUP_MECHANICS, () -> Config.NEAR_DEATH_EXPLOSION_BASE_ROT_SPEED.get(), v -> Config.NEAR_DEATH_EXPLOSION_BASE_ROT_SPEED.set(v), 0.1, 100.0);
 
         // 追击阵列/突击无人机：基础属性已迁移到 values 段；仅跟随范围仍为全局
         d("pursuit_array.droneFollowRange", GROUP_MECHANICS, () -> Config.DRONE_FOLLOW_RANGE.get(), v -> Config.DRONE_FOLLOW_RANGE.set(v), 4.0, 64.0);
@@ -242,6 +248,9 @@ public final class ConfigValueRegistry {
         // 高级工程学 / 精密构造：数值已迁移到 values 段，无全局配置项
         // 敌对目标标记
         i("hostile_target.markDuration", GROUP_MECHANICS, () -> Config.HOSTILE_TARGET_MARK_DURATION.get(), v -> Config.HOSTILE_TARGET_MARK_DURATION.set((int) Math.round(v)), 1, 10000);
+        // 蓝龙 Boss
+        d("glaucus.maxHealth", GROUP_MECHANICS, () -> Config.GLAUCUS_MAX_HEALTH.get(), v -> Config.GLAUCUS_MAX_HEALTH.set(v), 1.0, 100000.0);
+        d("glaucus.attackDamage", GROUP_MECHANICS, () -> Config.GLAUCUS_ATTACK_DAMAGE.get(), v -> Config.GLAUCUS_ATTACK_DAMAGE.set(v), 0.0, 100000.0);
         // 格挡无敌帧
         i("blockInvulnerableTicks", GROUP_MECHANICS, () -> Config.SHIELD_BLOCK_INVULNERABLE_TICKS.get(), v -> Config.SHIELD_BLOCK_INVULNERABLE_TICKS.set((int) Math.round(v)), 0, 100);
 

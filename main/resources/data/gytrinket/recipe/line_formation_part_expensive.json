@@ -1,0 +1,23 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "pattern": [
+    "###",
+    "$%$"
+  ],
+  "key": {
+    "#": {
+      "item": "gytrinket:drone_part"
+    },
+    "$": {
+      "item": "minecraft:glowstone"
+    },
+    "%": {
+      "item": "minecraft:redstone_block"
+    }
+  },
+  "result": {
+    "id": "gytrinket:line_formation_part",
+    "count": 1
+  }
+}

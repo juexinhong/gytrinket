@@ -2,7 +2,7 @@
   "type": "minecraft:crafting_shaped",
   "pattern": [
     "ABA",
-    "BXB",
+    "B B",
     "ABA"
   ],
   "key": {
@@ -11,9 +11,6 @@
     },
     "B": {
       "item": "minecraft:gold_ingot"
-    },
-    "X": {
-      "item": "minecraft:glass_pane"
     }
   },
   "result": {

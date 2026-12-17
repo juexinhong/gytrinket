@@ -27,4 +27,22 @@ public class ModSounds {
             () -> new SoundEvent(new ResourceLocation(gytrinket.MODID, "turret_missile_launch")));
     public static final RegistryObject<SoundEvent> CONSTRUCT_DEATH = SOUND_EVENTS.register("construct_death",
             () -> new SoundEvent(new ResourceLocation(gytrinket.MODID, "construct_death")));
+
+    public static final RegistryObject<SoundEvent> GLAUCUS_SUMMON = glaucus("summon", 64);
+    public static final RegistryObject<SoundEvent> GLAUCUS_ARRIVAL = glaucus("arrival", 96);
+    public static final RegistryObject<SoundEvent> GLAUCUS_MAELSTROM_CHARGE = glaucus("maelstrom_charge", 72);
+    public static final RegistryObject<SoundEvent> GLAUCUS_MAELSTROM_LOOP = glaucus("maelstrom_loop", 48);
+    public static final RegistryObject<SoundEvent> GLAUCUS_VENOM_SPIT = glaucus("venom_spit", 64);
+    public static final RegistryObject<SoundEvent> GLAUCUS_IMPACT = glaucus("impact", 32);
+    public static final RegistryObject<SoundEvent> GLAUCUS_HURT = glaucus("hurt", 40);
+    public static final RegistryObject<SoundEvent> GLAUCUS_DEATH = glaucus("death", 96);
+    public static final RegistryObject<SoundEvent> GLAUCUS_SHATTER = glaucus("shatter", 56);
+    public static final RegistryObject<SoundEvent> GLAUCUS_COLLAPSE = glaucus("collapse", 96);
+
+    // 服务端广播半径与 sounds.json 的客户端衰减距离一致，远距离提示无需提高近处音量。
+    private static RegistryObject<SoundEvent> glaucus(String name, float range) {
+        String id = "glaucus_" + name;
+        return SOUND_EVENTS.register(id, () -> new SoundEvent(
+                new ResourceLocation(gytrinket.MODID, id), range));
+    }
 }

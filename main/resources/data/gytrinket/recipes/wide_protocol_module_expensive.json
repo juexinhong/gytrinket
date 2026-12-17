@@ -1,0 +1,30 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "pattern": [
+    "~%~",
+    "#@#",
+    "~*~"
+  ],
+  "key": {
+    "#": {
+      "item": "minecraft:white_wool"
+    },
+    "%": {
+      "item": "gytrinket:construct_frame"
+    },
+    "@": {
+      "item": "gytrinket:wide_protocol"
+    },
+    "*": {
+      "item": "minecraft:blue_wool"
+    },
+    "~": {
+      "item": "minecraft:string"
+    }
+  },
+  "result": {
+    "item": "gytrinket:wide_protocol_module",
+    "count": 1
+  }
+}

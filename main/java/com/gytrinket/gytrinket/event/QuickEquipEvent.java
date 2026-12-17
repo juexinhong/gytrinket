@@ -97,15 +97,13 @@ public class QuickEquipEvent {
         boolean newIsCompatible = newShieldTypes.stream().allMatch(Config::isShieldTypeCompatible);
 
         if (!newIsCompatible) {
-            int cost = Config.getQuickEquipUpgradePointsCost();
-            if (ModLevelManager.getUpgradePoints(player.getUUID()) < cost) {
-                player.sendSystemMessage(Component.translatable("message.gytrinket.quick_equip.not_enough_points"));
+            if (!canPayQuickEquipCost(player)) {
                 return;
             }
 
             transferItemsToPlayer(player, handler, shieldSlots);
 
-            ModLevelManager.consumeUpgradePoints(player.getUUID(), cost);
+            consumeQuickEquipCost(player);
 
             addToStore(handler, stack);
             player.sendSystemMessage(Component.translatable("message.gytrinket.quick_equip.shield_swapped"));
@@ -121,15 +119,13 @@ public class QuickEquipEvent {
             }
 
             if (!incompatibleSlots.isEmpty()) {
-                int cost = Config.getQuickEquipUpgradePointsCost();
-                if (ModLevelManager.getUpgradePoints(player.getUUID()) < cost) {
-                    player.sendSystemMessage(Component.translatable("message.gytrinket.quick_equip.not_enough_points"));
+                if (!canPayQuickEquipCost(player)) {
                     return;
                 }
 
                 transferItemsToPlayer(player, handler, incompatibleSlots);
 
-                ModLevelManager.consumeUpgradePoints(player.getUUID(), cost);
+                consumeQuickEquipCost(player);
             }
 
             if (!hasEmptySlot(handler)) {
@@ -152,17 +148,45 @@ public class QuickEquipEvent {
             return;
         }
 
-        int uniqueItemsCount = countUniqueItems(handler);
-        int cost = Config.getQuickEquipUpgradePointsCost();
-        if (ModLevelManager.getUpgradePoints(player.getUUID()) < cost) {
-            player.sendSystemMessage(Component.translatable("message.gytrinket.quick_equip.not_enough_points"));
+        if (!canPayQuickEquipCost(player)) {
             return;
         }
 
-        ModLevelManager.consumeUpgradePoints(player.getUUID(), cost);
+        consumeQuickEquipCost(player);
 
         addToStore(handler, stack);
         player.sendSystemMessage(Component.translatable("message.gytrinket.quick_equip.success"));
+    }
+
+    /**
+     * 快速装备每次消耗的升级点数量：
+     * 配置为 0 时视为免费快速装备；否则直接跟随构建池单次兑换消耗的升级点数量
+     * （基础 1 点 × random_build.upgradePointsMultiplier，默认 8 点）。
+     */
+    private static int quickEquipUpgradePointCost() {
+        if (Config.getQuickEquipUpgradePointsCost() <= 0) {
+            return 0;
+        }
+        return RandomBuildManager.getEquipUpgradePointCost();
+    }
+
+    private static boolean canPayQuickEquipCost(Player player) {
+        int cost = quickEquipUpgradePointCost();
+        if (cost <= 0) {
+            return true;
+        }
+        if (ModLevelManager.getUpgradePoints(player.getUUID()) < cost) {
+            player.sendSystemMessage(Component.translatable("message.gytrinket.quick_equip.not_enough_points"));
+            return false;
+        }
+        return true;
+    }
+
+    private static void consumeQuickEquipCost(Player player) {
+        int cost = quickEquipUpgradePointCost();
+        if (cost > 0) {
+            ModLevelManager.consumeUpgradePoints(player.getUUID(), cost);
+        }
     }
 
     private static List<String> getItemShieldTypes(Item item) {

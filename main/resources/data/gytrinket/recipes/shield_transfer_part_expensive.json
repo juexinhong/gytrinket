@@ -1,0 +1,27 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "pattern": [
+    "~I~",
+    "~S~",
+    "~D~"
+  ],
+  "key": {
+    "I": {
+      "item": "gytrinket:shield_gy"
+    },
+    "S": {
+      "item": "minecraft:slime_block"
+    },
+    "D": {
+      "item": "gytrinket:drone_part"
+    },
+    "~": {
+      "item": "minecraft:string"
+    }
+  },
+  "result": {
+    "item": "gytrinket:shield_transfer_part",
+    "count": 1
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "key": {
+    "A": {
+      "item": "minecraft:amethyst_block"
+    }
+  },
+  "pattern": [
+    "A A",
+    "   ",
+    "A A"
+  ],
+  "result": {
+    "item": "gytrinket:attack_frame",
+    "count": 1
+  }
+}

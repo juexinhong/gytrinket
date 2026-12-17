@@ -8,8 +8,10 @@ import com.gytrinket.gytrinket.compat.CuriosCompat;
 import com.gytrinket.gytrinket.core.defs.ShieldValueDefs;
 import com.gytrinket.gytrinket.config.Config;
 import com.gytrinket.gytrinket.config.ConfigValueRegistry;
+import com.gytrinket.gytrinket.config.PlayModeManager;
 import com.gytrinket.gytrinket.core.defs.DefsManager;
 import com.gytrinket.gytrinket.core.attribute.AttributeManager;
+import com.gytrinket.gytrinket.core.attribute.PanelStatSummary;
 import com.gytrinket.gytrinket.core.level.ModLevelManager;
 import com.gytrinket.gytrinket.core.random_build.RandomBuildManager;
 import com.gytrinket.gytrinket.core.shield.cooldown.ShieldCooldownManager;
@@ -34,6 +36,7 @@ import net.minecraftforge.network.simple.SimpleChannel;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.BiConsumer;
@@ -58,6 +61,7 @@ public class NetworkHandler {
         specs.add(spec(Direction.C2S, "switch_drone_array", SwitchDroneArrayMessage.class, SwitchDroneArrayMessage::toBytes, SwitchDroneArrayMessage::new, SwitchDroneArrayMessage::handle));
         specs.add(spec(Direction.C2S, "electric_discharge", ElectricDischargeMessage.class, ElectricDischargeMessage::toBytes, ElectricDischargeMessage::new, ElectricDischargeMessage::handle));
         specs.add(spec(Direction.C2S, "request_panel_data", RequestPanelDataMessage.class, RequestPanelDataMessage::toBytes, RequestPanelDataMessage::new, RequestPanelDataMessage::handle));
+        specs.add(spec(Direction.C2S, "select_play_mode", SelectPlayModeMessage.class, SelectPlayModeMessage::toBytes, SelectPlayModeMessage::new, SelectPlayModeMessage::handle));
         specs.add(spec(Direction.C2S, "request_config_data", RequestConfigDataMessage.class, RequestConfigDataMessage::toBytes, RequestConfigDataMessage::new, RequestConfigDataMessage::handle));
         specs.add(spec(Direction.C2S, "config_reset", ConfigResetMessage.class, ConfigResetMessage::toBytes, ConfigResetMessage::new, ConfigResetMessage::handle));
         specs.add(spec(Direction.C2S, "config_special_mechanic", ConfigSpecialMechanicMessage.class, ConfigSpecialMechanicMessage::toBytes, ConfigSpecialMechanicMessage::new, ConfigSpecialMechanicMessage::handle));
@@ -88,6 +92,7 @@ public class NetworkHandler {
         specs.add(spec(Direction.S2C, "siphon_particle", SiphonParticlePacket.class, SiphonParticlePacket::toBytes, SiphonParticlePacket::new, SiphonParticlePacket::handle));
         specs.add(spec(Direction.S2C, "sync_player_data_snapshot", SyncPlayerDataSnapshotMessage.class, SyncPlayerDataSnapshotMessage::toBytes, SyncPlayerDataSnapshotMessage::new, SyncPlayerDataSnapshotMessage::handle));
         specs.add(spec(Direction.S2C, "response_panel_data", ResponsePanelDataMessage.class, ResponsePanelDataMessage::toBytes, ResponsePanelDataMessage::new, ResponsePanelDataMessage::handle));
+        specs.add(spec(Direction.S2C, "first_run_mode_required", FirstRunModeRequiredMessage.class, FirstRunModeRequiredMessage::toBytes, FirstRunModeRequiredMessage::new, FirstRunModeRequiredMessage::handle));
         specs.add(spec(Direction.S2C, "response_config_data", ResponseConfigDataMessage.class, ResponseConfigDataMessage::toBytes, ResponseConfigDataMessage::new, ResponseConfigDataMessage::handle));
         specs.add(spec(Direction.S2C, "config_defs_sync", ConfigDefsSyncMessage.class, ConfigDefsSyncMessage::toBytes, ConfigDefsSyncMessage::new, ConfigDefsSyncMessage::handle));
         specs.add(spec(Direction.S2C, "sync_charged_attack", SyncChargedAttackMessage.class, SyncChargedAttackMessage::toBytes, SyncChargedAttackMessage::new, SyncChargedAttackMessage::handle));
@@ -482,7 +487,13 @@ public class NetworkHandler {
     }
 
     public static void sendPanelUpdate(ServerPlayer player) {
-        var attributes = AttributeManager.getActivePlayerAttributes(player.getUUID());
+        // 首次运行配置尚未决定时限制 H 键面板：只下发游玩模式选择界面，不发送常规面板数据
+        if (PlayModeManager.isSelectionRequired()) {
+            INSTANCE.send(PacketDistributor.PLAYER.with(() -> player), new FirstRunModeRequiredMessage());
+            return;
+        }
+        Map<String, Double> attributes = new HashMap<>(AttributeManager.getActivePlayerAttributes(player.getUUID()));
+        attributes.putAll(PanelStatSummary.build(player));
         PlayerStore store = PlayerStoreManager.getPlayerStore(player);
         ListTag items = new ListTag();
         int slotCount = 0;

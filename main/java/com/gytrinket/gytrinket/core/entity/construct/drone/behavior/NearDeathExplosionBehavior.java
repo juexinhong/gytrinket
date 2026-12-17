@@ -2,22 +2,19 @@ package com.gytrinket.gytrinket.core.entity.construct.drone.behavior;
 import com.gytrinket.gytrinket.core.defs.DefsQueries;
 
 import com.gytrinket.gytrinket.config.Config;
-import com.gytrinket.gytrinket.core.damage.InvincibilityMarkerManager;
-import com.gytrinket.gytrinket.core.shield.DisableSystem;
 import com.gytrinket.gytrinket.core.entity.construct.drone.DroneConstructEntity;
 import com.gytrinket.gytrinket.core.projectile.MultipartHitScan;
 import com.gytrinket.gytrinket.core.entity.construct.HostileTargetManager;
-import com.gytrinket.gytrinket.core.defs.DefsManager;
-import com.gytrinket.gytrinket.storage.PlayerStoreUtils;
+import com.gytrinket.gytrinket.core.shield_transfer.ShieldTransferManager;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.util.Mth;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
-import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
@@ -32,9 +29,31 @@ public class NearDeathExplosionBehavior implements IDroneSpecialBehavior {
     private static final String TAG_EXPLODING = "NDEExploding";
     private static final String TAG_EXPLOSION_TIMER = "NDETimer";
     private static final String TAG_EXPLOSION_SPEED = "NDESpeed";
+    private static final String TAG_ROT_SPEED = "NDERotSpeed";
     private static final String TAG_PENDING_EXPLODE_X = "NDEPendingX";
     private static final String TAG_PENDING_EXPLODE_Y = "NDEPendingY";
     private static final String TAG_PENDING_EXPLODE_Z = "NDEPendingZ";
+    private static final String TAG_MOVE_SPEED = "NDEMoveSpeed";
+    private static final String TAG_VELOCITY_X = "NDEVelX";
+    private static final String TAG_VELOCITY_Y = "NDEVelY";
+    private static final String TAG_VELOCITY_Z = "NDEVelZ";
+
+    /**
+     * 项目构造体基准移动速度（格/tick）。
+     * 项目按 0.06 格/tick = 1 原版速度单位换算，原版无人机约 5 速度单位/帧，对应约 0.30 格/tick；
+     * 再乘以构造体移速倍率（含炉心融解等）。
+     */
+    private static final double BASE_CONSTRUCT_MOVE_SPEED = 0.30D;
+    /** 速度单位换算：0.06 格/tick = 1 原版速度单位/帧 */
+    private static final double BLOCKS_PER_TICK_PER_GAME_SPEED_UNIT = 0.06D;
+    /** 原版每帧加速公式倍率：dashSpeed = (dashSpeed + moveSpeed/150) × 1.0065 */
+    private static final double DASH_ACCELERATION_FACTOR = 1.0065D;
+    /** 原版速度趋近系数：每帧 hspeed/vspeed 向朝向×dashSpeed 靠拢 0.02 */
+    private static final double VELOCITY_STEER_FACTOR = 0.02D;
+    /** 原版转向增益：每帧角度差 × (rotSpeed / 128) */
+    private static final double ROTATION_GAIN_DIVISOR = 128.0D;
+    /** 游戏 60fps → Minecraft 20tps：每 tick 执行 3 个原版帧步 */
+    private static final int GAME_FRAMES_PER_TICK = 3;
 
     @Override
     public String getId() {
@@ -57,25 +76,47 @@ public class NearDeathExplosionBehavior implements IDroneSpecialBehavior {
             return false;
         }
 
+        CompoundTag data = drone.getPersistentData();
+
+        // 原版进入 kamikaze 后 canDie=false：持续期间阻止死亡，但不提供无敌时间。
         if (drone.isExploding()) {
-            return false;
+            if (drone.getHealth() <= 0.0f) {
+                drone.setHealth(1.0f);
+            }
+            return true;
         }
 
+        // Minecraft 端必须保留至少 1 点生命避免原版立即移除实体；不再添加无敌标记，也不再回满血。
         drone.setHealth(1.0f);
 
-        int invincibleDuration = Config.NEAR_DEATH_EXPLOSION_INVINCIBLE_DURATION.get();
-        double initialSpeed = Config.NEAR_DEATH_EXPLOSION_INITIAL_SPEED.get();
+        // 原版 kamikaze 时会清除自身护盾保护（isShielded=false）。
+        UUID ownerUUID = drone.getOwnerUUID();
+        if (ownerUUID != null) {
+            ShieldTransferManager.removeProtectionForEntity(ownerUUID, drone.getUUID());
+        }
 
-        InvincibilityMarkerManager.addMarker(drone, invincibleDuration);
+        int timeoutTicks = Config.NEAR_DEATH_EXPLOSION_TIMEOUT_TICKS.get();
+        // 原版 dashSpeed = moveSpeed；项目没有单独 moveSpeed 字段，用基准移速 × 构造体移速倍率作为 moveSpeed。
+        double moveSpeed = BASE_CONSTRUCT_MOVE_SPEED * Math.max(0.05D, drone.getMoveSpeedMultiplier());
+        // 原版 rotSpeed 初始值受构造体转向速度影响（炉心融解等）。
+        double rotSpeed = Config.NEAR_DEATH_EXPLOSION_BASE_ROT_SPEED.get()
+                * Math.max(0.05D, drone.getRotationSpeedMultiplier());
+        Vec3 initialVelocity = drone.getLookDirection().scale(moveSpeed);
+
         drone.setExploding(true);
 
-        CompoundTag data = drone.getPersistentData();
         data.putBoolean(TAG_EXPLODING, true);
-        data.putInt(TAG_EXPLOSION_TIMER, invincibleDuration);
-        data.putDouble(TAG_EXPLOSION_SPEED, initialSpeed);
+        data.putInt(TAG_EXPLOSION_TIMER, timeoutTicks);
+        data.putDouble(TAG_EXPLOSION_SPEED, moveSpeed);
+        data.putDouble(TAG_ROT_SPEED, rotSpeed);
+        data.putDouble(TAG_MOVE_SPEED, moveSpeed);
+        data.putDouble(TAG_VELOCITY_X, initialVelocity.x);
+        data.putDouble(TAG_VELOCITY_Y, initialVelocity.y);
+        data.putDouble(TAG_VELOCITY_Z, initialVelocity.z);
 
-        drone.setExplosionTimer(invincibleDuration);
-        drone.setExplosionSpeed(initialSpeed);
+        drone.setExplosionTimer(timeoutTicks);
+        drone.setExplosionSpeed(moveSpeed);
+        drone.setDeltaMovement(initialVelocity);
 
         return true;
     }
@@ -115,34 +156,54 @@ public class NearDeathExplosionBehavior implements IDroneSpecialBehavior {
         data.putInt(TAG_EXPLOSION_TIMER, timer);
         drone.setExplosionTimer(timer);
 
-        double speed = data.getDouble(TAG_EXPLOSION_SPEED);
-        double acceleration = Config.NEAR_DEATH_EXPLOSION_SPEED_ACCELERATION.get();
-        speed += acceleration;
-        data.putDouble(TAG_EXPLOSION_SPEED, speed);
-        drone.setExplosionSpeed(speed);
-
-        // 转向速度随时间提升：基础转向速度 × (1 + 每秒提升比例 × 已过去秒数)
-        int totalDuration = Config.NEAR_DEATH_EXPLOSION_INVINCIBLE_DURATION.get();
-        float elapsedSeconds = (totalDuration - timer) / 20.0f;
-        float turnSpeed = (float) (Config.NEAR_DEATH_EXPLOSION_TURN_SPEED_BASE.get()
-                * (1.0 + Config.NEAR_DEATH_EXPLOSION_TURN_SPEED_GROWTH_PER_SECOND.get() * elapsedSeconds));
-
         double searchRadius = Config.NEAR_DEATH_EXPLOSION_SEARCH_RADIUS.get();
         LivingEntity target = findNearestDangerousEntity(drone, searchRadius);
-
+        Vec3 steerTarget = null;
         if (target != null) {
-            drone.facePositionWithInterpolation(
-                    target.position().add(0, target.getEyeHeight() * 0.5, 0), turnSpeed);
+            steerTarget = target.position().add(0, target.getEyeHeight() * 0.5, 0);
         } else {
             Entity owner = drone.getOwner();
             if (owner != null && owner.isAlive()) {
-                drone.facePositionWithInterpolation(
-                        owner.position().add(0, owner.getEyeHeight() * 0.5, 0), turnSpeed);
+                steerTarget = owner.position().add(0, owner.getEyeHeight() * 0.5, 0);
             }
         }
 
-        // 本刻运动距离（按转向后的新方向计算）
-        Vec3 movement = drone.getLookDirection().scale(speed);
+        // 原版每帧：
+        //   rotSpeed += moveSpeed / 750
+        //   dashSpeed = (dashSpeed + moveSpeed/150) × 1.0065
+        //   朝向按 angleDifference × (rotSpeed/128) 收敛
+        //   hspeed/vspeed 向“朝向 × dashSpeed”按 0.02 系数靠拢
+        // 项目 20tps，每 tick 执行 3 个游戏帧子步；项目速度单位换算为 0.06 格/tick = 1 原版速度单位/帧。
+        double moveSpeed = data.contains(TAG_MOVE_SPEED)
+                ? data.getDouble(TAG_MOVE_SPEED)
+                : BASE_CONSTRUCT_MOVE_SPEED * Math.max(0.05D, drone.getMoveSpeedMultiplier());
+        double moveSpeedInGameUnits = moveSpeed / BLOCKS_PER_TICK_PER_GAME_SPEED_UNIT;
+        double rotSpeed = data.contains(TAG_ROT_SPEED)
+                ? data.getDouble(TAG_ROT_SPEED)
+                : Config.NEAR_DEATH_EXPLOSION_BASE_ROT_SPEED.get()
+                        * Math.max(0.05D, drone.getRotationSpeedMultiplier());
+        double speed = data.getDouble(TAG_EXPLOSION_SPEED);
+        double accelerationStep = moveSpeed / 150.0D;
+        Vec3 velocity = new Vec3(
+                data.getDouble(TAG_VELOCITY_X),
+                data.getDouble(TAG_VELOCITY_Y),
+                data.getDouble(TAG_VELOCITY_Z));
+        for (int frame = 0; frame < GAME_FRAMES_PER_TICK; frame++) {
+            rotSpeed += moveSpeedInGameUnits / 750.0D;
+            speed = (speed + accelerationStep) * DASH_ACCELERATION_FACTOR;
+            if (steerTarget != null) {
+                rotateToward(drone, steerTarget, rotSpeed);
+            }
+            Vec3 desiredVelocity = drone.getLookDirection().scale(speed);
+            velocity = velocity.add(desiredVelocity.subtract(velocity).scale(VELOCITY_STEER_FACTOR));
+        }
+        data.putDouble(TAG_EXPLOSION_SPEED, speed);
+        data.putDouble(TAG_ROT_SPEED, rotSpeed);
+        data.putDouble(TAG_VELOCITY_X, velocity.x);
+        data.putDouble(TAG_VELOCITY_Y, velocity.y);
+        data.putDouble(TAG_VELOCITY_Z, velocity.z);
+        drone.setExplosionSpeed(speed);
+        Vec3 movement = velocity;
         drone.setDeltaMovement(movement);
 
         if (target != null) {
@@ -173,6 +234,34 @@ public class NearDeathExplosionBehavior implements IDroneSpecialBehavior {
                     pos.x, pos.y, pos.z, 2,
                     0.1, 0.1, 0.1, 0.02);
         }
+    }
+
+    /**
+     * 原版 accelAngleTowards 的朝向收敛部分：每帧按 rotSpeed/128 的比例把当前角度误差向目标收敛。
+     * 项目同时维护偏航/俯仰，两个轴都按同一比例收敛。
+     */
+    private static void rotateToward(DroneConstructEntity drone, Vec3 targetPos, double rotSpeed) {
+        Vec3 pos = drone.position();
+        double dx = targetPos.x - pos.x;
+        double dy = targetPos.y - pos.y;
+        double dz = targetPos.z - pos.z;
+        double horizontal = Math.sqrt(dx * dx + dz * dz);
+        double gain = Math.max(0.0D, rotSpeed / ROTATION_GAIN_DIVISOR);
+
+        if (horizontal > 1.0E-4) {
+            float targetYaw = (float) (Math.atan2(dz, dx) * (180.0 / Math.PI)) - 90.0f;
+            float deltaYaw = Mth.wrapDegrees(targetYaw - drone.getYRot());
+            float newYaw = drone.getYRot() + (float) (deltaYaw * gain);
+            drone.setYRot(newYaw);
+            drone.setYHeadRot(newYaw);
+            drone.yBodyRot = newYaw;
+        }
+
+        double stableHorizontal = Math.max(horizontal, 0.35D);
+        float targetPitch = Mth.clamp(
+                -(float) (Math.atan2(dy, stableHorizontal) * (180.0 / Math.PI)), -75.0f, 75.0f);
+        float deltaPitch = targetPitch - drone.getXRot();
+        drone.setXRot(drone.getXRot() + (float) (deltaPitch * gain));
     }
 
     private LivingEntity findNearestDangerousEntity(DroneConstructEntity drone, double searchRadius) {
@@ -220,4 +309,3 @@ public class NearDeathExplosionBehavior implements IDroneSpecialBehavior {
         return DefsQueries.playerHasEquippedMechanic(server, ownerUUID, "near_death_explosion_items");
     }
 }
-

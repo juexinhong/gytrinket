@@ -15,6 +15,7 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
 import java.util.List;
+import java.util.Set;
 import java.util.function.Predicate;
 
 /**
@@ -39,6 +40,15 @@ import java.util.function.Predicate;
  * - 爆心处纯竖直
  */
 public class SimulatedExplosion {
+
+    /**
+     * 模拟爆炸标记。
+     * {@link #PREPROCESSED} 表示调用方已经按自身公式处理过爆炸伤害/半径的属性乘区，
+     * 爆炸管理器不再统一乘以 owner 的 explosion_damage / explosion_radius 属性组。
+     */
+    public enum ExplosionMarker {
+        PREPROCESSED
+    }
 
     /** 基础速度的理论上限（格/tick） */
     private static final double MAX_BASE_SPEED = 3.0;
@@ -103,10 +113,24 @@ public class SimulatedExplosion {
                                DamageSource damageSource, Predicate<LivingEntity> entityFilter,
                                boolean resetInvulnerable, Player owner, double knockbackMultiplierOverride,
                                String mergeType) {
+        execute(level, center, radius, damage, damageSource, entityFilter, resetInvulnerable, owner,
+                knockbackMultiplierOverride, mergeType, Set.of());
+    }
+
+    /**
+     * 执行模拟爆炸（携带爆炸标记）。
+     * <p>
+     * 携带 {@link ExplosionMarker#PREPROCESSED} 时，爆炸管理器不再对伤害和半径套用
+     * owner 的 explosion_damage / explosion_radius 属性组；调用方需在传入前自行完成公式计算。
+     */
+    public static void execute(Level level, Vec3 center, double radius, float damage,
+                               DamageSource damageSource, Predicate<LivingEntity> entityFilter,
+                               boolean resetInvulnerable, Player owner, double knockbackMultiplierOverride,
+                               String mergeType, Set<ExplosionMarker> markers) {
         if (level.isClientSide) return;
 
-        // 应用玩家爆炸属性增幅
-        if (owner != null) {
+        // 应用玩家爆炸属性增幅；带预处理标记的爆炸由调用方自行处理乘区
+        if (owner != null && !markers.contains(ExplosionMarker.PREPROCESSED)) {
             double explosionDamageMultiplier = AttributeManager.getGroupAttribute(owner.getUUID(), "explosion_damage");
             double explosionRadiusMultiplier = AttributeManager.getGroupAttribute(owner.getUUID(), "explosion_radius");
             damage = (float) (damage * explosionDamageMultiplier);

@@ -22,7 +22,9 @@ import net.minecraftforge.registries.ForgeRegistries;
 import net.minecraftforge.server.ServerLifecycleHooks;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 /**
  * 合成禁用系统
@@ -40,6 +42,9 @@ import java.util.List;
  */
 @Mod.EventBusSubscriber(modid = gytrinket.MODID)
 public class CraftingDisableHandler {
+
+    /** 昂贵版本配方 ID 后缀（例如 shield_gy_expensive） */
+    public static final String EXPENSIVE_SUFFIX = "_expensive";
 
     private CraftingDisableHandler() {}
 
@@ -79,32 +84,51 @@ public class CraftingDisableHandler {
      * 使升级系统不依赖被过滤的配方表，升级界面照常可用。
      */
     public static void filterRecipes(RecipeManager recipeManager) {
-        int mode = Config.DISABLE_CRAFTING_MODE.get();
-        if (mode <= 0) {
-            // 未开启合成禁用时清空快照，升级系统回退到配方管理器
-            UpgradeManager.clearUpgradeRecipeSnapshot();
-            return;
-        }
         MinecraftServer server = ServerLifecycleHooks.getCurrentServer();
         if (server == null) {
             return;
         }
+        filterRecipes(recipeManager, server);
+    }
+
+    public static void filterRecipes(RecipeManager recipeManager, MinecraftServer server) {
+        int mode = Config.DISABLE_CRAFTING_MODE.get();
+        boolean expensive = Config.areExpensiveRecipesEnabled();
         RegistryAccess access = server.registryAccess();
         List<Recipe<?>> kept = new ArrayList<>();
-        int removed = 0;
+        boolean changed = false;
+        Set<ResourceLocation> allIds = new HashSet<>();
+        for (Recipe<?> recipe : recipeManager.getRecipes()) {
+            allIds.add(recipe.getId());
+        }
         // 每次过滤前清空并重建快照
         UpgradeManager.clearUpgradeRecipeSnapshot();
         for (Recipe<?> recipe : recipeManager.getRecipes()) {
-            if (isCraftingDisabled(recipe, access, mode)) {
+            ResourceLocation id = recipe.getId();
+            boolean isExpensiveVariant = id.getPath().endsWith(EXPENSIVE_SUFFIX);
+            if (isExpensiveVariant) {
+                if (!expensive) {
+                    changed = true;
+                    continue;
+                }
+            } else if (expensive) {
+                ResourceLocation expensiveId = new ResourceLocation(
+                        id.getNamespace(), id.getPath() + EXPENSIVE_SUFFIX);
+                if (allIds.contains(expensiveId)) {
+                    changed = true;
+                    continue;
+                }
+            }
+            if (mode > 0 && isCraftingDisabled(recipe, access, mode)) {
                 // 快照被移除的配方（含升级配方），供升级系统独立读取
                 UpgradeManager.snapshotUpgradeRecipe(
                         recipe.getResultItem().getItem(), recipe);
-                removed++;
-            } else {
-                kept.add(recipe);
+                changed = true;
+                continue;
             }
+            kept.add(recipe);
         }
-        if (removed > 0) {
+        if (changed) {
             recipeManager.replaceRecipes(kept);
         }
     }

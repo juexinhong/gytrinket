@@ -1,0 +1,30 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "pattern": [
+    "ISI",
+    "GTG",
+    "ICI"
+  ],
+  "key": {
+    "I": {
+      "item": "minecraft:gold_block"
+    },
+    "S": {
+      "item": "minecraft:iron_block"
+    },
+    "G": {
+      "item": "minecraft:enchanted_golden_apple"
+    },
+    "T": {
+      "item": "gytrinket:turret_part"
+    },
+    "C": {
+      "item": "minecraft:iron_block"
+    }
+  },
+  "result": {
+    "item": "gytrinket:turret_point_defense_part",
+    "count": 1
+  }
+}

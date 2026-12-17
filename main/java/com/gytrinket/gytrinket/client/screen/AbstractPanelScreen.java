@@ -8,7 +8,7 @@ import net.minecraft.network.chat.Component;
 
 public abstract class AbstractPanelScreen extends Screen {
 
-    protected final UIRenderer renderer;
+    protected UIRenderer renderer;
     protected final Screen parentScreen;
     protected int panelX;
     protected int panelY;
@@ -37,7 +37,7 @@ public abstract class AbstractPanelScreen extends Screen {
         renderer.drawPanelBorder(g, panelX, panelY, panelWidth, panelHeight);
     }
 
-    /** 绘制无阴影文字（浅色面板上避免黑阴影与字体糊在一起） */
+    /** 绘制无阴影文字 */
     protected void drawText(GuiCanvas g, String text, int x, int y, int color) {
         g.drawString(font, text, x, y, color, false);
     }
@@ -70,4 +70,3 @@ public abstract class AbstractPanelScreen extends Screen {
         Minecraft.getInstance().setScreen(parentScreen);
     }
 }
-

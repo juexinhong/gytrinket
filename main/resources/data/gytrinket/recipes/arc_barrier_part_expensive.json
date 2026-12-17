@@ -1,0 +1,23 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "pattern": [
+    "~%~",
+    "%#%"
+  ],
+  "key": {
+    "#": {
+      "item": "gytrinket:defense_drone_part"
+    },
+    "%": {
+      "item": "minecraft:crying_obsidian"
+    },
+    "~": {
+      "item": "minecraft:string"
+    }
+  },
+  "result": {
+    "item": "gytrinket:arc_barrier_part",
+    "count": 1
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "pattern": [
+    "AAA",
+    "ASA",
+    "AAA"
+  ],
+  "key": {
+    "A": {
+      "item": "minecraft:blaze_powder"
+    },
+    "S": {
+      "item": "gytrinket:shield_gy"
+    }
+  },
+  "result": {
+    "item": "gytrinket:divergent_shield",
+    "count": 1
+  }
+}

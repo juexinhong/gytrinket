@@ -1,0 +1,24 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "pattern": [
+    "RDR",
+    "DWD",
+    "RDR"
+  ],
+  "key": {
+    "R": {
+      "item": "minecraft:redstone_block"
+    },
+    "D": {
+      "item": "minecraft:diamond_block"
+    },
+    "W": {
+      "item": "gytrinket:wingman_part"
+    }
+  },
+  "result": {
+    "item": "gytrinket:evolution_part",
+    "count": 1
+  }
+}

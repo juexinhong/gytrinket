@@ -1,0 +1,19 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "pattern": [
+    "ABA"
+  ],
+  "key": {
+    "A": {
+      "item": "minecraft:ender_eye"
+    },
+    "B": {
+      "item": "minecraft:end_crystal"
+    }
+  },
+  "result": {
+    "item": "gytrinket:transmute_rune",
+    "count": 1
+  }
+}

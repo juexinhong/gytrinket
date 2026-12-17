@@ -1,0 +1,30 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "pattern": [
+    "~#~",
+    "X@X",
+    "~*~"
+  ],
+  "key": {
+    "#": {
+      "item": "gytrinket:construct_frame"
+    },
+    "X": {
+      "item": "minecraft:white_wool"
+    },
+    "@": {
+      "item": "minecraft:end_crystal"
+    },
+    "*": {
+      "item": "minecraft:blue_wool"
+    },
+    "~": {
+      "item": "minecraft:string"
+    }
+  },
+  "result": {
+    "item": "gytrinket:self_destruct_module",
+    "count": 1
+  }
+}

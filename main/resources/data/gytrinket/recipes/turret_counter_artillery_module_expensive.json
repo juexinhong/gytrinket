@@ -1,0 +1,20 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "pattern": [
+    "T",
+    "P"
+  ],
+  "key": {
+    "T": {
+      "item": "minecraft:redstone_block"
+    },
+    "P": {
+      "item": "gytrinket:turret_module"
+    }
+  },
+  "result": {
+    "item": "gytrinket:turret_counter_artillery_module",
+    "count": 1
+  }
+}

@@ -1,5 +1,7 @@
 package com.gy_mod.gy_trinket.config;
 
+import com.gytrinket.shared.network.MessageValidation;
+
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -118,7 +120,11 @@ public final class ConfigValueRegistry {
         if (e == null || e.clientOnly) {
             return false;
         }
-        e.applier.accept(e.clamp(value));
+        Double accepted = MessageValidation.normalizeConfigValue(value, e.min, e.max);
+        if (accepted == null) {
+            return false;
+        }
+        e.applier.accept(accepted);
         return true;
     }
 
@@ -131,7 +137,11 @@ public final class ConfigValueRegistry {
             if (e == null || e.clientOnly) {
                 continue;
             }
-            e.applier.accept(e.clamp(values.get(i)));
+            Double accepted = MessageValidation.normalizeConfigValue(values.get(i), e.min, e.max);
+            if (accepted == null) {
+                continue;
+            }
+            e.applier.accept(accepted);
         }
     }
 

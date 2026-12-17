@@ -5,6 +5,7 @@ import com.gy_mod.gy_trinket.core.defs.DefsManager.ParamValue;
 import com.gy_mod.gy_trinket.core.defs.DefsManager.ShieldTypeOverride;
 import com.gy_mod.gy_trinket.core.defs.DefsManager.SpecialMechanicOverride;
 import com.gy_mod.gy_trinket.gytrinket;
+import com.gytrinket.shared.defs.DefinitionIndex;
 import net.minecraftforge.fml.loading.FMLPaths;
 
 import java.nio.charset.StandardCharsets;
@@ -19,13 +20,10 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.TreeMap;
 
 /** Persistence for the legacy layers and the UI overrides. */
 final class DefsOverrideIO {
     private static final String OVERRIDES_FILE_NAME = "gytrinket_ui_overrides.json";
-    private static final java.util.regex.Pattern OVERRIDE_LAYER_FILE_PATTERN =
-            java.util.regex.Pattern.compile("override_layer_(\\d+)\\.json", java.util.regex.Pattern.CASE_INSENSITIVE);
 
     private DefsOverrideIO() {}
 
@@ -61,31 +59,30 @@ final class DefsOverrideIO {
         if (!Files.isDirectory(dir)) {
             return state;
         }
-        // 扫描分层覆盖文件并按数字升序排序：后加载条目覆盖先加载条目 → 数字越大优先级越高
-        Map<Integer, Path> layeredFiles = new TreeMap<>();
+        List<String> names = new ArrayList<>();
         try (var stream = Files.newDirectoryStream(dir)) {
             for (Path p : stream) {
-                String name = p.getFileName().toString();
-                var m = OVERRIDE_LAYER_FILE_PATTERN.matcher(name);
-                if (m.matches()) {
-                    layeredFiles.put(Integer.parseInt(m.group(1)), p);
-                }
+                names.add(p.getFileName().toString());
             }
         } catch (Exception e) {
             gytrinket.LOGGER.error("扫描定义覆盖目录失败: {}", dir, e);
         }
-        for (Path file : layeredFiles.values()) {
-            loadSingleOverridesFile(state, file, false);
+        // 分层文件按数字升序加载，UI 文件最后加载（最高优先级）；损坏的文件跳过，不影响其余层。
+        List<State> layers = new ArrayList<>();
+        for (String name : DefinitionIndex.overrideLoadOrder(names, OVERRIDES_FILE_NAME)) {
+            State layer = parseOverridesFile(dir.resolve(name), OVERRIDES_FILE_NAME.equals(name));
+            if (layer != null) {
+                layers.add(layer);
+            }
         }
-        // UI 覆盖文件最后加载（最高优先级）
-        loadSingleOverridesFile(state, uiFile(), true);
+        DefinitionIndex.mergeLayers(layers, state, DefsOverrideIO::applyState);
         return state;
     }
 
-    /** 解析单个覆盖文件并写入服务端覆盖内存（不存在时忽略，解析失败跳过该文件并继续后续层）；UI 文件条目额外登记为 UI 拥有 */
-    private static void loadSingleOverridesFile(State target, Path file, boolean isUiOverrideFile) {
+    /** 解析单个覆盖文件为局部状态（不存在时忽略，解析失败跳过该文件并继续后续层）；UI 文件条目额外登记为 UI 拥有 */
+    private static State parseOverridesFile(Path file, boolean isUiOverrideFile) {
         if (!Files.exists(file)) {
-            return;
+            return null;
         }
         State state = new State();
         try {
@@ -150,16 +147,20 @@ final class DefsOverrideIO {
             for (var e : layeredUpgraded.entrySet()) {
                 state.items.put(e.getKey(), e.getValue());
             }
+            return state;
         } catch (Exception e) {
             gytrinket.LOGGER.error("读取定义覆盖文件失败: {}", file, e);
-            return;
+            return null;
         }
-        target.mechanics.putAll(state.mechanics);
-        target.shields.putAll(state.shields);
-        target.items.putAll(state.items);
-        target.mechanicsOwned.addAll(state.mechanicsOwned);
-        target.shieldsOwned.addAll(state.shieldsOwned);
-        target.itemsOwned.addAll(state.itemsOwned);
+    }
+
+    private static void applyState(State target, State layer) {
+        target.mechanics.putAll(layer.mechanics);
+        target.shields.putAll(layer.shields);
+        target.items.putAll(layer.items);
+        target.mechanicsOwned.addAll(layer.mechanicsOwned);
+        target.shieldsOwned.addAll(layer.shieldsOwned);
+        target.itemsOwned.addAll(layer.itemsOwned);
     }
 
     /** 解析 items 段物品定义为统一权威结构（全部字段可选；缺失 = 未覆盖，保留下层值） */

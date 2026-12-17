@@ -157,6 +157,20 @@ public class UpgradeManager {
     }
 
     /**
+     * 清空依赖配方表实例的缓存（由合成禁用系统在每次过滤前调用）。
+     * 配方重载会创建新的 Recipe 实例，且昂贵配方切换会替换同一物品对应的配方；
+     * 必须连同快照、材料反查索引与玩家目标缓存一起失效，避免继续使用旧配方。
+     */
+    public static void clearRecipeCaches() {
+        RECIPE_CACHE.clear();
+        UPGRADE_RECIPE_SNAPSHOT.clear();
+        MATERIAL_TO_TARGETS.clear();
+        PLAYER_CACHE.clear();
+        DIRTY_PLAYERS.clear();
+        reverseIndexBuilt = false;
+    }
+
+    /**
      * 清空升级配方快照（由合成禁用系统在每次过滤前调用）
      */
     public static void clearUpgradeRecipeSnapshot() {

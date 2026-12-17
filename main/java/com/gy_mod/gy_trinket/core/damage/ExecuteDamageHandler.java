@@ -70,11 +70,11 @@ public class ExecuteDamageHandler {
 
     private ExecuteDamageHandler() {}
 
-    private static final ExecuteDamage EXECUTION = new ExecuteDamage(ModDamageTypes.EXECUTE_DAMAGE);
+    private static final ExecuteDamage EXECUTION = new ExecuteDamage();
 
     @SubscribeEvent(priority = EventPriority.HIGHEST)
     public static void onLivingDeath(LivingDeathEvent event) {
-        EXECUTION.redirectDeath(event, (source, target) -> {
+        EXECUTION.redirectDeath(event.getEntity(), event.getSource(), () -> event.setCanceled(true), (source, target) -> {
             if (!isModDamage(source, target)) {
                 return null;
             }
@@ -85,7 +85,7 @@ public class ExecuteDamageHandler {
 
     @SubscribeEvent(priority = EventPriority.LOWEST, receiveCanceled = true)
     public static void onLivingDeathMarkDuplicate(LivingDeathEvent event) {
-        EXECUTION.markDuplicate(event);
+        EXECUTION.markDuplicate(event.getEntity(), event.getSource(), event.isCanceled());
     }
 
     /**

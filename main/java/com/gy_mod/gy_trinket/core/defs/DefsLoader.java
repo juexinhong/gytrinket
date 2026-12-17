@@ -4,6 +4,7 @@ import static com.gy_mod.gy_trinket.core.defs.DefsManager.*;
 
 import com.google.gson.JsonElement;
 import com.google.gson.JsonParser;
+import com.gytrinket.shared.defs.DefinitionIndex;
 import com.mojang.serialization.Codec;
 import com.mojang.serialization.JsonOps;
 import net.minecraft.resources.ResourceLocation;
@@ -12,7 +13,9 @@ import net.minecraft.server.packs.resources.ResourceManager;
 
 import java.io.Reader;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -155,57 +158,26 @@ final class DefsLoader {
         }
 
         // 统一物品定义合并：item_definitions 数据文件（按 key 排序防多文件同物品顺序不定）+ itemOverrides
-        List<Map.Entry<ResourceLocation, Resource>> itemDefEntries = new ArrayList<>(
-                resourceManager.listResources("gytrinket/item_definitions", p -> p.getPath().endsWith(".json")).entrySet());
-        itemDefEntries.sort(Map.Entry.comparingByKey());
+        List<Map.Entry<ResourceLocation, Resource>> itemDefEntries = DefinitionIndex.sortedEntries(
+                resourceManager.listResources("gytrinket/item_definitions", p -> p.getPath().endsWith(".json")),
+                Comparator.naturalOrder());
+        Map<String, ItemDefinition> fileDefinitions = new LinkedHashMap<>();
         for (var e : itemDefEntries) {
             ItemDefinitionsFile file = parseResource(e.getKey(), e.getValue(), ItemDefinitionsFile.CODEC);
 
             for (var item : file.items().entrySet()) {
                 String id = normalizeItemId(item.getKey());
                 data.itemDataPackIds.add(id);
-                data.itemDefinitions.merge(id, item.getValue(), ItemDefinition::merge);
+                fileDefinitions.merge(id, item.getValue(), ItemDefinition::merge);
             }
         }
-        for (var e : itemOverrides.entrySet()) {
-            data.itemDefinitions.merge(e.getKey(), e.getValue(), ItemDefinition::merge);
-        }
+        data.itemDefinitions.putAll(DefinitionIndex.mergeDefinitionLayers(
+                List.of(fileDefinitions, itemOverrides), ItemDefinition::merge));
 
         // items 统一定义派生旧缓存：遍历合并后全量条目（JAR 数据 + 覆写），
         // 显式接管的字段以合并后定义为准（合并链保留下层 sets/shieldTypes）
-        for (var e : data.itemDefinitions.entrySet()) {
-            String itemId = e.getKey();
-            ItemDefinition def = e.getValue();
-            if (def != null && def.removed()) {
-                // removed：整体撤销机制声明与护盾类型
-                data.specialMechanicItems.remove(itemId);
-                data.specialMechanicSets.remove(itemId);
-                data.itemShieldTypes.remove(itemId);
-                continue;
-            }
-            if (def != null && def.mechanic() != null) {
-                if (def.mechanic()) {
-                    data.specialMechanicItems.add(itemId);
-                    data.specialMechanicSets.put(itemId, def.sets() != null ? new ArrayList<>(def.sets()) : new ArrayList<>());
-                    if (def.sets() != null) {
-                        for (String setName : def.sets()) {
-                            if (setName == null || setName.isEmpty()) continue;
-                            data.itemSets.computeIfAbsent(setName, k -> new HashSet<>()).add(itemId);
-                        }
-                    }
-                } else {
-                    data.specialMechanicItems.remove(itemId);
-                    data.specialMechanicSets.remove(itemId);
-                }
-            }
-            if (def != null && def.shieldTypes() != null) {
-                if (def.shieldTypes().isEmpty()) {
-                    data.itemShieldTypes.remove(itemId);
-                } else {
-                    data.itemShieldTypes.put(itemId, new ArrayList<>(def.shieldTypes()));
-                }
-            }
-        }
+        DefinitionIndex.deriveLegacyIndexes(data.itemDefinitions, data.itemSets, data.itemShieldTypes,
+                data.specialMechanicItems, data.specialMechanicSets);
 
         return data.build();
     }

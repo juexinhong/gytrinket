@@ -2,7 +2,6 @@ package com.gy_mod.gy_trinket.core.entity.construct;
 
 import com.gy_mod.gy_trinket.config.Config;
 import com.gy_mod.gy_trinket.core.attribute.AttributeManager;
-import com.gy_mod.gy_trinket.core.attribute.AttributeType;
 import com.gy_mod.gy_trinket.core.entity.construct.drone.DroneConstructEntity;
 import com.gy_mod.gy_trinket.core.entity.construct.drone.DroneConstructTypes;
 import com.gy_mod.gy_trinket.core.entity.construct.swarm.MothershipManager;
@@ -16,6 +15,8 @@ import com.gy_mod.gy_trinket.core.modifier.ModifierHelper;
 import com.gy_mod.gy_trinket.event.PlayerAttributesCalculatedEvent;
 import com.gy_mod.gy_trinket.event.PlayerLightPointStoreChangedEvent;
 import com.gy_mod.gy_trinket.gytrinket;
+import com.gytrinket.shared.construct.ConstructAttributeAccumulator;
+import com.gytrinket.shared.construct.ConstructAttributeTokens;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
@@ -193,22 +194,22 @@ public class ConstructAttributeApplier {
 
     // Cache definitions only. Each query still reads the player's current equipment and dynamic values.
     private record ConstructIndex(Set<String> names, List<String> constructNames,
-                                  Map<ConstructAttributeNameParser.EffectType, List<ConstructAttributeNameParser.ParsedAttribute>> byEffect) {}
+                                  Map<ConstructAttributeTokens.Effect, List<ConstructAttributeNameParser.ParsedAttribute>> byEffect) {}
     private static volatile ConstructIndex index;
 
     private static ConstructIndex constructIndex() {
         Set<String> names = AttributeManager.registeredNames();
         ConstructIndex cached = index;
         if (cached != null && cached.names == names) return cached;
-        var byEffect = new EnumMap<ConstructAttributeNameParser.EffectType, List<ConstructAttributeNameParser.ParsedAttribute>>(
-                ConstructAttributeNameParser.EffectType.class);
+        var byEffect = new EnumMap<ConstructAttributeTokens.Effect, List<ConstructAttributeNameParser.ParsedAttribute>>(
+                ConstructAttributeTokens.Effect.class);
         List<String> constructNames = new ArrayList<>();
         for (String name : names) {
             if (!ConstructAttributeNameParser.isConstructAttribute(name)) continue;
             constructNames.add(name);
             var parsed = ConstructAttributeNameParser.parse(name);
-            if (parsed != null && parsed.getEffectType() != null) {
-                byEffect.computeIfAbsent(parsed.getEffectType(), ignored -> new ArrayList<>()).add(parsed);
+            if (parsed != null && parsed.effect() != null) {
+                byEffect.computeIfAbsent(parsed.effect(), ignored -> new ArrayList<>()).add(parsed);
             }
         }
         cached = new ConstructIndex(names, constructNames, byEffect);
@@ -289,119 +290,24 @@ public class ConstructAttributeApplier {
             double baseMaxHealth,
             double baseAttackDamage,
             Map<String, Double> constructAttrs) {
-        double healthBase = 0.0;
-        double healthPercentBonus = 0.0;
-        double healthIndependent = 1.0;
-        double damageBase = 0.0;
-        double damagePercentBonus = 0.0;
-        double damageIndependent = 1.0;
-        double attackSpeedPercentBonus = 0.0;
-        double attackSpeedIndependent = 1.0;
-        double weaponAttackSpeedPercentBonus = 0.0;
-        double weaponAttackSpeedIndependent = 1.0;
-        double moveSpeedPercentBonus = 0.0;
-        double orbitSpeedPercentBonus = 0.0;
-        double rotationSpeedPercentBonus = 0.0;
-        double sizePercentBonus = 0.0;
-        double sizeIndependent = 1.0;
-
+        ConstructAttributeAccumulator accumulator = new ConstructAttributeAccumulator();
         for (Map.Entry<String, Double> entry : constructAttrs.entrySet()) {
-            String attrName = entry.getKey();
-            double value = entry.getValue();
-
-            ConstructAttributeNameParser.ParsedAttribute parsed = ConstructAttributeNameParser.parse(attrName);
+            ConstructAttributeNameParser.ParsedAttribute parsed = ConstructAttributeNameParser.parse(entry.getKey());
             if (parsed == null || type == null || !parsed.matches(typeId, type, instanceTags)) {
                 continue;
             }
-
-            AttributeType valueType = parsed.getValueType();
-            if (valueType == null || parsed.getEffectType() == null) continue;
-
-            switch (parsed.getEffectType()) {
-                case HEALTH -> {
-                    switch (valueType) {
-                        case BASE -> healthBase += value;
-                        case PERCENT -> healthPercentBonus += (value - 1.0);
-                        case INDEPENDENT_MULTIPLY -> healthIndependent *= value;
-                    }
-                }
-                case DAMAGE -> {
-                    switch (valueType) {
-                        case BASE -> damageBase += value;
-                        case PERCENT -> damagePercentBonus += (value - 1.0);
-                        case INDEPENDENT_MULTIPLY -> damageIndependent *= value;
-                    }
-                }
-                case ATTACK_SPEED -> {
-                    switch (valueType) {
-                        case BASE -> {} // 攻击速度无 BASE 类型
-                        case PERCENT -> attackSpeedPercentBonus += (value - 1.0);
-                        case INDEPENDENT_MULTIPLY -> attackSpeedIndependent *= value;
-                    }
-                }
-                case WEAPON_ATTACK_SPEED -> {
-                    switch (valueType) {
-                        case BASE -> {} // 武器攻击速度无 BASE 类型
-                        case PERCENT -> weaponAttackSpeedPercentBonus += (value - 1.0);
-                        case INDEPENDENT_MULTIPLY -> weaponAttackSpeedIndependent *= value;
-                    }
-                }
-                case MOVE_SPEED -> {
-                    switch (valueType) {
-                        case BASE -> {}
-                        case PERCENT -> moveSpeedPercentBonus += (value - 1.0);
-                        case INDEPENDENT_MULTIPLY -> {}
-                    }
-                }
-                case ORBIT_SPEED -> {
-                    switch (valueType) {
-                        case BASE -> {}
-                        case PERCENT -> orbitSpeedPercentBonus += (value - 1.0);
-                        case INDEPENDENT_MULTIPLY -> {}
-                    }
-                }
-                case ROTATION_SPEED -> {
-                    switch (valueType) {
-                        case BASE -> {}
-                        case PERCENT -> rotationSpeedPercentBonus += (value - 1.0);
-                        case INDEPENDENT_MULTIPLY -> {}
-                    }
-                }
-                case SIZE -> {
-                    switch (valueType) {
-                        case BASE -> {} // 大小无 BASE 类型
-                        case PERCENT -> sizePercentBonus += (value - 1.0);
-                        case INDEPENDENT_MULTIPLY -> sizeIndependent *= value;
-                    }
-                }
-                default -> {} // MAX_COUNT, BUILD_SPEED, EXPLOSIVE_COUNT 不应用到实体属性
-            }
+            accumulator.add(parsed.effect(), parsed.valueType(), entry.getValue());
         }
-
-        double healthPercent = Math.max(0.0, 1.0 + healthPercentBonus);
-        double damagePercent = Math.max(0.0, 1.0 + damagePercentBonus);
-        double attackSpeedPercent = Math.max(0.0, 1.0 + attackSpeedPercentBonus);
-        double weaponAttackSpeedPercent = Math.max(0.0, 1.0 + weaponAttackSpeedPercentBonus);
-        double moveSpeedPercent = Math.max(0.0, 1.0 + moveSpeedPercentBonus);
-        double orbitSpeedPercent = Math.max(0.0, 1.0 + orbitSpeedPercentBonus);
-        double rotationSpeedPercent = Math.max(0.0, 1.0 + rotationSpeedPercentBonus);
-        double sizePercent = Math.max(0.0, 1.0 + sizePercentBonus);
-
-        double finalMaxHealth = Math.max(0.0, (baseMaxHealth + healthBase) * healthPercent * healthIndependent);
-        double finalAttackDamage = Math.max(0.0, (baseAttackDamage + damageBase) * damagePercent * damageIndependent);
-        double finalAttackSpeedMultiplier = attackSpeedPercent * attackSpeedIndependent;
-        double finalWeaponAttackSpeedMultiplier = weaponAttackSpeedPercent * weaponAttackSpeedIndependent;
-        double finalSizeMultiplier = sizePercent * sizeIndependent;
-
+        ConstructAttributeAccumulator.Stats stats = accumulator.stats(baseMaxHealth, baseAttackDamage);
         return new ComputedConstructStats(
-                finalMaxHealth,
-                finalAttackDamage,
-                finalAttackSpeedMultiplier,
-                finalWeaponAttackSpeedMultiplier,
-                moveSpeedPercent,
-                orbitSpeedPercent,
-                rotationSpeedPercent,
-                finalSizeMultiplier
+                stats.finalMaxHealth(),
+                stats.finalAttackDamage(),
+                stats.attackSpeedMultiplier(),
+                stats.weaponAttackSpeedMultiplier(),
+                stats.moveSpeedMultiplier(),
+                stats.orbitSpeedMultiplier(),
+                stats.rotationSpeedMultiplier(),
+                stats.sizeMultiplier()
         );
     }
 
@@ -574,49 +480,30 @@ public class ConstructAttributeApplier {
      * 计算构造体数量上限的原始值（不应用极限值截断）。
      */
     private static double computeRawMaxCount(UUID playerUUID, ConstructType type, int baseCount) {
-        double baseBonus = 0.0;
-        double percentBonus = 0.0;
-        double independent = 1.0;
+        ConstructAttributeAccumulator accumulator = new ConstructAttributeAccumulator();
         String typeId = type.getId();
 
-        for (var parsed : constructIndex().byEffect.getOrDefault(ConstructAttributeNameParser.EffectType.MAX_COUNT, List.of())) {
+        for (var parsed : constructIndex().byEffect.getOrDefault(ConstructAttributeTokens.Effect.MAX_COUNT, List.of())) {
             if (!parsed.matches(typeId, type, Collections.emptySet())) continue;
-
-            AttributeType valueType = parsed.getValueType();
-            if (valueType == null) continue;
-
-            double value = AttributeManager.getPlayerAttribute(playerUUID, parsed.getAttributeName());
-            switch (valueType) {
-                case BASE -> baseBonus += value;
-                case PERCENT -> percentBonus += (value - 1.0);
-                case INDEPENDENT_MULTIPLY -> independent *= value;
-            }
+            accumulator.add(parsed.effect(), parsed.valueType(),
+                    AttributeManager.getPlayerAttribute(playerUUID, parsed.getAttributeName()));
         }
 
-        double percent = Math.max(0.0, 1.0 + percentBonus);
         // 向下取整：小数部分累积到整数时才生效，避免半值向上取整导致超量
-        return Math.floor(Math.max(0.0, (baseCount + baseBonus) * percent * independent));
+        return accumulator.maxCount(baseCount);
     }
 
     public static double getEffectiveBuildSpeed(UUID playerUUID, ConstructType type) {
-        double percentBonus = 0.0;
-        double independent = 1.0;
+        ConstructAttributeAccumulator accumulator = new ConstructAttributeAccumulator();
         String typeId = type.getId();
 
-        for (var parsed : constructIndex().byEffect.getOrDefault(ConstructAttributeNameParser.EffectType.BUILD_SPEED, List.of())) {
+        for (var parsed : constructIndex().byEffect.getOrDefault(ConstructAttributeTokens.Effect.BUILD_SPEED, List.of())) {
             if (!parsed.matches(typeId, type, Collections.emptySet())) continue;
-
-            AttributeType valueType = parsed.getValueType();
-            if (valueType == null) continue;
-
-            double value = AttributeManager.getPlayerAttribute(playerUUID, parsed.getAttributeName());
-            switch (valueType) {
-                case PERCENT -> percentBonus += (value - 1.0);
-                case INDEPENDENT_MULTIPLY -> independent *= value;
-            }
+            accumulator.add(parsed.effect(), parsed.valueType(),
+                    AttributeManager.getPlayerAttribute(playerUUID, parsed.getAttributeName()));
         }
 
-        return Math.max(0.0, 1.0 + percentBonus) * independent;
+        return accumulator.buildSpeed();
     }
 
     /**
@@ -625,22 +512,16 @@ public class ConstructAttributeApplier {
      */
     public static int getEffectiveExplosiveCount(UUID playerUUID, ConstructType type) {
         int baseCount = Config.getWingmanExplosiveCount();
-        double baseBonus = 0;
         String typeId = type.getId();
+        ConstructAttributeAccumulator accumulator = new ConstructAttributeAccumulator();
 
-        for (var parsed : constructIndex().byEffect.getOrDefault(ConstructAttributeNameParser.EffectType.EXPLOSIVE_COUNT, List.of())) {
+        for (var parsed : constructIndex().byEffect.getOrDefault(ConstructAttributeTokens.Effect.EXPLOSIVE_COUNT, List.of())) {
             if (!parsed.matches(typeId, type, Collections.emptySet())) continue;
-
-            AttributeType valueType = parsed.getValueType();
-            if (valueType == null) continue;
-
-            double value = AttributeManager.getPlayerAttribute(playerUUID, parsed.getAttributeName());
-            if (valueType == AttributeType.BASE) {
-                baseBonus += value;
-            }
+            accumulator.add(parsed.effect(), parsed.valueType(),
+                    AttributeManager.getPlayerAttribute(playerUUID, parsed.getAttributeName()));
         }
 
-        return Math.max(1, (int) Math.floor(baseCount + baseBonus));
+        return accumulator.explosiveCount(baseCount);
     }
 
     public static void clearPlayerCache(UUID playerUUID) {

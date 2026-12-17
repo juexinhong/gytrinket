@@ -1,5 +1,7 @@
 package com.gy_mod.gy_trinket.config;
 
+import com.gytrinket.shared.network.MessageValidation;
+
 /**
  * 首次运行游玩模式选择。
  * <p>
@@ -40,7 +42,7 @@ public final class PlayModeManager {
      * @return 模式有效且当前确实需要选择时返回 true
      */
     public static boolean applySelection(int mode) {
-        if (!isSelectionRequired()) {
+        if (!isSelectionRequired() || !MessageValidation.validPlayMode(mode)) {
             return false;
         }
         switch (mode) {

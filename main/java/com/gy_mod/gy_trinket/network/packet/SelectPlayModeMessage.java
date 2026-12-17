@@ -1,13 +1,13 @@
 package com.gy_mod.gy_trinket.network.packet;
 
 import com.gy_mod.gy_trinket.config.PlayModeManager;
+import com.gy_mod.gy_trinket.core.crafting.CraftingDisableHandler;
 import com.gy_mod.gy_trinket.network.NetworkHandler;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraftforge.network.NetworkEvent;
 
-import java.util.ArrayList;
 import java.util.function.Supplier;
 
 /**
@@ -42,7 +42,7 @@ public class SelectPlayModeMessage {
             }
             MinecraftServer server = player.getServer();
             if (server != null) {
-                server.reloadResources(new ArrayList<>(server.getPackRepository().getSelectedIds()));
+                CraftingDisableHandler.applyRecipeConfigChange(server);
             }
             NetworkHandler.sendConfigValuesToAllPlayers(player, false);
             NetworkHandler.sendPanelUpdate(player);

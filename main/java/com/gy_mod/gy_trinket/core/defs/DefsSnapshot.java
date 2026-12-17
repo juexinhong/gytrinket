@@ -8,7 +8,6 @@ import com.gy_mod.gy_trinket.core.defs.DefsManager.ParamValue;
 import com.gy_mod.gy_trinket.core.defs.DefsManager.TooltipRuleDef;
 
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -40,28 +39,24 @@ final class DefsSnapshot {
     final Map<String, Set<String>> finalModules;
 
     private DefsSnapshot(Builder data) {
-        itemSets = DefinitionIndex.freeze(data.itemSets, Set::copyOf);
-        entitySets = DefinitionIndex.freeze(data.entitySets, Set::copyOf);
-        specialMechanicItems = Set.copyOf(data.specialMechanicItems);
+        itemSets = DefinitionIndex.freeze(data.itemSets, DefinitionIndex::freezeSet);
+        entitySets = DefinitionIndex.freeze(data.entitySets, DefinitionIndex::freezeSet);
+        specialMechanicItems = DefinitionIndex.freezeSet(data.specialMechanicItems);
         specialMechanicSets = DefinitionIndex.freeze(data.specialMechanicSets, List::copyOf);
-        shieldTypes = freezeMap(data.shieldTypes);
-        shieldTypeParamDefaults = DefinitionIndex.freeze(data.shieldTypeParamDefaults, DefsSnapshot::freezeMap);
+        shieldTypes = DefinitionIndex.freezeMap(data.shieldTypes);
+        shieldTypeParamDefaults = DefinitionIndex.freeze(data.shieldTypeParamDefaults, DefinitionIndex::freezeMap);
         itemShieldTypes = DefinitionIndex.freeze(data.itemShieldTypes, List::copyOf);
         attributeDefs = List.copyOf(data.attributeDefs);
-        disableTargets = DefinitionIndex.freeze(data.disableTargets, Set::copyOf);
-        dependencies = DefinitionIndex.freeze(data.dependencies, Set::copyOf);
-        disableCategories = DefinitionIndex.freeze(data.disableCategories, Set::copyOf);
+        disableTargets = DefinitionIndex.freeze(data.disableTargets, DefinitionIndex::freezeSet);
+        dependencies = DefinitionIndex.freeze(data.dependencies, DefinitionIndex::freezeSet);
+        disableCategories = DefinitionIndex.freeze(data.disableCategories, DefinitionIndex::freezeSet);
         dependenciesAll = DefinitionIndex.freeze(data.dependenciesAll, DefinitionIndex::freezeLists);
-        moduleTrees = freezeMap(data.moduleTrees);
+        moduleTrees = DefinitionIndex.freezeMap(data.moduleTrees);
         upgradePaths = DefinitionIndex.freeze(data.upgradePaths, List::copyOf);
         tooltipRules = List.copyOf(data.tooltipRules);
-        itemDefinitions = freezeMap(data.itemDefinitions);
-        itemDataPackIds = Set.copyOf(data.itemDataPackIds);
+        itemDefinitions = DefinitionIndex.freezeMap(data.itemDefinitions);
+        itemDataPackIds = DefinitionIndex.freezeSet(data.itemDataPackIds);
         finalModules = DefinitionIndex.finalModules(moduleTrees.values(), ModuleTreeDef::category, ModuleTreeDef::tiers);
-    }
-
-    private static <K, V> Map<K, V> freezeMap(Map<K, V> source) {
-        return Collections.unmodifiableMap(new LinkedHashMap<>(source));
     }
 
     boolean hasDefinitions() {

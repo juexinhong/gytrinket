@@ -2,10 +2,7 @@ package com.gytrinket.gytrinket.core.defs;
 
 import com.gytrinket.shared.defs.DefinitionIndex;
 
-import java.util.ArrayList;
-import java.util.Collections;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -61,25 +58,25 @@ public final class DefsSnapshot {
                          Map<String, DefsTypes.ItemDefinition> itemDefinitions,
                          Set<String> itemDataPackIds) {
         this.loadId = loadId;
-        this.itemSets = copySetMap(itemSets);
-        this.entitySets = copySetMap(entitySets);
-        this.specialMechanicItems = Collections.unmodifiableSet(new LinkedHashSet<>(specialMechanicItems));
-        this.specialMechanicSets = copyListMap(specialMechanicSets);
-        this.shieldTypes = Collections.unmodifiableMap(new LinkedHashMap<>(shieldTypes));
-        this.shieldTypeParamDefaults = copyNestedMap(shieldTypeParamDefaults);
-        this.itemShieldTypes = copyListMap(itemShieldTypes);
+        this.itemSets = DefinitionIndex.freeze(itemSets, DefinitionIndex::freezeSet);
+        this.entitySets = DefinitionIndex.freeze(entitySets, DefinitionIndex::freezeSet);
+        this.specialMechanicItems = DefinitionIndex.freezeSet(specialMechanicItems);
+        this.specialMechanicSets = DefinitionIndex.freeze(specialMechanicSets, List::copyOf);
+        this.shieldTypes = DefinitionIndex.freezeMap(shieldTypes);
+        this.shieldTypeParamDefaults = DefinitionIndex.freeze(shieldTypeParamDefaults, DefinitionIndex::freezeMap);
+        this.itemShieldTypes = DefinitionIndex.freeze(itemShieldTypes, List::copyOf);
         this.attributeDefs = List.copyOf(attributeDefs);
-        this.disableTargets = copySetMap(disableTargets);
-        this.dependencies = copySetMap(dependencies);
-        this.disableCategories = copySetMap(disableCategories);
-        this.dependenciesAll = copyNestedListMap(dependenciesAll);
-        this.moduleTrees = Collections.unmodifiableMap(new LinkedHashMap<>(moduleTrees));
+        this.disableTargets = DefinitionIndex.freeze(disableTargets, DefinitionIndex::freezeSet);
+        this.dependencies = DefinitionIndex.freeze(dependencies, DefinitionIndex::freezeSet);
+        this.disableCategories = DefinitionIndex.freeze(disableCategories, DefinitionIndex::freezeSet);
+        this.dependenciesAll = DefinitionIndex.freeze(dependenciesAll, DefinitionIndex::freezeLists);
+        this.moduleTrees = DefinitionIndex.freezeMap(moduleTrees);
         this.finalModules = DefinitionIndex.finalModules(this.moduleTrees.values(),
                 DefsTypes.ModuleTreeDef::category, DefsTypes.ModuleTreeDef::tiers);
-        this.upgradePaths = copyListMap(upgradePaths);
+        this.upgradePaths = DefinitionIndex.freeze(upgradePaths, List::copyOf);
         this.tooltipRules = List.copyOf(tooltipRules);
-        this.itemDefinitions = Collections.unmodifiableMap(new LinkedHashMap<>(itemDefinitions));
-        this.itemDataPackIds = Collections.unmodifiableSet(new LinkedHashSet<>(itemDataPackIds));
+        this.itemDefinitions = DefinitionIndex.freezeMap(itemDefinitions);
+        this.itemDataPackIds = DefinitionIndex.freezeSet(itemDataPackIds);
 
         long first = Integer.toUnsignedLong(Objects.hash(this.itemSets, this.entitySets, this.specialMechanicItems,
                 this.specialMechanicSets, this.shieldTypes, this.shieldTypeParamDefaults, this.itemShieldTypes));
@@ -137,42 +134,5 @@ public final class DefsSnapshot {
 
     public String revisionHex() {
         return Long.toHexString(revision);
-    }
-
-    private static Map<String, Set<String>> copySetMap(Map<String, Set<String>> source) {
-        Map<String, Set<String>> copy = new LinkedHashMap<>();
-        for (Map.Entry<String, Set<String>> entry : source.entrySet()) {
-            copy.put(entry.getKey(), Collections.unmodifiableSet(new LinkedHashSet<>(entry.getValue())));
-        }
-        return Collections.unmodifiableMap(copy);
-    }
-
-    private static Map<String, List<String>> copyListMap(Map<String, List<String>> source) {
-        Map<String, List<String>> copy = new LinkedHashMap<>();
-        for (Map.Entry<String, List<String>> entry : source.entrySet()) {
-            copy.put(entry.getKey(), List.copyOf(entry.getValue()));
-        }
-        return Collections.unmodifiableMap(copy);
-    }
-
-    private static Map<String, Map<String, DefsTypes.ParamValue>> copyNestedMap(
-            Map<String, Map<String, DefsTypes.ParamValue>> source) {
-        Map<String, Map<String, DefsTypes.ParamValue>> copy = new LinkedHashMap<>();
-        for (Map.Entry<String, Map<String, DefsTypes.ParamValue>> entry : source.entrySet()) {
-            copy.put(entry.getKey(), Collections.unmodifiableMap(new LinkedHashMap<>(entry.getValue())));
-        }
-        return Collections.unmodifiableMap(copy);
-    }
-
-    private static Map<String, List<List<String>>> copyNestedListMap(Map<String, List<List<String>>> source) {
-        Map<String, List<List<String>>> copy = new LinkedHashMap<>();
-        for (Map.Entry<String, List<List<String>>> entry : source.entrySet()) {
-            List<List<String>> tiers = new ArrayList<>(entry.getValue().size());
-            for (List<String> tier : entry.getValue()) {
-                tiers.add(List.copyOf(tier));
-            }
-            copy.put(entry.getKey(), List.copyOf(tiers));
-        }
-        return Collections.unmodifiableMap(copy);
     }
 }

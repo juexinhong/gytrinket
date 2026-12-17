@@ -89,6 +89,7 @@ public final class DefsRuntimeIndex {
     private static final DefsRuntimeIndex EMPTY =
             new DefsRuntimeIndex(Map.of(), Map.of(), Set.of(), Set.of(), Map.of());
 
+    private static final AtomicReference<DefsRuntimeIndex> REMOTE = new AtomicReference<>();
     private static final AtomicReference<DefsRuntimeIndex> CURRENT = new AtomicReference<>(EMPTY);
 
     private final Map<String, Set<Item>> moduleItems;
@@ -111,32 +112,35 @@ public final class DefsRuntimeIndex {
 
     /** 当前索引（永不返回 null；首次加载前为全空索引）。 */
     public static DefsRuntimeIndex current() {
-        return CURRENT.get();
+        DefsRuntimeIndex remote = REMOTE.get();
+        return remote != null ? remote : CURRENT.get();
     }
 
     /** 全量重建：服务端/集成服务器数据包重载后调用（对应旧 Config.applyDefs 的派生段）。 */
     public static void rebuild() {
-        CURRENT.set(build());
+        CURRENT.set(build(null));
+        REMOTE.set(null);
     }
 
-    /**
-     * 客户端同步重建：专用服联机客户端收到 {@code ConfigDefsSyncMessage} 后调用，
-     * 只重建物品集合与特殊机制；护盾类型/危险实体/兼容性沿用上一份索引（与旧行为一致）。
-     */
+    /** Only remote clients require their own derived index. Integrated servers own CURRENT. */
     public static void rebuildClientSync() {
-        DefsRuntimeIndex previous = CURRENT.get();
-        DefsRuntimeIndex rebuilt = build();
-        CURRENT.set(new DefsRuntimeIndex(rebuilt.moduleItems, previous.itemShieldTypes,
-                rebuilt.specialMechanicItems, previous.dangerousEntities, previous.shieldTypeCompatibility));
+        if (net.minecraftforge.server.ServerLifecycleHooks.getCurrentServer() != null) return;
+        DefsClientView.ClientSnapshot snapshot = DefsClientView.CLIENT_SNAPSHOT.get();
+        if (snapshot != null) REMOTE.set(build(snapshot));
     }
 
-    private static DefsRuntimeIndex build() {
+    static void clearClientSync() {
+        // Do not expose a previous world's index between two remote connections.
+        REMOTE.set(net.minecraftforge.server.ServerLifecycleHooks.getCurrentServer() == null ? EMPTY : null);
+    }
+
+    private static DefsRuntimeIndex build(DefsClientView.ClientSnapshot client) {
         // 护盾类型兼容性
-        Map<String, Boolean> shieldTypeCompatibility = new HashMap<>(DefsManager.getShieldTypes());
+        Map<String, Boolean> shieldTypeCompatibility = new HashMap<>(client == null ? DefsManager.getShieldTypes() : client.shieldTypes);
 
         // 物品 -> 护盾类型
         Map<Item, List<String>> itemShieldTypes = new IdentityHashMap<>();
-        for (Map.Entry<String, List<String>> entry : DefsManager.getItemShieldTypes().entrySet()) {
+        for (Map.Entry<String, List<String>> entry : (client == null ? DefsManager.getItemShieldTypes() : client.itemShieldTypes).entrySet()) {
             Item item = itemFromId(entry.getKey());
             if (item != null) {
                 itemShieldTypes.put(item, List.copyOf(entry.getValue()));
@@ -147,7 +151,7 @@ public final class DefsRuntimeIndex {
         Map<String, Set<Item>> moduleItems = new HashMap<>();
         for (String[] binding : ITEM_SET_BINDINGS) {
             Set<Item> itemSet = identitySet();
-            for (String itemId : DefsManager.getItemSet(binding[1])) {
+            for (String itemId : client == null ? DefsManager.getItemSet(binding[1]) : client.itemSets.getOrDefault(binding[1], Set.of())) {
                 Item item = itemFromId(itemId);
                 if (item != null) {
                     itemSet.add(item);
@@ -158,7 +162,7 @@ public final class DefsRuntimeIndex {
 
         // 特殊机制物品集合
         Set<Item> specialMechanicItems = identitySet();
-        for (String itemId : DefsManager.getSpecialMechanicItems()) {
+        for (String itemId : client == null ? DefsManager.getSpecialMechanicItems() : client.specialMechanicItems) {
             Item item = itemFromId(itemId);
             if (item != null) {
                 specialMechanicItems.add(item);
@@ -166,7 +170,7 @@ public final class DefsRuntimeIndex {
         }
 
         // 危险实体
-        Set<String> dangerousEntities = new HashSet<>(DefsManager.getEntitySet("dangerous_entities"));
+        Set<String> dangerousEntities = client == null ? new HashSet<>(DefsManager.getEntitySet("dangerous_entities")) : Set.of();
 
         return new DefsRuntimeIndex(Collections.unmodifiableMap(moduleItems),
                 Collections.unmodifiableMap(itemShieldTypes),

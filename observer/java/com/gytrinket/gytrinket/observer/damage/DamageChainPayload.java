@@ -1,6 +1,9 @@
 package com.gytrinket.gytrinket.observer.damage;
 
 import com.gytrinket.gytrinket.observer.ObserverMod;
+// Inline the bounds so Observer also runs with older main jars lacking MessageValidation.
+import static com.gytrinket.shared.network.MessageValidation.DAMAGE_CHAIN_MAX;
+import static com.gytrinket.shared.network.MessageValidation.DAMAGE_CHAIN_MIN;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraftforge.network.NetworkDirection;
@@ -25,7 +28,7 @@ public record DamageChainPayload(int count) {
                 .consumerMainThread((packet, context) -> {
                     ServerPlayer player = context.get().getSender();
                     if (player != null) {
-                        DamageChainRecorder.printToPlayer(player, Math.max(1, Math.min(20, packet.count())));
+                        DamageChainRecorder.printToPlayer(player, Math.max(DAMAGE_CHAIN_MIN, Math.min(DAMAGE_CHAIN_MAX, packet.count())));
                     }
                 }).add();
     }

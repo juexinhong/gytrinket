@@ -98,10 +98,9 @@ public final class BattlefieldTerrain {
         double angle = Math.atan2(z, x);
 
         // ---- 1. 三区权重：崖线随角度抖动，过渡带内平滑混合 ----
-        double islandEdge = ISLAND_RADIUS
-                + angularNoise(7.0, angle) * 14.0;
-        double outerEdge = RING_OUTER
-                + angularNoise(9.0, angle) * 16.0;
+        double edgeNoise = angularNoise(angle);
+        double islandEdge = ISLAND_RADIUS + edgeNoise * 14.0;
+        double outerEdge = RING_OUTER + edgeNoise * 16.0;
 
         double islandWeight = 1.0 - smoothstep((r - (islandEdge - CLIFF_WIDTH * 0.5)) / CLIFF_WIDTH);
         double outerWeight = smoothstep((r - (outerEdge - CLIFF_WIDTH * 0.5)) / CLIFF_WIDTH);
@@ -137,6 +136,10 @@ public final class BattlefieldTerrain {
             }
             long cellX = Math.floorDiv((long) Math.floor(x), (long) layer.cell());
             long cellZ = Math.floorDiv((long) Math.floor(z), (long) layer.cell());
+            // 旋转不改变长度，拉伸后距离至少为原距离 / stretchMax。
+            // 下方精判会剔除 dist > 2 * radius 的点，粗筛多留一格避免边界舍入。
+            double maxReach = 2.0 * layer.rMax() * layer.stretchMax() + 1.0;
+            double maxReachSq = maxReach * maxReach;
             for (int ix = -1; ix <= 1; ix++) {
                 for (int iz = -1; iz <= 1; iz++) {
                     long cx = cellX + ix;
@@ -150,6 +153,9 @@ public final class BattlefieldTerrain {
                             + layer.cell() * (0.5 + 0.82 * (noise.hash01(cx, cz, layer.salt() + 2) - 0.5));
                     double dx = x - centerX;
                     double dz = z - centerZ;
+                    if (dx * dx + dz * dz > maxReachSq) {
+                        continue;
+                    }
 
                     double rot = noise.hash01(cx, cz, layer.salt() + 3) * Math.PI * 2.0;
                     double cos = Math.cos(rot);
@@ -322,7 +328,7 @@ public final class BattlefieldTerrain {
     }
 
     /** 只依赖角度的连续噪声（用于崖线抖动） */
-    private double angularNoise(double radius, double angle) {
+    private double angularNoise(double angle) {
         double a = (angle + Math.PI) / (Math.PI * 2.0) * 10.0;
         int i0 = (int) Math.floor(a);
         double t = a - i0;

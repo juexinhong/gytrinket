@@ -6,6 +6,7 @@ import com.gytrinket.gytrinket.core.defs.DefsTypes.ShieldTypeOverride;
 import com.gytrinket.gytrinket.core.defs.DefsTypes.ItemDefinition;
 import com.gytrinket.gytrinket.config.Config;
 import com.gytrinket.gytrinket.gytrinket;
+import com.gytrinket.shared.defs.DefinitionIndex;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonParser;
 import net.minecraft.server.MinecraftServer;
@@ -14,10 +15,12 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.TreeMap;
+import java.util.Set;
 
 /**
  * 定义运行时覆盖层的文件读写与 JSON 序列化（P5-5c 从 DefsManager 拆出）。
@@ -29,6 +32,16 @@ import java.util.TreeMap;
 public final class DefsOverrideIO {
 
     private DefsOverrideIO() {}
+
+    /** Server-thread override contents for one reload attempt; layers are parsed into fresh states before publication. */
+    static final class State {
+        final Map<String, SpecialMechanicOverride> mechanics = new HashMap<>();
+        final Map<String, ShieldTypeOverride> shields = new HashMap<>();
+        final Map<String, ItemDefinition> items = new HashMap<>();
+        final Set<String> mechanicsOwned = new HashSet<>();
+        final Set<String> shieldsOwned = new HashSet<>();
+        final Set<String> itemsOwned = new HashSet<>();
+    }
 
     // ===== 运行时覆盖层：文件读写与生效 =====
 
@@ -48,7 +61,33 @@ public final class DefsOverrideIO {
      * 最后读取 UI 覆盖文件（UI 编辑条目优先级最高，保证编辑保存后立即生效）。
      * 文件不存在时忽略。
      */
-    static void loadOverridesFromFile(MinecraftServer server) {
+    static State readOverrides(Path dir) {
+        if (Files.notExists(dir)) {
+            return new State();
+        }
+        List<String> names = new ArrayList<>();
+        try (var stream = Files.newDirectoryStream(dir)) {
+            for (Path p : stream) {
+                names.add(p.getFileName().toString());
+            }
+        } catch (Exception e) {
+            gytrinket.LOGGER.error("扫描定义覆盖目录失败: {}", dir, e);
+            return null;
+        }
+        // 分层文件按数字升序加载，UI 文件最后加载（最高优先级）；损坏的文件整份跳过，不影响其余层。
+        List<State> layers = new ArrayList<>();
+        for (String name : DefinitionIndex.overrideLoadOrder(names, DefsManager.OVERRIDES_FILE_NAME)) {
+            State layer = parseOverridesFile(dir.resolve(name), DefsManager.OVERRIDES_FILE_NAME.equals(name));
+            if (layer != null) {
+                layers.add(layer);
+            }
+        }
+        State merged = new State();
+        DefinitionIndex.mergeLayers(layers, merged, DefsOverrideIO::applyState);
+        return merged;
+    }
+
+    static void publish(State merged) {
         DefsManager.SERVER_SPECIAL_MECHANIC_OVERRIDES.clear();
         DefsManager.SERVER_SHIELD_TYPE_OVERRIDES.clear();
         DefsManager.SERVER_ITEM_OVERRIDES.clear();
@@ -56,37 +95,20 @@ public final class DefsOverrideIO {
         DefsManager.SPECIAL_MECHANIC_UI_OWNED.clear();
         DefsManager.SHIELD_TYPE_UI_OWNED.clear();
         DefsManager.ITEM_UI_OWNED.clear();
-        Path dir = getOverridesDir();
-        if (!Files.isDirectory(dir)) {
-            return;
-        }
-        // 扫描分层覆盖文件并按数字升序排序：后加载条目覆盖先加载条目 → 数字越大优先级越高
-        Map<Integer, Path> layeredFiles = new TreeMap<>();
-        try (var stream = Files.newDirectoryStream(dir)) {
-            for (Path p : stream) {
-                String name = p.getFileName().toString();
-                var m = DefsManager.OVERRIDE_LAYER_FILE_PATTERN.matcher(name);
-                if (m.matches()) {
-                    layeredFiles.put(Integer.parseInt(m.group(1)), p);
-                }
-            }
-        } catch (Exception e) {
-            gytrinket.LOGGER.error("扫描定义覆盖目录失败: {}", dir, e);
-        }
-        for (Path file : layeredFiles.values()) {
-            loadSingleOverridesFile(file, false);
-        }
-        if (!layeredFiles.isEmpty()) {
-        }
-        // UI 覆盖文件最后加载（最高优先级）
-        loadSingleOverridesFile(getOverridesFile(server), true);
+        DefsManager.SERVER_SPECIAL_MECHANIC_OVERRIDES.putAll(merged.mechanics);
+        DefsManager.SERVER_SHIELD_TYPE_OVERRIDES.putAll(merged.shields);
+        DefsManager.SERVER_ITEM_OVERRIDES.putAll(merged.items);
+        DefsManager.SPECIAL_MECHANIC_UI_OWNED.addAll(merged.mechanicsOwned);
+        DefsManager.SHIELD_TYPE_UI_OWNED.addAll(merged.shieldsOwned);
+        DefsManager.ITEM_UI_OWNED.addAll(merged.itemsOwned);
     }
 
-    /** 解析单个覆盖文件并写入服务端覆盖内存（不存在时忽略，解析失败跳过该文件并继续后续层）；UI 文件条目额外登记为 UI 拥有 */
-    static void loadSingleOverridesFile(Path file, boolean isUiOverrideFile) {
+    /** 解析单个覆盖文件为局部状态（不存在时忽略，解析失败跳过该文件并继续后续层）；UI 文件条目额外登记为 UI 拥有 */
+    private static State parseOverridesFile(Path file, boolean isUiOverrideFile) {
         if (!Files.exists(file)) {
-            return;
+            return null;
         }
+        State state = new State();
         try {
             com.google.gson.JsonObject root = com.google.gson.JsonParser.parseString(Files.readString(file, StandardCharsets.UTF_8)).getAsJsonObject();
             // 物品级条目暂存：UI 文件条目（旧段升级 + items 直读，回存 UI 文件）与分层文件 items 条目（仅生效不回存）分开登记
@@ -102,10 +124,10 @@ public final class DefsOverrideIO {
                         def.getAsJsonArray("sets").forEach(el -> sets.add(el.getAsString()));
                     }
                     Map<String, Map<String, ParamValue>> values = parseMechanicValues(def);
-                    DefsManager.SERVER_SPECIAL_MECHANIC_OVERRIDES.put(itemId,
+                    state.mechanics.put(itemId,
                             removed ? SpecialMechanicOverride.removedState() : SpecialMechanicOverride.declared(sets, values));
                     if (isUiOverrideFile) {
-                        DefsManager.SPECIAL_MECHANIC_UI_OWNED.add(itemId);
+                        state.mechanicsOwned.add(itemId);
                         // 旧段升级：removed=true 仅精确撤销机制（mechanic=false 而非 removed，不误伤护盾定义）
                         upgraded.merge(itemId,
                                 removed ? new ItemDefinition(false, false, null, null, null, values, null)
@@ -118,9 +140,9 @@ public final class DefsOverrideIO {
                 for (var e : root.getAsJsonObject("shieldTypes").entrySet()) {
                     String itemId = e.getKey();
                     ShieldTypeOverride ov = parseShieldTypeOverride(e.getValue());
-                    DefsManager.SERVER_SHIELD_TYPE_OVERRIDES.put(itemId, ov);
+                    state.shields.put(itemId, ov);
                     if (isUiOverrideFile) {
-                        DefsManager.SHIELD_TYPE_UI_OWNED.add(itemId);
+                        state.shieldsOwned.add(itemId);
                         // 旧段升级：types 整体覆盖 + 各类型 values 拍平为 shieldValues（护盾物品均单类型无歧义）；独占标记弃用（多实例语义取代）
                         Map<String, ParamValue> shieldValues = new LinkedHashMap<>();
                         for (var typeEntry : ov.values().entrySet()) {
@@ -143,15 +165,26 @@ public final class DefsOverrideIO {
                 }
             }
             for (var e : upgraded.entrySet()) {
-                DefsManager.SERVER_ITEM_OVERRIDES.put(e.getKey(), e.getValue());
-                DefsManager.ITEM_UI_OWNED.add(e.getKey());
+                state.items.put(e.getKey(), e.getValue());
+                state.itemsOwned.add(e.getKey());
             }
             for (var e : layeredUpgraded.entrySet()) {
-                DefsManager.SERVER_ITEM_OVERRIDES.put(e.getKey(), e.getValue());
+                state.items.put(e.getKey(), e.getValue());
             }
+            return state;
         } catch (Exception e) {
             gytrinket.LOGGER.error("读取定义覆盖文件失败: {}", file, e);
+            return null;
         }
+    }
+
+    private static void applyState(State target, State layer) {
+        target.mechanics.putAll(layer.mechanics);
+        target.shields.putAll(layer.shields);
+        target.items.putAll(layer.items);
+        target.mechanicsOwned.addAll(layer.mechanicsOwned);
+        target.shieldsOwned.addAll(layer.shieldsOwned);
+        target.itemsOwned.addAll(layer.itemsOwned);
     }
 
     /** 解析 items 段物品定义为统一权威结构（全部字段可选；缺失 = 未覆盖，保留下层值） */
@@ -331,14 +364,11 @@ public final class DefsOverrideIO {
     }
 
     /** 将服务端内存中的覆盖数据写入覆盖文件（编辑操作持久化，不触发重载）；仅写 items 段（统一权威结构，仅 UI 拥有条目） */
-    static void saveOverridesToFile(MinecraftServer server) {
+    static boolean saveOverridesToFile(MinecraftServer server, Map<String, ItemDefinition> edits) {
         try {
             com.google.gson.JsonObject root = new com.google.gson.JsonObject();
             com.google.gson.JsonObject items = new com.google.gson.JsonObject();
-            for (var e : DefsManager.SERVER_ITEM_OVERRIDES.entrySet()) {
-                if (!DefsManager.ITEM_UI_OWNED.contains(e.getKey())) {
-                    continue;
-                }
+            for (var e : edits.entrySet()) {
                 com.google.gson.JsonObject defJson = new com.google.gson.JsonObject();
                 writeItemDefinitionToJson(defJson, e.getValue());
                 items.add(e.getKey(), defJson);
@@ -346,9 +376,21 @@ public final class DefsOverrideIO {
             root.add("items", items);
             Path file = getOverridesFile(server);
             Files.createDirectories(file.getParent());
-            Files.writeString(file, new com.google.gson.GsonBuilder().setPrettyPrinting().create().toJson(root), StandardCharsets.UTF_8);
+            Path tmp = Files.createTempFile(file.getParent(), "gytrinket-ui-", ".tmp");
+            try {
+                Files.writeString(tmp, new com.google.gson.GsonBuilder().setPrettyPrinting().create().toJson(root), StandardCharsets.UTF_8);
+                try {
+                    Files.move(tmp, file, java.nio.file.StandardCopyOption.ATOMIC_MOVE, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                } catch (java.nio.file.AtomicMoveNotSupportedException ignored) {
+                    Files.move(tmp, file, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                }
+            } finally {
+                Files.deleteIfExists(tmp);
+            }
+            return true;
         } catch (Exception e) {
             gytrinket.LOGGER.error("保存定义覆盖文件失败", e);
+            return false;
         }
     }
 }

@@ -116,9 +116,6 @@ public class DefsManager {
     /** 成功加载序号（诊断用）。 */
     static long loadSequence = 0;
 
-    /** 客户端最近一次同步收到的 revision（-1 = 尚未同步）。 */
-    static volatile long clientRevision = -1L;
-
     private DefsManager() {}
 
     // ===== 定义查询（服务端与客户端共用，读静态缓存） =====
@@ -209,6 +206,7 @@ public class DefsManager {
 
     /** 客户端最近一次同步收到的 revision（-1 = 尚未同步）。 */
     public static long clientRevision() {
-        return clientRevision;
+        var snapshot = DefsClientView.CLIENT_SNAPSHOT.get();
+        return snapshot == null ? -1L : snapshot.revision;
     }
 }

@@ -405,33 +405,24 @@ public final class DefsQueries {
         return result;
     }
 
-    /**
-     * 服务端：获取当前覆盖数据（供同步到客户端，过渡期将 items 统一结构转译回旧分段结构）。
-     * items 条目仅 shieldTypes 非 null 才产生条目（多实例语义已取代兼容设置）；
-     * shieldValues（ParamValue 拍平）按声明类型回填为 Double 分组结构。
-     */
+    /** 在原同步字段中发送本次加载的有效护盾类型和参数，客户端无需读取本地世界的定义。 */
     public static Map<String, ShieldTypeOverride> getServerShieldTypeOverrides() {
         Map<String, ShieldTypeOverride> result = new LinkedHashMap<>();
-        for (var e : DefsManager.SERVER_ITEM_OVERRIDES.entrySet()) {
-            ItemDefinition def = e.getValue();
-            if (def.shieldTypes() == null) continue;
+        DefsManager.ITEM_SHIELD_TYPES.forEach((id, types) -> {
+            ItemDefinition def = DefsManager.ITEM_DEFINITIONS.get(id);
+            ShieldTypeOverride legacy = DefsLoader.itemOverrideOwnsShieldTypes(id)
+                    ? null : DefsManager.SERVER_SHIELD_TYPE_OVERRIDES.get(id);
             Map<String, Map<String, Double>> values = new LinkedHashMap<>();
-            if (def.shieldValues() != null) {
-                Map<String, Double> flat = new LinkedHashMap<>();
-                for (var pv : def.shieldValues().entrySet()) {
-                    flat.put(pv.getKey(), pv.getValue().value());
+            for (String type : types) {
+                Map<String, Double> params = new LinkedHashMap<>();
+                if (legacy != null) params.putAll(legacy.values().getOrDefault(type, Map.of()));
+                if (def != null && def.shieldValues() != null) {
+                    def.shieldValues().forEach((key, value) -> params.put(key, value.value()));
                 }
-                for (String type : def.shieldTypes()) {
-                    values.put(type, flat);
-                }
+                if (!params.isEmpty()) values.put(type, params);
             }
-            result.put(e.getKey(), new ShieldTypeOverride(new ArrayList<>(def.shieldTypes()), values));
-        }
-        for (var e : DefsManager.SERVER_SHIELD_TYPE_OVERRIDES.entrySet()) {
-            if (!result.containsKey(e.getKey()) && !DefsLoader.itemOverrideOwnsShieldTypes(e.getKey())) {
-                result.put(e.getKey(), e.getValue());
-            }
-        }
+            result.put(id, new ShieldTypeOverride(List.copyOf(types), values));
+        });
         return result;
     }
 }

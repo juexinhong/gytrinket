@@ -65,6 +65,12 @@ public final class MechanicsRegression {
 
         LightningRegression.run();
         com.gytrinket.shared.client.SharedFrameworkRegression.run();
+        com.gytrinket.shared.defs.DefinitionsRegression.run();
+        com.gytrinket.shared.defs.ExpeditionOverridesRegression.run();
+        com.gytrinket.shared.construct.ConstructAttributesRegression.run();
+        com.gytrinket.shared.combat.PlayerTargetMarksRegression.run();
+        com.gytrinket.shared.network.MessageValidationRegression.run();
+        com.gytrinket.gytrinket.core.defs.DefsSnapshotRegression.run();
         attributes();
         displayedAttributes();
         equal(600.0D, GlaucusBossEntity.MAX_HEALTH);

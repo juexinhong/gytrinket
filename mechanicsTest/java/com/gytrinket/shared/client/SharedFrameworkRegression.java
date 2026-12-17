@@ -1,6 +1,7 @@
 package com.gytrinket.shared.client;
 
 import com.gytrinket.shared.bootstrap.ModuleOrder;
+import com.gytrinket.shared.construct.ConstructAttributeTokens;
 import com.gytrinket.shared.defs.DefinitionIndex;
 
 import java.util.ArrayList;
@@ -14,6 +15,7 @@ public final class SharedFrameworkRegression {
     private SharedFrameworkRegression() {}
 
     public static void run() {
+        constructAttributes();
         Module storage = new Module("storage", Set.of("registry"));
         Module network = new Module("network", Set.of());
         Module registry = new Module("registry", Set.of());
@@ -61,6 +63,21 @@ public final class SharedFrameworkRegression {
         check(backend.depthTexture(ShaderBackend.Depth.SCENE) == -1, "unsupported depth wrapper falls back");
         ShaderApi.enabled = false;
         check(!backend.isShaderPackInUse(), "pack can be disabled again");
+    }
+
+    private static void constructAttributes() {
+        List<String> tokens = new ArrayList<>();
+        ConstructAttributeTokens.forEach("damage_base", (kind, value) -> tokens.add(value));
+        check(tokens.isEmpty(), "unrelated attribute");
+        ConstructAttributeTokens.forEach("construct_turret_point_defense_non_shield_basic_weapon_attack_speed_percent",
+                (kind, value) -> tokens.add(kind + "/" + value));
+        check(tokens.equals(List.of("TYPE/turret", "SOURCE/point_defense", "EXCLUSION/shield", "CATEGORY/basic",
+                "EFFECT/weapon_attack_speed", "VALUE/percent")), "longest token and excluded category");
+        tokens.clear();
+        ConstructAttributeTokens.forEach("construct__weapon_attack_speedy_war_machine_damage_size_base_",
+                (kind, value) -> tokens.add(kind + "/" + value));
+        check(tokens.equals(List.of("CATEGORY/weapon", "TAG/attack", "TAG/speedy", "SOURCE/war_machine",
+                "EFFECT/damage", "EFFECT/size", "VALUE/base")), "token boundaries, tags and source order");
     }
 
     private record Tree(String category, List<List<String>> tiers) {}

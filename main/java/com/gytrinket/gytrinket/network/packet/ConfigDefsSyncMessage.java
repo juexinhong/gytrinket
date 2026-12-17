@@ -388,8 +388,8 @@ public class ConfigDefsSyncMessage {
         NetworkEvent.Context context = contextSupplier.get();
         if (context.getSender() == null) {
             // 客户端接收
-            DefsClientView.applyClientSync(shieldTypes, specialMechanicItems, itemToSets, tooltipRules, specialMechanicOverrides, shieldTypeOverrides, shieldTypeParamDefaults, revision);
-            DefsClientView.applyClientItemMechanicValues(itemMechanicValues);
+            DefsClientView.applyClientSync(shieldTypes, specialMechanicItems, itemToSets, tooltipRules, specialMechanicOverrides, shieldTypeOverrides, shieldTypeParamDefaults, revision,
+                    attributeDefs == null ? List.of() : attributeDefs, itemMechanicValues);
             // 专用服联机时客户端不跑 datapack 重载，必须在这里重建 Config 的模块物品集合，
             // 否则 isAssaultItem/isChargedAttackItem 等客户端判定永远为 false（强袭/充能攻击失效）
             com.gytrinket.gytrinket.config.Config.applyClientDefs();

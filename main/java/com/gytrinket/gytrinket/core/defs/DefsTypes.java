@@ -1,6 +1,7 @@
 package com.gytrinket.gytrinket.core.defs;
 
 import com.gytrinket.gytrinket.gytrinket;
+import com.gytrinket.shared.defs.DefinitionIndex;
 import com.mojang.serialization.Codec;
 import com.mojang.serialization.MapCodec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
@@ -242,7 +243,8 @@ public final class DefsTypes {
                                  List<String> sets, List<String> shieldTypes,
                                  Map<String, ParamValue> shieldValues,
                                  Map<String, Map<String, ParamValue>> values,
-                                 Map<String, ParamValue> attributes) {
+                                 Map<String, ParamValue> attributes)
+            implements DefinitionIndex.Definition<ParamValue, ItemDefinition> {
         static final Codec<ItemDefinition> CODEC = RecordCodecBuilder.create(inst -> inst.group(
                 nullable(Codec.BOOL, "mechanic").forGetter(i -> java.util.Optional.ofNullable(i.mechanic)),
                 Codec.BOOL.optionalFieldOf("removed", false).forGetter(ItemDefinition::removed),
@@ -285,40 +287,23 @@ public final class DefsTypes {
 
         /** 上层（base）与覆盖（ov）合并：标量/列表直接覆盖；shieldValues/attributes 按键合并；values 按机制集合键整体替换 */
         public static ItemDefinition merge(ItemDefinition base, ItemDefinition ov) {
-            Boolean mechanic = ov.mechanic() != null ? ov.mechanic() : base.mechanic();
-            boolean removed = base.removed() || ov.removed();
-            List<String> sets = ov.sets() != null ? ov.sets() : base.sets();
-            List<String> shieldTypes = ov.shieldTypes() != null ? ov.shieldTypes() : base.shieldTypes();
-            Map<String, ParamValue> shieldValues = mergeParamKeyMap(base.shieldValues(), ov.shieldValues());
-            Map<String, Map<String, ParamValue>> values = mergeValues(base.values(), ov.values());
-            Map<String, ParamValue> attributes = mergeParamKeyMap(base.attributes(), ov.attributes());
+            return DefinitionIndex.mergeDefinition(base, ov);
+        }
+
+        @Override
+        public ItemDefinition create(Boolean mechanic, boolean removed, List<String> sets, List<String> shieldTypes,
+                                     Map<String, ParamValue> shieldValues,
+                                     Map<String, Map<String, ParamValue>> values,
+                                     Map<String, ParamValue> attributes) {
             return new ItemDefinition(mechanic, removed, sets, shieldTypes, shieldValues, values, attributes);
-        }
-
-        /** 参数键映射合并：覆盖条目 putAll 到副本（null 安全） */
-        private static Map<String, ParamValue> mergeParamKeyMap(Map<String, ParamValue> base, Map<String, ParamValue> ov) {
-            if (base == null && ov == null) return null;
-            Map<String, ParamValue> merged = new LinkedHashMap<>();
-            if (base != null) merged.putAll(base);
-            if (ov != null) merged.putAll(ov);
-            return merged;
-        }
-
-        /** 机制数值合并：按机制集合键整体替换（UI"编辑机制 A 数值 = 提交 A 完整参数集"语义） */
-        private static Map<String, Map<String, ParamValue>> mergeValues(Map<String, Map<String, ParamValue>> base,
-                                                                        Map<String, Map<String, ParamValue>> ov) {
-            if (base == null && ov == null) return null;
-            Map<String, Map<String, ParamValue>> merged = new LinkedHashMap<>();
-            if (base != null) merged.putAll(base);
-            if (ov != null) merged.putAll(ov);
-            return merged;
         }
     }
 
     /** 统一物品定义文件：{ "items": { 物品id: ItemDefinition } }，一文件可含多物品 */
     public record ItemDefinitionsFile(Map<String, ItemDefinition> items) {
         static final Codec<ItemDefinitionsFile> CODEC = RecordCodecBuilder.create(inst -> inst.group(
-                Codec.unboundedMap(Codec.STRING, ItemDefinition.CODEC).optionalFieldOf("items", Map.of())
+                // optionalFieldOf silently accepts a malformed items map as an empty pack on 1.19.2.
+                Codec.unboundedMap(Codec.STRING, ItemDefinition.CODEC).fieldOf("items")
                         .forGetter(ItemDefinitionsFile::items)
         ).apply(inst, ItemDefinitionsFile::new));
     }

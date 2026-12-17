@@ -2,6 +2,7 @@ package com.gytrinket.gytrinket.core.defs;
 
 import com.gytrinket.gytrinket.config.Config;
 import com.gytrinket.gytrinket.gytrinket;
+import com.gytrinket.shared.defs.DefinitionIndex;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonParser;
 import com.mojang.serialization.Codec;
@@ -31,6 +32,7 @@ import com.gytrinket.gytrinket.core.defs.DefsTypes.ItemDefinition;
 import com.gytrinket.gytrinket.core.defs.DefsTypes.ItemDefinitionsFile;
 import java.io.Reader;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -75,9 +77,15 @@ final class DefsLoader {
      * 服务端在数据包重载（/reload）时调用；客户端在首次查询时惰性调用。
      */
     static void loadFrom(ResourceManager resourceManager) {
-        if (resourceManager == null) {
-            return;
-        }
+        if (resourceManager == null) return;
+        MinecraftServer server = net.minecraftforge.server.ServerLifecycleHooks.getCurrentServer();
+        DefsOverrideIO.State candidate = server == null ? new DefsOverrideIO.State()
+                : DefsOverrideIO.readOverrides(DefsOverrideIO.getOverridesDir());
+        if (candidate != null && loadCandidate(resourceManager, candidate)) Config.applyDefs();
+    }
+
+    // Candidate overrides are private to this attempt until every resource has been validated.
+    static boolean loadCandidate(ResourceManager resourceManager, DefsOverrideIO.State overrides) {
         int loadErrorCountBefore = DefsManager.loadErrorCount;
         DefsManager.loadErrorCount = 0;
         Map<String, Set<String>> itemSets = new ConcurrentHashMap<>();
@@ -97,39 +105,18 @@ final class DefsLoader {
         List<TooltipRuleDef> tooltipRules = new CopyOnWriteArrayList<>();
         Map<String, ItemDefinition> itemDefinitions = new LinkedHashMap<>();
         Set<String> itemDataPackIds = new HashSet<>();
-        // 每次定义加载（世界启动/重载/手动应用）先读入运行时覆盖文件，保证持久化与优先级
-        MinecraftServer server = net.minecraftforge.server.ServerLifecycleHooks.getCurrentServer();
-        if (server != null) {
-            DefsOverrideIO.loadOverridesFromFile(server);
-        }
         // 资源管理器可能处于数据包尚未就绪的瞬时状态（例如客户端刚进入世界时）。
         // 此时找不到定义类数据；若已有缓存数据则保留，避免空结果清空后导致
         // 工具提示/禁用判定等机制全部失效。
-        boolean hasItemSets = !resourceManager.listResources("gytrinket/item_sets", p -> p.getPath().endsWith(".json")).isEmpty();
-        if (!hasItemSets && (!DefsManager.ITEM_SETS.isEmpty() || !DefsManager.TOOLTIP_RULES.isEmpty() || !DefsManager.SHIELD_TYPES.isEmpty())) {
+        var setResources = resourceManager.listResources("gytrinket/item_sets", p -> p.getPath().endsWith(".json"));
+        if (setResources.isEmpty() && (!DefsManager.ITEM_SETS.isEmpty() || !DefsManager.TOOLTIP_RULES.isEmpty() || !DefsManager.SHIELD_TYPES.isEmpty())) {
             // 资源管理器还没就绪：不要用空局部状态覆盖上一份缓存
             DefsManager.loadErrorCount = loadErrorCountBefore;
-            return;
+            return false;
         }
-        itemSets.clear();
-        entitySets.clear();
-        specialMechanicItems.clear();
-        specialMechanicSets.clear();
-        shieldTypes.clear();
-        shieldTypeParamDefaults.clear();
-        itemShieldTypes.clear();
-        attributeDefs.clear();
-        disableTargets.clear();
-        dependencies.clear();
-        disableCategories.clear();
-        dependenciesAll.clear();
-        moduleTrees.clear();
-        upgradePaths.clear();
-        tooltipRules.clear();
-        itemDefinitions.clear();
 
         // 物品集合
-        for (Map.Entry<ResourceLocation, Resource> e : resourceManager.listResources("gytrinket/item_sets", p -> p.getPath().endsWith(".json")).entrySet()) {
+        for (Map.Entry<ResourceLocation, Resource> e : setResources.entrySet()) {
             String id = fileId(e.getKey());
             ItemSetDef def = parseResource(e.getValue(), ItemSetDef.CODEC);
             if (def == null) continue;
@@ -155,32 +142,32 @@ final class DefsLoader {
         // 物品->护盾类型（统一 items 覆写显式接管护盾类型时跳过数据文件）
         for (Map.Entry<ResourceLocation, Resource> e : resourceManager.listResources("gytrinket/item_shield_types", p -> p.getPath().endsWith(".json")).entrySet()) {
             ItemShieldTypeDef def = parseResource(e.getValue(), ItemShieldTypeDef.CODEC);
-            if (def != null && !itemOverrideOwnsShieldTypes(def.item())) {
+            if (def != null && !itemOverrideOwnsShieldTypes(overrides.items, def.item())) {
                 itemShieldTypes.put(def.item(), new ArrayList<>(def.types()));
             }
         }
 
         // 运行时覆盖：护盾类型以覆盖为准。
         // 统一 items 覆写显式接管护盾类型时（removed / shieldTypes 非 null）跳过旧段覆盖
-        for (var e : DefsManager.SERVER_SHIELD_TYPE_OVERRIDES.entrySet()) {
-            if (itemOverrideOwnsShieldTypes(e.getKey())) {
+        for (var e : overrides.shields.entrySet()) {
+            if (itemOverrideOwnsShieldTypes(overrides.items, e.getKey())) {
                 continue;
             }
             itemShieldTypes.put(e.getKey(), new ArrayList<>(e.getValue().types()));
         }
 
         // 特殊机制（路径定义 + 分类声明）：文件名 = 物品 id（完整注册名，带命名空间；快速装备/判定用）
-        // 运行时覆盖（DefsManager.SERVER_SPECIAL_MECHANIC_OVERRIDES）优先：removed 撤销声明，sets 覆盖分类
+        // 运行时覆盖（overrides.mechanics）优先：removed 撤销声明，sets 覆盖分类
         for (Map.Entry<ResourceLocation, Resource> e : resourceManager.listResources("gytrinket/special_mechanics", p -> p.getPath().endsWith(".json")).entrySet()) {
             SpecialMechanicDef def = parseResource(e.getValue(), SpecialMechanicDef.CODEC);
             if (def == null) continue;
             // 必须带命名空间前缀（如 gytrinket:journey_module），否则与物品注册名/覆盖 key 不匹配
             String itemId = e.getKey().getNamespace() + ":" + fileId(e.getKey());
             // 统一 items 覆写显式接管机制声明时（removed / mechanic 非 null）跳过数据文件声明
-            if (itemOverrideOwnsMechanic(itemId)) {
+            if (itemOverrideOwnsMechanic(overrides.items, itemId)) {
                 continue;
             }
-            SpecialMechanicOverride ov = DefsManager.SERVER_SPECIAL_MECHANIC_OVERRIDES.get(itemId);
+            SpecialMechanicOverride ov = overrides.mechanics.get(itemId);
             if (ov != null) {
                 if (ov.removed()) {
                     continue;
@@ -205,8 +192,8 @@ final class DefsLoader {
         }
 
         // 运行时覆盖：新增 JAR/资源中不存在的条目（机制声明已被 items 覆写显式接管的除外）
-        for (var e : DefsManager.SERVER_SPECIAL_MECHANIC_OVERRIDES.entrySet()) {
-            if (specialMechanicItems.contains(e.getKey()) || e.getValue().removed() || itemOverrideOwnsMechanic(e.getKey())) {
+        for (var e : overrides.mechanics.entrySet()) {
+            if (specialMechanicItems.contains(e.getKey()) || e.getValue().removed() || itemOverrideOwnsMechanic(overrides.items, e.getKey())) {
                 continue;
             }
             specialMechanicItems.add(e.getKey());
@@ -267,68 +254,41 @@ final class DefsLoader {
             }
         }
 
-        // 统一物品定义合并：item_definitions 数据文件（按 key 排序防多文件同物品顺序不定）+ DefsManager.SERVER_ITEM_OVERRIDES
-        itemDataPackIds.clear();
-        List<Map.Entry<ResourceLocation, Resource>> itemDefEntries = new ArrayList<>(
-                resourceManager.listResources("gytrinket/item_definitions", p -> p.getPath().endsWith(".json")).entrySet());
-        itemDefEntries.sort(Map.Entry.comparingByKey());
+        // 统一物品定义合并：item_definitions 数据文件（按 key 排序防多文件同物品顺序不定）+ overrides.items
+        List<Map.Entry<ResourceLocation, Resource>> itemDefEntries = DefinitionIndex.sortedEntries(
+                resourceManager.listResources("gytrinket/item_definitions", p -> p.getPath().endsWith(".json")),
+                Comparator.naturalOrder());
+        Map<String, ItemDefinition> fileDefinitions = new LinkedHashMap<>();
         for (var e : itemDefEntries) {
             ItemDefinitionsFile file = parseResource(e.getValue(), ItemDefinitionsFile.CODEC);
             if (file == null) continue;
             for (var item : file.items().entrySet()) {
                 String id = normalizeItemId(item.getKey());
                 itemDataPackIds.add(id);
-                itemDefinitions.merge(id, item.getValue(), ItemDefinition::merge);
+                fileDefinitions.merge(id, item.getValue(), ItemDefinition::merge);
             }
         }
-        for (var e : DefsManager.SERVER_ITEM_OVERRIDES.entrySet()) {
-            itemDefinitions.merge(e.getKey(), e.getValue(), ItemDefinition::merge);
-        }
+        itemDefinitions.putAll(DefinitionIndex.mergeDefinitionLayers(
+                List.of(fileDefinitions, overrides.items), ItemDefinition::merge));
 
         // items 统一定义派生旧缓存：遍历合并后全量条目（JAR 数据 + 覆写），
         // 显式接管的字段以合并后定义为准（合并链保留下层 sets/shieldTypes）
-        for (var e : itemDefinitions.entrySet()) {
-            String itemId = e.getKey();
-            ItemDefinition def = e.getValue();
-            if (def != null && def.removed()) {
-                // removed：整体撤销机制声明与护盾类型
-                specialMechanicItems.remove(itemId);
-                specialMechanicSets.remove(itemId);
-                itemShieldTypes.remove(itemId);
-                continue;
-            }
-            if (def != null && def.mechanic() != null) {
-                if (def.mechanic()) {
-                    specialMechanicItems.add(itemId);
-                    specialMechanicSets.put(itemId, def.sets() != null ? new ArrayList<>(def.sets()) : new ArrayList<>());
-                    if (def.sets() != null) {
-                        for (String setName : def.sets()) {
-                            if (setName == null || setName.isEmpty()) continue;
-                            itemSets.computeIfAbsent(setName, k -> new HashSet<>()).add(itemId);
-                        }
-                    }
-                } else {
-                    specialMechanicItems.remove(itemId);
-                    specialMechanicSets.remove(itemId);
-                }
-            }
-            if (def != null && def.shieldTypes() != null) {
-                if (def.shieldTypes().isEmpty()) {
-                    itemShieldTypes.remove(itemId);
-                } else {
-                    itemShieldTypes.put(itemId, new ArrayList<>(def.shieldTypes()));
-                }
-            }
-        }
+        DefinitionIndex.deriveLegacyIndexes(itemDefinitions, itemSets, itemShieldTypes,
+                specialMechanicItems, specialMechanicSets);
 
         // 仅当加载到实际数据时才视为完成；否则保持可重试（客户端资源管理器可能尚未就绪）
         if (DefsManager.loadErrorCount > 0) {
             gytrinket.LOGGER.error("定义类数据加载失败：{} 个文件解析错误，保留上一份缓存（本次不发布）", DefsManager.loadErrorCount);
             DefsManager.loadErrorCount = loadErrorCountBefore;
-            return;
+            return false;
         }
 
         // 解析全部成功后才一次性替换静态缓存：失败时旧缓存保持不变
+        DefsSnapshot snapshot = DefsSnapshot.capture(DefsManager.loadSequence + 1, itemSets, entitySets, specialMechanicItems,
+                specialMechanicSets, shieldTypes, shieldTypeParamDefaults, itemShieldTypes, attributeDefs,
+                disableTargets, dependencies, disableCategories, dependenciesAll, moduleTrees, upgradePaths,
+                tooltipRules, itemDefinitions, itemDataPackIds);
+        DefsOverrideIO.publish(overrides);
         DefsManager.ITEM_SETS = itemSets;
         DefsManager.ENTITY_SETS = entitySets;
         DefsManager.SPECIAL_MECHANIC_ITEMS = specialMechanicItems;
@@ -348,25 +308,29 @@ final class DefsLoader {
         DefsManager.ITEM_DATA_PACK_IDS = itemDataPackIds;
         DefsManager.loadErrorCount = 0;
         DefsManager.loadSequence++;
-        DefsManager.currentSnapshot = DefsSnapshot.capture(DefsManager.loadSequence, itemSets, entitySets, specialMechanicItems,
-                specialMechanicSets, shieldTypes, shieldTypeParamDefaults, itemShieldTypes, attributeDefs,
-                disableTargets, dependencies, disableCategories, dependenciesAll, moduleTrees, upgradePaths,
-                tooltipRules, itemDefinitions, itemDataPackIds);
+        DefsManager.currentSnapshot = snapshot;
         DefsManager.clientLoaded = !DefsManager.ITEM_SETS.isEmpty() || !DefsManager.SHIELD_TYPES.isEmpty() || !DefsManager.TOOLTIP_RULES.isEmpty() || !DefsManager.ATTRIBUTE_DEFS.isEmpty();
 
-        // 填充 Config 集合并触发依赖定义数据的子系统重载
-        Config.applyDefs();
+        return true;
     }
 
     /** items 覆写条目是否显式接管该物品的机制声明（removed 撤销，或 mechanic 非 null） */
     static boolean itemOverrideOwnsMechanic(String itemId) {
-        ItemDefinition def = DefsManager.SERVER_ITEM_OVERRIDES.get(itemId);
+        return itemOverrideOwnsMechanic(DefsManager.SERVER_ITEM_OVERRIDES, itemId);
+    }
+
+    private static boolean itemOverrideOwnsMechanic(Map<String, ItemDefinition> items, String itemId) {
+        ItemDefinition def = items.get(itemId);
         return def != null && (def.removed() || def.mechanic() != null);
     }
 
     /** items 覆写条目是否显式接管该物品的护盾类型（removed 撤销，或 shieldTypes 非 null） */
     static boolean itemOverrideOwnsShieldTypes(String itemId) {
-        ItemDefinition def = DefsManager.SERVER_ITEM_OVERRIDES.get(itemId);
+        return itemOverrideOwnsShieldTypes(DefsManager.SERVER_ITEM_OVERRIDES, itemId);
+    }
+
+    private static boolean itemOverrideOwnsShieldTypes(Map<String, ItemDefinition> items, String itemId) {
+        ItemDefinition def = items.get(itemId);
         return def != null && (def.removed() || def.shieldTypes() != null);
     }
 
@@ -402,7 +366,8 @@ final class DefsLoader {
 
     /** 客户端惰性加载：首次查询时从客户端资源管理器读取 */
     static void ensureClientLoaded() {
-        if (DefsManager.clientLoaded) {
+        if (DefsManager.clientLoaded || DefsClientView.CLIENT_SNAPSHOT.get() != null
+                || net.minecraftforge.server.ServerLifecycleHooks.getCurrentServer() != null) {
             return;
         }
         DefsManager.clientLoaded = true;

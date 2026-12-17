@@ -36,10 +36,7 @@ public final class DefsItemOverrides {
                 base != null ? base.shieldValues() : null,
                 base != null ? base.values() : null,
                 base != null ? base.attributes() : null);
-        DefsManager.SERVER_ITEM_OVERRIDES.put(itemId, def);
-        DefsManager.ITEM_UI_OWNED.add(itemId);
-        DefsOverrideIO.saveOverridesToFile(server);
-        applyOverrides(server);
+        saveEdit(server, itemId, def);
     }
     /** 拷贝物品既有的机制数值覆盖（旧段覆盖 → 统一 items 覆写 → 数据包定义合并结果，内层 map 深拷贝） */
     static Map<String, Map<String, ParamValue>> copyExistingValues(String itemId) {
@@ -146,15 +143,12 @@ public final class DefsItemOverrides {
         }
         boolean declared = !remove || !updated.isEmpty();
         // 声明时 mechanic=true + sets 整体覆盖；全部移除时精确撤销 = mechanic:false（不误伤护盾定义）
-        DefsManager.SERVER_ITEM_OVERRIDES.put(itemId, new ItemDefinition(declared ? Boolean.TRUE : Boolean.FALSE, false,
+        saveEdit(server, itemId, new ItemDefinition(declared ? Boolean.TRUE : Boolean.FALSE, false,
                 declared ? updated : null,
                 base != null ? base.shieldTypes() : null,
                 base != null ? base.shieldValues() : null,
                 values,
                 base != null ? base.attributes() : null));
-        DefsManager.ITEM_UI_OWNED.add(itemId);
-        DefsOverrideIO.saveOverridesToFile(server);
-        applyOverrides(server);
     }
 
     /**
@@ -181,14 +175,11 @@ public final class DefsItemOverrides {
             values.put(mechanicSet, paramValues);
         }
         ItemDefinition base = getEffectiveDefinition(server, itemId);
-        DefsManager.SERVER_ITEM_OVERRIDES.put(itemId, new ItemDefinition(Boolean.TRUE, false, current,
+        saveEdit(server, itemId, new ItemDefinition(Boolean.TRUE, false, current,
                 base != null ? base.shieldTypes() : null,
                 base != null ? base.shieldValues() : null,
                 values,
                 base != null ? base.attributes() : null));
-        DefsManager.ITEM_UI_OWNED.add(itemId);
-        DefsOverrideIO.saveOverridesToFile(server);
-        applyOverrides(server);
     }
 
     /**
@@ -198,7 +189,7 @@ public final class DefsItemOverrides {
      */
     public static void updateShieldTypeOverride(MinecraftServer server, String itemId, List<String> types) {
         ItemDefinition base = getEffectiveDefinition(server, itemId);
-        DefsManager.SERVER_ITEM_OVERRIDES.put(itemId, new ItemDefinition(
+        saveEdit(server, itemId, new ItemDefinition(
                 base != null ? base.mechanic() : null,
                 false,
                 base != null ? base.sets() : null,
@@ -206,9 +197,6 @@ public final class DefsItemOverrides {
                 base != null ? base.shieldValues() : null,
                 base != null ? base.values() : null,
                 base != null ? base.attributes() : null));
-        DefsManager.ITEM_UI_OWNED.add(itemId);
-        DefsOverrideIO.saveOverridesToFile(server);
-        applyOverrides(server);
     }
 
     /**
@@ -238,7 +226,7 @@ public final class DefsItemOverrides {
                 shieldValues.put(e.getKey(), new ParamValue(e.getValue(), false));
             }
         }
-        DefsManager.SERVER_ITEM_OVERRIDES.put(itemId, new ItemDefinition(
+        saveEdit(server, itemId, new ItemDefinition(
                 base != null ? base.mechanic() : null,
                 false,
                 base != null ? base.sets() : null,
@@ -246,9 +234,6 @@ public final class DefsItemOverrides {
                 shieldValues.isEmpty() ? null : shieldValues,
                 base != null ? base.values() : null,
                 base != null ? base.attributes() : null));
-        DefsManager.ITEM_UI_OWNED.add(itemId);
-        DefsOverrideIO.saveOverridesToFile(server);
-        applyOverrides(server);
     }
 
     // ======================== 物品属性编辑（统一 items 覆写，attributes 整体接管语义） ========================
@@ -302,16 +287,19 @@ public final class DefsItemOverrides {
             return;
         }
         ItemDefinition override = DefsManager.SERVER_ITEM_OVERRIDES.get(itemId);
-        if (override != null && override.removed()) {
-            removeItemOverrideEntry(itemId);
-        } else if (DefsManager.ITEM_DATA_PACK_IDS.contains(itemId)) {
-            DefsManager.SERVER_ITEM_OVERRIDES.put(itemId, ItemDefinition.removedState());
-            DefsManager.ITEM_UI_OWNED.add(itemId);
-        } else {
-            removeItemOverrideEntry(itemId);
-        }
-        DefsOverrideIO.saveOverridesToFile(server);
-        applyOverrides(server);
+        boolean disable = (override == null || !override.removed()) && DefsManager.ITEM_DATA_PACK_IDS.contains(itemId);
+        saveEdit(server, itemId, disable ? ItemDefinition.removedState() : null);
+    }
+
+    // Persist a copy. A failed reload must not expose a half-applied edit through live lookups.
+    private static void saveEdit(MinecraftServer server, String itemId, ItemDefinition replacement) {
+        Map<String, ItemDefinition> edits = new java.util.LinkedHashMap<>();
+        DefsManager.SERVER_ITEM_OVERRIDES.forEach((id, def) -> {
+            if (DefsManager.ITEM_UI_OWNED.contains(id)) edits.put(id, def);
+        });
+        if (replacement == null) edits.remove(itemId);
+        else edits.put(itemId, replacement);
+        if (DefsOverrideIO.saveOverridesToFile(server, edits)) applyOverrides(server);
     }
 
     /** 移除物品的全部 UI 覆写痕迹：统一 items 条目 + 旧段遗留覆盖（机制/护盾类型），彻底回退到数据文件或未注册状态 */
@@ -362,7 +350,7 @@ public final class DefsItemOverrides {
     static void writeItemAttributeOverride(MinecraftServer server, String itemId,
                                                    Map<String, ParamValue> attributes) {
         ItemDefinition base = getEffectiveDefinition(server, itemId);
-        DefsManager.SERVER_ITEM_OVERRIDES.put(itemId, new ItemDefinition(
+        saveEdit(server, itemId, new ItemDefinition(
                 base != null ? base.mechanic() : null,
                 false,
                 base != null ? base.sets() : null,
@@ -370,14 +358,12 @@ public final class DefsItemOverrides {
                 base != null ? base.shieldValues() : null,
                 base != null ? base.values() : null,
                 attributes));
-        DefsManager.ITEM_UI_OWNED.add(itemId);
-        DefsOverrideIO.saveOverridesToFile(server);
-        applyOverrides(server);
     }
     /** 应用运行时覆盖：读取覆盖文件 -> 重新加载定义（含覆盖合并）-> 触发 Config.applyDefs 及各子系统刷新（编辑后立即调用） */
     public static void applyOverrides(MinecraftServer server) {
-        DefsOverrideIO.loadOverridesFromFile(server);
+        long previous = DefsManager.loadSequence;
         DefsLoader.loadFrom(server.getResourceManager());
+        if (DefsManager.loadSequence == previous) return;
         // 清理孤儿禁用态：物品曾被 UI 禁用，但数据文件已不再定义该物品（禁用失去基线意义），
         // 移除条目使 UI 直接不显示（等价于对该物品执行一次「已禁用态再删除」的回退动作）
         pruneOrphanDisabledOverrides();
@@ -395,10 +381,6 @@ public final class DefsItemOverrides {
 
     /** 重置运行时覆盖：清空内存覆盖 + 删除覆盖文件，恢复数据包默认定义（「恢复默认」按钮使用） */
     public static void resetOverrides(MinecraftServer server) {
-        DefsManager.SERVER_ITEM_OVERRIDES.clear();
-        DefsManager.ITEM_UI_OWNED.clear();
-        DefsManager.SERVER_SPECIAL_MECHANIC_OVERRIDES.clear();
-        DefsManager.SERVER_SHIELD_TYPE_OVERRIDES.clear();
         try {
             Files.deleteIfExists(DefsOverrideIO.getOverridesFile(server));
         } catch (Exception e) {

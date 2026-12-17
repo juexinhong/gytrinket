@@ -1,5 +1,6 @@
 package com.gytrinket.shared.combat;
 
+import com.gytrinket.platform.CombatPlatform;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.ClipContext;
@@ -12,7 +13,7 @@ public final class TurretLineOfSight {
     private TurretLineOfSight() {}
 
     public static boolean canSee(Entity turret, Vec3 from, Vec3 to) {
-        Level level = turret.getLevel();
+        Level level = CombatPlatform.level(turret);
         ClipContext ray = new ClipContext(from, to, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, turret);
         int[] blocked = {0};
         return BlockGetter.traverseBlocks(from, to, ray, (context, pos) -> {

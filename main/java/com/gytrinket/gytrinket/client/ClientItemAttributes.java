@@ -35,6 +35,7 @@ public final class ClientItemAttributes {
 
     public static void disconnect() {
         snapshot = null;
+        DefsClientView.clearClientSync();
     }
 
     public static ItemAttributeConfig getItemAttributes(String itemId) {

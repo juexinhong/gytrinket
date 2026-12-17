@@ -2,8 +2,10 @@ package com.gytrinket.gytrinket.network.packet;
 
 import com.gytrinket.gytrinket.config.Config;
 import com.gytrinket.gytrinket.config.ConfigValueRegistry;
+import com.gytrinket.gytrinket.core.crafting.CraftingDisableHandler;
 import com.gytrinket.gytrinket.network.NetworkHandler;
 import net.minecraft.network.FriendlyByteBuf;
+import net.minecraft.server.MinecraftServer;
 import net.minecraftforge.network.NetworkEvent;
 
 import java.util.function.Supplier;
@@ -44,8 +46,12 @@ public class ConfigValueUpdateMessage {
             if (!ConfigValueRegistry.applyServer(id, value)) return;
 
             Config.SPEC.save();
-
             NetworkHandler.sendConfigValuesToAllPlayers(player, false);
+
+            MinecraftServer server = player.getServer();
+            if (server != null && CraftingDisableHandler.requiresRecipeReload(id)) {
+                CraftingDisableHandler.applyRecipeConfigChange(server);
+            }
         });
         context.setPacketHandled(true);
     }

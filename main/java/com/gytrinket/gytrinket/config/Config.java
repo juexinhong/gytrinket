@@ -264,7 +264,7 @@ public class Config {
         EXPENSIVE_RECIPES_ENABLED = BUILDER.comment(
             "是否启用昂贵配方版本（物品合成模式（重度）/ 构建池与物品合成模式使用）",
             "启用后，本模组物品合成使用独立的昂贵版本配方替换普通配方（更昂贵的材料与配方）",
-            "修改后需 /reload 生效（首次运行选择模式时会自动应用）",
+            "修改后自动重载配方生效（首次运行选择模式时同样自动应用）",
             "默认 false"
         ).define("expensiveRecipes", false);
         BUILDER.pop();
@@ -1050,7 +1050,7 @@ public class Config {
      * <p>
      * 专用服联机时 {@link #applyDefs()} 只在服务端跑，客户端的模块物品集合会一直是空的，
      * 导致强袭/充能等客户端判定（{@code isAssaultItem}/{@code isChargedAttackItem}）永远返回 false。
-     * 这里用 {@link DefsManager#applyClientSync} 已填充的定义数据重建同一批集合。
+     * 使用当前连接的客户端快照重建派生索引。
      */
     public static void applyClientDefs() {
         DefsRuntimeIndex.rebuildClientSync();

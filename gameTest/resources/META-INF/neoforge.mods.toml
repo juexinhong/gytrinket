@@ -1,0 +1,15 @@
+modLoader="javafml"
+loaderVersion="[4,)"
+license="All Rights Reserved"
+
+[[mods]]
+modId="gytrinket_gametest"
+version="1"
+displayName="GyTrinket Game Tests"
+
+[[dependencies.gytrinket_gametest]]
+modId="gytrinket"
+type="required"
+versionRange="[1.0.0,)"
+ordering="AFTER"
+side="SERVER"

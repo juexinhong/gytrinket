@@ -1,0 +1,439 @@
+package com.gytrinket.gytrinket.gametest;
+
+import com.gytrinket.gytrinket.config.Config;
+import com.gytrinket.gytrinket.core.attribute.AttributeManager;
+import com.gytrinket.gytrinket.core.attribute.PanelStatSummary;
+import com.gytrinket.gytrinket.core.crafting.CraftingDisableHandler;
+import com.gytrinket.gytrinket.core.damage.InvincibilityMarkerManager;
+import com.gytrinket.gytrinket.core.defs.DefsManager;
+import com.gytrinket.gytrinket.core.entity.construct.ConstructAttributeApplier;
+import com.gytrinket.gytrinket.core.entity.construct.ConstructManager;
+import com.gytrinket.gytrinket.core.entity.construct.ConstructType;
+import com.gytrinket.gytrinket.core.shield.DisableSystem;
+import com.gytrinket.gytrinket.core.shield.ShieldInstance;
+import com.gytrinket.gytrinket.core.shield.ShieldManager;
+import com.gytrinket.gytrinket.core.shield.ShieldNaturalRecoveryHandler;
+import com.gytrinket.gytrinket.event.PlayerUpdateManager;
+import com.gytrinket.gytrinket.event.QuickEquipEvent;
+import com.gytrinket.gytrinket.items.ModItems;
+import com.gytrinket.gytrinket.storage.PlayerStoreManager;
+import com.mojang.authlib.GameProfile;
+import io.netty.channel.embedded.EmbeddedChannel;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.gametest.framework.GameTest;
+import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.network.Connection;
+import net.minecraft.network.protocol.PacketFlow;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.network.CommonListenerCookie;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.GameType;
+import net.neoforged.fml.common.Mod;
+import net.neoforged.neoforge.gametest.GameTestHolder;
+import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
+import net.neoforged.neoforge.network.registration.ChannelAttributes;
+
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+
+/**
+ * Headless dedicated-server GameTests for the main GyTrinket mod.
+ * Run with {@code gradlew.bat runMainGameTest}.
+ */
+@Mod(GyTrinketGameTests.MODID)
+@GameTestHolder(GyTrinketGameTests.MODID)
+@PrefixGameTestTemplate(false)
+public final class GyTrinketGameTests {
+    static final String MODID = "gytrinket_gametest";
+
+    @GameTest(template = "empty")
+    public static void definitionsAndRegistriesLoad(GameTestHelper test) {
+        MinecraftServer server = test.getLevel().getServer();
+        int definitionCount = 0;
+        var definitions = server.registryAccess().registryOrThrow(DefsManager.ITEM_DEFINITIONS_KEY);
+        for (DefsManager.ItemDefinitionsFile file : definitions) {
+            for (String itemId : file.items().keySet()) {
+                definitionCount++;
+                ResourceLocation location = ResourceLocation.tryParse(itemId);
+                test.assertTrue(location != null && BuiltInRegistries.ITEM.containsKey(location),
+                        "Item definition references an unregistered item: " + itemId);
+            }
+        }
+        test.assertTrue(definitionCount >= 90, "Expected at least 90 item definitions, got " + definitionCount);
+        test.assertTrue(DefsManager.getAttributeDefs().size() >= 100,
+                "Expected at least 100 attribute definitions, got " + DefsManager.getAttributeDefs().size());
+        test.assertTrue(DefsManager.getShieldTypes().keySet()
+                        .containsAll(Set.of("none", "aura", "siphon", "reflect", "amplification", "warp")),
+                "Missing shield type definitions: " + DefsManager.getShieldTypes().keySet());
+        test.assertTrue(DefsManager.getItemShieldTypes().getOrDefault("gytrinket:shield_gy", List.of())
+                        .equals(List.of("none")),
+                "shield_gy must keep its none shield type");
+        near(test, DefsManager.resolveShieldParam(server, "gytrinket:shield_gy", "none", "shield_base", -1.0),
+                8.0D, "shield_gy base shield from definitions");
+        near(test, DefsManager.resolveShieldParam(server, "gytrinket:shield_gy", "none", "shield_cooldown_time", -1.0),
+                6.5D, "shield_gy cooldown from definitions");
+        var aerodynamic = DefsManager.getEffectiveItemAttributes("gytrinket:aerodynamic_framework_module");
+        test.assertTrue(aerodynamic != null && aerodynamic.containsKey("movement_speed_percent")
+                        && Math.abs(aerodynamic.get("movement_speed_percent").value() - 0.25D) < 1.0E-9,
+                "aerodynamic_framework_module attributes load from definitions");
+
+        test.assertTrue(BuiltInRegistries.BLOCK.containsKey(ResourceLocation.parse("gytrinket:light_point_core")),
+                "light_point_core block is registered");
+        test.assertTrue(BuiltInRegistries.ITEM.containsKey(ResourceLocation.parse("gytrinket:light_point_core")),
+                "light_point_core item is registered");
+        for (String entityId : List.of("glaucus", "drone_construct", "wingman_construct", "swarm_construct",
+                "turret_construct", "turret_missile")) {
+            test.assertTrue(BuiltInRegistries.ENTITY_TYPE.containsKey(
+                            ResourceLocation.parse("gytrinket:" + entityId)),
+                    "Missing entity type: " + entityId);
+        }
+        test.succeed();
+    }
+
+    @GameTest(template = "empty")
+    public static void itemAttributesDrivePlayerStats(GameTestHelper test) {
+        ServerPlayer player = newPlayer(test);
+        // Dependencies are included so the whole set stays active under the dependency system.
+        equip(player,
+                ModItems.THRUST_BOOST_MODULE.get(),
+                ModItems.AERODYNAMIC_FRAMEWORK_MODULE.get(),
+                ModItems.HEALTH_BOOST_MODULE.get(),
+                ModItems.COLOSSUS_MODULE.get(),
+                ModItems.REGEN_MODULE.get(),
+                ModItems.SHIELD_AMPLIFIER_MODULE.get(),
+                ModItems.SHIELD_COOLDOWN_REDUCTION_MODULE.get(),
+                ModItems.SHIELD_QUICK_CHARGE_MODULE.get(),
+                // Same item id twice must only count once.
+                ModItems.THRUST_BOOST_MODULE.get());
+        var uuid = player.getUUID();
+
+        near(test, 1.50D, AttributeManager.getPlayerAttribute(uuid, "movement_speed_percent"),
+                "percent attributes pool +0.25 from two items onto the neutral 1 baseline");
+        near(test, 0.75D, AttributeManager.getPlayerAttribute(uuid, "movement_speed_independent"),
+                "independent multiplier is stored as 1 + value");
+        near(test, 1.125D, AttributeManager.getGroupMultiplier(uuid, "movement_speed"),
+                "percent and independent multipliers combine: (1+0.50)*(1-0.25)");
+        near(test, 1.45D, AttributeManager.getPlayerAttribute(uuid, "player_health_percent"),
+                "health percent attributes pool +0.20 and +0.25");
+        near(test, 0.90D, AttributeManager.getPlayerAttribute(uuid, "player_health_independent"),
+                "health independent attribute");
+        near(test, 1.20D, AttributeManager.getPlayerAttribute(uuid, "player_knockback_percent"),
+                "knockback percent pools +0.4 and -0.2");
+        near(test, 0.0D, AttributeManager.getPlayerAttribute(uuid, "knockback_resistance"),
+                "knockback resistance pools +0.2 and -0.2");
+        near(test, 1.40D, AttributeManager.getGroupAttribute(uuid, "recovery_efficiency"),
+                "recovery_efficiency percent +0.4 becomes x1.4");
+        near(test, 1.20D, AttributeManager.getPlayerAttribute(uuid, "shield_percent"),
+                "shield percent attribute");
+        near(test, 0.75D, AttributeManager.getPlayerAttribute(uuid, "shield_independent"),
+                "shield independent attribute");
+        near(test, 0.90D, AttributeManager.getGroupMultiplier(uuid, "shield"),
+                "shield multiplier = (1+0.20)*(1-0.25)");
+        near(test, 1.45D, AttributeManager.getGroupAttribute(uuid, "shield_cooldown_reduction"),
+                "cooldown reduction percent pools +0.20 and +0.25");
+        near(test, 1.0D, AttributeManager.getPlayerAttribute(uuid, "shield_damage_reduction"),
+                "unmodified reduction multiplier remains neutral");
+        near(test, 1.0D, AttributeManager.getGroupMultiplier(uuid, "missing_group"),
+                "missing multiplier group is neutral");
+        near(test, 26.1D, player.getMaxHealth(),
+                "player max health = 20 * 1.45 * 0.9");
+
+        AttributeManager.setDynamicAttribute(uuid, "gametest", "attack_damage_percent", 0.5D);
+        near(test, 1.5D, AttributeManager.getGroupMultiplier(uuid, "attack_damage"),
+                "dynamic percent attribute applies to its group");
+        near(test, 1.5D, AttributeManager.getPlayerAttribute(uuid, "attack_damage_percent"),
+                "dynamic percent value adds to the neutral baseline");
+        AttributeManager.removeDynamicAttribute(uuid, "gametest", "attack_damage_percent");
+        near(test, 1.0D, AttributeManager.getGroupMultiplier(uuid, "attack_damage"),
+                "removing the dynamic attribute restores the baseline");
+
+        Map<String, Double> summary = PanelStatSummary.build(player);
+        test.assertTrue(summary.containsKey(PanelStatSummary.PLAYER_HEALTH), "panel summary exposes player health");
+        near(test, player.getMaxHealth(), summary.get(PanelStatSummary.PLAYER_HEALTH),
+                "panel health matches vanilla max health");
+        test.succeed();
+    }
+
+    @GameTest(template = "empty")
+    public static void constructAttributesUseEquippedModules(GameTestHelper test) {
+        ServerPlayer player = newPlayer(test);
+        ConstructManager manager = ConstructManager.getInstance();
+        ConstructType turret = manager.getConstructType("turret");
+        ConstructType drone = manager.getConstructType("drone");
+        test.assertTrue(turret != null && drone != null
+                        && manager.getConstructType("wingman") != null
+                        && manager.getConstructType("swarm") != null,
+                "construct types must register at runtime");
+        equip(player, ModItems.PRECISION_CONSTRUCT_MODULE.get());
+        var uuid = player.getUUID();
+        near(test, 1.1D, ConstructAttributeApplier.getEffectiveBuildSpeed(uuid, turret),
+                "precision_construct_module gives generic +10% build speed");
+        near(test, 1.1D, ConstructAttributeApplier.getEffectiveBuildSpeed(uuid, drone),
+                "generic construct build speed applies to every construct type");
+        var stats = ConstructAttributeApplier.computeConstructStats("turret", turret, Set.of(),
+                30.0D, 0.35D, AttributeManager.getPlayerAttributes(uuid));
+        near(test, 37.5D, stats.finalMaxHealth(),
+                "precision +25% health scales the 30 base turret health to 37.5");
+        near(test, 0.35D, stats.finalAttackDamage(), "unmodified turret damage stays at its base value");
+        test.succeed();
+    }
+
+    @GameTest(template = "empty")
+    public static void dependencyRulesDisableAndReenableModules(GameTestHelper test) {
+        ServerPlayer player = newPlayer(test);
+        var uuid = player.getUUID();
+        equip(player, ModItems.AERODYNAMIC_FRAMEWORK_MODULE.get());
+        test.assertTrue(DisableSystem.isItemDisabled(uuid, "gytrinket:aerodynamic_framework_module"),
+                "a module with a missing dependency is disabled");
+        near(test, 1.0D, AttributeManager.getPlayerAttribute(uuid, "movement_speed_percent"),
+                "disabled module contributes no attribute");
+        equip(player, ModItems.THRUST_BOOST_MODULE.get(), ModItems.AERODYNAMIC_FRAMEWORK_MODULE.get());
+        test.assertTrue(!DisableSystem.isItemDisabled(uuid, "gytrinket:thrust_boost_module")
+                        && !DisableSystem.isItemDisabled(uuid, "gytrinket:aerodynamic_framework_module"),
+                "equipping the dependency enables both modules");
+        near(test, 1.5D, AttributeManager.getPlayerAttribute(uuid, "movement_speed_percent"),
+                "enabled modules contribute +0.25 each");
+        test.succeed();
+    }
+
+    @GameTest(template = "empty")
+    public static void shieldInstancesMatchDefinitions(GameTestHelper test) {
+        ServerPlayer player = newPlayer(test);
+        MinecraftServer server = test.getLevel().getServer();
+        Map<Item, String> samples = new LinkedHashMap<>();
+        samples.put(ModItems.SHIELD_GY.get(), "none");
+        samples.put(ModItems.SHIELD_AURA_RING.get(), "aura");
+        samples.put(ModItems.SHIELD_SIPHON.get(), "siphon");
+        samples.put(ModItems.SHIELD_REFLECT.get(), "reflect");
+        samples.put(ModItems.SHIELD_AMPLIFIER.get(), "amplification");
+        samples.put(ModItems.SHIELD_WARP.get(), "warp");
+        for (var entry : samples.entrySet()) {
+            equip(player, entry.getKey());
+            String itemId = BuiltInRegistries.ITEM.getKey(entry.getKey()).toString();
+            List<ShieldInstance> instances = ShieldManager.getInstances(player.getUUID());
+            test.assertTrue(instances.size() == 1,
+                    itemId + " should create exactly one shield instance, got " + instances.size());
+            ShieldInstance instance = instances.get(0);
+            test.assertTrue(entry.getValue().equals(instance.getShieldTypeName()),
+                    itemId + " instance type should be " + entry.getValue() + ", got " + instance.getShieldTypeName());
+            double base = DefsManager.resolveShieldParam(server, itemId, entry.getValue(), "shield_base", -1.0);
+            near(test, base, instance.getMaxShield(), itemId + " max shield comes from definitions");
+            near(test, base, ShieldManager.getMaxShield(player.getUUID()), itemId + " aggregate max shield");
+            test.assertTrue(instance.getCurrentShield() == 0.0D && instance.isBroken(),
+                    itemId + " starts broken at zero shield while charging");
+            test.assertTrue(instance.getMaxCooldown() == ShieldManager.computeMaxCooldown(player.getUUID(), itemId,
+                            entry.getValue()),
+                    itemId + " cooldown matches computed definition value");
+            test.assertTrue(instance.isCoolingDown(), itemId + " starts its cooldown immediately");
+        }
+        equip(player, ModItems.SHIELD_GY.get(), ModItems.SHIELD_GY.get());
+        test.assertTrue(ShieldManager.getInstances(player.getUUID()).size() == 1,
+                "duplicate copies of the same shield item id create only one instance");
+        near(test, 8.0D, ShieldManager.getMaxShield(player.getUUID()),
+                "duplicate shield copies do not double the maximum shield");
+        test.succeed();
+    }
+
+    @GameTest(template = "empty")
+    public static void shieldAbsorbsBlocksOverflowAndBreaks(GameTestHelper test) {
+        ServerPlayer player = newPlayer(test);
+        equip(player, ModItems.SHIELD_GY.get());
+        List<ShieldInstance> instances = ShieldManager.getInstances(player.getUUID());
+        test.assertTrue(instances.size() == 1, "expected one shield instance");
+        ShieldInstance instance = instances.get(0);
+        instance.completeCooldown();
+        near(test, 8.0D, instance.getCurrentShield(), "full basic shield");
+
+        float healthBefore = player.getHealth();
+        // A freshly joined ServerPlayer is protected by spawnInvulnerableTime for 60 ticks and the
+        // mock connection does not run ServerPlayer.tick(); use a damage type tagged to bypass
+        // invulnerability so it still reaches the normal GyTrinket shield damage chain.
+        var source = test.getLevel().damageSources().genericKill();
+        test.assertTrue(!player.isInvulnerableTo(source) && !player.isDeadOrDying()
+                        && !InvincibilityMarkerManager.hasMarker(player),
+                "player can take damage: invulnerable=" + player.isInvulnerable()
+                        + ", ability=" + player.getAbilities().invulnerable
+                        + ", removed=" + player.isRemoved() + ", dead=" + player.isDeadOrDying()
+                        + ", creative=" + player.isCreative() + ", marker="
+                        + InvincibilityMarkerManager.hasMarker(player));
+        near(test, 1.0D, AttributeManager.getPlayerAttribute(player.getUUID(), "shield_damage_reduction"),
+                "unmodified shield damage reduction multiplier");
+        player.hurt(source, 3.0F);
+        near(test, healthBefore, player.getHealth(), "shield absorbs damage without losing health");
+        near(test, 5.0D, ShieldManager.getCurrentShield(player.getUUID()), "shield loses exactly the absorbed damage");
+        test.assertTrue(instance.isCoolingDown(), "damaged shield restarts cooldown");
+
+        InvincibilityMarkerManager.removeMarker(player);
+        player.invulnerableTime = 0;
+        player.hurt(source, 10.0F);
+        near(test, healthBefore, player.getHealth(), "non-piercing overflow is fully blocked by the shield");
+        near(test, 0.0D, ShieldManager.getCurrentShield(player.getUUID()), "shield is depleted");
+        test.assertTrue(instance.isBroken() && instance.isCoolingDown(), "depleted shield enters broken cooldown");
+        test.succeed();
+    }
+
+    @GameTest(template = "empty")
+    public static void shieldRechargesThroughPlayerTicks(GameTestHelper test) {
+        ServerPlayer player = newPlayer(test);
+        equip(player, ModItems.SHIELD_GY.get());
+        ShieldInstance instance = ShieldManager.getInstances(player.getUUID()).get(0);
+        int cooldown = instance.getMaxCooldown();
+        test.assertTrue(cooldown == 130, "basic shield cooldown should be 6.5s = 130 ticks, got " + cooldown);
+        test.assertTrue(instance.getCurrentShield() == 0.0D && instance.isBroken(), "shield starts empty");
+        // Mock players use an embedded connection that the server connection ticker does not own,
+        // so drive the real player/connection tick path explicitly for each cooldown tick.
+        for (int tick = 0; tick < cooldown + 2; tick++) {
+            player.connection.tick();
+        }
+        near(test, 8.0D, ShieldManager.getCurrentShield(player.getUUID()),
+                "shield recharges to full after its cooldown");
+        test.assertTrue(!instance.isBroken() && !instance.isCoolingDown(),
+                "shield exits broken state after cooldown");
+        test.succeed();
+    }
+
+    @GameTest(template = "empty")
+    public static void naturalRecoveryAndPanelSummary(GameTestHelper test) {
+        ServerPlayer player = newPlayer(test);
+        equip(player, ModItems.REGEN_MODULE.get(), ModItems.REGEN_SHIELD_MODULE.get());
+        var uuid = player.getUUID();
+        test.assertTrue(ShieldNaturalRecoveryHandler.hasShieldNaturalRecovery(uuid),
+                "regen_shield_module enables shield natural recovery");
+        near(test, 0.02D, ShieldNaturalRecoveryHandler.getShieldRegenPerSecond(uuid), "default regen per second");
+        near(test, 0.5D, ShieldNaturalRecoveryHandler.getShieldPresentHealthModifier(uuid),
+                "present health modifier");
+        near(test, 0.75D, ShieldNaturalRecoveryHandler.getShieldPresentShieldModifier(uuid),
+                "present shield modifier");
+        near(test, 1.0D, ShieldNaturalRecoveryHandler.getNoShieldHealthModifier(uuid),
+                "no shield health modifier");
+        near(test, 1.5D, AttributeManager.getPlayerAttribute(uuid, "recovery_efficiency_percent"),
+                "regen + regen_shield modules pool +0.4 and +0.1 recovery efficiency");
+        Map<String, Double> summary = PanelStatSummary.build(player);
+        test.assertTrue(summary.containsKey(PanelStatSummary.SHIELD_REGEN),
+                "panel summary exposes shield regeneration");
+        test.succeed();
+    }
+
+    @GameTest(template = "empty")
+    public static void craftingAndConfigDefaults(GameTestHelper test) {
+        var server = test.getLevel().getServer();
+        test.assertTrue(Config.FIRST_RUN_ENABLED.get(), "first_run.enabled default");
+        test.assertTrue(Config.RANDOM_BUILD_ENABLED.get(), "random_build.enabled default");
+        test.assertTrue(!Config.RANDOM_BUILD_TOKEN_ENABLED.get(), "random_build.tokenEnabled default");
+        test.assertTrue(Config.getRandomBuildUpgradePointsMultiplier() == 8, "upgrade points multiplier default");
+        test.assertTrue(Config.DISABLE_CRAFTING_MODE.get() == 1, "crafting disable mode default");
+        test.assertTrue(!Config.areExpensiveRecipesEnabled(), "expensive recipes default off");
+        test.assertTrue(!Config.CURIOS_SHIELD_SLOT_ONLY.get(), "dedicated shield slot default off");
+
+        var recipeManager = server.getRecipeManager();
+        test.assertTrue(recipeManager.getRecipes().size() > 100,
+                "recipes should load, got " + recipeManager.getRecipes().size());
+        test.assertTrue(recipeManager.byKey(ResourceLocation.parse("gytrinket:shield_gy")).isEmpty(),
+                "basic shield recipe is disabled in default crafting mode 1");
+        test.assertTrue(recipeManager.byKey(ResourceLocation.parse("gytrinket:shield_gy_expensive")).isEmpty(),
+                "expensive shield recipe stays disabled by default");
+        test.assertTrue(recipeManager.byKey(ResourceLocation.parse("gytrinket:modular_framework")).isPresent(),
+                "material recipe without item effects stays available");
+        test.assertTrue(recipeManager.byKey(ResourceLocation.parse("gytrinket:pool_refund")).isPresent(),
+                "pool refund recipe is never disabled");
+
+        test.assertTrue(QuickEquipEvent.isQuickEquipItem("gytrinket:shield_gy", ModItems.SHIELD_GY.get()),
+                "shield_gy is a quick-equip item");
+        test.assertTrue(!QuickEquipEvent.isQuickEquipItem("gytrinket:modular_framework",
+                        ModItems.MODULAR_FRAMEWORK.get()),
+                "modular_framework is a plain material");
+        test.assertTrue(CraftingDisableHandler.requiresRecipeReload("crafting_disable.disableCraftingMode"),
+                "crafting mode change requires recipe reload");
+        test.assertTrue(CraftingDisableHandler.requiresRecipeReload("crafting_disable.expensiveRecipes"),
+                "expensive recipe option change requires recipe reload");
+        test.assertTrue(!CraftingDisableHandler.requiresRecipeReload("random_build.enabled"),
+                "unrelated config does not trigger recipe reload");
+        test.succeed();
+    }
+
+    /**
+     * Payload ids the main mod can send while login, item sync, attribute recalculation and shield
+     * updates run. A headless mock connection never completes NeoForge channel negotiation, so the
+     * channels are declared ad-hoc on the fresh connection before the player joins the level.
+     */
+    private static final List<String> PAYLOAD_CHANNELS = List.of(
+            "amplifier_links", "architect_self_destruct", "assault_attack", "attack_state", "aura_particle",
+            "charged_attack", "charged_sweep_particle", "client_sync_request", "config_add_item",
+            "config_defs_sync", "config_delete_item", "config_mechanic_values", "config_remove_attr",
+            "config_reset", "config_shield_types", "config_shield_values", "config_special_mechanic",
+            "config_update", "config_value_update", "config_values_request", "config_values_sync",
+            "drone_beam_fx", "electric_discharge", "energy_wave_explosion", "explosive_shield_flash",
+            "first_run_mode_required", "ghost_fuselage_attack", "item_use_charge", "lightning_render",
+            "projectile_scale", "random_build_equip", "reflect_particle", "reflect_shield_wave",
+            "request_attributes", "request_config_data", "request_panel_data", "request_random_build",
+            "request_refresh_random_pool", "request_shield_cooldown", "response_attributes",
+            "response_config_data", "response_panel_data", "response_random_build", "select_play_mode",
+            "set_interceptor_ammo", "set_interceptor_attack_mode", "set_interceptor_weapon",
+            "shield_break_burst", "shield_decals", "shield_particle", "shield_ring",
+            "simulated_explosion_fx", "siphon_infall", "siphon_particle", "sort_light_point_core",
+            "swarm_energy_wave", "switch_drone_array", "sync_attack_strength", "sync_burst_firing",
+            "sync_charged_attack", "sync_combo_cooldown", "sync_disabled_reasons", "sync_ghost_move_speed",
+            "sync_ghost_stealth", "sync_interceptor_attack_mode", "sync_interceptor_weapon",
+            "sync_light_point_core", "sync_mod_level", "sync_movement_speed_multiplier",
+            "sync_player_data_snapshot", "sync_shield", "sync_token_count", "toggle_execute",
+            "upgrade_consume", "upgrade_return");
+
+    private static ServerPlayer newPlayer(GameTestHelper test) {
+        MinecraftServer server = test.getLevel().getServer();
+        CommonListenerCookie cookie = CommonListenerCookie.createInitial(
+                new GameProfile(UUID.randomUUID(), "test-mock-player"), false);
+        ServerPlayer player = new ServerPlayer(server, test.getLevel(), cookie.gameProfile(),
+                cookie.clientInformation()) {
+            @Override
+            public boolean isSpectator() {
+                return false;
+            }
+        };
+        Connection connection = new Connection(PacketFlow.SERVERBOUND);
+        new EmbeddedChannel(connection);
+        Set<ResourceLocation> channels = ChannelAttributes.getOrCreateAdHocChannels(connection);
+        for (String id : PAYLOAD_CHANNELS) {
+            channels.add(ResourceLocation.fromNamespaceAndPath("gytrinket", id));
+        }
+        server.getPlayerList().placeNewPlayer(connection, player, cookie);
+        test.assertTrue(player.setGameMode(GameType.SURVIVAL), "mock player switches to survival");
+        player.getAbilities().invulnerable = false;
+        player.onUpdateAbilities();
+        player.setHealth(20.0F);
+        return player;
+    }
+
+    private static void equip(ServerPlayer player, Item... items) {
+        var store = PlayerStoreManager.getOrCreatePlayerStore(player);
+        var handler = store.getItemHandler();
+        for (int slot = 0; slot < handler.getSlots(); slot++) {
+            if (!handler.getStackInSlot(slot).isEmpty()) {
+                handler.setStackInSlot(slot, ItemStack.EMPTY);
+            }
+        }
+        for (int i = 0; i < items.length; i++) {
+            handler.setStackInSlot(i, new ItemStack(items[i]));
+        }
+        PlayerUpdateManager.triggerPlayerUpdate(player);
+    }
+
+    private static void equipSlots(ServerPlayer player, int firstSlot, Item... items) {
+        var store = PlayerStoreManager.getOrCreatePlayerStore(player);
+        var handler = store.getItemHandler();
+        for (int i = 0; i < items.length; i++) {
+            handler.setStackInSlot(firstSlot + i, new ItemStack(items[i]));
+        }
+        PlayerUpdateManager.triggerPlayerUpdate(player);
+    }
+
+    private static void near(GameTestHelper test, double expected, double actual, String description) {
+        test.assertTrue(Math.abs(expected - actual) < 1.0E-6D,
+                description + " expected " + expected + " but was " + actual);
+    }
+}

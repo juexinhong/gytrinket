@@ -1,0 +1,30 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "pattern": [
+    "~B~",
+    "ADA",
+    "~E~"
+  ],
+  "key": {
+    "A": {
+      "item": "minecraft:white_wool"
+    },
+    "B": {
+      "item": "gytrinket:modular_framework"
+    },
+    "D": {
+      "item": "gytrinket:beam"
+    },
+    "E": {
+      "item": "minecraft:blue_wool"
+    },
+    "~": {
+      "item": "minecraft:string"
+    }
+  },
+  "result": {
+    "item": "gytrinket:reflect_shield_module",
+    "count": 1
+  }
+}

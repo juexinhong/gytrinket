@@ -1,6 +1,7 @@
 package com.gy_mod.gy_trinket.key;
 
 import com.gy_mod.gy_trinket.client.screen.ConfigPanelScreen;
+import com.gy_mod.gy_trinket.client.screen.FirstRunModeScreen;
 import com.gy_mod.gy_trinket.client.screen.PlayerPanelScreen;
 import com.gy_mod.gy_trinket.client.screen.UpgradeSelectScreen;
 import com.gy_mod.gy_trinket.client.screen.UpgradeTargetScreen;
@@ -46,7 +47,8 @@ public class KeyInputHandler {
                 if (minecraft.screen instanceof PlayerPanelScreen
                         || minecraft.screen instanceof UpgradeTargetScreen
                         || minecraft.screen instanceof UpgradeSelectScreen
-                        || minecraft.screen instanceof ConfigPanelScreen) {
+                        || minecraft.screen instanceof ConfigPanelScreen
+                        || minecraft.screen instanceof FirstRunModeScreen) {
                     minecraft.setScreen(null);
                 } else if (minecraft.screen == null) {
                     NetworkHandler.INSTANCE.sendToServer(new RequestPanelDataMessage());

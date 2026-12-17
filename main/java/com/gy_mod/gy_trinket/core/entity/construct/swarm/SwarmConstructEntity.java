@@ -477,7 +477,7 @@ public class SwarmConstructEntity extends AbstractConstructEntity {
         }
 
         double attackInterval = getBaseAttackInterval();
-        int cooldown = (int) (attackInterval * 20.0 / (attackSpeedMult * this.attackSpeedMultiplier));
+        int cooldown = (int) (attackInterval * 20.0 / (attackSpeedMult * this.getAttackSpeedMultiplier()));
         this.attackCooldown = Math.max(1, cooldown);
     }
 
@@ -574,7 +574,7 @@ public class SwarmConstructEntity extends AbstractConstructEntity {
                 net.minecraft.sounds.SoundSource.NEUTRAL, 0.5f, 1.5f);
 
         double attackInterval = getBaseAttackInterval();
-        int cooldown = (int) (attackInterval * 20.0 / this.attackSpeedMultiplier);
+        int cooldown = (int) (attackInterval * 20.0 / this.getAttackSpeedMultiplier());
         this.attackCooldown = Math.max(1, cooldown);
     }
 

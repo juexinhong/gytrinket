@@ -1,0 +1,30 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "key": {
+    "S": {
+      "item": "minecraft:white_wool"
+    },
+    "F": {
+      "item": "gytrinket:attack_frame"
+    },
+    "T": {
+      "item": "gytrinket:star_spear"
+    },
+    "W": {
+      "item": "minecraft:blue_wool"
+    },
+    "~": {
+      "item": "minecraft:string"
+    }
+  },
+  "pattern": [
+    "~F~",
+    "STS",
+    "~W~"
+  ],
+  "result": {
+    "item": "gytrinket:assault_module",
+    "count": 1
+  }
+}

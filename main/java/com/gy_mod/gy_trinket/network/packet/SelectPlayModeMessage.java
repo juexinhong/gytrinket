@@ -1,0 +1,52 @@
+package com.gy_mod.gy_trinket.network.packet;
+
+import com.gy_mod.gy_trinket.config.PlayModeManager;
+import com.gy_mod.gy_trinket.network.NetworkHandler;
+import net.minecraft.network.FriendlyByteBuf;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraftforge.network.NetworkEvent;
+
+import java.util.ArrayList;
+import java.util.function.Supplier;
+
+/**
+ * 客户端 -> 服务端：玩家在首次运行选择界面选择游玩模式。
+ * 服务端应用对应配置、关闭首次运行标记并立即重载配方表，使合成禁用/昂贵配方即时生效。
+ */
+public class SelectPlayModeMessage {
+    public int mode;
+
+    public SelectPlayModeMessage() {}
+
+    public SelectPlayModeMessage(int mode) {
+        this.mode = mode;
+    }
+
+    public SelectPlayModeMessage(FriendlyByteBuf buf) {
+        this.mode = buf.readVarInt();
+    }
+
+    public void toBytes(FriendlyByteBuf buf) {
+        buf.writeVarInt(mode);
+    }
+
+    public void handle(Supplier<NetworkEvent.Context> contextSupplier) {
+        NetworkEvent.Context context = contextSupplier.get();
+        context.enqueueWork(() -> {
+            ServerPlayer player = context.getSender();
+            if (player == null) return;
+            if (!PlayModeManager.applySelection(mode)) {
+                NetworkHandler.sendPanelUpdate(player);
+                return;
+            }
+            MinecraftServer server = player.getServer();
+            if (server != null) {
+                server.reloadResources(new ArrayList<>(server.getPackRepository().getSelectedIds()));
+            }
+            NetworkHandler.sendConfigValuesToAllPlayers(player, false);
+            NetworkHandler.sendPanelUpdate(player);
+        });
+        context.setPacketHandled(true);
+    }
+}

@@ -1,9 +1,11 @@
 package com.gy_mod.gy_trinket.client.network;
 
 import com.gy_mod.gy_trinket.config.ConfigValueRegistry;
+import com.gy_mod.gy_trinket.config.PlayModeManager;
 import com.gy_mod.gy_trinket.client.screen.AbstractPanelScreen;
 import com.gy_mod.gy_trinket.client.screen.ConfigEntriesScreen;
 import com.gy_mod.gy_trinket.client.screen.ConfigPanelScreen;
+import com.gy_mod.gy_trinket.client.screen.FirstRunModeScreen;
 import com.gy_mod.gy_trinket.client.screen.PlayerPanelScreen;
 import com.gy_mod.gy_trinket.client.screen.UpgradeSelectScreen;
 import com.gy_mod.gy_trinket.client.screen.UpgradeTargetScreen;
@@ -38,6 +40,16 @@ public final class ClientPacketHandler {
         Minecraft mc = Minecraft.getInstance();
         if (mc.screen instanceof PlayerPanelScreen ps) {
             ps.updateRandomPool(msg.itemIds);
+        }
+    }
+
+    public static void handleFirstRunModeRequired() {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.screen instanceof FirstRunModeScreen) {
+            return;
+        }
+        if (mc.screen == null) {
+            mc.setScreen(new FirstRunModeScreen());
         }
     }
 
@@ -109,6 +121,11 @@ public final class ClientPacketHandler {
 
         Minecraft mc = Minecraft.getInstance();
         Screen currentScreen = mc.screen;
+        // 其他玩家已完成首次运行选择（或代币模式已开启）时，关闭已失效的首次运行选择界面
+        if (currentScreen instanceof FirstRunModeScreen && !PlayModeManager.isSelectionRequired()) {
+            mc.setScreen(null);
+            currentScreen = null;
+        }
         if (currentScreen instanceof ConfigEntriesScreen entriesScreen) {
             entriesScreen.refreshRows();
         } else if (msg.openScreen) {

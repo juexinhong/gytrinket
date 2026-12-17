@@ -1,0 +1,30 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "pattern": [
+    "~C~",
+    "SPS",
+    "~W~"
+  ],
+  "key": {
+    "S": {
+      "item": "minecraft:white_wool"
+    },
+    "C": {
+      "item": "gytrinket:construct_frame"
+    },
+    "P": {
+      "item": "gytrinket:shield_transfer_part"
+    },
+    "W": {
+      "item": "minecraft:blue_wool"
+    },
+    "~": {
+      "item": "minecraft:string"
+    }
+  },
+  "result": {
+    "item": "gytrinket:shield_transfer_module",
+    "count": 1
+  }
+}

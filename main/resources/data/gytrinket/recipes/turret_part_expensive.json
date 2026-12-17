@@ -1,0 +1,30 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "pattern": [
+    "DC~",
+    "CAC",
+    "~CB"
+  ],
+  "key": {
+    "D": {
+      "item": "minecraft:redstone_block"
+    },
+    "C": {
+      "item": "minecraft:iron_block"
+    },
+    "~": {
+      "item": "minecraft:string"
+    },
+    "A": {
+      "item": "minecraft:hopper"
+    },
+    "B": {
+      "item": "minecraft:ender_chest"
+    }
+  },
+  "result": {
+    "item": "gytrinket:turret_part",
+    "count": 1
+  }
+}

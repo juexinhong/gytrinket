@@ -1,0 +1,21 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "pattern": [
+    "###",
+    "#@#",
+    "###"
+  ],
+  "key": {
+    "#": {
+      "item": "minecraft:crying_obsidian"
+    },
+    "@": {
+      "item": "gytrinket:focus_core"
+    }
+  },
+  "result": {
+    "item": "gytrinket:grudge_module",
+    "count": 1
+  }
+}

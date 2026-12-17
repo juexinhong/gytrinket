@@ -2,17 +2,14 @@
   "type": "minecraft:crafting_shaped",
   "category": "misc",
   "pattern": [
-    "WED"
+    "DWD"
   ],
   "key": {
-    "W": {
-      "item": "minecraft:ghast_tear"
-    },
-    "E": {
-      "item": "minecraft:end_rod"
-    },
     "D": {
       "item": "minecraft:diamond"
+    },
+    "W": {
+      "item": "minecraft:ghast_tear"
     }
   },
   "result": {

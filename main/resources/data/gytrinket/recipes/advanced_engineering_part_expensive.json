@@ -1,0 +1,24 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "pattern": [
+    "$%$",
+    "%#%",
+    "$%$"
+  ],
+  "key": {
+    "#": {
+      "item": "gytrinket:drone_part"
+    },
+    "$": {
+      "item": "minecraft:redstone_block"
+    },
+    "%": {
+      "item": "minecraft:diamond_block"
+    }
+  },
+  "result": {
+    "item": "gytrinket:advanced_engineering_part",
+    "count": 1
+  }
+}

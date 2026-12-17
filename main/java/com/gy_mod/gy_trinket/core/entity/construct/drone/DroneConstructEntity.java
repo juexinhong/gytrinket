@@ -159,7 +159,7 @@ public class DroneConstructEntity extends AbstractConstructEntity {
     public void applyArrayAttackCooldown(String arraySet) {
         float baseInterval = getBaseAttackInterval();
         double arrayMult = DroneArrayParams.getAttackSpeedMultiplier(getServer(), getOwnerUUID(), arraySet);
-        int cooldown = (int) (baseInterval * 20.0 / (this.attackSpeedMultiplier * arrayMult));
+        int cooldown = (int) (baseInterval * 20.0 / (this.getAttackSpeedMultiplier() * arrayMult));
         this.setAttackCooldown(Math.max(1, cooldown));
     }
 

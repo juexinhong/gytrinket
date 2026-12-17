@@ -1,0 +1,19 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "pattern": [
+    "DWD"
+  ],
+  "key": {
+    "D": {
+      "item": "minecraft:diamond_block"
+    },
+    "W": {
+      "item": "minecraft:ghast_tear"
+    }
+  },
+  "result": {
+    "item": "gytrinket:bond",
+    "count": 1
+  }
+}

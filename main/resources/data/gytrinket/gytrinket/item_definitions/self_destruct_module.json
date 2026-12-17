@@ -8,11 +8,11 @@
       "values": {
         "self_destruct_items": {
           "base_damage": {
-            "value": 1,
+            "value": 1.2,
             "stackable": false
           },
           "base_radius": {
-            "value": 1,
+            "value": 1.4,
             "stackable": false
           }
         }

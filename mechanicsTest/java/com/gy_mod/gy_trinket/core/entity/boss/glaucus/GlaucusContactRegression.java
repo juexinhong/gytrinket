@@ -22,14 +22,14 @@ public final class GlaucusContactRegression {
         Vec3 pos = new Vec3(100, 80, 100);
         track.sample(1, pos, Vec3.ZERO, false);
         ContactImpact stationary = contactImpact(dragon, track.velocity(), BODY_COLLISION_DAMAGE);
-        near(4.599208, stationary.damage());
+        near(3.866066, stationary.damage());
         // 一刻收到两包，实际飞行速度仍是 1.6。
         pos = pos.add(flight).add(flight);
         track.sample(2, pos, flight, true);
         ContactImpact headOn = contactImpact(dragon, track.velocity(), BODY_COLLISION_DAMAGE);
-        near(2.4, headOn.relativeVelocity().x);
-        near(8.986346, headOn.damage());
-        near(13.479519, contactImpact(dragon, track.velocity(), FIN_COLLISION_DAMAGE).damage());
+        near(1.8, headOn.relativeVelocity().x);
+        near(15.481718, headOn.damage());
+        near(23.222578, contactImpact(dragon, track.velocity(), FIN_COLLISION_DAMAGE).damage());
         if (headOn.knockback() <= stationary.knockback()) {
             throw new AssertionError("Head-on impact must increase knockback");
         }
@@ -43,10 +43,10 @@ public final class GlaucusContactRegression {
         pos = pos.add(0, -1.6, 0);
         track.sample(5, pos, new Vec3(0, 0, 0), true);
         near(-1.6, track.velocity().y);
-        near(Math.hypot(0.8, 1.6), contactImpact(dragon, track.velocity(), BODY_COLLISION_DAMAGE).relativeVelocity().length());
+        near(Math.hypot(0.2, 1.6), contactImpact(dragon, track.velocity(), BODY_COLLISION_DAMAGE).relativeVelocity().length());
         pos = pos.add(dragon);
         track.sample(6, pos, dragon, true);
-        near(2, contactImpact(dragon, track.velocity(), BODY_COLLISION_DAMAGE).damage());
+        near(7.015753, contactImpact(dragon, track.velocity(), BODY_COLLISION_DAMAGE).damage());
         track.sample(7, pos, dragon, false);
         near(0, track.velocity().length());
         track.sample(8, pos.add(0, 0, 4), dragon, false);
@@ -79,10 +79,10 @@ public final class GlaucusContactRegression {
         near(0, tail.velocity().length());
         tail.z += 1.2;
         Vec3 target = new Vec3(0, 0, -0.4);
-        near(1.6, contactImpact(tail.velocity(), target, BODY_COLLISION_DAMAGE).relativeVelocity().z);
+        near(0.7, contactImpact(tail.velocity(), target, BODY_COLLISION_DAMAGE).relativeVelocity().z);
         tail.recordPrev();
         tail.z -= 0.4;
-        near(2, contactImpact(tail.velocity(), target, BODY_COLLISION_DAMAGE).damage());
+        near(4.687875, contactImpact(tail.velocity(), target, BODY_COLLISION_DAMAGE).damage());
     }
 
     private static void finMotion() {

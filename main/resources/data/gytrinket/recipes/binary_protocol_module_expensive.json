@@ -1,0 +1,30 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "pattern": [
+    "~B~",
+    "ADA",
+    "~E~"
+  ],
+  "key": {
+    "A": {
+      "item": "minecraft:white_wool"
+    },
+    "B": {
+      "item": "gytrinket:modular_framework"
+    },
+    "D": {
+      "item": "gytrinket:protocol"
+    },
+    "E": {
+      "item": "minecraft:blue_wool"
+    },
+    "~": {
+      "item": "minecraft:string"
+    }
+  },
+  "result": {
+    "item": "gytrinket:binary_protocol_module",
+    "count": 1
+  }
+}

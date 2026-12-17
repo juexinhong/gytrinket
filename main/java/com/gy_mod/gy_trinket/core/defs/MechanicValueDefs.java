@@ -40,8 +40,8 @@ public final class MechanicValueDefs {
     /** 以下机制的行为参数已迁移到 item_definitions 的 values 段（Config 全局项已移除） */
     private static final double NEAR_DEATH_INVINCIBLE_DURATION = 20.0;
     private static final double NEAR_DEATH_COOLDOWN = 300.0;
-    private static final double SELF_DESTRUCT_BASE_DAMAGE = 1.0;
-    private static final double SELF_DESTRUCT_BASE_RADIUS = 1.0;
+    private static final double SELF_DESTRUCT_BASE_DAMAGE = 1.2;
+    private static final double SELF_DESTRUCT_BASE_RADIUS = 1.4;
     private static final double COUNTER_PULSE_RADIUS = 1.3;
     private static final double COUNTER_PULSE_DAMAGE = 1.0;
     private static final double COUNTER_PULSE_COOLDOWN = 60.0;

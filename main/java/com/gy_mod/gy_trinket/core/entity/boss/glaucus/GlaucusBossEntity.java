@@ -1,5 +1,6 @@
 package com.gy_mod.gy_trinket.core.entity.boss.glaucus;
 
+import com.gy_mod.gy_trinket.config.Config;
 import com.gy_mod.gy_trinket.core.damage.InvincibilityMarkerManager;
 import com.gy_mod.gy_trinket.core.damage.ModDamageTypes;
 import com.gy_mod.gy_trinket.core.entity.construct.IConstructEntity;
@@ -17,7 +18,6 @@ import net.minecraft.server.level.ServerBossEvent;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvent;
-import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.tags.DamageTypeTags;
 import net.minecraft.util.Mth;
@@ -29,6 +29,7 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.MoverType;
+import net.minecraft.world.entity.ai.attributes.AttributeInstance;
 import net.minecraft.world.entity.ai.attributes.AttributeSupplier;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.ai.goal.target.HurtByTargetGoal;
@@ -84,6 +85,7 @@ public class GlaucusBossEntity extends Monster {
     public static final double TARGET_RANGE = 120.0D;
     public static final int ENTRANCE_MAX_TICKS = 180;
     public static final double ENTRANCE_ARRIVAL_RADIUS = 32.0D;
+    private static final double ENTRANCE_SOUND_RADIUS = 72.0D;
     public static final double ENTRANCE_SPEED = GlaucusKinematics.ENTRANCE_MAX_SPEED;
     private static final double VENOM_AIM_TURN_MULTIPLIER = 0.65D;
     private static final double CONTACT_KNOCKBACK_MULTIPLIER = 2.0D * 0.65D;
@@ -154,6 +156,8 @@ public class GlaucusBossEntity extends Monster {
     private double venomPitchRateDeg = 0.0D;
     @Nullable
     private UUID activeChargingMaelstromUuid;
+    @Nullable
+    private UUID entranceInitiatorUuid;
     private float currentRoll = 0.0F;
     private float bodyYawSmooth = 0.0F;
     private float bodyPitchSmooth = 0.0F;
@@ -184,6 +188,12 @@ public class GlaucusBossEntity extends Monster {
     private final GlaucusKinematics.AreaDamageGuard areaDamageGuard = new GlaucusKinematics.AreaDamageGuard();
     private final Map<UUID, Integer> contactCooldowns = new HashMap<>();
     private final Map<UUID, GlaucusKinematics.PlayerMotion> playerMotions = new HashMap<>();
+    // 配置属性同步状态：仅在配置变化时更新属性，并按比例保留当前生命值
+    private boolean configAttributesApplied = false;
+    private double appliedConfigMaxHealth = Double.NaN;
+    private double appliedConfigAttackDamage = Double.NaN;
+    private double previousMaxHealthForConfig = Double.NaN;
+    private float pendingRestoredHealth = Float.NaN;
     private final GlaucusFinLayout.FinMotion foreMotion = new GlaucusFinLayout.FinMotion();
     private final GlaucusFinLayout.FinMotion hindMotion = new GlaucusFinLayout.FinMotion();
     private final TargetingConditions activeTargetConditions =
@@ -273,16 +283,64 @@ public class GlaucusBossEntity extends Monster {
 
     private record FinHitboxPair(GlaucusPartEntity[] palms, List<List<FinBladeSample>> bladeSamplesBySide) {}
 
-    public static final double MAX_HEALTH = 1000.0D;
+    public static final double MAX_HEALTH = 600.0D;
 
     public static AttributeSupplier.Builder createAttributes() {
         return Monster.createMonsterAttributes()
                 .add(Attributes.MAX_HEALTH, MAX_HEALTH)
                 .add(Attributes.ARMOR, 8.0D)
-                .add(Attributes.ATTACK_DAMAGE, 12.0D)
+                .add(Attributes.ATTACK_DAMAGE, GlaucusKinematics.BASE_ATTACK_DAMAGE)
                 .add(Attributes.MOVEMENT_SPEED, 0.55D * GlaucusKinematics.GLOBAL_SPEED_MULTIPLIER)
                 .add(Attributes.FOLLOW_RANGE, TARGET_RANGE)
                 .add(Attributes.KNOCKBACK_RESISTANCE, 1.0D);
+    }
+
+    /** 取当前近战伤害属性（含力量/虚弱等外部修饰符）换算出的全部伤害倍率 */
+    public float getDamageOutputMultiplier() {
+        return GlaucusKinematics.computeDamageOutputMultiplier(this.getAttributeValue(Attributes.ATTACK_DAMAGE));
+    }
+
+    /**
+     * 将 COMMON 配置中的蓝龙最大生命值与基础近战伤害同步到实体属性。
+     * 仅在配置变化时写入，修改最大生命值时按旧最大值下的生命比例保留当前生命值；
+     * 近战伤害直接写入 ATTACK_DAMAGE 基础值，力量/虚弱等外部修饰符仍然正常叠加。
+     */
+    private void applyConfiguredAttributes() {
+        double targetMaxHealth = Math.max(1.0D, Config.getGlaucusMaxHealth());
+        double targetAttackDamage = Math.max(0.0D, Config.getGlaucusAttackDamage());
+
+        boolean maxHealthChanged = !this.configAttributesApplied
+                || Double.compare(this.appliedConfigMaxHealth, targetMaxHealth) != 0;
+        if (maxHealthChanged) {
+            AttributeInstance healthAttr = this.getAttribute(Attributes.MAX_HEALTH);
+            if (healthAttr != null) {
+                double oldMaxHealth = Double.isFinite(this.previousMaxHealthForConfig)
+                        ? this.previousMaxHealthForConfig : this.getMaxHealth();
+                float currentHealth = Float.isFinite(this.pendingRestoredHealth)
+                        ? this.pendingRestoredHealth : this.getHealth();
+                float healthRatio = oldMaxHealth > 0.0D
+                        ? (float) Math.max(0.0D, Math.min(1.0D, currentHealth / oldMaxHealth))
+                        : 1.0F;
+                healthAttr.setBaseValue(targetMaxHealth);
+                double newMaxHealth = this.getMaxHealth();
+                float newHealth = (float) Math.max(0.0D, Math.min(newMaxHealth, newMaxHealth * healthRatio));
+                this.setHealth(newHealth);
+                this.previousMaxHealthForConfig = newMaxHealth;
+            }
+            this.pendingRestoredHealth = Float.NaN;
+            this.appliedConfigMaxHealth = targetMaxHealth;
+        }
+
+        boolean attackDamageChanged = !this.configAttributesApplied
+                || Double.compare(this.appliedConfigAttackDamage, targetAttackDamage) != 0;
+        if (attackDamageChanged) {
+            AttributeInstance attackAttr = this.getAttribute(Attributes.ATTACK_DAMAGE);
+            if (attackAttr != null) {
+                attackAttr.setBaseValue(targetAttackDamage);
+            }
+            this.appliedConfigAttackDamage = targetAttackDamage;
+        }
+        this.configAttributesApplied = true;
     }
 
     // ===== 纯数学静态辅助（同时供运行时与 mechanicsRegression 校验） =====
@@ -480,6 +538,9 @@ public class GlaucusBossEntity extends Monster {
         this.targetSelector.addGoal(1, new HurtByTargetGoal(this, GlaucusBossEntity.class) {
             @Override
             public boolean canUse() {
+                if (GlaucusBossEntity.this.isTargetingLocked()) {
+                    return false;
+                }
                 LivingEntity current = this.mob.getTarget();
                 LivingEntity attacker = this.mob.getLastHurtByMob();
                 if (current instanceof Player && GlaucusBossEntity.this.isActiveTargetValid(current)
@@ -491,6 +552,9 @@ public class GlaucusBossEntity extends Monster {
 
             @Override
             public boolean canContinueToUse() {
+                if (GlaucusBossEntity.this.isTargetingLocked()) {
+                    return false;
+                }
                 LivingEntity current = this.mob.getTarget();
                 if (current == null) {
                     current = this.targetMob;
@@ -503,8 +567,16 @@ public class GlaucusBossEntity extends Monster {
                 target -> target.attackable() && !(target instanceof GlaucusBossEntity)));
     }
 
+    /** 入场阶段在抵达信标附近前锁定索敌，避免刚召唤便追逐远处目标飞离信标。 */
+    public boolean isTargetingLocked() {
+        return getPhase() == PHASE_ENTRANCE;
+    }
+
     @Override
     public void setTarget(@Nullable LivingEntity target) {
+        if (target != null && isTargetingLocked()) {
+            return;
+        }
         LivingEntity current = this.getTarget();
         if (target != null && !(target instanceof Player)
                 && current instanceof Player && isActiveTargetValid(current)) {
@@ -568,6 +640,11 @@ public class GlaucusBossEntity extends Monster {
         }
 
         @Override
+        public boolean canUse() {
+            return !GlaucusBossEntity.this.isTargetingLocked() && super.canUse();
+        }
+
+        @Override
         protected void findTarget() {
             this.targetConditions.range(this.getFollowDistance());
             super.findTarget();
@@ -575,6 +652,9 @@ public class GlaucusBossEntity extends Monster {
 
         @Override
         public boolean canContinueToUse() {
+            if (GlaucusBossEntity.this.isTargetingLocked()) {
+                return false;
+            }
             LivingEntity current = this.mob.getTarget();
             if (current == null) {
                 current = this.targetMob;
@@ -722,6 +802,7 @@ public class GlaucusBossEntity extends Monster {
         }
 
         if (!this.level().isClientSide) {
+            applyConfiguredAttributes();
             serverTickCombat();
             this.bossEvent.setProgress(Mth.clamp(this.getHealth() / this.getMaxHealth(), 0.0F, 1.0F));
             this.bossEvent.setName(this.getDisplayName());
@@ -767,9 +848,10 @@ public class GlaucusBossEntity extends Monster {
         resetContactMotion();
         this.chainInitialized = true;
 
-        if (initiator != null && isValidCombatTarget(initiator, this)) {
-            this.setTarget(initiator);
-        }
+        // 入场阶段先不索敌，记录触发者，抵达信标附近后再恢复索敌
+        this.entranceInitiatorUuid = initiator != null && isValidCombatTarget(initiator, this)
+                ? initiator.getUUID() : null;
+        this.setTarget(null);
     }
 
     private void serverTickCombat() {
@@ -792,6 +874,7 @@ public class GlaucusBossEntity extends Monster {
         Vec3 combatCenter = target != null ? target.position() : this.homeAnchor;
         // 无目标时围绕出生地持续执行四阶段循环。
         if (getPhase() == PHASE_IDLE) {
+            this.playSound(ModSounds.GLAUCUS_ARRIVAL.get(), 0.95F, 1.0F);
             enterPhase(PHASE_MAELSTROM);
         }
 
@@ -824,6 +907,9 @@ public class GlaucusBossEntity extends Monster {
 
     @Nullable
     LivingEntity getCombatTarget() {
+        if (isTargetingLocked()) {
+            return null;
+        }
         LivingEntity target = this.getTarget();
         return this.isAlive() && target != null && target.level() == this.level()
                 && isActiveTargetValid(target) ? target : null;
@@ -834,22 +920,28 @@ public class GlaucusBossEntity extends Monster {
         this.phaseTicks = 0;
         this.entityData.set(DATA_PHASE_TICKS, 0);
 
-        if (newPhase == PHASE_MAELSTROM) {
-            this.playSound(SoundEvents.BEACON_ACTIVATE, 1.35F, 1.25F);
-        } else if (newPhase == PHASE_BARRAGE) {
-            this.playSound(SoundEvents.TRIDENT_RIPTIDE_2, 1.25F, 1.35F);
-        } else if (newPhase == PHASE_VENOM) {
+        if (newPhase == PHASE_VENOM) {
             this.venomFireLockVolley = -1;
             this.venomYawRateDeg = 0.0D;
             this.venomPitchRateDeg = 0.0D;
-            this.playSound(SoundEvents.GUARDIAN_ATTACK, 1.20F, 0.85F);
         } else if (newPhase == PHASE_CONGLOBULATE) {
             LivingEntity target = getCombatTarget();
             Vec3 targetPos = target != null ? target.position() : null;
             this.conglobulateAnchor = GlaucusKinematics.isValidAnchor(targetPos)
                     ? targetPos
                     : computeConglobulateFallbackAnchor();
-            this.playSound(SoundEvents.WARDEN_SONIC_CHARGE, 1.35F, 1.35F);
+        }
+    }
+
+    private void playFollowingSound(SoundEvent sound, float volume) {
+        if (!isSilent()) {
+            this.level().playSound(null, this, sound, SoundSource.HOSTILE, volume, 1.0F);
+        }
+    }
+
+    private void playSoundAt(Vec3 pos, SoundEvent sound, float volume, float pitch) {
+        if (!isSilent()) {
+            this.level().playSound(null, pos.x, pos.y, pos.z, sound, SoundSource.HOSTILE, volume, pitch);
         }
     }
 
@@ -858,7 +950,7 @@ public class GlaucusBossEntity extends Monster {
                 this.position(), getHeadForwardVec(), this.bodyYawSmooth);
     }
 
-    /** 从视野外高空高速切入战场：带侧向弧线的流线俯冲，接近中心后咆哮并转入常规四阶段战斗。 */
+    /** 从高空弧线俯冲，入场和声在接近中心时渐强，抵达后转入常规四阶段战斗。 */
     private void tickEntrancePhase(@Nullable LivingEntity target) {
         Vec3 anchor = target != null ? target.position().lerp(this.homeAnchor, 0.45D) : this.homeAnchor;
         Vec3 toAnchor = anchor.subtract(this.position());
@@ -876,13 +968,34 @@ public class GlaucusBossEntity extends Monster {
 
         double speedFactor = Mth.clamp((horizDist - 18.0D) / 52.0D, 0.0D, 1.0D);
         double speed = Mth.lerp(speedFactor, GlaucusKinematics.ENTRANCE_MIN_SPEED, ENTRANCE_SPEED);
+        double cueRadiusSqr = ENTRANCE_SOUND_RADIUS * ENTRANCE_SOUND_RADIUS;
+        boolean outside = this.distanceToSqr(this.homeAnchor) > cueRadiusSqr;
         steerToward(swoopGoal, speed, 6.0D, 5.5D, 0.16D);
+        if ((outside || this.phaseTicks == 1) && this.distanceToSqr(this.homeAnchor) <= cueRadiusSqr) {
+            playFollowingSound(ModSounds.GLAUCUS_ARRIVAL.get(), 0.95F);
+        }
 
         if ((horizDist <= ENTRANCE_ARRIVAL_RADIUS && Math.abs(this.getY() - this.homeAnchor.y) <= 22.0D)
                 || this.phaseTicks >= ENTRANCE_MAX_TICKS) {
-            this.playSound(SoundEvents.ENDER_DRAGON_GROWL, 1.65F, 1.15F);
+            LivingEntity initiator = resolveEntranceInitiator();
             enterPhase(PHASE_MAELSTROM);
+            this.entranceInitiatorUuid = null;
+            // 抵达信标附近后解除索敌锁定，并优先锁定最初触发信标的玩家
+            if (initiator != null && isValidCombatTarget(initiator, this)) {
+                this.setTarget(initiator);
+            }
         }
+    }
+
+    @Nullable
+    private LivingEntity resolveEntranceInitiator() {
+        if (this.entranceInitiatorUuid != null && this.level() instanceof ServerLevel serverLevel) {
+            Player player = serverLevel.getPlayerByUUID(this.entranceInitiatorUuid);
+            if (player != null) {
+                return player;
+            }
+        }
+        return null;
     }
 
     /** 无目标时的空中巡游：绕出生锚点三维 8 字滑翔 */
@@ -908,8 +1021,10 @@ public class GlaucusBossEntity extends Monster {
 
         if (this.phaseTicks == 1) {
             GlaucusMaelstromEntity orb = GlaucusMaelstromEntity.createCharging(this);
-            this.level().addFreshEntity(orb);
-            this.activeChargingMaelstromUuid = orb.getUUID();
+            if (this.level().addFreshEntity(orb)) {
+                this.activeChargingMaelstromUuid = orb.getUUID();
+                playFollowingSound(ModSounds.GLAUCUS_MAELSTROM_CHARGE.get(), 0.76F);
+            }
         } else if (this.phaseTicks == GlaucusMaelstromEntity.CHARGE_TICKS + 1) {
             // 兜底确保 120 tick 蓄力完成后释放
             releaseActiveChargingMaelstrom();
@@ -976,9 +1091,6 @@ public class GlaucusBossEntity extends Monster {
             this.level().addFreshEntity(dart);
         }
 
-        if ((segIdx & 1) == 0) {
-            this.playSound(SoundEvents.AMETHYST_BLOCK_CHIME, 0.75F, 1.25F + segIdx * 0.025F);
-        }
     }
 
     /**
@@ -1022,8 +1134,8 @@ public class GlaucusBossEntity extends Monster {
             maxYawTurn = GlaucusKinematics.VENOM_FIRE_MAX_YAW_TURN_DEG;
             maxPitchTurn = GlaucusKinematics.VENOM_FIRE_MAX_PITCH_TURN_DEG;
         } else {
-            maxYawTurn = inSlowAimWindow ? 3.8D : 5.5D;
-            maxPitchTurn = inSlowAimWindow ? 2.8D : 4.2D;
+            maxYawTurn = (inSlowAimWindow ? 3.8D : 5.5D) * GlaucusKinematics.VENOM_TURN_LIMIT_RELAXATION;
+            maxPitchTurn = (inSlowAimWindow ? 2.8D : 4.2D) * GlaucusKinematics.VENOM_TURN_LIMIT_RELAXATION;
             if (GlaucusKinematics.isVenomPreparingAt(this.phaseTicks)) {
                 maxYawTurn *= VENOM_AIM_TURN_MULTIPLIER;
                 maxPitchTurn *= VENOM_AIM_TURN_MULTIPLIER;
@@ -1072,7 +1184,7 @@ public class GlaucusBossEntity extends Monster {
         }
 
         if (playSound) {
-            this.playSound(SoundEvents.BLAZE_SHOOT, 1.15F, 1.25F);
+            playSoundAt(mouth, ModSounds.GLAUCUS_VENOM_SPIT.get(), 0.85F, 1.0F);
         }
     }
 
@@ -1284,8 +1396,11 @@ public class GlaucusBossEntity extends Monster {
                 : (partVelocity.lengthSqr() > 1.0E-8D ? partVelocity.normalize() : getHeadForwardVec());
         Vec3 forwardPush = impactDir.scale(0.35D);
         double knockback = impact.knockback() * knockbackScale;
-        float damage = impact.damage();
+        float damage = impact.damage() * this.getDamageOutputMultiplier();
         this.contactCooldowns.put(victim.getUUID(), this.tickCount);
+        if (damage <= 0.0F) {
+            return;
+        }
         // 撞击使用普通受击反馈，独立于原版无敌刻与模组护盾无敌标记。
         victim.invulnerableTime = 0;
         InvincibilityMarkerManager.removeMarker(victim);
@@ -1300,7 +1415,7 @@ public class GlaucusBossEntity extends Monster {
                 push = getHeadForwardVec();
             }
             victim.knockback(knockback * CONTACT_KNOCKBACK_MULTIPLIER, -push.x, -push.z);
-            this.playSound(SoundEvents.PLAYER_ATTACK_KNOCKBACK, 1.00F, 0.88F);
+            playSoundAt(center, ModSounds.GLAUCUS_IMPACT.get(), 0.64F, 1.0F);
         }
     }
 
@@ -1658,34 +1773,28 @@ public class GlaucusBossEntity extends Monster {
             }
         }
 
-        // 从头部低沉到尾尖清脆递增的晶甲碎裂音效
-        float t = nodeIdx / (float) (GlaucusKinematics.DEATH_NODE_COUNT - 1);
-        float pitch = Mth.lerp(t, 0.74F, 1.38F);
-        float vol = nodeIdx == 0 ? 1.35F : Mth.lerp(t, 1.05F, 0.72F);
-        sl.playSound(null, pose.x, pose.y, pose.z,
-                ModSounds.CONSTRUCT_DEATH.get(), SoundSource.HOSTILE, vol, pitch);
-        sl.playSound(null, pose.x, pose.y, pose.z,
-                SoundEvents.AMETHYST_BLOCK_BREAK, SoundSource.HOSTILE, vol * 0.9F, pitch * 1.08F);
-    }
-
-    @Override
-    protected SoundEvent getAmbientSound() {
-        return SoundEvents.BEACON_AMBIENT;
+        if (nodeIdx == GlaucusKinematics.DEATH_NODE_COUNT - 1) {
+            playSoundAt(pose.pos(), ModSounds.GLAUCUS_COLLAPSE.get(), 0.92F, 1.0F);
+        } else {
+            float t = nodeIdx / (float) (GlaucusKinematics.DEATH_NODE_COUNT - 1);
+            playSoundAt(pose.pos(), ModSounds.GLAUCUS_SHATTER.get(), Mth.lerp(t, 0.48F, 0.32F),
+                    Mth.lerp(t, 0.74F, 1.38F));
+        }
     }
 
     @Override
     protected SoundEvent getHurtSound(DamageSource source) {
-        return SoundEvents.AMETHYST_BLOCK_BREAK;
+        return ModSounds.GLAUCUS_HURT.get();
     }
 
     @Override
     protected SoundEvent getDeathSound() {
-        return SoundEvents.BEACON_DEACTIVATE;
+        return ModSounds.GLAUCUS_DEATH.get();
     }
 
     @Override
     protected float getSoundVolume() {
-        return 1.35F;
+        return 0.85F;
     }
 
     @Override
@@ -1707,11 +1816,29 @@ public class GlaucusBossEntity extends Monster {
         if (this.activeChargingMaelstromUuid != null) {
             tag.putUUID("ChargingMaelstrom", this.activeChargingMaelstromUuid);
         }
+        if (this.entranceInitiatorUuid != null) {
+            tag.putUUID("EntranceInitiator", this.entranceInitiatorUuid);
+        }
+        tag.putDouble("GlaucusMaxHealth", this.getMaxHealth());
     }
 
     @Override
     public void readAdditionalSaveData(CompoundTag tag) {
+        double savedMaxHealth = tag.contains("GlaucusMaxHealth", 99)
+                ? tag.getDouble("GlaucusMaxHealth") : Double.NaN;
+        float savedHealth = tag.contains("Health", 99) ? tag.getFloat("Health") : Float.NaN;
         super.readAdditionalSaveData(tag);
+        // 读档后按“旧最大值 -> 新配置最大值”的比例恢复生命，避免属性默认值先把当前血量截断
+        if (Double.isFinite(savedMaxHealth) && savedMaxHealth > 0.0D) {
+            this.previousMaxHealthForConfig = savedMaxHealth;
+        }
+        if (Float.isFinite(savedHealth) && savedHealth >= 0.0F) {
+            this.pendingRestoredHealth = savedHealth;
+        }
+        this.configAttributesApplied = false;
+        this.appliedConfigMaxHealth = Double.NaN;
+        this.appliedConfigAttackDamage = Double.NaN;
+        this.entranceInitiatorUuid = tag.hasUUID("EntranceInitiator") ? tag.getUUID("EntranceInitiator") : null;
         if (tag.contains("GlaucusPhase")) {
             int savedPhase = tag.getInt("GlaucusPhase");
             if (savedPhase != PHASE_ENTRANCE && (savedPhase < PHASE_IDLE || savedPhase >= COMBAT_PHASE_COUNT)) {

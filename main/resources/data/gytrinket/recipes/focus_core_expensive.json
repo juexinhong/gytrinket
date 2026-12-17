@@ -1,0 +1,21 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "key": {
+    "O": {
+      "item": "minecraft:crying_obsidian"
+    },
+    "A": {
+      "item": "minecraft:amethyst_block"
+    }
+  },
+  "pattern": [
+    "OAO",
+    "AOA",
+    "OAO"
+  ],
+  "result": {
+    "item": "gytrinket:focus_core",
+    "count": 1
+  }
+}

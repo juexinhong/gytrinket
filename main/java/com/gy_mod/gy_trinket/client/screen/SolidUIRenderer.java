@@ -5,6 +5,7 @@ import net.minecraft.client.gui.GuiGraphics;
 public final class SolidUIRenderer implements UIRenderer {
 
     private final int bgColor;
+    private final int bgBottomColor;
     private final int borderColor;
     private final int slotColor;
     private final int slotHoverColor;
@@ -16,6 +17,7 @@ public final class SolidUIRenderer implements UIRenderer {
     private final int scrollbarThumbColor;
     private final int dividerColor;
     private final int accentColor;
+    private final int secondaryColor;
     private final int textColor;
     private final int valueColor;
     private final int deleteColor;
@@ -23,6 +25,7 @@ public final class SolidUIRenderer implements UIRenderer {
 
     private SolidUIRenderer(Builder b) {
         this.bgColor = b.bgColor;
+        this.bgBottomColor = b.bgBottomColor;
         this.borderColor = b.borderColor;
         this.slotColor = b.slotColor;
         this.slotHoverColor = b.slotHoverColor;
@@ -34,6 +37,7 @@ public final class SolidUIRenderer implements UIRenderer {
         this.scrollbarThumbColor = b.scrollbarThumbColor;
         this.dividerColor = b.dividerColor;
         this.accentColor = b.accentColor;
+        this.secondaryColor = b.secondaryColor;
         this.textColor = b.textColor;
         this.valueColor = b.valueColor;
         this.deleteColor = b.deleteColor;
@@ -42,42 +46,43 @@ public final class SolidUIRenderer implements UIRenderer {
 
     @Override
     public void drawPanelBackground(GuiGraphics g, int x, int y, int w, int h) {
-        g.fillGradient(x, y, x + w, y + h, bgColor, ScreenUtils.darken(bgColor, 0.10f));
+        // 干净的切角深蓝渐变底板（无背景网格，无方角溢出）
+        ScreenUtils.fillChamferRect(g, x, y, w, h, 4, bgColor, bgBottomColor);
     }
 
     @Override
     public void drawPanelHeader(GuiGraphics g, int x, int y, int w, int h) {
-        // 仅标题下流动霓虹线，无背景，避免遮挡面板切角边框
-        ScreenUtils.flowingHLine(g, x + 4, y + h - 1, w - 8, accentColor, System.currentTimeMillis());
+        // 标题下动态滚动蓝青流动霓虹线（与配置界面同色）
+        ScreenUtils.flowingHLine(g, x + 4, y + h - 1, w - 8, ScreenUtils.FLOW_BASE, ScreenUtils.FLOW_SECONDARY, System.currentTimeMillis());
     }
 
     @Override
     public void drawPanelBorder(GuiGraphics g, int x, int y, int w, int h) {
-        // 外发光（低 alpha，随流动色变化）
-        int glow = ScreenUtils.withAlpha(ScreenUtils.flowingColor(borderColor), 40);
-        g.fill(x - 1, y - 1, x + w + 1, y, glow);
-        g.fill(x - 1, y + h, x + w + 1, y + h + 1, glow);
-        g.fill(x - 1, y - 1, x, y + h + 1, glow);
-        g.fill(x + w, y - 1, x + w + 1, y + h + 1, glow);
-        // 主边框（右上/左下切角，边内空间流动渐变）
-        ScreenUtils.drawChamferRect(g, x, y, w, h, 4, borderColor);
+        // 柔和外发光（随配置界面同款蓝青流动色变化，无额外加亮边角）
+        int glow = ScreenUtils.withAlpha(
+                ScreenUtils.flowingColor(ScreenUtils.FLOW_BASE, ScreenUtils.FLOW_SECONDARY, System.currentTimeMillis(), 0.5f, 2.0f), 40);
+        ScreenUtils.drawChamferRectStatic(g, x - 1, y - 1, w + 2, h + 2, 5, glow);
+        // 主边框（右上/左下切角，沿整条周长动态滚动蓝青变换）
+        ScreenUtils.drawChamferRect(g, x, y, w, h, 4, ScreenUtils.FLOW_BASE, ScreenUtils.FLOW_SECONDARY);
     }
 
     @Override
     public void drawSlot(GuiGraphics g, int x, int y, int w, int h, boolean hovered) {
+        // 旧版槽位样式：完整矩形底色 + 切角描边（切角沿用旧版像素样式，无斜向连线）
         g.fill(x, y, x + w, y + h, hovered ? slotHoverColor : slotColor);
         if (hovered) {
-            ScreenUtils.drawChamferRect(g, x, y, w, h, 2, accentColor);
+            ScreenUtils.drawChamferRect(g, x, y, w, h, 2, ScreenUtils.FLOW_BASE, ScreenUtils.FLOW_SECONDARY);
         } else {
-            // 常驻淡描边：整框统一色相循环（非逐像素流动，渲染压力小）
-            ScreenUtils.drawChamferRectUniform(g, x, y, w, h, 2, ScreenUtils.withAlpha(accentColor, 90));
+            ScreenUtils.drawChamferRectUniform(g, x, y, w, h, 2,
+                    ScreenUtils.withAlpha(ScreenUtils.FLOW_BASE, 95), ScreenUtils.FLOW_SECONDARY);
         }
     }
 
     @Override
     public void drawSelectedRow(GuiGraphics g, int x, int y, int w, int h) {
+        // 配置界面选中框：纯色选中底 + 左侧流动高亮竖条
         g.fill(x, y, x + w, y + h, selectedRowColor);
-        g.fill(x, y, x + 2, y + h, ScreenUtils.flowingColor(accentColor));
+        g.fill(x, y, x + 2, y + h, ScreenUtils.flowingColor(ScreenUtils.FLOW_BASE));
     }
 
     @Override
@@ -87,7 +92,7 @@ public final class SolidUIRenderer implements UIRenderer {
         else if (hovered) color = attrCellHoverColor;
         g.fill(x, y, x + w, y + h, color);
         if (hovered && !deleteMode) {
-            g.fill(x, y, x + 1, y + h, ScreenUtils.flowingColor(accentColor));
+            g.fill(x, y, x + 1, y + h, ScreenUtils.flowingColor(ScreenUtils.FLOW_BASE));
         } else if (deleteMode && hovered) {
             g.fill(x, y, x + 1, y + h, deleteColor);
         }
@@ -105,49 +110,50 @@ public final class SolidUIRenderer implements UIRenderer {
 
     @Override
     public void drawDivider(GuiGraphics g, int x, int y, int w) {
-        ScreenUtils.flowingHLine(g, x, y, w, ScreenUtils.withAlpha(dividerColor, 200), System.currentTimeMillis());
+        ScreenUtils.flowingHLine(g, x, y, w, ScreenUtils.withAlpha(ThemeColors.DIVIDER_COLOR, 200), ScreenUtils.FLOW_SECONDARY, System.currentTimeMillis());
     }
 
     @Override
     public void drawOverlayBackground(GuiGraphics g, int x, int y, int w, int h) {
-        g.fillGradient(x, y, x + w, y + h,
+        ScreenUtils.fillChamferRect(g, x, y, w, h, 4,
                 ScreenUtils.withAlpha(bgColor, 245),
-                ScreenUtils.withAlpha(ScreenUtils.darken(bgColor, 0.1f), 245));
+                ScreenUtils.withAlpha(bgBottomColor, 248));
     }
 
     @Override
     public void drawOverlayBorder(GuiGraphics g, int x, int y, int w, int h) {
-        ScreenUtils.drawChamferRect(g, x, y, w, h, 4, borderColor);
+        ScreenUtils.drawChamferRect(g, x, y, w, h, 4, ScreenUtils.FLOW_BASE, ScreenUtils.FLOW_SECONDARY);
     }
 
     @Override
     public void drawTitleUnderline(GuiGraphics g, int x, int y, int w) {
         long time = System.currentTimeMillis();
-        ScreenUtils.flowingHLine(g, x, y, w, accentColor, time);
-        ScreenUtils.flowingHLine(g, x, y + 1, w, ScreenUtils.withAlpha(accentColor, 80), time);
+        ScreenUtils.flowingHLine(g, x, y, w, ScreenUtils.FLOW_BASE, ScreenUtils.FLOW_SECONDARY, time);
+        ScreenUtils.flowingHLine(g, x, y + 1, w, ScreenUtils.withAlpha(ScreenUtils.FLOW_BASE, 75), ScreenUtils.FLOW_SECONDARY, time);
     }
 
     @Override
     public void drawProgressBar(GuiGraphics g, int x, int y, int w, int h, float progress, int fillColor) {
-        g.fill(x, y, x + w, y + h, 0xFF0E1524);
+        g.fill(x, y, x + w, y + h, 0xFF0B1222);
         float p = Math.max(0.0f, Math.min(1.0f, progress));
         int fillWidth = (int) (w * p);
+        long time = System.currentTimeMillis();
         if (fillWidth > 0) {
-            // 填充区沿长度方向做蓝青流动渐变（类似线段效果）
-            long time = System.currentTimeMillis();
             for (int i = 0; i < fillWidth; i++) {
                 float sp = (i + 0.5f) / Math.max(1, fillWidth);
-                g.fill(x + i, y, x + i + 1, y + h, ScreenUtils.flowingColor(fillColor, time, sp, 1.0f));
+                g.fill(x + i, y, x + i + 1, y + h,
+                        ScreenUtils.flowingColor(fillColor, ScreenUtils.FLOW_SECONDARY, time, sp, 1.0f));
             }
         }
-        // 边框随时间流动
-        long time = System.currentTimeMillis();
-        int bc = ScreenUtils.withAlpha(ScreenUtils.flowingColor(fillColor, time, 0.5f, 1.0f), 160);
+        int bc = ScreenUtils.withAlpha(ScreenUtils.flowingColor(fillColor, ScreenUtils.FLOW_SECONDARY, time, 0.5f, 1.0f), 155);
         ScreenUtils.drawBorder(g, x, y, w, h, bc);
     }
 
     @Override
     public int getAccentColor() { return accentColor; }
+
+    @Override
+    public int getSecondaryColor() { return secondaryColor; }
 
     @Override
     public int getTextColor() { return textColor; }
@@ -164,10 +170,15 @@ public final class SolidUIRenderer implements UIRenderer {
     @Override
     public int getDividerColor() { return dividerColor; }
 
+    public static SolidUIRenderer forCurrentMode() {
+        return UITheme.currentMode().renderer();
+    }
+
     public static Builder builder() { return new Builder(); }
 
     public static final class Builder {
         private int bgColor = ThemeColors.BG_COLOR;
+        private int bgBottomColor = ThemeColors.BG_BOTTOM_COLOR;
         private int borderColor = ThemeColors.BORDER_COLOR;
         private int slotColor = ThemeColors.SLOT_COLOR;
         private int slotHoverColor = ThemeColors.SLOT_HOVER_COLOR;
@@ -179,12 +190,14 @@ public final class SolidUIRenderer implements UIRenderer {
         private int scrollbarThumbColor = ThemeColors.SCROLLBAR_THUMB_COLOR;
         private int dividerColor = ThemeColors.DIVIDER_COLOR;
         private int accentColor = ThemeColors.ACCENT_COLOR;
+        private int secondaryColor = ThemeColors.SECONDARY_COLOR;
         private int textColor = ThemeColors.TEXT_COLOR;
         private int valueColor = ThemeColors.VALUE_COLOR;
         private int deleteColor = ThemeColors.DELETE_COLOR;
         private int hintColor = ThemeColors.HINT_COLOR;
 
         public Builder bgColor(int v) { bgColor = v; return this; }
+        public Builder bgBottomColor(int v) { bgBottomColor = v; return this; }
         public Builder borderColor(int v) { borderColor = v; return this; }
         public Builder slotColor(int v) { slotColor = v; return this; }
         public Builder slotHoverColor(int v) { slotHoverColor = v; return this; }
@@ -196,6 +209,7 @@ public final class SolidUIRenderer implements UIRenderer {
         public Builder scrollbarThumbColor(int v) { scrollbarThumbColor = v; return this; }
         public Builder dividerColor(int v) { dividerColor = v; return this; }
         public Builder accentColor(int v) { accentColor = v; return this; }
+        public Builder secondaryColor(int v) { secondaryColor = v; return this; }
         public Builder textColor(int v) { textColor = v; return this; }
         public Builder valueColor(int v) { valueColor = v; return this; }
         public Builder deleteColor(int v) { deleteColor = v; return this; }
@@ -224,4 +238,3 @@ public final class SolidUIRenderer implements UIRenderer {
             .accentColor(ThemeColors.UPGRADE_ACCENT_COLOR)
             .build();
 }
-

@@ -1,0 +1,21 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "pattern": [
+    " B ",
+    " B ",
+    "CCC"
+  ],
+  "key": {
+    "B": {
+      "item": "minecraft:quartz_block"
+    },
+    "C": {
+      "item": "minecraft:quartz_stairs"
+    }
+  },
+  "result": {
+    "item": "gytrinket:statue",
+    "count": 1
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "pattern": [
+    " R ",
+    "RAR",
+    " R "
+  ],
+  "key": {
+    "R": {
+      "item": "minecraft:diamond"
+    },
+    "A": {
+      "item": "minecraft:slime_block"
+    }
+  },
+  "result": {
+    "item": "gytrinket:convergent_shield",
+    "count": 1
+  }
+}

@@ -969,8 +969,9 @@ public final class GlaucusKinematics {
     public static final double MAELSTROM_INITIAL_DECAY_RATE = 0.99995D;
     public static final double MAELSTROM_INITIAL_DECAY_AMOUNT = 1.2E-7D;
     public static final double MAELSTROM_DECAY_AMOUNT_GROWTH = 1.0015D;
-    public static final double MAELSTROM_HOMING_SPEED = 0.21D;
-    public static final double MAELSTROM_MAX_LAUNCH_SPEED = 0.42D;
+    /** 涡流飞行速度（较原基准减慢 20%） */
+    public static final double MAELSTROM_HOMING_SPEED = 0.21D * 0.80D;
+    public static final double MAELSTROM_MAX_LAUNCH_SPEED = 0.42D * 0.80D;
     public static final double MAELSTROM_PULL_RANGE_MULTIPLIER = 1.00D;
     public static final double MAELSTROM_EDGE_PULL_FACTOR = 0.35D;
     public static final double MAELSTROM_BASE_PULL_STRENGTH = 0.036D;
@@ -1121,6 +1122,7 @@ public final class GlaucusKinematics {
     public static final int BARRAGE_SEG_CHARGE_TICKS = 50;
     public static final int VENOM_INITIAL_APPROACH_TICKS = 18;
     public static final int VENOM_CYCLE_TICKS = 38;
+    private static final int VENOM_CHARGE_SUB_START = 10;
     public static final int VENOM_FIRE_SUB_START = 22;
     public static final int VENOM_FIRE_SUB_END = 24;
     public static final int VENOM_MAX_VOLLEYS = 4;
@@ -1130,16 +1132,19 @@ public final class GlaucusKinematics {
     public static final double ENTRANCE_MAX_SPEED = 1.05D * GLOBAL_SPEED_MULTIPLIER;
     public static final double MAELSTROM_ORBIT_SPEED = 0.30D * GLOBAL_SPEED_MULTIPLIER;
     public static final double BARRAGE_ORBIT_SPEED = 0.56D * GLOBAL_SPEED_MULTIPLIER;
-    public static final double VENOM_CRUISE_SPEED = 0.50D * 1.30D * GLOBAL_SPEED_MULTIPLIER;
+    /** Venom 阶段巡航速度提升 30%，减速蓄力/喷吐速度保持不变 */
+    public static final double VENOM_CRUISE_SPEED = 0.50D * 1.30D * GLOBAL_SPEED_MULTIPLIER * 1.30D;
     public static final double VENOM_FIRE_SLOW_SPEED = 0.10D * 0.65D * 1.30D * GLOBAL_SPEED_MULTIPLIER;
     public static final double VENOM_STANDOFF_DISTANCE = 11.0D;
-    public static final double VENOM_FIRE_MAX_YAW_TURN_DEG = 3.6D;
-    public static final double VENOM_FIRE_MAX_PITCH_TURN_DEG = 2.4D;
-    public static final double VENOM_FIRE_MAX_TOTAL_YAW_DEG = 24.0D;
-    public static final double VENOM_FIRE_MAX_TOTAL_PITCH_DEG = 16.0D;
+    /** Venom 阶段转向限制相对原基准放宽 30% */
+    public static final double VENOM_TURN_LIMIT_RELAXATION = 1.30D;
+    public static final double VENOM_FIRE_MAX_YAW_TURN_DEG = 3.6D * VENOM_TURN_LIMIT_RELAXATION;
+    public static final double VENOM_FIRE_MAX_PITCH_TURN_DEG = 2.4D * VENOM_TURN_LIMIT_RELAXATION;
+    public static final double VENOM_FIRE_MAX_TOTAL_YAW_DEG = 24.0D * VENOM_TURN_LIMIT_RELAXATION;
+    public static final double VENOM_FIRE_MAX_TOTAL_PITCH_DEG = 16.0D * VENOM_TURN_LIMIT_RELAXATION;
     /** Venom 阶段最大空间曲率（度/格），保证低速瞄准与巡航转向均有平滑最小转弯半径，防止体节折角过大 */
-    public static final double VENOM_MAX_YAW_DEG_PER_BLOCK = 6.2D;
-    public static final double VENOM_MAX_PITCH_DEG_PER_BLOCK = 4.5D;
+    public static final double VENOM_MAX_YAW_DEG_PER_BLOCK = 6.2D * VENOM_TURN_LIMIT_RELAXATION;
+    public static final double VENOM_MAX_PITCH_DEG_PER_BLOCK = 4.5D * VENOM_TURN_LIMIT_RELAXATION;
     /** Venom 阶段转向比例增益与角速度惯性插值，使转向弧度缓入缓出（回旋线过渡），避免急弯直连直线 */
     public static final double VENOM_TURN_PROPORTIONAL_GAIN = 0.12D;
     public static final double VENOM_TURN_RATE_LERP = 0.24D;
@@ -1496,6 +1501,13 @@ public final class GlaucusKinematics {
                 && inVolley >= VENOM_FIRE_SUB_START && inVolley <= VENOM_FIRE_SUB_END;
     }
 
+    /** 口前能量球开始渐显的相对刻（每轮仅一段）。 */
+    public static boolean startsVenomChargeAt(int phaseTicks) {
+        int elapsed = phaseTicks - VENOM_INITIAL_APPROACH_TICKS;
+        return elapsed >= 0 && elapsed / VENOM_CYCLE_TICKS < VENOM_MAX_VOLLEYS
+                && elapsed % VENOM_CYCLE_TICKS == VENOM_CHARGE_SUB_START;
+    }
+
     /**
      * Venom 阶段头部口前能量球的平滑强度包络（0..1）：
      * 减速蓄力末段（sub 10..22）余弦渐显 -> 喷吐窗口（22..24.5）保持高亮 -> 喷吐后（24.5..34.5）余弦渐隐，
@@ -1511,7 +1523,7 @@ public final class GlaucusKinematics {
             return 0.0F;
         }
         float sub = elapsed - volley * VENOM_CYCLE_TICKS;
-        float fadeInStart = 10.0F;
+        float fadeInStart = VENOM_CHARGE_SUB_START;
         float fireStart = VENOM_FIRE_SUB_START;
         float holdEnd = VENOM_FIRE_SUB_END + 0.5F;
         float fadeOutEnd = holdEnd + 10.0F;
@@ -1545,6 +1557,19 @@ public final class GlaucusKinematics {
 
     public static final float BODY_COLLISION_DAMAGE = 2.0F;
     public static final float FIN_COLLISION_DAMAGE = 3.0F;
+    /** 蓝龙基础近战伤害，同时作为全部伤害的水平缩放基准 */
+    public static final double BASE_ATTACK_DAMAGE = 30.0D;
+
+    /**
+     * 全部伤害水平随当前近战伤害相对基础值 30 线性缩放：
+     * 基础值 30 → ×1；60 → ×2；0 及以下 → ×0（无法造成伤害）。
+     */
+    public static float computeDamageOutputMultiplier(double attackDamage) {
+        if (!Double.isFinite(attackDamage) || attackDamage <= 0.0D) {
+            return 0.0F;
+        }
+        return (float) (attackDamage / BASE_ATTACK_DAMAGE);
+    }
     /** 蓝龙受击碰撞箱相对基础模型尺寸的放大倍率（+13%） */
     public static final float HITBOX_SCALE = 1.13F;
     /** 鳍部几何撞击与外扩边距的原始缩放倍率（保持与原碰撞伤害范围一致） */
@@ -1555,8 +1580,10 @@ public final class GlaucusKinematics {
     public static final double RELATIVE_IMPACT_REF_SPEED = 0.50D;
     /** 相对速度撞击增伤基准步长（每 0.1 格/刻） */
     public static final double RELATIVE_IMPACT_DAMAGE_SPEED_STEP = 0.10D;
-    /** 每 0.1 格/刻相对速度的基础撞击伤害增幅（+20%，从 0 速度起按 ^0.9 亚线性增长） */
-    public static final double RELATIVE_IMPACT_DAMAGE_BONUS_PER_STEP = 0.20D;
+    /** 相对速度撞击增伤中蓝龙自身速度仅按 25% 记录（目标速度全额计入） */
+    public static final double RELATIVE_IMPACT_GLAUCUS_SPEED_WEIGHT = 0.25D;
+    /** 每 0.1 格/刻相对速度的基础撞击伤害增幅（+50%，从 0 速度起按 ^0.9 亚线性增长） */
+    public static final double RELATIVE_IMPACT_DAMAGE_BONUS_PER_STEP = 0.50D;
     /** 相对速度撞击亚线性增长指数（^0.9） */
     public static final double RELATIVE_IMPACT_SUBLINEAR_EXP = 0.90D;
     public static final int COLLISION_COOLDOWN_NORMAL_TICKS = 10;
@@ -1648,7 +1675,7 @@ public final class GlaucusKinematics {
     record ContactImpact(Vec3 relativeVelocity, float damage, double knockback) {}
 
     static ContactImpact contactImpact(Vec3 partVelocity, Vec3 targetVelocity, float baseDamage) {
-        Vec3 relative = partVelocity.subtract(targetVelocity);
+        Vec3 relative = partVelocity.scale(RELATIVE_IMPACT_GLAUCUS_SPEED_WEIGHT).subtract(targetVelocity);
         double speed = relative.length();
         return new ContactImpact(relative, computeRelativeImpactDamage(baseDamage, speed),
                 computeRelativeImpactKnockback(speed));
@@ -1656,7 +1683,7 @@ public final class GlaucusKinematics {
 
     /**
      * 计算相对速度撞击的伤害倍率：
-     * 从 0 速度开始，每 0.1 格/刻提升 20%，按亚线性（^0.9）曲线平滑增长。
+     * 从 0 速度开始，每 0.1 格/刻提升 50%，按亚线性（^0.9）曲线平滑增长。
      */
     public static double computeRelativeImpactDamageMultiplier(double relativeSpeed) {
         if (!Double.isFinite(relativeSpeed) || relativeSpeed <= 0.0D) {

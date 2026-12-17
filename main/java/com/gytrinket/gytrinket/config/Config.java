@@ -288,7 +288,7 @@ public class Config {
         EXPENSIVE_RECIPES_ENABLED = BUILDER.comment(
             "是否启用昂贵配方版本（物品合成模式（重度）/ 构建池与物品合成模式使用）",
             "启用后，本模组物品合成使用独立的昂贵版本配方替换普通配方（更昂贵的材料与配方）",
-            "修改后需 /reload 生效（首次运行选择模式时会自动应用）",
+            "修改后自动重载配方生效（首次运行选择模式时同样自动应用）",
             "默认 false"
         ).define("expensiveRecipes", false);
         BUILDER.pop();

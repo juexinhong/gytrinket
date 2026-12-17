@@ -1,6 +1,7 @@
 package com.gytrinket.gytrinket.network.packet;
 
 import com.gytrinket.gytrinket.config.PlayModeManager;
+import com.gytrinket.gytrinket.core.crafting.CraftingDisableHandler;
 import com.gytrinket.gytrinket.network.NetworkHandler;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.ByteBufCodecs;
@@ -10,8 +11,6 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.neoforged.neoforge.network.handling.IPayloadContext;
-
-import java.util.ArrayList;
 
 /**
  * 客户端 -> 服务端：玩家在首次运行选择界面选择游玩模式。
@@ -38,8 +37,8 @@ public record SelectPlayModePayload(int mode) implements CustomPacketPayload {
             }
             MinecraftServer server = player.getServer();
             if (server != null) {
-                // 立即重新加载数据包配方，应用合成禁用/昂贵配方（与 /reload 等效）
-                server.reloadResources(new ArrayList<>(server.getPackRepository().getSelectedIds()));
+                // 立即收紧当前配方并重新加载数据包配方，应用合成禁用/昂贵配方（与 /reload 等效）
+                CraftingDisableHandler.applyRecipeConfigChange(server);
             }
             NetworkHandler.sendConfigValuesToAllPlayers(player, false);
             NetworkHandler.sendPanelUpdate(player);

@@ -46,6 +46,14 @@ public final class DefsSnapshotRegression {
         } catch (UnsupportedOperationException expected) {
             // An already published snapshot stays read-only.
         }
+
+        var clientOverride = new DefsManager.SpecialMechanicOverride(List.of("set"), false);
+        DefsManager.setClientOverrides(Map.of("client_item", clientOverride), Map.of());
+        check(DefsManager.getClientSpecialMechanicOverride("client_item") == clientOverride,
+                "client sync publishes overrides");
+        DefsManager.clearClientView();
+        check(DefsManager.getClientSpecialMechanicOverride("client_item") == null,
+                "quitting the connection clears synced overrides before the next login");
     }
 
     private static void check(boolean condition, String message) {

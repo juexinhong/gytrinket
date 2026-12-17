@@ -2,12 +2,14 @@ package com.gytrinket.gytrinket.core.defs;
 
 import static com.gytrinket.gytrinket.core.defs.DefsManager.*;
 
+import com.gytrinket.shared.defs.DefinitionIndex;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.packs.resources.ResourceManager;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -155,45 +157,13 @@ final class DefsLoader {
                 ? loadItemDefinitionsFromResources(resourceManager)
                 : loadItemDefinitionsFromRegistry(access);
         data.itemDataPackIds.addAll(dataDefinitions.keySet());
-        for (var e : dataDefinitions.entrySet()) {
-            data.itemDefinitions.merge(e.getKey(), e.getValue(), ItemDefinition::merge);
-        }
-        for (var e : itemOverrides.entrySet()) {
-            data.itemDefinitions.merge(e.getKey(), e.getValue(), ItemDefinition::merge);
-        }
+        data.itemDefinitions.putAll(DefinitionIndex.mergeDefinitionLayers(
+                List.of(dataDefinitions, itemOverrides), ItemDefinition::merge));
 
         // items 统一定义派生旧缓存：遍历合并后全量条目（JAR 数据 + 覆写），
         // 显式接管的字段以合并后定义为准（合并链保留下层 sets/shieldTypes）
-        for (var e : data.itemDefinitions.entrySet()) {
-            String itemId = e.getKey();
-            ItemDefinition def = e.getValue();
-            if (def != null && def.removed()) {
-                // removed：整体撤销机制声明与护盾类型
-                data.specialMechanicItems.remove(itemId);
-                data.itemShieldTypes.remove(itemId);
-                continue;
-            }
-            if (def != null && def.mechanic() != null) {
-                if (def.mechanic()) {
-                    data.specialMechanicItems.add(itemId);
-                    if (def.sets() != null) {
-                        for (String setName : def.sets()) {
-                            if (setName == null || setName.isEmpty()) continue;
-                            data.itemSets.computeIfAbsent(setName, k -> new HashSet<>()).add(itemId);
-                        }
-                    }
-                } else {
-                    data.specialMechanicItems.remove(itemId);
-                }
-            }
-            if (def != null && def.shieldTypes() != null) {
-                if (def.shieldTypes().isEmpty()) {
-                    data.itemShieldTypes.remove(itemId);
-                } else {
-                    data.itemShieldTypes.put(itemId, new ArrayList<>(def.shieldTypes()));
-                }
-            }
-        }
+        DefinitionIndex.deriveLegacyIndexes(data.itemDefinitions, data.itemSets, data.itemShieldTypes,
+                data.specialMechanicItems, null);
 
         return data.build();
     }
@@ -210,10 +180,11 @@ final class DefsLoader {
         Map<String, ItemDefinition> result = new LinkedHashMap<>();
         var files = resourceManager.listResources("gytrinket/item_definitions",
                 location -> location.getPath().endsWith(".json"));
-        List<ResourceLocation> locations = new ArrayList<>(files.keySet());
-        locations.sort((a, b) -> a.toString().compareTo(b.toString()));
-        for (ResourceLocation location : locations) {
-            try (var reader = files.get(location).openAsReader()) {
+        var entries = DefinitionIndex.sortedEntries(files,
+                Comparator.comparing(ResourceLocation::toString));
+        for (var fileEntry : entries) {
+            ResourceLocation location = fileEntry.getKey();
+            try (var reader = fileEntry.getValue().openAsReader()) {
                 com.google.gson.JsonObject root = com.google.gson.JsonParser.parseReader(reader).getAsJsonObject();
                 if (!root.has("items")) continue;
                 if (!root.get("items").isJsonObject()) {
@@ -239,8 +210,8 @@ final class DefsLoader {
     static Map<String, ItemDefinition> loadItemDefinitionsFromRegistry(RegistryAccess access) {
         Map<String, ItemDefinition> result = new LinkedHashMap<>();
         access.registry(ITEM_DEFINITIONS_KEY).ifPresent(reg -> {
-            List<Map.Entry<ResourceKey<ItemDefinitionsFile>, ItemDefinitionsFile>> entries = new ArrayList<>(reg.entrySet());
-            entries.sort(Map.Entry.comparingByKey());
+            List<Map.Entry<ResourceKey<ItemDefinitionsFile>, ItemDefinitionsFile>> entries =
+                    DefinitionIndex.sortedEntries(reg.entrySet(), Comparator.naturalOrder());
             for (var e : entries) {
                 for (var item : e.getValue().items().entrySet()) {
                     String id = normalizeItemId(item.getKey());

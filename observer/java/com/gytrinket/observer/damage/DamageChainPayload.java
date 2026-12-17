@@ -1,6 +1,9 @@
 package com.gytrinket.observer.damage;
 
 import com.gytrinket.observer.ObserverMod;
+// Inline the bounds so Observer also runs with older main jars lacking MessageValidation.
+import static com.gytrinket.shared.network.MessageValidation.DAMAGE_CHAIN_MAX;
+import static com.gytrinket.shared.network.MessageValidation.DAMAGE_CHAIN_MIN;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.ByteBufCodecs;
 import net.minecraft.network.codec.StreamCodec;
@@ -37,7 +40,7 @@ public record DamageChainPayload(int count) implements CustomPacketPayload {
         PayloadRegistrar registrar = event.registrar("1");
         registrar.playToServer(TYPE, STREAM_CODEC, (payload, context) -> {
             if (context.player() instanceof ServerPlayer player) {
-                int count = Math.max(1, Math.min(20, payload.count()));
+                int count = Math.max(DAMAGE_CHAIN_MIN, Math.min(DAMAGE_CHAIN_MAX, payload.count()));
                 context.enqueueWork(() -> DamageChainRecorder.printToPlayer(player, count));
             }
         });

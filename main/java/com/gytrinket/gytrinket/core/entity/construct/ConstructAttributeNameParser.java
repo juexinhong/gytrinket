@@ -1,9 +1,13 @@
 package com.gytrinket.gytrinket.core.entity.construct;
 
 import com.gytrinket.gytrinket.core.attribute.AttributeType;
+import com.gytrinket.shared.construct.ConstructAttributeTokens;
+import com.gytrinket.shared.construct.ConstructAttributeTokens.Effect;
+import com.gytrinket.shared.construct.ConstructAttributeTokens.ValueType;
 
 import javax.annotation.Nullable;
-import java.util.*;
+import java.util.HashSet;
+import java.util.Set;
 
 /**
  * 构造体属性名解析器
@@ -14,12 +18,12 @@ import java.util.*;
  * <p>
  * 解析规则（乱序，按 token 分类）：
  * <ul>
- *   <li>构造体类型：wingman, drone, swarm（无则匹配所有类型）</li>
+ *   <li>构造体类型：wingman, drone, swarm, turret（无则匹配所有类型）</li>
  *   <li>效果：health, damage, attack_speed, count, build_speed</li>
  *   <li>值类型：base, percent, independent</li>
  *   <li>类别：basic, standard, advanced, weapon, shield, other</li>
  *   <li>类别排除：non_weapon, non_shield, non_other</li>
- *   <li>标签：assault, defense, commander, evolution, mothership 等任意其他 token</li>
+ *   <li>标签：assault, defense, commander 等其他 token（来源标识不参与匹配）</li>
  * </ul>
  * <p>
  * 示例：
@@ -32,48 +36,13 @@ import java.util.*;
  */
 public class ConstructAttributeNameParser {
 
-    private static final String PREFIX = "construct_";
-
-    /** 已知的效果 token（多词组合需特殊处理） */
-    private static final Set<String> EFFECT_TOKENS = Set.of(
-            "health", "damage", "count", "build_speed", "attack_speed", "weapon_attack_speed", "explosive_count",
-            "move_speed", "orbit_speed", "rotation_speed", "size"
-    );
-
-    /** 已知的值类型 token */
-    private static final Set<String> VALUE_TYPE_TOKENS = Set.of(
-            "base", "percent", "independent"
-    );
-
-    /** 已知的构造体类型 token */
-    private static final Set<String> TYPE_TOKENS = Set.of(
-            "wingman", "drone", "swarm", "turret"
-    );
-
-    /** 已知的类别 token */
-    private static final Set<String> CATEGORY_TOKENS = Set.of(
-            "basic", "standard", "advanced", "weapon", "shield", "other"
-    );
-
-    /** 已知的类别排除 token → 排除的类别 */
-    private static final Map<String, ConstructCategory> EXCLUSION_TOKENS = Map.of(
-            "non_weapon", ConstructCategory.WEAPON,
-            "non_shield", ConstructCategory.SHIELD,
-            "non_other", ConstructCategory.OTHER
-    );
-
-    /** 来源标识 token：仅表示属性来源，不参与匹配 */
-    private static final Set<String> SOURCE_TOKENS = Set.of(
-            "evolution", "mothership", "overflow", "point_defense", "war_machine"
-    );
-
     private ConstructAttributeNameParser() {}
 
     /**
      * 判断属性名是否为构造体属性
      */
     public static boolean isConstructAttribute(String attributeName) {
-        return attributeName.startsWith(PREFIX);
+        return ConstructAttributeTokens.isConstructAttribute(attributeName);
     }
 
     /**
@@ -86,93 +55,20 @@ public class ConstructAttributeNameParser {
     public static ParsedAttribute parse(String attributeName) {
         if (!isConstructAttribute(attributeName)) return null;
 
-        String body = attributeName.substring(PREFIX.length());
-        List<String> tokens = tokenize(body);
-
         ParsedAttribute result = new ParsedAttribute();
         result.attributeName = attributeName;
-
-        for (String token : tokens) {
-            if (TYPE_TOKENS.contains(token)) {
-                result.constructTypes.add(token);
-            } else if (CATEGORY_TOKENS.contains(token)) {
-                ConstructCategory cat = ConstructCategory.fromId(token);
-                if (cat != null) result.categories.add(cat);
-            } else if (EXCLUSION_TOKENS.containsKey(token)) {
-                result.excludedCategories.add(EXCLUSION_TOKENS.get(token));
-            } else if (SOURCE_TOKENS.contains(token)) {
-                // 来源标识 token：仅记录，不参与匹配
-                result.source = token;
-            } else if (EFFECT_TOKENS.contains(token)) {
-                result.effectType = parseEffectType(token);
-            } else if (VALUE_TYPE_TOKENS.contains(token)) {
-                result.valueType = parseValueType(token);
-            } else if (!token.isEmpty()) {
-                // 未知 token 视为标签
-                result.tags.add(token);
+        ConstructAttributeTokens.forEach(attributeName, (kind, token) -> {
+            switch (kind) {
+                case TYPE -> result.constructTypes.add(token);
+                case CATEGORY -> result.categories.add(ConstructCategory.fromId(token));
+                case EXCLUSION -> result.excludedCategories.add(ConstructCategory.fromId(token));
+                case SOURCE -> result.source = token;
+                case EFFECT -> result.effectType = ConstructAttributeTokens.effectFromToken(token);
+                case VALUE -> result.valueType = ConstructAttributeTokens.valueTypeFromToken(token);
+                case TAG -> result.tags.add(token);
             }
-        }
-
+        });
         return result;
-    }
-
-    /**
-     * 将属性名 body 部分拆分为 token，处理 attack_speed / build_speed 等多词组合
-     */
-    private static List<String> tokenize(String body) {
-        String[] parts = body.split("_");
-        List<String> tokens = new ArrayList<>();
-        for (int i = 0; i < parts.length; i++) {
-            if (i + 1 < parts.length) {
-                String combined = parts[i] + "_" + parts[i + 1];
-                if (i + 2 < parts.length) {
-                    String tripleCombined = combined + "_" + parts[i + 2];
-                    if (tripleCombined.equals("weapon_attack_speed")) {
-                        tokens.add(tripleCombined);
-                        i += 2; // 跳过下两个 part
-                        continue;
-                    }
-                }
-                if (combined.equals("attack_speed") || combined.equals("build_speed") || combined.equals("explosive_count")
-                        || combined.equals("move_speed") || combined.equals("orbit_speed") || combined.equals("rotation_speed")
-                        || combined.equals("point_defense") || combined.equals("war_machine")
-                        || EXCLUSION_TOKENS.containsKey(combined)) {
-                    tokens.add(combined);
-                    i++; // 跳过下一个 part
-                    continue;
-                }
-            }
-            if (!parts[i].isEmpty()) {
-                tokens.add(parts[i]);
-            }
-        }
-        return tokens;
-    }
-
-    private static EffectType parseEffectType(String token) {
-        return switch (token) {
-            case "health" -> EffectType.HEALTH;
-            case "damage" -> EffectType.DAMAGE;
-            case "attack_speed" -> EffectType.ATTACK_SPEED;
-            case "weapon_attack_speed" -> EffectType.WEAPON_ATTACK_SPEED;
-            case "count" -> EffectType.MAX_COUNT;
-            case "build_speed" -> EffectType.BUILD_SPEED;
-            case "explosive_count" -> EffectType.EXPLOSIVE_COUNT;
-            case "move_speed" -> EffectType.MOVE_SPEED;
-            case "orbit_speed" -> EffectType.ORBIT_SPEED;
-            case "rotation_speed" -> EffectType.ROTATION_SPEED;
-            case "size" -> EffectType.SIZE;
-            default -> null;
-        };
-    }
-
-    private static AttributeType parseValueType(String token) {
-        return switch (token) {
-            case "base" -> AttributeType.BASE;
-            case "percent" -> AttributeType.PERCENT;
-            case "independent" -> AttributeType.INDEPENDENT_MULTIPLY;
-            default -> null;
-        };
     }
 
     /**
@@ -185,8 +81,8 @@ public class ConstructAttributeNameParser {
         private final Set<ConstructCategory> excludedCategories = new HashSet<>();
         private final Set<String> tags = new HashSet<>();
         private String source; // 来源标识（evolution, mothership 等），不参与匹配
-        private EffectType effectType;
-        private AttributeType valueType;
+        private Effect effectType;
+        private ValueType valueType;
 
         public String getAttributeName() { return attributeName; }
         public Set<String> getConstructTypes() { return constructTypes; }
@@ -194,8 +90,12 @@ public class ConstructAttributeNameParser {
         public Set<ConstructCategory> getExcludedCategories() { return excludedCategories; }
         public Set<String> getTags() { return tags; }
         public String getSource() { return source; }
-        public EffectType getEffectType() { return effectType; }
-        public AttributeType getValueType() { return valueType; }
+        // Preserve the descriptors used by add-ons compiled against the original parser.
+        public EffectType getEffectType() { return effectType == null ? null : EffectType.valueOf(effectType.name()); }
+        public AttributeType getValueType() { return valueType == null ? null : AttributeType.valueOf(valueType.name()); }
+
+        Effect effect() { return effectType; }
+        ValueType valueType() { return valueType; }
 
         /**
          * 判断此属性是否匹配给定的构造体
@@ -233,7 +133,6 @@ public class ConstructAttributeNameParser {
         }
     }
 
-    /** 效果类型枚举（与旧 EffectType 对齐） */
     public enum EffectType {
         HEALTH,
         DAMAGE,

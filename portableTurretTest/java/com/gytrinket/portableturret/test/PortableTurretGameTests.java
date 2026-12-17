@@ -369,7 +369,7 @@ public final class PortableTurretGameTests {
         test.succeed();
     }
 
-    @GameTest(template = "empty", batch = "targeting", timeoutTicks = 120)
+    @GameTest(template = "empty", batch = "targeting", timeoutTicks = 240)
     @SuppressWarnings("removal")
     public static void arrowMarkLetsOwnerTurretAttackBeyondRangeAndCover(GameTestHelper test) {
         ServerPlayer owner = test.makeMockServerPlayerInLevel();
@@ -395,28 +395,62 @@ public final class PortableTurretGameTests {
             }
         }
         target.setPos(targetPos);
-        test.assertTrue(test.getLevel().addFreshEntity(target), "The distant target is loaded");
+        Runnable cleanup = () -> {
+            target.discard();
+            forcedChunks.forEach(chunk -> test.getLevel().setChunkForced(chunk.x, chunk.z, false));
+        };
+        if (!test.getLevel().addFreshEntity(target)) {
+            cleanup.run();
+            test.fail("The distant target could not spawn");
+            return;
+        }
 
-        test.runAtTickTime(12, () -> {
-            test.assertTrue(test.getLevel().getEntity(target.getUUID()) == target, "The target remains accessible across chunks");
-            near(test, target.getHealth(), target.getMaxHealth(), "Before marking");
-            test.assertTrue(turret.saveWithoutId(new CompoundTag()).getInt("ShotsInBurst") == 0,
-                    "The turret does not fire on the unmarked target");
-            Arrow arrow = new Arrow(test.getLevel(), owner.getX(), owner.getY(), owner.getZ(), new ItemStack(Items.ARROW), null);
-            arrow.setOwner(owner);
-            test.assertTrue(target.hurt(test.getLevel().damageSources().arrow(arrow, owner), 1.0F), "The owner's arrow marks its victim");
-        });
-        test.runAtTickTime(75, () -> {
-            try {
-                test.assertTrue(turret.saveWithoutId(new CompoundTag()).getInt("ShotsInBurst") > 0,
-                        "The turret fires on the neutral marked target beyond both normal targeting limits");
-                test.assertTrue(target.getHealth() < target.getMaxHealth() - 1.0F,
-                        "The turret's bullets reach the marked target");
-            } finally {
-                target.discard();
-                forcedChunks.forEach(chunk -> test.getLevel().setChunkForced(chunk.x, chunk.z, false));
+        // Forced chunks can expose an entity by UUID before it or the bullets can tick.
+        test.onEachTick(new Runnable() {
+            private long markedAt = -1;
+
+            @Override
+            public void run() {
+                long tick = test.getTick();
+                if (tick < 12) return;
+                if (markedAt < 0 && !pathReady() && tick < 170) return;
+                if (markedAt >= 0 && tick < markedAt + 63) return;
+                boolean waitingForHit = false;
+                try {
+                    if (markedAt < 0) {
+                        test.assertTrue(pathReady(), "The entire bullet path must tick before marking");
+                        mark();
+                        markedAt = tick;
+                        waitingForHit = true;
+                        return;
+                    }
+                    test.assertTrue(turret.saveWithoutId(new CompoundTag()).getInt("ShotsInBurst") > 0,
+                            "The turret fires on the neutral marked target beyond both normal targeting limits");
+                    test.assertTrue(target.getHealth() < target.getMaxHealth() - 1.0F,
+                            "The turret's bullets reach the marked target");
+                    test.succeed();
+                } finally {
+                    if (!waitingForHit) cleanup.run();
+                }
             }
-            test.succeed();
+
+            private boolean pathReady() {
+                if (target.tickCount == 0) return false;
+                for (int z = turret.chunkPosition().z; z <= targetChunkZ; z++) {
+                    if (!test.getLevel().isPositionEntityTicking(new BlockPos(chunkX << 4, target.getBlockY(), z << 4))) return false;
+                }
+                return true;
+            }
+
+            private void mark() {
+                test.assertTrue(test.getLevel().getEntity(target.getUUID()) == target, "The target remains accessible across chunks");
+                near(test, target.getHealth(), target.getMaxHealth(), "Before marking");
+                test.assertTrue(turret.saveWithoutId(new CompoundTag()).getInt("ShotsInBurst") == 0,
+                        "The turret does not fire on the unmarked target");
+                Arrow arrow = new Arrow(test.getLevel(), owner.getX(), owner.getY(), owner.getZ(), new ItemStack(Items.ARROW), null);
+                arrow.setOwner(owner);
+                test.assertTrue(target.hurt(test.getLevel().damageSources().arrow(arrow, owner), 1.0F), "The owner's arrow marks its victim");
+            }
         });
     }
 

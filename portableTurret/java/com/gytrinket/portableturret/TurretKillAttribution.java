@@ -16,13 +16,13 @@ import net.neoforged.neoforge.event.server.ServerStoppedEvent;
 public final class TurretKillAttribution {
     static final ResourceKey<DamageType> EXECUTE_DAMAGE =
             ResourceKey.create(Registries.DAMAGE_TYPE, PortableTurretMod.id("execute_damage"));
-    private static final ExecuteDamage EXECUTION = new ExecuteDamage(EXECUTE_DAMAGE);
+    private static final ExecuteDamage EXECUTION = new ExecuteDamage();
 
     private TurretKillAttribution() {}
 
     @SubscribeEvent(priority = EventPriority.HIGHEST)
     public static void onLivingDeath(LivingDeathEvent event) {
-        EXECUTION.redirectDeath(event, (source, target) -> {
+        EXECUTION.redirectDeath(event.getEntity(), event.getSource(), () -> event.setCanceled(true), (source, target) -> {
             Player owner = DamageAttributionWindow.get(target, source);
             if (owner != null) {
                 return owner;
@@ -35,7 +35,7 @@ public final class TurretKillAttribution {
 
     @SubscribeEvent(priority = EventPriority.LOWEST, receiveCanceled = true)
     public static void markCompletedDeath(LivingDeathEvent event) {
-        EXECUTION.markDuplicate(event);
+        EXECUTION.markDuplicate(event.getEntity(), event.getSource(), event.isCanceled());
     }
 
     @SubscribeEvent

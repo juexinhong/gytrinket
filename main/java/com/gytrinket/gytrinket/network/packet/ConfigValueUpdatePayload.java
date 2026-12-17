@@ -2,12 +2,14 @@ package com.gytrinket.gytrinket.network.packet;
 
 import com.gytrinket.gytrinket.config.Config;
 import com.gytrinket.gytrinket.config.ConfigValueRegistry;
+import com.gytrinket.gytrinket.core.crafting.CraftingDisableHandler;
 import com.gytrinket.gytrinket.network.NetworkHandler;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.ByteBufCodecs;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.neoforged.neoforge.network.handling.IPayloadContext;
 
@@ -37,8 +39,12 @@ public record ConfigValueUpdatePayload(String id, double value) implements Custo
             if (!ConfigValueRegistry.applyServer(payload.id, payload.value)) return;
 
             Config.SPEC.save();
-
             NetworkHandler.sendConfigValuesToAllPlayers(player, false);
+
+            MinecraftServer server = player.getServer();
+            if (server != null && CraftingDisableHandler.requiresRecipeReload(payload.id())) {
+                CraftingDisableHandler.applyRecipeConfigChange(server);
+            }
         });
     }
 }

@@ -57,6 +57,12 @@ public final class MechanicsRegression {
 
     public static void main(String[] args) {
         com.gytrinket.shared.client.SharedFrameworkRegression.run();
+        com.gytrinket.shared.defs.DefinitionsRegression.run();
+        com.gytrinket.shared.defs.ExpeditionOverridesRegression.run();
+        com.gytrinket.shared.construct.ConstructAttributesRegression.run();
+        com.gytrinket.shared.combat.PlayerTargetMarksRegression.run();
+        com.gytrinket.shared.network.MessageValidationRegression.run();
+        networkSamples();
         com.gytrinket.gytrinket.core.defs.DefsSnapshotRegression.run();
         attributes();
         displayedAttributes();
@@ -1064,6 +1070,51 @@ public final class MechanicsRegression {
         AttributeManager.removeDynamicAttribute(player, "display", percent);
         if (AttributeManager.getActivePlayerAttributes(player).containsKey(percent)) {
             throw new AssertionError("an attribute that returns to its baseline must disappear from display");
+        }
+    }
+
+    private static void networkSamples() {
+        if (!com.gytrinket.gytrinket.network.packet.ConfigValueUpdatePayload.TYPE.id().toString()
+                .equals("gytrinket:config_value_update")
+                || !com.gytrinket.gytrinket.network.packet.SelectPlayModePayload.TYPE.id().toString()
+                .equals("gytrinket:select_play_mode")
+                || !com.gytrinket.gytrinket.network.packet.ConfigValuesSyncPayload.TYPE.id().toString()
+                .equals("gytrinket:config_values_sync")
+                || !com.gytrinket.gytrinket.network.packet.ClientSyncRequestPayload.TYPE.id().toString()
+                .equals("gytrinket:client_sync_request")
+                || !com.gytrinket.gytrinket.network.packet.ConfigDefsSyncPayload.TYPE.id().toString()
+                .equals("gytrinket:config_defs_sync")) {
+            throw new AssertionError("Config sync packet IDs changed");
+        }
+        var buf = new net.minecraft.network.RegistryFriendlyByteBuf(
+                io.netty.buffer.Unpooled.buffer(), net.minecraft.core.RegistryAccess.EMPTY);
+        try {
+            var update = new com.gytrinket.gytrinket.network.packet.ConfigValueUpdatePayload(
+                    "crafting_disable.expensiveRecipes", 1.0);
+            com.gytrinket.gytrinket.network.packet.ConfigValueUpdatePayload.STREAM_CODEC.encode(buf, update);
+            if (!update.equals(com.gytrinket.gytrinket.network.packet.ConfigValueUpdatePayload.STREAM_CODEC.decode(buf))) {
+                throw new AssertionError("Config value update sample round trip");
+            }
+            var mode = new com.gytrinket.gytrinket.network.packet.SelectPlayModePayload(3);
+            com.gytrinket.gytrinket.network.packet.SelectPlayModePayload.STREAM_CODEC.encode(buf, mode);
+            if (!mode.equals(com.gytrinket.gytrinket.network.packet.SelectPlayModePayload.STREAM_CODEC.decode(buf))) {
+                throw new AssertionError("Select play mode sample round trip");
+            }
+            var sync = new com.gytrinket.gytrinket.network.packet.ConfigValuesSyncPayload(
+                    List.of("crafting_disable.disableCraftingMode", "random_build.enabled"),
+                    List.of(1.0, 1.0), false);
+            com.gytrinket.gytrinket.network.packet.ConfigValuesSyncPayload.STREAM_CODEC.encode(buf, sync);
+            if (!sync.equals(com.gytrinket.gytrinket.network.packet.ConfigValuesSyncPayload.STREAM_CODEC.decode(buf))) {
+                throw new AssertionError("Config values sync sample round trip");
+            }
+            var request = new com.gytrinket.gytrinket.network.packet.ClientSyncRequestPayload();
+            com.gytrinket.gytrinket.network.packet.ClientSyncRequestPayload.STREAM_CODEC.encode(buf, request);
+            com.gytrinket.gytrinket.network.packet.ClientSyncRequestPayload.STREAM_CODEC.decode(buf);
+            if (buf.isReadable()) {
+                throw new AssertionError("Unread network sample bytes");
+            }
+        } finally {
+            buf.release();
         }
     }
 

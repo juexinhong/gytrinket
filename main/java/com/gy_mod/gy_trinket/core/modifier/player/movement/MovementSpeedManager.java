@@ -22,7 +22,7 @@ import java.util.concurrent.ConcurrentHashMap;
 public class MovementSpeedManager {
 
     private static final String MODIFIER_NAME = ModifierHelper.MOD_PREFIX + "movement_speed";
-    private static final UUID MODIFIER_UUID = UUID.fromString("e3f4a5b6-c7d8-9012-ef01-234567890124");
+    public static final UUID MODIFIER_UUID = UUID.fromString("e3f4a5b6-c7d8-9012-ef01-234567890124");
 
     /** 原版默认创造飞行速度（Abilities.flyingSpeed 基准值） */
     private static final float BASE_FLYING_SPEED = 0.05F;

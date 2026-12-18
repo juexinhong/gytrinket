@@ -21,9 +21,13 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.OwnableEntity;
+import net.minecraft.world.entity.TraceableEntity;
 import net.minecraft.world.entity.ai.attributes.AttributeInstance;
 import net.minecraft.world.entity.ai.attributes.AttributeModifier;
 import net.minecraft.world.entity.ai.attributes.Attributes;
+import net.minecraftforge.event.entity.living.LivingEvent;
+import net.minecraftforge.event.entity.player.PlayerEvent;
 import net.minecraftforge.eventbus.api.EventPriority;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
@@ -41,7 +45,46 @@ public class ConstructAttributeApplier {
     private static final ResourceLocation CONSTRUCT_DAMAGE_MODIFIER_ID = new ResourceLocation("gytrinket", "construct_damage_addition");
     private static final ResourceLocation CONSTRUCT_DAMAGE_PERCENT_MODIFIER_ID = new ResourceLocation("gytrinket", "construct_damage_percent");
 
-    private static final Map<UUID, Map<String, Double>> PLAYER_CONSTRUCT_ATTR_CACHE = new ConcurrentHashMap<>();
+    private record CachedAttributes(Map<String, Double> values, OwnedMobAttributes owned) {
+        static CachedAttributes compute(UUID owner) {
+            var values = computeConstructAttributes(owner);
+            return new CachedAttributes(values, OwnedMobAttributes.from(values));
+        }
+    }
+
+    private static final Map<UUID, CachedAttributes> PLAYER_CONSTRUCT_ATTR_CACHE = new ConcurrentHashMap<>();
+
+    @SubscribeEvent
+    public static void onPlayerLogout(PlayerEvent.PlayerLoggedOutEvent event) {
+        if (event.getEntity() instanceof ServerPlayer player) clearPlayerCache(player.getUUID());
+    }
+
+    @SubscribeEvent
+    public static void onOwnedMobTick(LivingEvent.LivingTickEvent event) {
+        LivingEntity living = event.getEntity();
+        if (!OwnedMobScale.supports(living)) return;
+        if (living.level().isClientSide) {
+            OwnedMobScale.updateClientDimensions(living);
+            return;
+        }
+
+        // 首刻处理读档，此后错峰检查驯服、换主、主人下线和属性变动。
+        if (living.tickCount > 1 && (living.tickCount + living.getId()) % 5 != 0) return;
+        UUID owner = living instanceof OwnableEntity ownable ? ownable.getOwnerUUID()
+                : ((TraceableEntity) living).getOwner() instanceof ServerPlayer player ? player.getUUID() : null;
+        if (!living.isAlive()) return;
+        OwnedMobAttributes bonuses = OwnedMobAttributes.NONE;
+        if (owner != null && living.getServer().getPlayerList().getPlayer(owner) != null) {
+            bonuses = PLAYER_CONSTRUCT_ATTR_CACHE.computeIfAbsent(owner, CachedAttributes::compute).owned();
+        }
+        bonuses.apply(living);
+    }
+
+    private static Map<String, Double> refreshCache(UUID playerUUID) {
+        CachedAttributes cached = CachedAttributes.compute(playerUUID);
+        PLAYER_CONSTRUCT_ATTR_CACHE.put(playerUUID, cached);
+        return cached.values();
+    }
 
     @SubscribeEvent
     public static void onLightPointStoreChanged(PlayerLightPointStoreChangedEvent event) {
@@ -78,8 +121,7 @@ public class ConstructAttributeApplier {
         // 先更新蜂群溢出倍率（基于数量上限，非当前数量），确保随后应用属性时蜂群立即使用最新倍率
         updateSwarmOverflowMultiplier(playerUUID);
 
-        Map<String, Double> constructAttrs = computeConstructAttributes(playerUUID);
-        PLAYER_CONSTRUCT_ATTR_CACHE.put(playerUUID, constructAttrs);
+        Map<String, Double> constructAttrs = refreshCache(playerUUID);
         applyAttributesToConstructs(playerUUID, player, constructAttrs);
     }
 
@@ -120,8 +162,7 @@ public class ConstructAttributeApplier {
      */
     private static void partialRefreshForPlayer(UUID playerUUID, ServerPlayer player, Set<String> dirtyAttributes) {
         // 更新缓存
-        Map<String, Double> constructAttrs = computeConstructAttributes(playerUUID);
-        PLAYER_CONSTRUCT_ATTR_CACHE.put(playerUUID, constructAttrs);
+        Map<String, Double> constructAttrs = refreshCache(playerUUID);
 
         // 如果脏属性中含非构造体属性，先更新蜂群溢出倍率再刷新所有构造体
         if (!dirtyAttributes.stream().allMatch(ConstructAttributeNameParser::isConstructAttribute)) {
@@ -180,11 +221,8 @@ public class ConstructAttributeApplier {
         UUID ownerUUID = construct.getOwnerUUID();
         if (ownerUUID == null) return;
 
-        Map<String, Double> constructAttrs = PLAYER_CONSTRUCT_ATTR_CACHE.get(ownerUUID);
-        if (constructAttrs == null) {
-            constructAttrs = computeConstructAttributes(ownerUUID);
-            PLAYER_CONSTRUCT_ATTR_CACHE.put(ownerUUID, constructAttrs);
-        }
+        Map<String, Double> constructAttrs =
+                PLAYER_CONSTRUCT_ATTR_CACHE.computeIfAbsent(ownerUUID, CachedAttributes::compute).values();
 
         String typeId = construct.getConstructTypeId();
         ConstructType type = ConstructManager.getInstance().getConstructType(typeId);
@@ -445,11 +483,11 @@ public class ConstructAttributeApplier {
     }
 
     public static double getCachedAttribute(UUID playerUUID, String attributeName) {
-        Map<String, Double> cached = PLAYER_CONSTRUCT_ATTR_CACHE.get(playerUUID);
+        CachedAttributes cached = PLAYER_CONSTRUCT_ATTR_CACHE.get(playerUUID);
         if (cached == null) {
             return 0.0;
         }
-        return cached.getOrDefault(attributeName, 0.0);
+        return cached.values().getOrDefault(attributeName, 0.0);
     }
 
     public static double getEffectiveMaxCount(UUID playerUUID, ConstructType type) {

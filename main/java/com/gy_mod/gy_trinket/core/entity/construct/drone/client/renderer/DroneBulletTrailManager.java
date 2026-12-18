@@ -8,9 +8,10 @@ import com.mojang.blaze3d.vertex.DefaultVertexFormat;
 import com.mojang.blaze3d.vertex.VertexFormat;
 import net.minecraft.client.renderer.ShaderInstance;
 import net.minecraft.world.entity.Entity;
-import net.minecraft.world.phys.Vec3;
+import net.minecraft.client.renderer.culling.Frustum;
 
-import java.util.HashMap;
+import java.util.ArrayList;
+import java.util.IdentityHashMap;
 import java.util.Iterator;
 import java.util.Map;
 
@@ -21,7 +22,9 @@ import java.util.Map;
  * 同时兼容原生管线与 Iris 光影（AFTER_PARTICLES 保存矩阵 → AFTER_LEVEL 采样场景深度合成）。
  */
 public class DroneBulletTrailManager {
-    private static final Map<Entity, DroneBulletTrail> trailMap = new HashMap<>();
+    private static final Map<Entity, DroneBulletTrail> trailMap = new IdentityHashMap<>();
+    private static final ArrayList<DroneBulletTrail> visibleTrails = new ArrayList<>();
+    private static final DroneBulletTrail.MeshScratch scratch = new DroneBulletTrail.MeshScratch();
 
     private static final BufferBuilder BUFFER = new BufferBuilder(8192);
 
@@ -38,34 +41,32 @@ public class DroneBulletTrailManager {
 
     public static void registerTrail(Entity bullet, TrailType trailType, DroneBulletTrail.DissipatingScale scale) {
         if (bullet.isRemoved()) return;
-        trailMap.computeIfAbsent(bullet, b -> new DroneBulletTrail(b, trailType, scale));
+        if (!trailMap.containsKey(bullet)) {
+            trailMap.put(bullet, new DroneBulletTrail(bullet, trailType, scale));
+        }
     }
 
     public static void clear() {
         trailMap.clear();
+        visibleTrails.clear();
     }
 
-    public static boolean advance(float partialTicks) {
-        updateTrails(partialTicks);
-        return !trailMap.isEmpty();
-    }
-
-    private static void updateTrails(float partialTicks) {
-        Iterator<Map.Entry<Entity, DroneBulletTrail>> it = trailMap.entrySet().iterator();
+    public static boolean advance(float partialTicks, Frustum frustum, long nowNanos) {
+        visibleTrails.clear();
+        if (trailMap.isEmpty()) return false;
+        long now = nowNanos / 1_000_000L;
+        Iterator<DroneBulletTrail> it = trailMap.values().iterator();
         while (it.hasNext()) {
-            Map.Entry<Entity, DroneBulletTrail> entry = it.next();
-            DroneBulletTrail trail = entry.getValue();
-
-            if (entry.getKey().isRemoved() && !trail.isDetached()) {
-                trail.detach();
-            }
-
-            trail.updateFrame(partialTicks);
+            DroneBulletTrail trail = it.next();
+            trail.updateFrame(partialTicks, now);
 
             if (trail.shouldBeRemoved()) {
                 it.remove();
+            } else if (trail.isVisible(frustum)) {
+                visibleTrails.add(trail);
             }
         }
+        return !visibleTrails.isEmpty();
     }
 
     public static void render(WorldEffectRender.Frame frame, RenderTarget target, int sceneDepth) {
@@ -73,8 +74,8 @@ public class DroneBulletTrailManager {
         if (shader == null) return;
 
         BUFFER.begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_TEX_COLOR);
-        for (DroneBulletTrail trail : trailMap.values()) {
-            trail.appendVertices(BUFFER, frame.camera(), frame.right(), frame.up(), frame.partialTick());
+        for (DroneBulletTrail trail : visibleTrails) {
+            trail.appendVertices(BUFFER, frame.camera(), frame.right(), frame.up(), frame.partialTick(), scratch);
         }
         BufferBuilder.RenderedBuffer mesh = BUFFER.endOrDiscardIfEmpty();
         if (mesh == null) return;

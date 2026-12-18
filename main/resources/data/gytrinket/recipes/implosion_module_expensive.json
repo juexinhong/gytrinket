@@ -1,0 +1,30 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "pattern": [
+    "~%~",
+    "#@#",
+    "~*~"
+  ],
+  "key": {
+    "#": {
+      "item": "minecraft:white_wool"
+    },
+    "%": {
+      "item": "gytrinket:attack_frame"
+    },
+    "@": {
+      "item": "gytrinket:implosion_round"
+    },
+    "*": {
+      "item": "minecraft:blue_wool"
+    },
+    "~": {
+      "item": "minecraft:string"
+    }
+  },
+  "result": {
+    "count": 1,
+    "item": "gytrinket:implosion_module"
+  }
+}

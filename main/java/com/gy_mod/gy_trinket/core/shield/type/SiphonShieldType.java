@@ -176,7 +176,6 @@ public class SiphonShieldType implements IShieldType {
 
             for (SiphonHit hit : targets) {
                 LivingEntity target = hit.target();
-                KnockbackManager.markNoKnockback(target.getUUID());
                 target.invulnerableTime = 0;
 
                 // 伤害源恒不带玩家（避免非致死时对玩家触发仇恨）：
@@ -189,7 +188,7 @@ public class SiphonShieldType implements IShieldType {
                 SIPHON_TARGET_TO_PLAYER.put(target.getUUID(), new SiphonTargetRef(player.getUUID(), itemId));
 
                 try {
-                    target.hurt(siphonSource, damagePerTarget);
+                    KnockbackManager.withoutKnockback(target.getUUID(), () -> target.hurt(siphonSource, damagePerTarget));
                 } finally {
                     DamageAttributionWindow.unmark(target);
                 }

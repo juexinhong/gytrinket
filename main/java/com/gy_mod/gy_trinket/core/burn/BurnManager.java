@@ -1,6 +1,7 @@
 package com.gy_mod.gy_trinket.core.burn;
 
 import com.gy_mod.gy_trinket.core.damage.ModDamageTypes;
+import com.gy_mod.gy_trinket.core.modifier.player.knockback.KnockbackManager;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.damagesource.DamageSource;
@@ -151,19 +152,19 @@ public class BurnManager {
 
         float halfDamage = damage / 2f;
 
-        com.gy_mod.gy_trinket.core.modifier.player.knockback.KnockbackManager.markNoKnockback(target.getUUID());
-
         // 两段式伤害（灼烧伤害源半份 + magic 半份）施加期间打标记，
         // 供 ExecuteDamageHandler 识别 magic 半份属于灼烧并解析归属。
         // 登记具体的 magic 伤害源实例，嵌套进来的其他 magic 伤害不会被认成灼烧
         DamageSource magicSource = target.damageSources().magic();
         BURN_APPLYING.put(target.getUUID(), magicSource);
         try {
-            target.invulnerableTime = 0;
-            target.hurt(ModDamageTypes.getBurnDamageSource(target.level(), null), halfDamage);
+            KnockbackManager.withoutKnockback(target.getUUID(), () -> {
+                target.invulnerableTime = 0;
+                target.hurt(ModDamageTypes.getBurnDamageSource(target.level(), null), halfDamage);
 
-            target.invulnerableTime = 0;
-            target.hurt(magicSource, halfDamage);
+                target.invulnerableTime = 0;
+                target.hurt(magicSource, halfDamage);
+            });
         } finally {
             BURN_APPLYING.remove(target.getUUID());
         }

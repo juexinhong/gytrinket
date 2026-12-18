@@ -94,6 +94,8 @@ public class SwarmConstructEntity extends AbstractConstructEntity {
         return visualPitchInitialized ? visualPitchO : this.xRotO;
     }
 
+    private final SwarmFlight.ClientMotion idleMotion = new SwarmFlight.ClientMotion();
+
     @Override
     public void lerpTo(double x, double y, double z, float yRot, float xRot, int steps, boolean teleport) {
         int targetId = this.entityData.get(DATA_ATTACK_TARGET_ID);
@@ -248,7 +250,15 @@ public class SwarmConstructEntity extends AbstractConstructEntity {
 
     @Override
     public void tick() {
-        Vec3 beforeTick = this.position();
+        if (level().isClientSide) {
+            if (entityData.get(DATA_REPAIR_MODE) || entityData.get(DATA_ATTACK_TARGET_ID) != NO_ATTACK_TARGET) {
+                idleMotion.reset();
+            } else if (lerpSteps > 0) {
+                // 原版 lerpTo 已写入最新网络目标。消费后关闭本次原版插值，避免重复位移。
+                idleMotion.accept(new Vec3(lerpX, lerpY, lerpZ), getDeltaMovement());
+                lerpSteps = 0;
+            }
+        }
         super.tick();
         if (!this.isAlive()) {
             return;
@@ -256,7 +266,7 @@ public class SwarmConstructEntity extends AbstractConstructEntity {
 
         LivingEntity owner = this.getOwner();
         if (this.level().isClientSide) {
-            tickClientFacing(owner, this.position().subtract(beforeTick));
+            tickClientFacing(owner);
             return;
         }
         if (this.tickCount > 100 && this.tickCount % 20 == 0) {
@@ -264,6 +274,7 @@ public class SwarmConstructEntity extends AbstractConstructEntity {
         }
         if (owner == null || !owner.isAlive() || this.isRemoved()) {
             this.attackTarget = null;
+            tickIdleFade(false);
             return;
         }
 
@@ -273,6 +284,7 @@ public class SwarmConstructEntity extends AbstractConstructEntity {
         boolean repair = shield.canRepair && cache.getRepairAssignment(ownerId, this.level()).isAssigned(this.getUUID());
         LivingEntity target = repair ? null : findFlightTarget(owner, cache);
         this.attackTarget = target;
+        tickIdleFade(!repair && target == null);
         this.entityData.set(DATA_REPAIR_MODE, repair);
         this.entityData.set(DATA_ATTACK_TARGET_ID, target == null ? NO_ATTACK_TARGET : target.getId());
 
@@ -338,7 +350,7 @@ public class SwarmConstructEntity extends AbstractConstructEntity {
                 center, anchor.getDeltaMovement(), offset, member.separation(), speed));
     }
 
-    private void tickClientFacing(@Nullable LivingEntity owner, Vec3 displacement) {
+    private void tickClientFacing(@Nullable LivingEntity owner) {
         int targetId = this.entityData.get(DATA_ATTACK_TARGET_ID);
         if (this.entityData.get(DATA_REPAIR_MODE)) {
             if (owner != null) {
@@ -351,7 +363,12 @@ public class SwarmConstructEntity extends AbstractConstructEntity {
                 this.yBodyRot = this.getYRot();
             }
         } else {
-            faceFlightDirection(displacement);
+            Vec3 current = position();
+            Vec3 next = idleMotion.advance(current);
+            setPos(next);
+            if (current.distanceToSqr(next) > SwarmFlight.ClientMotion.SNAP_DISTANCE_SQR) setOldPosAndRot();
+            faceFlightDirection(idleMotion.direction());
+            this.yBodyRot = this.getYRot();
         }
 
         if (!visualPitchInitialized) {
@@ -438,8 +455,6 @@ public class SwarmConstructEntity extends AbstractConstructEntity {
             LivingEntity hitTarget = hit.target();
             Entity hitbox = hit.hitbox();
 
-            // 攻击前：取消击退标记（伤害经次级伤害合并系统延迟施加，同类型伤害窗口内累积合并）
-            KnockbackManager.markNoKnockback(hitTarget.getUUID());
             // 体节命中时合并键带上体节 ID，保证合并批次与施加时命中的碰撞箱一致
             String arcMergeType = hitbox == hitTarget
                 ? "swarm_arc"
@@ -453,7 +468,7 @@ public class SwarmConstructEntity extends AbstractConstructEntity {
                 // 斩杀伤害源（execute_damage）完成最后一击。
                 // 命中体节时由体节自身结算，保留各模组的体节倍率
                 DamageSource source = ModDamageTypes.getSwarmDamageSource(t.level(), swarm);
-                hitbox.hurt(source, mergedDamage);
+                KnockbackManager.withoutKnockback(t.getUUID(), () -> hitbox.hurt(source, mergedDamage));
 
                 // 攻击后：取消无敌时间
                 t.invulnerableTime = 0;

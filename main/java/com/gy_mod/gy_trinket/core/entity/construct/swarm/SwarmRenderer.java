@@ -27,10 +27,10 @@ public class SwarmRenderer extends LivingEntityRenderer<SwarmConstructEntity, Sw
     @Override
     public void render(SwarmConstructEntity entity, float entityYaw, float partialTicks,
                        PoseStack poseStack, MultiBufferSource bufferSource, int packedLight) {
-        if (entity.isDeathAnimating() || entity.isSpawnAnimating()) {
+        float opacity = entity.getIdleOpacity(partialTicks);
+        if (opacity <= 0.0F && !entity.isDeathAnimating()) return;
+        if (entity.isDeathAnimating() || entity.isSpawnAnimating() || opacity < 1.0F) {
             poseStack.pushPose();
-            float entityScale = entity.getScale();
-            poseStack.scale(entityScale, entityScale, entityScale);
             float bodyYaw = Mth.rotLerp(partialTicks, entity.yBodyRotO, entity.yBodyRot);
             this.setupRotations(entity, poseStack, this.getBob(entity, partialTicks), bodyYaw, partialTicks);
             poseStack.scale(-1.0F, -1.0F, 1.0F);
@@ -41,11 +41,14 @@ public class SwarmRenderer extends LivingEntityRenderer<SwarmConstructEntity, Sw
                 ConstructAnimRenderer.renderShatterDeath(
                         entity, this.model.getRootPart(), TEXTURE, null, false,
                         partialTicks, poseStack, bufferSource, packedLight);
-            } else {
+            } else if (entity.isSpawnAnimating()) {
                 ConstructAnimRenderer.renderMechanicalSpawn(
                         entity, this.model.getRootPart(), ConstructAnimationMath.SpawnStyle.SWARM,
                         TEXTURE, null, false,
                         partialTicks, poseStack, bufferSource, packedLight);
+            } else {
+                ConstructAnimRenderer.renderArticulatedSpawnPass(this.model.getRootPart(), TEXTURE, null, false,
+                        opacity, 1.0F, 0.0F, entity.hurtTime > 0, poseStack, bufferSource, packedLight);
             }
             poseStack.popPose();
             return;
@@ -67,6 +70,9 @@ public class SwarmRenderer extends LivingEntityRenderer<SwarmConstructEntity, Sw
     @Override
     protected void setupRotations(SwarmConstructEntity entity, PoseStack poseStack, float ageInTicks,
                                   float rotationYaw, float partialTicks) {
+        // 本版 LivingEntityRenderer 未自动应用 getScale，常规、淡隐及后坐路径共用一次缩放。
+        float entityScale = entity.getScale();
+        poseStack.scale(entityScale, entityScale, entityScale);
         poseStack.translate(0.0D, 0.1D, 0.0D);
         poseStack.mulPose(Axis.YP.rotationDegrees(180.0F - rotationYaw));
         float pitch = net.minecraft.util.Mth.lerp(partialTicks, entity.getVisualPitchO(), entity.getVisualPitch());
@@ -76,7 +82,6 @@ public class SwarmRenderer extends LivingEntityRenderer<SwarmConstructEntity, Sw
     @Override
     protected void scale(SwarmConstructEntity entity, PoseStack poseStack, float partialTickTime) {
         // 原 GeckoLib 渲染器 withScale(0.6)。
-        // 实体大小倍率由 getScale() 提供，LivingEntityRenderer 已先应用一次。
         poseStack.scale(0.6F, 0.6F, 0.6F);
     }
 

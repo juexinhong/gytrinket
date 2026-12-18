@@ -85,6 +85,7 @@ public class AmplificationShieldType implements IShieldType {
 
     /** 移动速度修饰符ID */
     public static final ResourceLocation MOVEMENT_SPEED_MODIFIER_ID = new ResourceLocation("gytrinket", "amplification_shield_movement_speed");
+    private static final UUID MOVEMENT_SPEED_MODIFIER_UUID = modifierId(MOVEMENT_SPEED_MODIFIER_ID);
 
     /**
      * 将 ResourceLocation 修饰符ID 转换为 1.20.1 AttributeModifier 使用的 UUID
@@ -96,7 +97,7 @@ public class AmplificationShieldType implements IShieldType {
 
     /** 判断修饰符是否为增幅护盾移动速度修饰符（客户端 FOV 补偿用） */
     public static boolean isMovementSpeedModifier(UUID uuid) {
-        return uuid.equals(modifierId(MOVEMENT_SPEED_MODIFIER_ID));
+        return MOVEMENT_SPEED_MODIFIER_UUID.equals(uuid);
     }
 
     /** 获取当前服务端（护盾数值解析用，离线/null 时回退 Config 默认） */
@@ -517,7 +518,7 @@ public class AmplificationShieldType implements IShieldType {
         }
 
         // 数值未变化且修饰符已存在时跳过（避免每刻重复移除/添加造成属性抖动）
-        AttributeModifier existing = attribute.getModifier(modifierId(MOVEMENT_SPEED_MODIFIER_ID));
+        AttributeModifier existing = attribute.getModifier(MOVEMENT_SPEED_MODIFIER_UUID);
         if (existing != null && existing.getAmount() == bonus) {
             return;
         }
@@ -525,7 +526,7 @@ public class AmplificationShieldType implements IShieldType {
         removeMovementSpeedModifier(entity);
 
         AttributeModifier modifier = new AttributeModifier(
-            modifierId(MOVEMENT_SPEED_MODIFIER_ID),
+            MOVEMENT_SPEED_MODIFIER_UUID,
             MOVEMENT_SPEED_MODIFIER_ID.toString(),
             bonus,
             AttributeModifier.Operation.MULTIPLY_TOTAL
@@ -543,7 +544,7 @@ public class AmplificationShieldType implements IShieldType {
             return;
         }
 
-        attribute.removeModifier(modifierId(MOVEMENT_SPEED_MODIFIER_ID));
+        attribute.removeModifier(MOVEMENT_SPEED_MODIFIER_UUID);
     }
 
     /**

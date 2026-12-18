@@ -17,10 +17,12 @@
     "MovementSpeedSwimMixin",
     "PlayerMixin",
     "TargetingConditionsMixin",
+    "DroneBulletCollisionMixin",
     "LevelMixin",
     "WorldDimensionsMixin"
   ],
   "client": [
+    "FovSpeedCacheMixin",
     "compat.TaczClientShootMixin",
     "compat.TaczShootKeyMixin",
     "LivingEntityClientMixin",

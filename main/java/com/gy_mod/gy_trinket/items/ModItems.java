@@ -123,6 +123,13 @@ public class ModItems {
     public static final RegistryObject<Item> JOURNEY_MODULE = ITEMS.register("journey_module", () -> new Item(new Item.Properties())); // 征途模块
     public static final RegistryObject<Item> ASSAULT_MODULE = ITEMS.register("assault_module", () -> new Item(new Item.Properties())); // 强袭模块
 
+    // 模块合成用弹药
+    public static final RegistryObject<Item> EXPLOSIVE_ROUND = ITEMS.register("explosive_round", () -> new Item(new Item.Properties())); // 爆炸弹
+    public static final RegistryObject<Item> IMPLOSION_ROUND = ITEMS.register("implosion_round", () -> new Item(new Item.Properties())); // 聚爆弹
+    public static final RegistryObject<Item> HIGH_EXPLOSIVE_ROUND = ITEMS.register("high_explosive_round", () -> new Item(new Item.Properties())); // 高爆弹
+    public static final RegistryObject<Item> GIANT_STAR_ROUND = ITEMS.register("giant_star_round", () -> new Item(new Item.Properties())); // 巨星弹
+    public static final RegistryObject<Item> OVERCHARGE_ROUND = ITEMS.register("overcharge_round", () -> new Item(new Item.Properties())); // 超荷弹
+
     // 攻击伤害物品
     public static final RegistryObject<Item> GIANT_STAR_MODULE = ITEMS.register("giant_star_module", () -> new Item(new Item.Properties())); // 巨星弹模块
     public static final RegistryObject<Item> OVERCHARGE_MODULE = ITEMS.register("overcharge_module", () -> new Item(new Item.Properties())); // 超荷弹模块

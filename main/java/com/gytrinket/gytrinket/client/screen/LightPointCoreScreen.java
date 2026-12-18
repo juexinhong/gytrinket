@@ -35,8 +35,6 @@ public class LightPointCoreScreen extends AbstractContainerScreen<LightPointCore
         ScreenUtils.drawChamferRect(g, x, y, this.imageWidth, this.imageHeight, 4,
                 ScreenUtils.FLOW_BASE, ScreenUtils.FLOW_SECONDARY);
 
-        ScreenUtils.flowingHLine(g, x + 8, y + 16, this.imageWidth - 16,
-                ScreenUtils.FLOW_BASE, ScreenUtils.FLOW_SECONDARY, System.currentTimeMillis());
         g.fill(x + 8, y + 77, x + this.imageWidth - 8, y + 78, ScreenUtils.withAlpha(theme.dividerColor, 185));
 
         for (Slot slot : this.menu.slots) {

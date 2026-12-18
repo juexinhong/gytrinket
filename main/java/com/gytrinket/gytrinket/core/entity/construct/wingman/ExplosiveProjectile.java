@@ -179,14 +179,13 @@ public class ExplosiveProjectile extends ThrowableItemProjectile {
         LivingEntity target = hit.target();
         Entity hitbox = hit.hitbox();
 
-        KnockbackManager.markNoKnockback(target.getUUID());
         DamageSource source = createDamageSourceWithGuardAggro();
         String mergeType = hitbox == target
                 ? "explosive_shell"
                 : "explosive_shell:part:" + hitbox.getId();
         SecondaryDamageMerger.accumulate(target, mergeType, damage, (t, mergedDamage) -> {
             t.invulnerableTime = 0;
-            hitbox.hurt(source, mergedDamage);
+            KnockbackManager.withoutKnockback(t.getUUID(), () -> hitbox.hurt(source, mergedDamage));
             t.invulnerableTime = 0;
         });
     }

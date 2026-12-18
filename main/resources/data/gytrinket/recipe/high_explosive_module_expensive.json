@@ -1,0 +1,30 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "pattern": [
+    "~%~",
+    "#@#",
+    "~*~"
+  ],
+  "key": {
+    "#": {
+      "item": "minecraft:white_wool"
+    },
+    "%": {
+      "item": "gytrinket:attack_frame"
+    },
+    "@": {
+      "item": "gytrinket:high_explosive_round"
+    },
+    "*": {
+      "item": "minecraft:blue_wool"
+    },
+    "~": {
+      "item": "minecraft:string"
+    }
+  },
+  "result": {
+    "id": "gytrinket:high_explosive_module",
+    "count": 1
+  }
+}

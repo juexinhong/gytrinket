@@ -9,10 +9,14 @@ import com.gytrinket.gytrinket.core.defs.DefsManager;
 import com.gytrinket.gytrinket.core.entity.construct.ConstructAttributeApplier;
 import com.gytrinket.gytrinket.core.entity.construct.ConstructManager;
 import com.gytrinket.gytrinket.core.entity.construct.ConstructType;
+import com.gytrinket.gytrinket.core.entity.construct.drone.DroneBullet;
+import com.gytrinket.gytrinket.core.entity.construct.drone.ModEntities;
+import com.gytrinket.gytrinket.core.projectile.MultipartHitScan;
 import com.gytrinket.gytrinket.core.shield.DisableSystem;
 import com.gytrinket.gytrinket.core.shield.ShieldInstance;
 import com.gytrinket.gytrinket.core.shield.ShieldManager;
 import com.gytrinket.gytrinket.core.shield.ShieldNaturalRecoveryHandler;
+import com.gytrinket.gytrinket.core.upgrade.UpgradeManager;
 import com.gytrinket.gytrinket.event.PlayerUpdateManager;
 import com.gytrinket.gytrinket.event.QuickEquipEvent;
 import com.gytrinket.gytrinket.items.ModItems;
@@ -22,16 +26,26 @@ import io.netty.channel.embedded.EmbeddedChannel;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.Connection;
 import net.minecraft.network.protocol.PacketFlow;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.CommonListenerCookie;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.ai.attributes.Attributes;
+import net.minecraft.world.entity.animal.Wolf;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.item.crafting.CraftingInput;
+import net.minecraft.world.item.crafting.ShapedRecipe;
 import net.minecraft.world.level.GameType;
+import net.minecraft.world.phys.Vec3;
 import net.neoforged.fml.common.Mod;
+import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.event.tick.EntityTickEvent;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 import net.neoforged.neoforge.network.registration.ChannelAttributes;
@@ -181,6 +195,161 @@ public final class GyTrinketGameTests {
         near(test, 37.5D, stats.finalMaxHealth(),
                 "precision +25% health scales the 30 base turret health to 37.5");
         near(test, 0.35D, stats.finalAttackDamage(), "unmodified turret damage stays at its base value");
+        test.succeed();
+    }
+
+    @GameTest(template = "empty")
+    public static void ownedWolfInheritsOnlyGenericConstructAttributes(GameTestHelper test) {
+        ServerPlayer player = newPlayer(test);
+        equip(player, ModItems.PRECISION_CONSTRUCT_MODULE.get());
+        UUID id = player.getUUID();
+        AttributeManager.setDynamicAttribute(id, "gametest", "construct_damage_base", 2.0);
+        AttributeManager.setDynamicAttribute(id, "gametest", "construct_damage_percent", 0.5);
+        AttributeManager.setDynamicAttribute(id, "gametest", "construct_move_speed_percent", 0.25);
+        AttributeManager.setDynamicAttribute(id, "gametest", "construct_size_independent", 0.5);
+        AttributeManager.setDynamicAttribute(id, "gametest", "construct_drone_health_percent", 2.0);
+        AttributeManager.setDynamicAttribute(id, "gametest", "construct_commander_damage_base", 99.0);
+        ConstructAttributeApplier.refreshForPlayer(id, player);
+
+        Wolf wolf = new Wolf(EntityType.WOLF, test.getLevel());
+        wolf.tame(player);
+        wolf.setHealth(20.0F);
+        double speed = wolf.getAttributeValue(Attributes.MOVEMENT_SPEED);
+        for (int i = 0; i < 2; ++i) {
+            NeoForge.EVENT_BUS.post(new EntityTickEvent.Pre(wolf));
+            near(test, 40, wolf.getAttributeBaseValue(Attributes.MAX_HEALTH), "tamed base remains intact");
+            near(test, 50, wolf.getMaxHealth(), "only generic health applies once");
+            near(test, 25, wolf.getHealth(), "half health stays half");
+            near(test, 9, wolf.getAttributeValue(Attributes.ATTACK_DAMAGE), "generic damage = (4+2)*1.5");
+            near(test, speed * 1.25, wolf.getAttributeValue(Attributes.MOVEMENT_SPEED), "owned movement speed");
+            near(test, 1.5, wolf.getAttributeValue(Attributes.SCALE), "owned size");
+        }
+        wolf.setHealth(45.0F);
+        Wolf loaded = new Wolf(EntityType.WOLF, test.getLevel());
+        loaded.load(wolf.saveWithoutId(new CompoundTag()));
+        NeoForge.EVENT_BUS.post(new EntityTickEvent.Pre(loaded));
+        near(test, 45, loaded.getHealth(), "loading preserves health above the unmodified maximum");
+        near(test, 50, loaded.getMaxHealth(), "loading does not double the bonus");
+
+        wolf.setOwnerUUID(null);
+        NeoForge.EVENT_BUS.post(new EntityTickEvent.Pre(wolf));
+        near(test, 4, wolf.getAttributeValue(Attributes.ATTACK_DAMAGE), "lost ownership clears damage");
+        near(test, speed, wolf.getAttributeValue(Attributes.MOVEMENT_SPEED), "lost ownership clears speed");
+        near(test, 1, wolf.getAttributeValue(Attributes.SCALE), "lost ownership clears size");
+        equip(player);
+        NeoForge.EVENT_BUS.post(new EntityTickEvent.Pre(loaded));
+        near(test, 40, loaded.getMaxHealth(), "unequipping removes generic health");
+        near(test, 36, loaded.getHealth(), "health ratio restored");
+        test.succeed();
+    }
+
+    @GameTest(template = "empty")
+    public static void pointDefenseRecipe(GameTestHelper test) {
+        var level = test.getLevel();
+        var recipe = UpgradeManager.getUpgradeRecipe(level.getRecipeManager(), level.registryAccess(),
+                ModItems.TURRET_POINT_DEFENSE_MODULE.get());
+        var input = CraftingInput.of(3, 3, List.of(
+                ItemStack.EMPTY, new ItemStack(ModItems.CONSTRUCT_FRAME.get()), ItemStack.EMPTY,
+                new ItemStack(Items.STRING), new ItemStack(ModItems.TURRET_POINT_DEFENSE_PART.get()), new ItemStack(Items.STRING),
+                ItemStack.EMPTY, new ItemStack(Items.BLUE_WOOL), ItemStack.EMPTY));
+        test.assertTrue(recipe instanceof ShapedRecipe shaped && shaped.matches(input, level),
+                "point defense module should use its own part, frame, two strings and blue wool");
+        test.succeed();
+    }
+
+    @GameTest(template = "empty")
+    public static void ammunitionRecipes(GameTestHelper test) {
+        roundRecipe(test, ModItems.EXPLOSIVE_ROUND.get(), Items.GUNPOWDER, Items.IRON_NUGGET);
+        roundRecipe(test, ModItems.IMPLOSION_ROUND.get(), ModItems.EXPLOSIVE_ROUND.get(), Items.SLIME_BALL);
+        roundRecipe(test, ModItems.HIGH_EXPLOSIVE_ROUND.get(), ModItems.EXPLOSIVE_ROUND.get(), Items.TNT);
+        roundRecipe(test, ModItems.GIANT_STAR_ROUND.get(), Items.IRON_INGOT, Items.GUNPOWDER);
+        roundRecipe(test, ModItems.OVERCHARGE_ROUND.get(), Items.IRON_BLOCK, ModItems.GIANT_STAR_ROUND.get());
+
+        Item frame = ModItems.ATTACK_FRAME.get();
+        moduleRecipe(test, ModItems.EXPLOSION_RADIUS_MODULE.get(), frame, ModItems.EXPLOSIVE_ROUND.get());
+        moduleRecipe(test, ModItems.IMPLOSION_MODULE.get(), frame, ModItems.IMPLOSION_ROUND.get());
+        moduleRecipe(test, ModItems.HIGH_EXPLOSIVE_MODULE.get(), frame, ModItems.HIGH_EXPLOSIVE_ROUND.get());
+        moduleRecipe(test, ModItems.GIANT_STAR_MODULE.get(), frame, ModItems.GIANT_STAR_ROUND.get());
+        moduleRecipe(test, ModItems.OVERCHARGE_MODULE.get(), frame, ModItems.OVERCHARGE_ROUND.get());
+        moduleRecipe(test, ModItems.TURRET_COUNTER_ARTILLERY_MODULE.get(),
+                ModItems.CONSTRUCT_FRAME.get(), ModItems.TURRET_COUNTER_ARTILLERY_PART.get());
+        test.succeed();
+    }
+
+    private static void roundRecipe(GameTestHelper test, Item output, Item rim, Item core) {
+        crossRecipe(test, output, rim, rim, core, rim);
+    }
+
+    private static void moduleRecipe(GameTestHelper test, Item output, Item frame, Item core) {
+        crossRecipe(test, output, frame, Items.STRING, core, Items.BLUE_WOOL);
+    }
+
+    private static void crossRecipe(GameTestHelper test, Item output, Item top, Item side, Item core, Item bottom) {
+        var level = test.getLevel();
+        var recipe = UpgradeManager.getUpgradeRecipe(level.getRecipeManager(), level.registryAccess(), output);
+        var input = CraftingInput.of(3, 3, List.of(
+                ItemStack.EMPTY, new ItemStack(top), ItemStack.EMPTY,
+                new ItemStack(side), new ItemStack(core), new ItemStack(side),
+                ItemStack.EMPTY, new ItemStack(bottom), ItemStack.EMPTY));
+        test.assertTrue(recipe instanceof ShapedRecipe shaped && shaped.matches(input, level)
+                && shaped.assemble(input, level.registryAccess()).is(output), "Wrong recipe for " + output);
+    }
+
+    @GameTest(template = "empty")
+    public static void constructFireOverlay(GameTestHelper test) {
+        for (var type : List.of(ModEntities.DRONE_CONSTRUCT.get(), ModEntities.TURRET_CONSTRUCT.get(),
+                ModEntities.WINGMAN_CONSTRUCT.get(), ModEntities.SWARM_CONSTRUCT.get())) {
+            var construct = type.create(test.getLevel());
+            construct.setRemainingFireTicks(80);
+            test.assertTrue(construct.isOnFire() && !construct.displayFireAnimation(),
+                    "Burning construct should hide only the fire overlay: " + type);
+        }
+        test.succeed();
+    }
+
+    @GameTest(template = "empty")
+    public static void droneBulletPath(GameTestHelper test) {
+        var level = test.getLevel();
+        var start = test.absoluteVec(new Vec3(1, 2, 1));
+        var end = start.add(6, 0, 0);
+        var far = test.spawn(EntityType.COW, 5, 2, 1);
+        var near = test.spawn(EntityType.COW, 3, 2, 1);
+        var hit = MultipartHitScan.findFirstOnPath(level, start, end, 0.3, e -> e == near || e == far);
+        test.assertTrue(hit != null && hit.target() == near, "Sweep should select the nearest target");
+        var filtered = MultipartHitScan.findFirstOnPath(level, start, end, 0.3, e -> e == far);
+        test.assertTrue(filtered != null && filtered.target() == far, "Rejected target must not block a later hit");
+
+        var bullet = new DroneBullet(level, near, 3.25F);
+        var saved = bullet.saveWithoutId(new CompoundTag());
+        var loaded = new DroneBullet(ModEntities.DRONE_BULLET.get(), level);
+        loaded.load(saved);
+        near(test, 3.25, loaded.getDamage(), "Stored bullet damage");
+        test.assertTrue(!bullet.tryImmediateSpawnHit(near.position(), near.position()),
+                "Shooter cannot hit itself");
+        bullet.setPos(start);
+        bullet.setDeltaMovement(end.subtract(start));
+        bullet.tick();
+        test.assertTrue(bullet.isRemoved() && bullet.position().distanceToSqr(filtered.position()) < 1.0E-8,
+                "Fast bullet must pass its shooter and stop on the next target");
+        test.succeed();
+    }
+
+    @GameTest(template = "empty")
+    public static void bulletHitsRemotePart(GameTestHelper test) {
+        var level = test.getLevel();
+        var boss = test.spawn(ModEntities.GLAUCUS.get(), 2, 2, 2);
+        try {
+            var part = boss.getParts()[0];
+            var point = boss.position().add(0, 24, 0);
+            part.setPos(point);
+            var hit = MultipartHitScan.findFirstOnPath(level, point, point, 0.3, e -> e == boss);
+            test.assertTrue(hit != null && hit.target() == boss && hit.hitbox() == part,
+                    "Registered part outside the parent search area must resolve to the correct hitbox");
+            test.assertTrue(MultipartHitScan.findFirstOnPath(level, point, point, 0.3, e -> false) == null,
+                    "Rejected parents must also exclude their parts");
+        } finally {
+            boss.discard();
+        }
         test.succeed();
     }
 

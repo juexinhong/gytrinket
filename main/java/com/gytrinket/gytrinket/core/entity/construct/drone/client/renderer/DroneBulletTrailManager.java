@@ -16,6 +16,7 @@ import com.mojang.blaze3d.vertex.VertexSorting;
 import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.ShaderInstance;
+import net.minecraft.client.renderer.culling.Frustum;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
@@ -23,7 +24,8 @@ import org.joml.Matrix4f;
 import org.joml.Matrix4fStack;
 import org.joml.Vector3f;
 
-import java.util.HashMap;
+import java.util.ArrayList;
+import java.util.IdentityHashMap;
 import java.util.Iterator;
 import java.util.Map;
 
@@ -34,7 +36,9 @@ import java.util.Map;
  * 同时兼容原生管线与 Iris 光影（AFTER_PARTICLES 保存矩阵 → AFTER_LEVEL 采样场景深度合成）。
  */
 public class DroneBulletTrailManager {
-    private static final Map<Entity, DroneBulletTrail> trailMap = new HashMap<>();
+    private static final Map<Entity, DroneBulletTrail> trailMap = new IdentityHashMap<>();
+    private static final ArrayList<DroneBulletTrail> visibleTrails = new ArrayList<>();
+    private static final DroneBulletTrail.MeshScratch scratch = new DroneBulletTrail.MeshScratch();
 
     // Iris 光影双阶段缓存
     private static Matrix4f savedProjectionMatrix = null;
@@ -57,11 +61,14 @@ public class DroneBulletTrailManager {
 
     public static void registerTrail(Entity bullet, TrailType trailType, DroneBulletTrail.DissipatingScale dissipatingScale) {
         if (bullet.isRemoved()) return;
-        trailMap.computeIfAbsent(bullet, b -> new DroneBulletTrail(b, trailType, dissipatingScale));
+        if (!trailMap.containsKey(bullet)) {
+            trailMap.put(bullet, new DroneBulletTrail(bullet, trailType, dissipatingScale));
+        }
     }
 
     public static void clear() {
         trailMap.clear();
+        visibleTrails.clear();
         savedProjectionMatrix = null;
         savedModelViewMatrix = null;
         savedCameraPos = null;
@@ -90,8 +97,8 @@ public class DroneBulletTrailManager {
         if (shaderActive) {
             if (stage == RenderLevelStageEvent.Stage.AFTER_PARTICLES) {
                 float partialTicks = event.getPartialTick().getGameTimeDeltaPartialTick(false);
-                updateTrails(partialTicks);
-                if (trailMap.isEmpty()) return;
+                updateTrails(partialTicks, event.getFrustum());
+                if (visibleTrails.isEmpty()) return;
 
                 Camera camera = event.getCamera();
                 Vector3f left = camera.getLeftVector();
@@ -102,16 +109,17 @@ public class DroneBulletTrailManager {
                 savedCamRight = new Vec3(-left.x(), -left.y(), -left.z()).normalize();
                 savedCamUp = new Vec3(up.x(), up.y(), up.z()).normalize();
                 savedPartialTicks = partialTicks;
-            } else if (stage == RenderLevelStageEvent.Stage.AFTER_LEVEL) {
+            } else if (stage == RenderLevelStageEvent.Stage.AFTER_LEVEL && !visibleTrails.isEmpty()) {
                 renderBatchedIris(mc);
             }
         } else if (fabulous) {
             if (stage == RenderLevelStageEvent.Stage.AFTER_WEATHER) {
-                VolumetricDepthHelper.getSceneDepth(event, mc.getMainRenderTarget());
-            } else if (stage == RenderLevelStageEvent.Stage.AFTER_LEVEL) {
+                updateTrails(event.getPartialTick().getGameTimeDeltaPartialTick(false), event.getFrustum());
+                if (!visibleTrails.isEmpty()) {
+                    VolumetricDepthHelper.getSceneDepth(event, mc.getMainRenderTarget());
+                }
+            } else if (stage == RenderLevelStageEvent.Stage.AFTER_LEVEL && !visibleTrails.isEmpty()) {
                 float partialTicks = event.getPartialTick().getGameTimeDeltaPartialTick(false);
-                updateTrails(partialTicks);
-                if (trailMap.isEmpty()) return;
 
                 Camera camera = event.getCamera();
                 Vector3f left = camera.getLeftVector();
@@ -123,8 +131,8 @@ public class DroneBulletTrailManager {
             }
         } else if (stage == RenderLevelStageEvent.Stage.AFTER_WEATHER) {
             float partialTicks = event.getPartialTick().getGameTimeDeltaPartialTick(false);
-            updateTrails(partialTicks);
-            if (trailMap.isEmpty()) return;
+            updateTrails(partialTicks, event.getFrustum());
+            if (visibleTrails.isEmpty()) return;
 
             Camera camera = event.getCamera();
             Vector3f left = camera.getLeftVector();
@@ -136,33 +144,35 @@ public class DroneBulletTrailManager {
         }
     }
 
-    private static void updateTrails(float partialTicks) {
-        Iterator<Map.Entry<Entity, DroneBulletTrail>> it = trailMap.entrySet().iterator();
+    private static void updateTrails(float partialTicks, Frustum frustum) {
+        visibleTrails.clear();
+        long now = System.nanoTime() / 1_000_000L;
+        Iterator<DroneBulletTrail> it = trailMap.values().iterator();
         while (it.hasNext()) {
-            Map.Entry<Entity, DroneBulletTrail> entry = it.next();
-            DroneBulletTrail trail = entry.getValue();
-
-            if (entry.getKey().isRemoved() && !trail.isDetached()) {
-                trail.detach();
-            }
-
-            trail.updateFrame(partialTicks);
+            DroneBulletTrail trail = it.next();
+            trail.updateFrame(partialTicks, now);
 
             if (trail.shouldBeRemoved()) {
                 it.remove();
+            } else if (trail.isVisible(frustum)) {
+                visibleTrails.add(trail);
             }
         }
+    }
+
+    private static MeshData buildMesh(Vec3 cameraPos, Vec3 camRight, Vec3 camUp, float partialTicks) {
+        BufferBuilder buffer = Tesselator.getInstance().begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_TEX_COLOR);
+        for (DroneBulletTrail trail : visibleTrails) {
+            trail.appendVertices(buffer, cameraPos, camRight, camUp, partialTicks, scratch);
+        }
+        return buffer.build();
     }
 
     private static void renderBatchedVanilla(Minecraft mc, Vec3 cameraPos, Vec3 camRight, Vec3 camUp, float partialTicks) {
         ShaderInstance shader = ModShaders.getBulletTrailShader();
         if (shader == null) return;
 
-        BufferBuilder buffer = Tesselator.getInstance().begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_TEX_COLOR);
-        for (DroneBulletTrail trail : trailMap.values()) {
-            trail.appendVertices(buffer, cameraPos, camRight, camUp, partialTicks);
-        }
-        MeshData mesh = buffer.build();
+        MeshData mesh = buildMesh(cameraPos, camRight, camUp, partialTicks);
         if (mesh == null) return;
 
         RenderTarget main = mc.getMainRenderTarget();
@@ -193,11 +203,7 @@ public class DroneBulletTrailManager {
         ShaderInstance shader = ModShaders.getBulletTrailShader();
         if (shader == null) return;
 
-        BufferBuilder buffer = Tesselator.getInstance().begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_TEX_COLOR);
-        for (DroneBulletTrail trail : trailMap.values()) {
-            trail.appendVertices(buffer, cameraPos, camRight, camUp, partialTicks);
-        }
-        MeshData mesh = buffer.build();
+        MeshData mesh = buildMesh(cameraPos, camRight, camUp, partialTicks);
         if (mesh == null) return;
 
         RenderTarget main = mc.getMainRenderTarget();
@@ -251,11 +257,7 @@ public class DroneBulletTrailManager {
         ShaderInstance shader = ModShaders.getBulletTrailShader();
         if (shader == null) return;
 
-        BufferBuilder buffer = Tesselator.getInstance().begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_TEX_COLOR);
-        for (DroneBulletTrail trail : trailMap.values()) {
-            trail.appendVertices(buffer, savedCameraPos, savedCamRight, savedCamUp, savedPartialTicks);
-        }
-        MeshData mesh = buffer.build();
+        MeshData mesh = buildMesh(savedCameraPos, savedCamRight, savedCamUp, savedPartialTicks);
         if (mesh == null) return;
 
         RenderTarget main = mc.getMainRenderTarget();

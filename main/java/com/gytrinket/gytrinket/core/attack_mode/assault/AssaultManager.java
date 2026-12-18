@@ -283,16 +283,8 @@ public class AssaultManager {
         if (!(damage > 0.0F)) {
             return;
         }
-        UUID uuid = player.getUUID();
-        boolean markAlreadyPresent = KnockbackManager.hasNoKnockbackMark(uuid);
-        KnockbackManager.markNoKnockback(uuid);
-        try {
-            player.hurt(ModDamageTypes.getPlayerSelfDamageSource(player.level()), damage);
-        } finally {
-            if (!markAlreadyPresent) {
-                KnockbackManager.removeNoKnockbackMark(uuid);
-            }
-        }
+        KnockbackManager.withoutKnockback(player.getUUID(),
+                () -> player.hurt(ModDamageTypes.getPlayerSelfDamageSource(player.level()), damage));
     }
 
     /**

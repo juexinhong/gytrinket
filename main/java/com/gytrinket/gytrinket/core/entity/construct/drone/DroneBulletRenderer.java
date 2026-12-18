@@ -5,6 +5,7 @@ import com.mojang.blaze3d.vertex.PoseStack;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.entity.EntityRenderer;
 import net.minecraft.client.renderer.entity.EntityRendererProvider;
+import net.minecraft.core.BlockPos;
 import net.minecraft.resources.ResourceLocation;
 
 /**
@@ -14,6 +15,17 @@ public class DroneBulletRenderer extends EntityRenderer<DroneBullet> {
 
     public DroneBulletRenderer(EntityRendererProvider.Context context) {
         super(context);
+    }
+
+    // 自发光拖尾不使用方块光和天空光，避免逐弹查询光照引擎。
+    @Override
+    protected int getBlockLightLevel(DroneBullet entity, BlockPos pos) {
+        return 15;
+    }
+
+    @Override
+    protected int getSkyLightLevel(DroneBullet entity, BlockPos pos) {
+        return 15;
     }
 
     @Override

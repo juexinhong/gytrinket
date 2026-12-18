@@ -229,6 +229,11 @@ public class ModCreativeModeTabs {
                         output.accept(ModItems.TURRET_POINT_DEFENSE_PART.get());
                         output.accept(ModItems.TURRET_WAR_MACHINE_PART.get());
                         output.accept(ModItems.TURRET_COUNTER_ARTILLERY_PART.get());
+                        output.accept(ModItems.EXPLOSIVE_ROUND.get());
+                        output.accept(ModItems.IMPLOSION_ROUND.get());
+                        output.accept(ModItems.HIGH_EXPLOSIVE_ROUND.get());
+                        output.accept(ModItems.GIANT_STAR_ROUND.get());
+                        output.accept(ModItems.OVERCHARGE_ROUND.get());
                         output.accept(ModItems.WAR_SOUL.get());
 
                         // 代币与 Boss 刷怪蛋

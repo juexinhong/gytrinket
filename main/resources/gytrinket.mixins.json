@@ -5,6 +5,7 @@
   "compatibilityLevel": "JAVA_21",
   "minVersion": "0.8",
   "client": [
+    "FovSpeedCacheMixin",
     "compat.TaczClientShootMixin",
     "compat.TaczShootKeyMixin",
     "LivingEntityClientMixin",

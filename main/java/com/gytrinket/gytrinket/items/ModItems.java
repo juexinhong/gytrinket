@@ -115,6 +115,13 @@ public class ModItems {
     public static final DeferredItem<Item> JOURNEY_MODULE = ITEMS.registerSimpleItem("journey_module", new Item.Properties()); // 征途模块
     public static final DeferredItem<Item> ASSAULT_MODULE = ITEMS.registerSimpleItem("assault_module", new Item.Properties()); // 强袭模块
 
+    // 模块合成用弹药
+    public static final DeferredItem<Item> EXPLOSIVE_ROUND = ITEMS.registerSimpleItem("explosive_round", new Item.Properties()); // 爆炸弹
+    public static final DeferredItem<Item> IMPLOSION_ROUND = ITEMS.registerSimpleItem("implosion_round", new Item.Properties()); // 聚爆弹
+    public static final DeferredItem<Item> HIGH_EXPLOSIVE_ROUND = ITEMS.registerSimpleItem("high_explosive_round", new Item.Properties()); // 高爆弹
+    public static final DeferredItem<Item> GIANT_STAR_ROUND = ITEMS.registerSimpleItem("giant_star_round", new Item.Properties()); // 巨星弹
+    public static final DeferredItem<Item> OVERCHARGE_ROUND = ITEMS.registerSimpleItem("overcharge_round", new Item.Properties()); // 超荷弹
+
     // 攻击伤害物品
     public static final DeferredItem<Item> GIANT_STAR_MODULE = ITEMS.registerSimpleItem("giant_star_module", new Item.Properties()); // 巨星弹模块
     public static final DeferredItem<Item> OVERCHARGE_MODULE = ITEMS.registerSimpleItem("overcharge_module", new Item.Properties()); // 超荷弹模块

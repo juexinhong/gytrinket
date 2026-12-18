@@ -26,6 +26,7 @@ import com.gytrinket.gytrinket.core.entity.construct.ConstructAttributeApplier;
 import com.gytrinket.gytrinket.core.entity.construct.ConstructAttributeNameParser;
 import com.gytrinket.gytrinket.core.entity.construct.ConstructCategory;
 import com.gytrinket.gytrinket.core.entity.construct.ConstructType;
+import com.gytrinket.gytrinket.core.entity.construct.IdleFade;
 import com.gytrinket.gytrinket.core.entity.construct.drone.DroneArrayParams;
 import com.gytrinket.gytrinket.core.entity.construct.drone.DroneBeamManager;
 import com.gytrinket.gytrinket.core.entity.construct.drone.client.renderer.TrailType;
@@ -57,6 +58,8 @@ public final class MechanicsRegression {
 
     public static void main(String[] args) {
         com.gytrinket.shared.client.SharedFrameworkRegression.run();
+        com.gytrinket.gytrinket.core.modifier.player.knockback.KnockbackRegression.run();
+        com.gytrinket.gytrinket.client.FovRegression.run();
         com.gytrinket.shared.defs.DefinitionsRegression.run();
         com.gytrinket.shared.defs.ExpeditionOverridesRegression.run();
         com.gytrinket.shared.construct.ConstructAttributesRegression.run();
@@ -87,6 +90,8 @@ public final class MechanicsRegression {
         ghostFuselageNovaDrift();
         counterPulseNovaDrift();
         swarmFlight();
+        swarmClientMotion();
+        idleFade();
         pursuitFormation();
         droneBeamCollision();
         constructSpawnAndDeathAnimations();
@@ -932,6 +937,73 @@ public final class MechanicsRegression {
                 || dartMiss != null) {
             throw new AssertionError("Glaucus dart segment-to-part clip failed: hit=" + dartHit + ", inside=" + dartInside + ", miss=" + dartMiss);
         }
+    }
+
+    private static void idleFade() {
+        IdleFade fade = new IdleFade();
+        long start = 100_000_000L; // world age must not lose partial ticks to float precision
+        for (int i = 1; i <= 100; i++) {
+            equal(1, IdleFade.opacity(fade.tick(true, start + i), start + i, 0));
+        }
+        long out = fade.tick(true, start + 101);
+        equal(0.625, IdleFade.opacity(out, start + 107, 0.5F));
+        equal(0, IdleFade.opacity(out, start + 120, 0));
+        long in = fade.tick(false, start + 140);
+        equal(0, IdleFade.opacity(in, start + 140, 0));
+        equal(0.5, IdleFade.opacity(in, start + 150, 0));
+        equal(1, IdleFade.opacity(in, start + 160, 0));
+
+        for (int i = 1; i <= 100; i++) out = fade.tick(true, start + 160 + i);
+        long interrupted = fade.tick(false, start + 265);
+        equal(0.75, IdleFade.opacity(out, start + 265, 0));
+        equal(0.75, IdleFade.opacity(interrupted, start + 265, 0));
+        equal(1, IdleFade.opacity(interrupted, start + 270, 0));
+        for (int i = 1; i < 100; i++) {
+            equal(1, IdleFade.opacity(fade.tick(true, start + 265 + i), start + 265 + i + 20, 0));
+        }
+    }
+
+    private static void swarmClientMotion() {
+        var flight = new SwarmFlight.ClientMotion();
+        var slot = new SwarmFlight.Slot(0, 0);
+        Vec3 current = slot.offset(-1, 3.4, 0.8);
+        Vec3 direction = Vec3.ZERO;
+        Vec3 network = current;
+        for (int tick = 0; tick < 400; tick++) {
+            // Every fourth packet arrives one tick late, giving 4/2/3/3-tick gaps.
+            int phase = tick % 12;
+            if (phase == 0 || phase == 4 || phase == 6 || phase == 9) {
+                int sent = tick - tick % 3;
+                network = slot.offset(sent, 3.4, 0.8);
+                flight.accept(network, slot.offset(sent + 1, 3.4, 0.8).subtract(network));
+            }
+            Vec3 next = flight.advance(current);
+            double speed = next.distanceTo(current);
+            Vec3 heading = flight.direction();
+            double turn = Math.toDegrees(Math.atan2(direction.x * heading.z - direction.z * heading.x,
+                    direction.x * heading.x + direction.z * heading.z));
+            if (tick > 20 && (speed < 0.095 || speed > 0.12 || turn < 1 || turn > 2.6
+                    || next.distanceTo(slot.offset(tick, 3.4, 0.8)) > 0.10)) {
+                throw new AssertionError("Swarm orbit jitter at " + tick + " speed=" + speed + " turn=" + turn);
+            }
+            current = next;
+            direction = heading;
+        }
+        // Tick 399 was delayed. Skipping it entirely must still bridge to the next scheduled packet.
+        for (int i = 0; i < 2; ++i) {
+            Vec3 next = flight.advance(current);
+            if (next.distanceTo(current) < 0.09) throw new AssertionError("Swarm stalled on a missed packet");
+            current = next;
+        }
+        for (int i = 0; i < 60; ++i) current = flight.advance(current);
+        if (current.distanceTo(network) > 0.001 || flight.direction().lengthSqr() != 0) {
+            throw new AssertionError("Swarm should settle after missing packets");
+        }
+        Vec3 teleport = current.add(40, 0, 0);
+        flight.accept(teleport, Vec3.ZERO);
+        equal(0, flight.advance(current).distanceTo(teleport));
+        flight.reset();
+        equal(0, flight.advance(current).distanceTo(current));
     }
 
     private static void swarmFlight() {

@@ -164,6 +164,22 @@ public class DroneConstructEntity extends AbstractConstructEntity {
         this.setAttackCooldown(Math.max(1, cooldown));
     }
 
+    /** 环绕、守卫和追击共用弹道，由 shoot 统一归一化瞄准方向。 */
+    public void fireArrayBullet(LivingEntity owner, LivingEntity target, String arraySet) {
+        if (level().isClientSide) return;
+
+        float damage = (float) getAttributeValue(Attributes.ATTACK_DAMAGE);
+        damage *= (float) DroneArrayParams.getDamageMultiplier(owner.getServer(), owner.getUUID(), arraySet);
+        applyArrayAttackCooldown(arraySet);
+
+        DroneBullet bullet = new DroneBullet(level(), this, damage);
+        bullet.setPos(getX(), getY() + 0.4, getZ());
+        bullet.shoot(target.getX() - getX(), target.getY() + target.getEyeHeight() * 0.5 - getY(),
+                target.getZ() - getZ(), 1.3F, 0.0F);
+        level().addFreshEntity(bullet);
+        triggerAttackAnimation();
+    }
+
     /** 实例攻击范围（格）；0 表示未定义，沿用全局默认 */
     public float getInstanceAttackRange() {
         return (float) resolveInstanceParam(DroneInstanceParams.KEY_ATTACK_RANGE, 0.0D);
@@ -369,13 +385,6 @@ public class DroneConstructEntity extends AbstractConstructEntity {
         updateEffectData();
         applyAttributeModifiers();
         this.refreshDimensions();
-    }
-
-    @Override
-    public boolean displayFireAnimation() {
-        // 防御无人机客户端不显示着火（其他正常）
-        if (isDefenseDrone()) return false;
-        return super.displayFireAnimation();
     }
 
     public boolean hasEffectTag(DroneEffectTag tag) {
@@ -696,9 +705,11 @@ public class DroneConstructEntity extends AbstractConstructEntity {
         tickSpecialBehaviors();
 
         if (this.isExploding()) {
+            tickIdleFade(false);
             return;
         }
 
+        boolean idleOrbit = false;
         if (this.isNoGravity()) {
             this.setDeltaMovement(this.getDeltaMovement().multiply(0.98, 0.98, 0.98));
         }
@@ -784,6 +795,7 @@ public class DroneConstructEntity extends AbstractConstructEntity {
                 } else {
                     // 环绕阵列
                     List<LivingEntity> targets = behavior.searchTargets(this, (LivingEntity) owner, getEffectiveTargetRange(DroneArrayParams.SET_ORBIT));
+                    idleOrbit = isOrbitArray() && targets.isEmpty();
                     if (!targets.isEmpty()) {
                         LivingEntity nearestTarget = targets.get(0);
                         boolean canAttack = HostileTargetManager.isMarkedBy(owner.getUUID(), nearestTarget)
@@ -806,6 +818,7 @@ public class DroneConstructEntity extends AbstractConstructEntity {
                 }
             }
         }
+        tickIdleFade(idleOrbit);
     }
 
     private void tickPursuitFacingAndAttack(PursuitBehavior pursuit, LivingEntity owner) {

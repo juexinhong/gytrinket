@@ -135,7 +135,19 @@ public class DroneRenderer extends LivingEntityRenderer<DroneConstructEntity, En
         this.normalRecoilParts.reset();
         this.assaultRecoilParts.reset();
 
-        if (entity.isDeathAnimating() || entity.isSpawnAnimating()) {
+        float opacity = entity.getIdleOpacity(partialTicks);
+        if (opacity <= 0.0F && !entity.isDeathAnimating()) return;
+
+        float recoil = ConstructAnimationMath.computeAttackRecoilFactor(
+                entity.getTicksSinceAttack(partialTicks),
+                ConstructAnimationMath.DRONE_ATTACK_RECOIL_PEAK_TICKS,
+                ConstructAnimationMath.DRONE_ATTACK_RECOIL_DURATION_TICKS);
+        boolean defenseRecoil = entity.isDefenseDrone() && recoil > 0.001F;
+        if (!entity.isDefenseDrone() && !entity.isSpawnAnimating() && !entity.isDeathAnimating()) {
+            (entity.isAssaultDrone() ? assaultRecoilParts : normalRecoilParts).applyRecoil(recoil);
+        }
+
+        if (entity.isDeathAnimating() || entity.isSpawnAnimating() || defenseRecoil || opacity < 1.0F) {
             poseStack.pushPose();
             float entityScale = entity.getScale();
             poseStack.scale(entityScale, entityScale, entityScale);
@@ -154,43 +166,22 @@ public class DroneRenderer extends LivingEntityRenderer<DroneConstructEntity, En
                 ConstructAnimRenderer.renderShatterDeath(
                         entity, rootPart, baseTex, glowTex, additiveGlow,
                         partialTicks, poseStack, bufferSource, packedLight);
-            } else {
+            } else if (entity.isSpawnAnimating()) {
                 ConstructAnimationMath.SpawnStyle style = entity.isDefenseDrone()
                         ? ConstructAnimationMath.SpawnStyle.DEFENSE_DRONE
                         : ConstructAnimationMath.SpawnStyle.DRONE;
                 ConstructAnimRenderer.renderMechanicalSpawn(
                         entity, rootPart, style, baseTex, glowTex, additiveGlow,
                         partialTicks, poseStack, bufferSource, packedLight);
+            } else if (defenseRecoil) {
+                ConstructAnimRenderer.renderSelectivePartRecoil(entity, rootPart, baseTex, glowTex, false,
+                        0.40F, 0.13F * recoil, opacity, poseStack, bufferSource, packedLight);
+            } else {
+                ConstructAnimRenderer.renderArticulatedSpawnPass(rootPart, baseTex, glowTex, additiveGlow,
+                        opacity, 1.0F, 0.0F, entity.hurtTime > 0, poseStack, bufferSource, packedLight);
             }
             poseStack.popPose();
             return;
-        }
-
-        // 局部部件开火后坐动画（整机保持静止，仅前置发射翼 / 外侧发射臂沿开火反方向后坐复位）
-        float recoil = ConstructAnimationMath.computeAttackRecoilFactor(
-                entity.getTicksSinceAttack(partialTicks),
-                ConstructAnimationMath.DRONE_ATTACK_RECOIL_PEAK_TICKS,
-                ConstructAnimationMath.DRONE_ATTACK_RECOIL_DURATION_TICKS);
-        if (recoil > 0.001F) {
-            if (entity.isDefenseDrone()) {
-                poseStack.pushPose();
-                float entityScale = entity.getScale();
-                poseStack.scale(entityScale, entityScale, entityScale);
-                float bodyYaw = Mth.rotLerp(partialTicks, entity.yBodyRotO, entity.yBodyRot);
-                this.setupRotations(entity, poseStack, this.getBob(entity, partialTicks), bodyYaw, partialTicks, entityScale);
-                poseStack.scale(-1.0F, -1.0F, 1.0F);
-                this.scale(entity, poseStack, partialTicks);
-                poseStack.translate(0.0F, -1.501F, 0.0F);
-                ConstructAnimRenderer.renderSelectivePartRecoil(
-                        entity, this.defenseRoot, DEFENSE_TEXTURE, DEFENSE_GLOW, false,
-                        0.40F, 0.13F * recoil, poseStack, bufferSource, packedLight);
-                poseStack.popPose();
-                return;
-            } else if (entity.isAssaultDrone()) {
-                this.assaultRecoilParts.applyRecoil(recoil);
-            } else {
-                this.normalRecoilParts.applyRecoil(recoil);
-            }
         }
 
         super.render(entity, entityYaw, partialTicks, poseStack, bufferSource, packedLight);

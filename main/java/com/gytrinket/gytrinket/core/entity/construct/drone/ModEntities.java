@@ -35,8 +35,9 @@ public class ModEntities {
             "drone_bullet",
             () -> EntityType.Builder.<DroneBullet>of(DroneBullet::new, MobCategory.MISC)
                     .sized(0.3f, 0.3f)
-                    .clientTrackingRange(64)
-                    .updateInterval(1)
+                    // 子弹可见距离约 77 格。两端逐刻模拟飞行，仅定期校正位置和速度。
+                    .clientTrackingRange(8)
+                    .updateInterval(4)
                     .fireImmune()
                     .build("drone_bullet")
     );

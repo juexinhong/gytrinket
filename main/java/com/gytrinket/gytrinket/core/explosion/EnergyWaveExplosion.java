@@ -229,13 +229,10 @@ public class EnergyWaveExplosion {
             DamageAttributionWindow.mark(entity, owner, appliedSource);
         }
 
-        // 能量波爆炸不产生击退（参照灼烧系统实现）
-        KnockbackManager.markNoKnockback(entity.getUUID());
-
         int depth = APPLYING_EXPLOSION_DEPTH.get();
         APPLYING_EXPLOSION_DEPTH.set(depth + 1);
         try {
-            hitbox.hurt(appliedSource, damage);
+            KnockbackManager.withoutKnockback(entity.getUUID(), () -> hitbox.hurt(appliedSource, damage));
         } finally {
             if (depth == 0) {
                 APPLYING_EXPLOSION_DEPTH.remove();

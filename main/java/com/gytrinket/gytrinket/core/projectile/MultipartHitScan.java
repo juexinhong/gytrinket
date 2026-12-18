@@ -37,9 +37,8 @@ import java.util.function.Predicate;
  *   <li>暮色森林娜迦：父实体 AABB 只有头部 2×2，12 个身体节段沿行进方向拖出 20+ 格；</li>
  *   <li>暮色森林九头蛇、灾变等模组的 boss：同类结构。</li>
  * </ul>
- * 与强袭客户端准星检查（{@code AttackModeClientUtil.findTargetInCrosshair}）
- * 、充能横扫检查（{@code ChargedAttackSweepHandler.findTargetInCrosshair}）保持
- * 同一套做法：<b>先按父实体扫候选，再逐个测体节碰撞箱</b>。
+ * NeoForge 在实体开始追踪时把体节单独登记到 {@link Level#getPartEntities()}，
+ * 可直接按弹道查询普通生物并检查登记的体节，无需每发子弹外扩搜索父实体。
  *
  * <h2>父实体 AABB 何时参与判定</h2>
  * <ul>
@@ -50,7 +49,7 @@ import java.util.function.Predicate;
  * </ul>
  *
  * <h2>搜索范围</h2>
- * 候选扫描盒按 {@link #PART_SEARCH_MARGIN} 外扩：体节可能离父实体很远
+ * 区域查询的候选扫描盒按 {@link #PART_SEARCH_MARGIN} 外扩：体节可能离父实体很远
  * （娜迦尾节与头相距 20+ 格），只扫弹道邻域会连父实体都找不到、更测不到体节。
  * 外扩只影响候选数量，命中仍由精确线段裁剪决定。
  */
@@ -95,52 +94,37 @@ public final class MultipartHitScan {
     @Nullable
     public static Hit findFirstOnPath(Level level, Vec3 from, Vec3 to, double hitboxInflate,
                                       Predicate<Entity> canHit) {
-        AABB path = new AABB(from, to);
-        AABB segmentBox = path.inflate(hitboxInflate);
-        AABB searchBox = path.inflate(PART_SEARCH_MARGIN);
-        Best best = new Best(from);
+        // AABB.intersects 不包含贴边，留出与原版 clip 相同的浮点余量。
+        AABB segmentBox = new AABB(from, to).inflate(hitboxInflate + 1.0E-7D);
+        List<LivingEntity> candidates = level.getEntitiesOfClass(LivingEntity.class, segmentBox, e -> true);
+        var registeredParts = level.getPartEntities();
+        if (candidates.isEmpty() && registeredParts.isEmpty()) return null;
 
-        // 按类型使用区段索引。只有多体节目标需要在较大的范围内保留为候选。
-        List<LivingEntity> candidates = level.getEntitiesOfClass(LivingEntity.class, searchBox,
-                target -> target.isMultipartEntity() || target.getParts() != null
-                        || segmentBox.intersects(target.getBoundingBox()));
+        Best best = new Best(from, canHit);
         for (LivingEntity target : candidates) {
-            if (!canHit.test(target)) {
-                continue;
-            }
-
             Entity[] parts = target.getParts();
-            if (parts == null || parts.length == 0) {
-                // 普通单体生物：维持原判定（仅父实体 AABB）
-                best.offer(target, target, target.getBoundingBox(), to, hitboxInflate);
-                continue;
-            }
-
-            // 多体节：父实体 AABB 只是包络，仅可选中时才是有效命中箱
-            if (target.isPickable()) {
+            boolean hasParts = parts != null && parts.length > 0;
+            if (!hasParts || target.isPickable()) {
                 best.offer(target, target, target.getBoundingBox(), to, hitboxInflate);
             }
-            for (Entity part : parts) {
-                if (part == null || !part.isAlive() || !part.isPickable()) {
-                    continue;
+            // 父实体在弹道内时沿用自身的体节顺序，兼容动态体节。
+            if (hasParts) {
+                for (Entity part : parts) {
+                    if (part != null && segmentBox.intersects(part.getBoundingBox())
+                            && part.isAlive() && part.isPickable()) {
+                        best.offer(part, target, part.getBoundingBox(), to, hitboxInflate);
+                    }
                 }
-                best.offer(part, target, part.getBoundingBox(), to, hitboxInflate);
             }
         }
 
-        // 兜底扫全图已注册 PartEntity，覆盖体长超过 PART_SEARCH_MARGIN 的超长多体节生物（如 39 格蓝龙、娜迦等）
-        for (PartEntity<?> part : level.getPartEntities()) {
-            if (part == null || !part.isAlive() || !part.isPickable()) {
-                continue;
+        // 父实体可以远离弹道（如龙翼、娜迦尾部），命中时仍由体节结算倍率。
+        for (PartEntity<?> part : registeredParts) {
+            if (part == null || !segmentBox.intersects(part.getBoundingBox())
+                    || !part.isAlive() || !part.isPickable()) continue;
+            if (part.getParent() instanceof LivingEntity target) {
+                best.offer(part, target, part.getBoundingBox(), to, hitboxInflate);
             }
-            AABB partBox = part.getBoundingBox();
-            if (!segmentBox.intersects(partBox)) {
-                continue;
-            }
-            if (!(part.getParent() instanceof LivingEntity target) || !canHit.test(target)) {
-                continue;
-            }
-            best.offer(part, target, partBox, to, hitboxInflate);
         }
 
         return best.hit;
@@ -387,11 +371,13 @@ public final class MultipartHitScan {
     /** 最近命中累加器：同一线段上多个碰撞箱取离起点最近的一个 */
     private static final class Best {
         private final Vec3 from;
+        private final Predicate<Entity> canHit;
         private Hit hit;
         private double bestDistSqr = Double.MAX_VALUE;
 
-        private Best(Vec3 from) {
+        private Best(Vec3 from, Predicate<Entity> canHit) {
             this.from = from;
+            this.canHit = canHit;
         }
 
         private void offer(Entity hitbox, LivingEntity target, AABB box, Vec3 to, double inflate) {
@@ -400,7 +386,7 @@ public final class MultipartHitScan {
                 return;
             }
             double distSqr = from.distanceToSqr(position);
-            if (distSqr < bestDistSqr) {
+            if (distSqr < bestDistSqr && canHit.test(target)) {
                 bestDistSqr = distSqr;
                 hit = new Hit(hitbox, target, position);
             }

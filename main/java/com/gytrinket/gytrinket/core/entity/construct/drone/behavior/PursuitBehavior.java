@@ -4,13 +4,11 @@ import com.gytrinket.gytrinket.core.entity.construct.ConstructGroupCache;
 import com.gytrinket.gytrinket.core.entity.construct.ConstructManager;
 import com.gytrinket.gytrinket.core.entity.construct.drone.DroneArrayType;
 import com.gytrinket.gytrinket.core.entity.construct.drone.DroneArrayParams;
-import com.gytrinket.gytrinket.core.entity.construct.drone.DroneBullet;
 import com.gytrinket.gytrinket.core.entity.construct.drone.DroneConstructEntity;
 import com.gytrinket.gytrinket.core.entity.construct.drone.DroneConstructTypes;
 import com.gytrinket.gytrinket.core.entity.construct.HostileTargetManager;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
-import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
 
@@ -234,39 +232,8 @@ public class PursuitBehavior implements IDroneBehavior {
         }
 
         // 追击阵列子弹可穿透方块，无需视线检查
-        fireBullet(drone, owner, target);
-    }
-
-    /**
-     * 发射无人机子弹
-     * 子弹从无人机身高一半位置发射
-     */
-    private void fireBullet(Entity drone, LivingEntity owner, LivingEntity target) {
-        if (drone.level().isClientSide) {
-            return;
-        }
-
-        Vec3 dronePos = drone.position();
-        Vec3 targetPos = target.position().add(0, target.getEyeHeight() * 0.5, 0);
-
-        Vec3 direction = targetPos.subtract(dronePos).normalize();
-
-        float damage = DroneBullet.getBaseDamage();
-
-        if (drone instanceof DroneConstructEntity droneEntity) {
-            damage = (float) droneEntity.getAttributeValue(Attributes.ATTACK_DAMAGE);
-            // 阵列伤害倍率（独立乘区）：最终伤害 = 攻击力属性 × 追击阵列伤害倍率
-            damage *= (float) DroneArrayParams.getDamageMultiplier(
-                    owner.getServer(), owner.getUUID(), DroneArrayParams.SET_PURSUIT);
-            // 阵列攻速修正：基础间隔 × 追击阵列倍率（独立乘区）
-            droneEntity.applyArrayAttackCooldown(DroneArrayParams.SET_PURSUIT);
-
-            // 创建并发射子弹
-            DroneBullet bullet = new DroneBullet(drone.level(), droneEntity, damage);
-            bullet.setPos(dronePos.x, dronePos.y + 0.4, dronePos.z);
-            bullet.shoot(direction.x, direction.y, direction.z, 1.3f, 0.0f);
-            drone.level().addFreshEntity(bullet);
-            droneEntity.triggerAttackAnimation();
+        if (drone instanceof DroneConstructEntity shooter) {
+            shooter.fireArrayBullet(owner, target, DroneArrayParams.SET_PURSUIT);
         }
     }
 

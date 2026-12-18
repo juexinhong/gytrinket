@@ -1,0 +1,17 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "pattern": [
+    " A ",
+    "ABA",
+    " A "
+  ],
+  "key": {
+    "A": { "item": "minecraft:iron_block" },
+    "B": { "item": "gytrinket:giant_star_round" }
+  },
+  "result": {
+    "id": "gytrinket:overcharge_round",
+    "count": 1
+  }
+}

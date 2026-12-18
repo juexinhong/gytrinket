@@ -27,7 +27,9 @@ public class SwarmRenderer extends LivingEntityRenderer<SwarmConstructEntity, Sw
     @Override
     public void render(SwarmConstructEntity entity, float entityYaw, float partialTicks,
                        PoseStack poseStack, MultiBufferSource bufferSource, int packedLight) {
-        if (entity.isDeathAnimating() || entity.isSpawnAnimating()) {
+        float opacity = entity.getIdleOpacity(partialTicks);
+        if (opacity <= 0.0F && !entity.isDeathAnimating()) return;
+        if (entity.isDeathAnimating() || entity.isSpawnAnimating() || opacity < 1.0F) {
             poseStack.pushPose();
             float entityScale = entity.getScale();
             poseStack.scale(entityScale, entityScale, entityScale);
@@ -41,11 +43,14 @@ public class SwarmRenderer extends LivingEntityRenderer<SwarmConstructEntity, Sw
                 ConstructAnimRenderer.renderShatterDeath(
                         entity, this.model.getRootPart(), TEXTURE, null, false,
                         partialTicks, poseStack, bufferSource, packedLight);
-            } else {
+            } else if (entity.isSpawnAnimating()) {
                 ConstructAnimRenderer.renderMechanicalSpawn(
                         entity, this.model.getRootPart(), ConstructAnimationMath.SpawnStyle.SWARM,
                         TEXTURE, null, false,
                         partialTicks, poseStack, bufferSource, packedLight);
+            } else {
+                ConstructAnimRenderer.renderArticulatedSpawnPass(this.model.getRootPart(), TEXTURE, null, false,
+                        opacity, 1.0F, 0.0F, entity.hurtTime > 0, poseStack, bufferSource, packedLight);
             }
             poseStack.popPose();
             return;

@@ -2,6 +2,7 @@ package com.gytrinket.gytrinket.core.ignite;
 
 import com.gytrinket.gytrinket.config.Config;
 import com.gytrinket.gytrinket.core.damage.ModDamageTypes;
+import com.gytrinket.gytrinket.core.modifier.player.knockback.KnockbackManager;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
@@ -298,13 +299,12 @@ public class IgniteManager {
         // 施加时不带攻击者（避免非致死时触发仇恨）：
         // 预估致死时由 ExecuteDamageHandler 取消原伤害并改用归属玩家的
         // 斩杀伤害源（execute_damage）完成最后一击
-        com.gytrinket.gytrinket.core.modifier.player.knockback.KnockbackManager.markNoKnockback(target.getUUID());
-
         // 施加期间打标记，供 ExecuteDamageHandler 解析点燃归属发起者
         IGNITE_APPLYING.put(target.getUUID(), igniteData);
         try {
             target.invulnerableTime = 0;
-            target.hurt(ModDamageTypes.getOnFireDamageSource(target.level(), null), damage);
+            KnockbackManager.withoutKnockback(target.getUUID(),
+                    () -> target.hurt(ModDamageTypes.getOnFireDamageSource(target.level(), null), damage));
             target.invulnerableTime = 0;
         } finally {
             IGNITE_APPLYING.remove(target.getUUID());

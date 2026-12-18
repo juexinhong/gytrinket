@@ -15,6 +15,61 @@ public final class SwarmFlight {
 
     private SwarmFlight() {}
 
+    /**
+     * 待机时沿同步速度连续飞行。与蓝龙的速度引导类似，但蜂群正常每 3 刻才收到一次位置，
+     * 因此用同一批次的速度外推目标点，并把纠偏分摊到后续各刻，避免每次收包突然转头。
+     */
+    public static final class ClientMotion {
+        // 允许漏掉一轮同步，超过两轮再收敛。
+        private static final int MAX_PREDICTION = 6;
+        static final double SNAP_DISTANCE_SQR = 12.0D * 12.0D;
+        private Vec3 anchor;
+        private Vec3 velocity = Vec3.ZERO;
+        private Vec3 step = Vec3.ZERO;
+        private Vec3 direction = Vec3.ZERO;
+        private int age;
+
+        public void accept(Vec3 position, Vec3 motion) {
+            if (anchor == null) {
+                step = motion;
+                direction = motion;
+            }
+            anchor = position;
+            velocity = motion;
+            age = 0;
+        }
+
+        public Vec3 advance(Vec3 current) {
+            if (anchor == null) return current;
+            if (current.distanceToSqr(anchor) > SNAP_DISTANCE_SQR) {
+                step = velocity;
+                direction = velocity;
+                age = 1;
+                return anchor;
+            }
+            if (age > MAX_PREDICTION) {
+                // 长时间丢包时停止预测，回收位置误差，保持最后的朝向。
+                step = Vec3.ZERO;
+                direction = Vec3.ZERO;
+                return current.lerp(anchor, 0.25D);
+            }
+            Vec3 target = anchor.add(velocity.scale(age++));
+            Vec3 error = target.subtract(current.add(velocity));
+            step = step.lerp(velocity.add(error.scale(0.16D)), 0.40D);
+            direction = direction.lerp(step, 0.35D);
+            return current.add(step);
+        }
+
+        public Vec3 direction() {
+            return direction;
+        }
+
+        public void reset() {
+            anchor = null;
+            direction = Vec3.ZERO;
+        }
+    }
+
     public record Slot(double angle, double heightBand) {
         public Vec3 offset(long tick, double radius, double heightSpacing) {
             double phase = angle + Math.floorMod(tick, ORBIT_PERIOD_TICKS) * ORBIT_STEP;

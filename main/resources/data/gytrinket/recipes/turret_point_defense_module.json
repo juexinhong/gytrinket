@@ -2,16 +2,22 @@
   "type": "minecraft:crafting_shaped",
   "category": "misc",
   "pattern": [
-    " O ",
-    "OTO",
-    " O "
+    " % ",
+    "#@#",
+    " * "
   ],
   "key": {
-    "O": {
-      "item": "minecraft:obsidian"
+    "#": {
+      "item": "minecraft:string"
     },
-    "T": {
-      "item": "gytrinket:turret_module"
+    "%": {
+      "item": "gytrinket:construct_frame"
+    },
+    "@": {
+      "item": "gytrinket:turret_point_defense_part"
+    },
+    "*": {
+      "item": "minecraft:blue_wool"
     }
   },
   "result": {

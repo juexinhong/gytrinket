@@ -2,16 +2,22 @@
   "type": "minecraft:crafting_shaped",
   "category": "misc",
   "pattern": [
-    " I ",
-    "IGI",
-    " I "
+    " % ",
+    "#@#",
+    " * "
   ],
   "key": {
-    "I": {
-      "item": "minecraft:iron_ingot"
+    "#": {
+      "item": "minecraft:string"
     },
-    "G": {
-      "item": "gytrinket:giant_star_module"
+    "%": {
+      "item": "gytrinket:attack_frame"
+    },
+    "@": {
+      "item": "gytrinket:overcharge_round"
+    },
+    "*": {
+      "item": "minecraft:blue_wool"
     }
   },
   "result": {

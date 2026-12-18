@@ -537,6 +537,20 @@ public final class ConstructAnimRenderer {
                                                  PoseStack poseStack,
                                                  MultiBufferSource bufferSource,
                                                  int packedLight) {
+        renderSelectivePartRecoil(entity, rootPart, baseTexture, glowTexture, glowUsesAdditiveEyes,
+                lateralThreshold, recoilBackBlocks, 1.0F, poseStack, bufferSource, packedLight);
+    }
+
+    public static void renderSelectivePartRecoil(AbstractConstructEntity entity,
+                                                 ModelPart rootPart,
+                                                 ResourceLocation baseTexture,
+                                                 @Nullable ResourceLocation glowTexture,
+                                                 boolean glowUsesAdditiveEyes,
+                                                 float lateralThreshold,
+                                                 float recoilBackBlocks, float opacity,
+                                                 PoseStack poseStack,
+                                                 MultiBufferSource bufferSource,
+                                                 int packedLight) {
         FractureBlueprint bp = getOrBuildBlueprint(rootPart);
         List<CapturedCube> captured = captureCubes(rootPart, bp);
         if (captured.isEmpty()) {
@@ -579,9 +593,11 @@ public final class ConstructAnimRenderer {
         PoseStack scratch = new PoseStack();
 
         // 批次 1：主体漫反射
-        VertexConsumer baseConsumer = bufferSource.getBuffer(RenderType.entityCutoutNoCull(baseTexture));
+        VertexConsumer baseConsumer = bufferSource.getBuffer(opacity < 1.0F
+                ? RenderType.entityTranslucent(baseTexture) : RenderType.entityCutoutNoCull(baseTexture));
         emitSelectiveRecoilCubes(captured, cubeCenterX, centerX, lateralThreshold,
-                staticPose, staticNormal, recoilPose, recoilNormal, scratch, baseConsumer, packedLight, overlay);
+                staticPose, staticNormal, recoilPose, recoilNormal, scratch, baseConsumer, packedLight, overlay,
+                packGlowColor(opacity, false));
 
         // 批次 2：自发光层（与外侧武器部件同步后坐）
         if (glowTexture != null) {
@@ -591,7 +607,7 @@ public final class ConstructAnimRenderer {
             VertexConsumer glowConsumer = bufferSource.getBuffer(glowType);
             emitSelectiveRecoilCubes(captured, cubeCenterX, centerX, lateralThreshold,
                     staticPose, staticNormal, recoilPose, recoilNormal, scratch, glowConsumer, packedLight,
-                    OverlayTexture.NO_OVERLAY);
+                    OverlayTexture.NO_OVERLAY, packGlowColor(opacity, glowUsesAdditiveEyes));
         }
     }
 
@@ -606,7 +622,7 @@ public final class ConstructAnimRenderer {
                                                  PoseStack scratch,
                                                  VertexConsumer consumer,
                                                  int packedLight,
-                                                 int overlay) {
+                                                 int overlay, int color) {
         for (int i = 0; i < captured.size(); i++) {
             CapturedCube cc = captured.get(i);
             boolean moves = Math.abs(cubeCenterX[i] - centerX) > lateralThreshold;
@@ -615,7 +631,7 @@ public final class ConstructAnimRenderer {
             scratch.last().pose().multiply(cc.pose());
             scratch.last().normal().load(moves ? recoilNormal : staticNormal);
             scratch.last().normal().mul(cc.normal());
-            compileCube(cc.cube(), scratch, consumer, packedLight, overlay, 0xFFFFFFFF);
+            compileCube(cc.cube(), scratch, consumer, packedLight, overlay, color);
             scratch.popPose();
         }
     }

@@ -22,6 +22,8 @@ import java.util.concurrent.ConcurrentHashMap;
  * <p>
  * 合并仅推迟 {@code hurt} 的时机，伤害施加时保留原有机制
  * （移除无敌时间、易伤施加、斩杀归属等由调用方提供的 {@link HitApplier} 保证）。
+ * 无击退攻击应在回调内用 {@link com.gytrinket.gytrinket.core.modifier.player.knockback.KnockbackManager#withoutKnockback}
+ * 包裹实际 hurt 调用。入队时设置的目标标记不会随批次保存。
  */
 @Mod.EventBusSubscriber(modid = gytrinket.MODID)
 public class SecondaryDamageMerger {

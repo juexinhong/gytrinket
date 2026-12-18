@@ -57,6 +57,11 @@ public class AttackSpeedPenaltyManager {
 
     private AttackSpeedPenaltyManager() {}
 
+    public static boolean isMovementSpeedModifier(UUID id) {
+        return ASSAULT_PENALTY_UUID.equals(id) || CHARGED_PENALTY_UUID.equals(id)
+                || CHARGED_SHIELD_PENALTY_UUID.equals(id) || GRUDGE_PENALTY_UUID.equals(id);
+    }
+
     private static class PenaltyState {
         boolean assault;
         boolean charged;

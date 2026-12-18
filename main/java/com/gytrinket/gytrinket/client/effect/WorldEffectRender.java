@@ -50,8 +50,8 @@ public final class WorldEffectRender {
         boolean energy = EnergyWaveVisualManager.hasWaves(time);
         boolean reflect = ReflectShieldVisualManager.hasWaves(time);
         GlaucusVfxVolumetricRenderer.registerProjectileTrails(mc);
-        boolean trails = DroneBulletTrailManager.advance(event.getPartialTick());
         long now = System.nanoTime();
+        boolean trails = DroneBulletTrailManager.advance(event.getPartialTick(), event.getFrustum(), now);
         boolean beam = DroneBeamVisualManager.hasBeams(time);
         boolean explosion = SimulatedExplosionFXRenderer.hasEffects(now);
         boolean glaucus = GlaucusVfxVolumetricRenderer.hasEffects(mc);

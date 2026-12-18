@@ -2,15 +2,22 @@
   "type": "minecraft:crafting_shaped",
   "category": "misc",
   "pattern": [
-    "T",
-    "P"
+    " % ",
+    "#@#",
+    " * "
   ],
   "key": {
-    "T": {
-      "item": "minecraft:target"
+    "#": {
+      "item": "minecraft:string"
     },
-    "P": {
-      "item": "gytrinket:turret_module"
+    "%": {
+      "item": "gytrinket:construct_frame"
+    },
+    "@": {
+      "item": "gytrinket:turret_counter_artillery_part"
+    },
+    "*": {
+      "item": "minecraft:blue_wool"
     }
   },
   "result": {

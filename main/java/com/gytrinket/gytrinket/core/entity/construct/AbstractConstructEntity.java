@@ -69,6 +69,10 @@ public abstract class AbstractConstructEntity extends PathfinderMob implements I
     private static final EntityDataAccessor<Boolean> DATA_PLAY_SPAWN_ANIM =
             SynchedEntityData.defineId(AbstractConstructEntity.class, EntityDataSerializers.BOOLEAN);
 
+    private static final EntityDataAccessor<CompoundTag> DATA_IDLE_FADE =
+            SynchedEntityData.defineId(AbstractConstructEntity.class, EntityDataSerializers.COMPOUND_TAG);
+    private final IdleFade idleFade = new IdleFade();
+
     private static final int SPAWN_ANIM_SYNC_WINDOW_TICKS =
             (int) ConstructAnimationMath.SPAWN_ANIM_DURATION_TICKS + 12;
 
@@ -138,6 +142,22 @@ public abstract class AbstractConstructEntity extends PathfinderMob implements I
         this.entityData.define(DATA_OWNER_UUID, Optional.empty());
         this.entityData.define(DATA_SIZE_MULTIPLIER, 1.0F);
         this.entityData.define(DATA_PLAY_SPAWN_ANIM, true);
+        this.entityData.define(DATA_IDLE_FADE, new CompoundTag());
+    }
+
+    protected void tickIdleFade(boolean idle) {
+        if (!getLevel().isClientSide) {
+            long transition = idleFade.tick(idle, getLevel().getGameTime());
+            if (entityData.get(DATA_IDLE_FADE).getLong("end") != transition) {
+                CompoundTag tag = new CompoundTag();
+                tag.putLong("end", transition);
+                entityData.set(DATA_IDLE_FADE, tag);
+            }
+        }
+    }
+
+    public float getIdleOpacity(float partialTick) {
+        return IdleFade.opacity(entityData.get(DATA_IDLE_FADE).getLong("end"), getLevel().getGameTime(), partialTick);
     }
 
     // ===== 归属者管理 =====
@@ -293,6 +313,12 @@ public abstract class AbstractConstructEntity extends PathfinderMob implements I
                     (this.random.nextDouble() - 0.5D) * 0.04D
             );
         }
+    }
+
+    // 仅隐藏原版火焰贴图，保留燃烧状态和伤害。
+    @Override
+    public boolean displayFireAnimation() {
+        return false;
     }
 
     // ===== 碰撞规则 =====

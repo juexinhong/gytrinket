@@ -2,23 +2,29 @@
   "type": "minecraft:crafting_shaped",
   "category": "misc",
   "pattern": [
-    "~I~",
-    "IGI",
-    "~I~"
+    "~%~",
+    "#@#",
+    "~*~"
   ],
   "key": {
-    "I": {
-      "item": "minecraft:iron_block"
+    "#": {
+      "item": "minecraft:white_wool"
     },
-    "G": {
-      "item": "minecraft:tnt"
+    "%": {
+      "item": "gytrinket:attack_frame"
+    },
+    "@": {
+      "item": "gytrinket:giant_star_round"
+    },
+    "*": {
+      "item": "minecraft:blue_wool"
     },
     "~": {
       "item": "minecraft:string"
     }
   },
   "result": {
-    "item": "gytrinket:giant_star_module",
-    "count": 1
+    "count": 1,
+    "item": "gytrinket:giant_star_module"
   }
 }

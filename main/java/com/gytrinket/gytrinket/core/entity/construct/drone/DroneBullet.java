@@ -1,9 +1,7 @@
 package com.gytrinket.gytrinket.core.entity.construct.drone;
 
 import com.gytrinket.gytrinket.bootstrap.GyBuses;
-
 import com.gytrinket.gytrinket.config.Config;
-import com.gytrinket.gytrinket.core.defs.MechanicValueDefs;
 import com.gytrinket.gytrinket.core.damage.SecondaryDamageMerger;
 import com.gytrinket.gytrinket.core.entity.construct.AbstractConstructEntity;
 import com.gytrinket.gytrinket.core.entity.construct.HostileTargetManager;
@@ -12,9 +10,6 @@ import com.gytrinket.gytrinket.core.modifier.player.knockback.KnockbackManager;
 import com.gytrinket.gytrinket.core.projectile.MultipartHitScan;
 import com.gytrinket.gytrinket.core.vulnerability.VulnerabilityApplyEvent;
 import net.minecraft.nbt.CompoundTag;
-import net.minecraft.network.syncher.EntityDataAccessor;
-import net.minecraft.network.syncher.EntityDataSerializers;
-import net.minecraft.network.syncher.SynchedEntityData;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
@@ -26,24 +21,24 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.EntityHitResult;
 import net.minecraft.world.phys.Vec3;
-import net.minecraftforge.common.MinecraftForge;
 import org.jetbrains.annotations.Nullable;
 
 /**
  * 无人机子弹
  * <p>
  * 无人机发射的弹射物实体，对碰撞到的实体造成固定伤害。
- * 使用GeckoLib进行3D模型渲染。
  * 无物理模式：子弹穿过方块，每刻自行检测实体碰撞。
  */
 public class DroneBullet extends ThrowableItemProjectile {
-    /** 子弹基础伤害（实际值由Config决定） */
+    /** 子弹基础伤害（实际值由物品级 base_damage 决定） */
     public static float getBaseDamage() {
-        return (float) MechanicValueDefs.defaultValueOf("drone_module_items", "base_damage", 0.3);
+        return (float) com.gytrinket.gytrinket.core.defs.MechanicValueDefs.defaultValueOf(
+                "drone_module_items", "base_damage", 0.3);
     }
 
-    private static final EntityDataAccessor<Boolean> FROM_DRONE = SynchedEntityData.defineId(DroneBullet.class, EntityDataSerializers.BOOLEAN);
-    private static final EntityDataAccessor<Float> DAMAGE = SynchedEntityData.defineId(DroneBullet.class, EntityDataSerializers.FLOAT);
+    // 伤害和来源只参与服务端结算与存档，无需随每发子弹同步到客户端。
+    private float damage;
+    private boolean fromDrone;
 
     /** 可选的发射者枢轴起点：首刻射线从该点起扫，覆盖「枢轴→炮口→下一刻」全链路，杜绝贴脸盲区 */
     @Nullable
@@ -51,22 +46,19 @@ public class DroneBullet extends ThrowableItemProjectile {
 
     public DroneBullet(EntityType<? extends DroneBullet> type, Level level) {
         super(type, level);
+        this.damage = getBaseDamage();
         this.noPhysics = true;
         this.setNoGravity(true);
     }
 
     public DroneBullet(Level level, LivingEntity owner) {
-        super(ModEntities.DRONE_BULLET.get(), owner, level);
-        this.entityData.set(FROM_DRONE, true);
-        this.entityData.set(DAMAGE, getBaseDamage());
-        this.noPhysics = true;
-        this.setNoGravity(true);
+        this(level, owner, getBaseDamage());
     }
 
     public DroneBullet(Level level, LivingEntity owner, float damage) {
         super(ModEntities.DRONE_BULLET.get(), owner, level);
-        this.entityData.set(FROM_DRONE, true);
-        this.entityData.set(DAMAGE, damage);
+        this.fromDrone = true;
+        this.damage = damage;
         this.noPhysics = true;
         this.setNoGravity(true);
     }
@@ -77,11 +69,11 @@ public class DroneBullet extends ThrowableItemProjectile {
     }
 
     public void setDamage(float damage) {
-        this.entityData.set(DAMAGE, damage);
+        this.damage = damage;
     }
 
     public float getDamage() {
-        return this.entityData.get(DAMAGE);
+        return this.damage;
     }
 
     /**
@@ -99,9 +91,13 @@ public class DroneBullet extends ThrowableItemProjectile {
      * @return 若已在生成瞬间命中并结算伤害（同时销毁子弹）则返回 {@code true}
      */
     public boolean tryImmediateSpawnHit(Vec3 from, Vec3 to) {
-        if (this.level.isClientSide || this.isRemoved()) {
+        if (this.getLevel().isClientSide || this.isRemoved()) {
             return false;
         }
+        return tryHitOnPath(from, to);
+    }
+
+    private boolean tryHitOnPath(Vec3 from, Vec3 to) {
         if (TurretCounterArtilleryManager.tryInterceptOnBulletPath(this, from, to)) {
             return true;
         }
@@ -113,17 +109,6 @@ public class DroneBullet extends ThrowableItemProjectile {
             return true;
         }
         return false;
-    }
-
-    @Override
-    protected void defineSynchedData() {
-        super.defineSynchedData();
-        this.entityData.define(FROM_DRONE, false);
-        this.entityData.define(DAMAGE, getBaseDamage());
-    }
-
-    private DamageSource createDamageSource() {
-        return ModDamageSources.droneBullet(this.getLevel(), this, this.getOwner() instanceof LivingEntity living ? living : null);
     }
 
     @Override
@@ -146,28 +131,10 @@ public class DroneBullet extends ThrowableItemProjectile {
     public void tick() {
         // 服务端：自定义实体碰撞检测（在移动前）
         if (!this.getLevel().isClientSide) {
-            Vec3 velocity = this.getDeltaMovement();
-            Vec3 currentPos = this.position();
-            Vec3 scanStart = currentPos;
-            if (this.spawnOriginPos != null) {
-                scanStart = this.spawnOriginPos;
-                this.spawnOriginPos = null;
-            }
-            Vec3 nextPos = currentPos.add(velocity);
-
-            // 炮火反制：炮台子弹沿飞行路径与敌方弹射物对撞拦截
-            if (TurretCounterArtilleryManager.tryInterceptOnBulletPath(this, scanStart, nextPos)) {
-                return;
-            }
-
-            MultipartHitScan.Hit hit = findTargetInPath(scanStart, nextPos);
-            if (hit != null) {
-                // 将子弹移动到上一刻（本刻预测）计算得出的相交位置，再结算伤害
-                this.setPos(hit.position().x, hit.position().y, hit.position().z);
-                dealDamageToTarget(hit);
-                this.discard();
-                return;
-            }
+            Vec3 currentPos = position();
+            Vec3 scanStart = spawnOriginPos != null ? spawnOriginPos : currentPos;
+            spawnOriginPos = null;
+            if (tryHitOnPath(scanStart, currentPos.add(getDeltaMovement()))) return;
         }
 
         // 正常tick（noPhysics=true使子弹穿过方块）
@@ -191,32 +158,18 @@ public class DroneBullet extends ThrowableItemProjectile {
      */
     @Nullable
     private MultipartHitScan.Hit findTargetInPath(Vec3 currentPos, Vec3 nextPos) {
-        Entity owner = this.getOwner();
-        Player ownerPlayer = getOwnerPlayer();
-
-        return MultipartHitScan.findFirstOnPath(this.getLevel(), currentPos, nextPos,
-                MultipartHitScan.DEFAULT_HITBOX_INFLATE,
-                target -> {
-                    if (target == owner) return false;
-                    if (ownerPlayer != null && target == ownerPlayer) return false;
-                    return ownerPlayer == null
-                            || HostileTargetManager.shouldAttackPlayer(target, ownerPlayer);
-                });
+        return MultipartHitScan.findFirstOnPath(getLevel(), currentPos, nextPos,
+                MultipartHitScan.DEFAULT_HITBOX_INFLATE, this::canDamageTarget);
     }
 
-    /**
-     * 获取子弹归属玩家
-     */
-    @Nullable
-    private Player getOwnerPlayer() {
-        Entity owner = this.getOwner();
-        if (owner instanceof AbstractConstructEntity constructOwner) {
-            Entity ownerEntity = constructOwner.getOwner();
-            if (ownerEntity instanceof Player player) {
-                return player;
-            }
+    // 仅当弹道实际相交时才查询构造体归属玩家和敌对关系。
+    private boolean canDamageTarget(Entity target) {
+        Entity owner = getOwner();
+        if (target == owner) return false;
+        if (owner instanceof AbstractConstructEntity construct && construct.getOwner() instanceof Player player) {
+            return target != player && HostileTargetManager.shouldAttackPlayer(target, player);
         }
-        return null;
+        return true;
     }
 
     /**
@@ -227,7 +180,8 @@ public class DroneBullet extends ThrowableItemProjectile {
      * （伤害合并、击退标记、易伤）。
      * <p>
      * 伤害经次级伤害合并系统延迟施加（同类型伤害在时间窗口内累积合并，降低受击频率）。
-     * 体节命中时合并键带上体节 ID，保证合并批次与施加时命中的碰撞箱一致。
+     * 体节命中时合并键带上体节 ID，保证合并批次与施加时命中的碰撞箱一致
+     * （同一头 boss 的不同体节不互相合并倍率）。
      */
     private void dealDamageToTarget(MultipartHitScan.Hit hit) {
         Entity owner = this.getOwner();
@@ -235,7 +189,6 @@ public class DroneBullet extends ThrowableItemProjectile {
         Entity hitbox = hit.hitbox();
 
         float damage = getDamage();
-        KnockbackManager.markNoKnockback(target.getUUID());
         String mergeType = hitbox == target
                 ? "drone_bullet"
                 : "drone_bullet:part:" + hitbox.getId();
@@ -246,10 +199,12 @@ public class DroneBullet extends ThrowableItemProjectile {
             // 预估致死时由 ExecuteDamageHandler 取消原伤害并改用归属玩家的
             // 斩杀伤害源（execute_damage）完成最后一击
             LivingEntity droneCause = owner instanceof LivingEntity living ? living : null;
-            hitbox.hurt(ModDamageSources.droneBullet(t.getLevel(), this, droneCause), mergedDamage);
+            DamageSource source = ModDamageSources.droneBullet(t.getLevel(), this, droneCause);
+            KnockbackManager.withoutKnockback(t.getUUID(), () -> hitbox.hurt(source, mergedDamage));
             // 攻击后：清除无敌时间（清掉本次 hurt 写入的原版无敌帧，
             // 避免阻挡紧随其后的下一发子弹或玩家攻击）
             t.invulnerableTime = 0;
+
             if (owner instanceof DroneConstructEntity droneShooter && droneShooter.isCommanderDrone()) {
                 GyBuses.INTERNAL.post(
                     new VulnerabilityApplyEvent(
@@ -268,15 +223,15 @@ public class DroneBullet extends ThrowableItemProjectile {
     @Override
     public void addAdditionalSaveData(CompoundTag tag) {
         super.addAdditionalSaveData(tag);
-        tag.putBoolean("fromDrone", this.entityData.get(FROM_DRONE));
-        tag.putFloat("damage", this.entityData.get(DAMAGE));
+        tag.putBoolean("fromDrone", this.fromDrone);
+        tag.putFloat("damage", this.damage);
     }
 
     @Override
     public void readAdditionalSaveData(CompoundTag tag) {
         super.readAdditionalSaveData(tag);
-        this.entityData.set(FROM_DRONE, tag.getBoolean("fromDrone"));
-        this.entityData.set(DAMAGE, tag.getFloat("damage"));
+        this.fromDrone = tag.getBoolean("fromDrone");
+        this.damage = tag.contains("damage") ? tag.getFloat("damage") : getBaseDamage();
         this.noPhysics = true;
         this.setNoGravity(true);
     }

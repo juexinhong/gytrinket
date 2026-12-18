@@ -24,7 +24,7 @@ import java.util.concurrent.ConcurrentHashMap;
  * 1. 监听属性计算完毕事件，缓存玩家击退属性
  * 2. 监听玩家攻击事件，在目标上标记击退比例
  * 3. 监听LivingKnockBackEvent，处理以下逻辑：
- *    - 检查目标是否被灼烧/点燃伤害标记，如果是则取消击退
+ *    - 检查当前伤害的无击退窗口和一次性标记
  *    - 检查目标是否有击退比例标记，按比例调整击退力度（小于1减弱，大于1增强）
  * 4. 提供击退标记机制，用于取消特定伤害来源的击退效果
  */
@@ -33,11 +33,30 @@ public class KnockbackManager {
 
     private static final Map<UUID, Double> PLAYER_KNOCKBACK_MAP = new ConcurrentHashMap<>();
     private static final Map<UUID, Boolean> NO_KNOCKBACK_TARGETS = new ConcurrentHashMap<>();
+    private static final ThreadLocal<UUID> NO_KNOCKBACK_DURING_HURT = new ThreadLocal<>();
     private static final Map<UUID, Double> KNOCKBACK_REDUCTION_TARGETS = new ConcurrentHashMap<>();
 
     /**
+     * 仅在同步施加伤害期间取消该目标的击退，覆盖体节转发和斩杀重入。
+     * 合并伤害必须在结算回调中调用，避免等待期间影响其他攻击。
+     */
+    public static void withoutKnockback(UUID targetUUID, Runnable hurt) {
+        UUID previous = NO_KNOCKBACK_DURING_HURT.get();
+        NO_KNOCKBACK_DURING_HURT.set(targetUUID);
+        try {
+            hurt.run();
+        } finally {
+            if (previous == null) {
+                NO_KNOCKBACK_DURING_HURT.remove();
+            } else {
+                NO_KNOCKBACK_DURING_HURT.set(previous);
+            }
+        }
+    }
+
+    /**
      * 标记目标实体，使其在下次被击退时取消击退效果
-     * 用于灼烧、点燃等不希望产生击退的伤害来源
+     * 仅用于无法直接包裹 hurt 的事件钩子（如复制弹射物）
      *
      * @param targetUUID 目标实体的UUID
      */
@@ -52,11 +71,11 @@ public class KnockbackManager {
      * @return 是否被标记
      */
     public static boolean hasNoKnockbackMark(UUID targetUUID) {
-        return NO_KNOCKBACK_TARGETS.containsKey(targetUUID);
+        return targetUUID.equals(NO_KNOCKBACK_DURING_HURT.get()) || NO_KNOCKBACK_TARGETS.containsKey(targetUUID);
     }
 
     /**
-     * 移除目标的"无击退"标记
+     * 移除目标的一次性无击退标记
      *
      * @param targetUUID 目标实体的UUID
      */
@@ -127,7 +146,7 @@ public class KnockbackManager {
 
     /**
      * 监听实体击退事件
-     * 1. 如果目标被标记为无击退（灼烧/点燃），取消击退
+     * 1. 如果目标被标记为无击退，取消击退
      * 2. 如果目标有击退减少标记，按比例减少击退力度
      *
      * @param event 击退事件
@@ -137,9 +156,8 @@ public class KnockbackManager {
         LivingEntity target = event.getEntity();
         UUID targetUUID = target.getUUID();
 
-        if (hasNoKnockbackMark(targetUUID)) {
+        if (shouldCancelKnockback(targetUUID)) {
             event.setCanceled(true);
-            removeNoKnockbackMark(targetUUID);
             return;
         }
 
@@ -148,6 +166,11 @@ public class KnockbackManager {
             event.setStrength(event.getStrength() * (float) ratio);
             removeKnockbackReduction(targetUUID);
         }
+    }
+
+    static boolean shouldCancelKnockback(UUID targetUUID) {
+        // 同一次 hurt 可能触发多次击退，且不应消耗其他攻击的一次性标记。
+        return targetUUID.equals(NO_KNOCKBACK_DURING_HURT.get()) || NO_KNOCKBACK_TARGETS.remove(targetUUID) != null;
     }
 
     /**

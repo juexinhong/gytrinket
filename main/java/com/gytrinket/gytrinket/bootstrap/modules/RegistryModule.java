@@ -5,6 +5,7 @@ import com.gytrinket.gytrinket.blocks.ModBlockEntities;
 import com.gytrinket.gytrinket.blocks.ModBlocks;
 import com.gytrinket.gytrinket.bootstrap.GyModule;
 import com.gytrinket.gytrinket.bootstrap.ModuleContext;
+import com.gytrinket.gytrinket.core.entity.construct.OwnedMobScale;
 import com.gytrinket.gytrinket.core.entity.construct.drone.DroneConstructEntity;
 import com.gytrinket.gytrinket.core.entity.construct.drone.ModEntities;
 import com.gytrinket.gytrinket.core.entity.construct.swarm.SwarmConstructEntity;
@@ -44,6 +45,7 @@ public final class RegistryModule implements GyModule {
         ModChunkGenerators.CHUNK_GENERATORS.register(context.modBus());
         ModWorldgen.register(context.modBus());
         ModEntities.register(context.modBus());
+        OwnedMobScale.register(context.modBus());
         MeteorEntities.register(context.modBus());
         context.modBus().addListener(RegistryModule::registerEntityAttributes);
     }

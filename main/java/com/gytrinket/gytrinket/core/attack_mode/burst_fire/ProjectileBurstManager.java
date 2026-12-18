@@ -236,7 +236,7 @@ public class ProjectileBurstManager {
      * <p>
      * 原弹射物命中会赋予目标原版无敌帧（invulnerableTime = 20），
      * 复制弹射物紧随其后命中时伤害会被无敌帧吞掉，因此在伤害结算前重置目标无敌时间；
-     * 同时标记目标取消本次击退（与无人机子弹同一标记机制，在随后的击退事件中一次性消费）：
+     * 此处只能监听攻击事件，使用一次性标记取消随后的击退。
      * 点射是高密度连发，逐发击退会持续打断目标位移、放大实际控制效果
      * <p>
      * 使用 LivingAttackEvent（而非 LivingDamageEvent.Pre）：

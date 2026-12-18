@@ -1,6 +1,8 @@
 package com.gytrinket.gytrinket.client;
 
-import com.gytrinket.gytrinket.core.modifier.ModifierHelper;
+import com.gytrinket.gytrinket.core.attack_mode.AttackSpeedPenaltyManager;
+import com.gytrinket.gytrinket.core.modifier.player.movement.MovementSpeedManager;
+import com.gytrinket.gytrinket.core.shield.type.AmplificationShieldType;
 import com.gytrinket.gytrinket.gytrinket;
 import net.minecraft.client.Minecraft;
 import net.minecraft.util.Mth;
@@ -10,76 +12,67 @@ import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.player.Player;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.client.event.ComputeFovModifierEvent;
+import net.minecraftforge.eventbus.api.EventPriority;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 
-/**
- * 处理模组移动速度修改对FOV的影响
- * 当模组施加减速效果时，取消原版的镜头放大（FOV缩小）效果
- * 同时抵消增幅护盾移动速度加成带来的FOV缩放（护盾效果动态变化时镜头不抖动）
- *
- * 原版FOV计算公式（AbstractClientPlayer.getFieldOfViewModifier）：
- *   f = 1.0
- *   if flying: f *= 1.1
- *   f *= (getAttributeValue(MOVEMENT_SPEED) / walkingSpeed + 1.0) / 2.0
- *   if using bow: f *= ...
- */
+import java.util.UUID;
+
+/** 只消除本模组移速乘区的视野变化，保留疾跑、飞行和拉弓等效果。 */
 @Mod.EventBusSubscriber(modid = gytrinket.MODID, value = Dist.CLIENT)
 public class FovHandler {
 
-    @SubscribeEvent
+    /** 由客户端 AttributeInstance 实现，缓存随属性实例一起释放。 */
+    public interface SpeedCache {
+        double gytrinket$fovMultiplier();
+    }
+
+    // 在常规监听器之前修正原版值，让整合包的固定视野、瞄准等逻辑继续接管结果。
+    @SubscribeEvent(priority = EventPriority.HIGHEST)
     public static void onComputeFovModifier(ComputeFovModifierEvent event) {
         Player player = event.getPlayer();
-        AttributeInstance speedAttribute = player.getAttribute(Attributes.MOVEMENT_SPEED);
-        if (speedAttribute == null) {
+        AttributeInstance speed = player.getAttribute(Attributes.MOVEMENT_SPEED);
+        if (speed == null) {
             return;
         }
+        double multiplier = ((SpeedCache) speed).gytrinket$fovMultiplier();
+        if (multiplier == 1.0) {
+            return;
+        }
+        float current = event.getNewFovModifier();
+        float corrected = correctFov(multiplier, speed.getValue(), player.getAbilities().getWalkingSpeed(),
+                event.getFovModifier(), current, Minecraft.getInstance().options.fovEffectScale().get());
+        if (corrected != current) {
+            event.setNewFovModifier(corrected);
+        }
+    }
 
-        // 计算所有模组减速修改器的总乘积
-        double totalDecayMultiplier = 1.0;
-        boolean hasDecay = false;
-
-        // 模组移动速度加成总乘积（属性聚合 gytrinket:movement_speed / 增幅护盾等）：抵消其FOV缩放
-        double amplificationMultiplier = 1.0;
-        boolean hasAmplification = false;
-
-        for (AttributeModifier modifier : speedAttribute.getModifiers()) {
-            // 1.20.1：AttributeModifier 归属标识在名称中（"gytrinket:xxx"），getId() 为 UUID 无法匹配前缀
-            if (modifier.getName().startsWith(ModifierHelper.MOD_PREFIX)) {
-                // MULTIPLY_TOTAL 的 amount = multiplier - 1
-                double multiplier = modifier.getAmount() + 1.0;
-                if (multiplier < 1.0 && multiplier > 0.0) {
-                    totalDecayMultiplier *= multiplier;
-                    hasDecay = true;
-                } else if (multiplier > 1.0) {
-                    // 模组移速加成统一抵消 FOV 缩放（含动态变化如征途战利品、增幅护盾，避免镜头抖动）
-                    amplificationMultiplier *= multiplier;
-                    hasAmplification = true;
-                }
+    public static double calculateMultiplier(Iterable<AttributeModifier> modifiers) {
+        // ClientboundUpdateAttributesPacket 编解码只保留 UUID、数值和操作类型，名称会丢失。
+        double multiplier = 1.0;
+        for (AttributeModifier modifier : modifiers) {
+            UUID id = modifier.getId();
+            if (MovementSpeedManager.MODIFIER_UUID.equals(id)
+                    || AttackSpeedPenaltyManager.isMovementSpeedModifier(id)
+                    || AmplificationShieldType.isMovementSpeedModifier(id)) {
+                multiplier *= 1.0 + modifier.getAmount();
             }
         }
+        return multiplier > 0.0 && Double.isFinite(multiplier) ? multiplier : 1.0;
+    }
 
-        if (!hasDecay && !hasAmplification) {
-            return;
+    static float correctFov(double multiplier, double value, float walkingSpeed,
+                            float raw, float current, double scale) {
+        // 按 Forge 1.19.2 事件构造器的精度比较，避免覆盖已经修改过视野的同优先级监听器。
+        if (multiplier == 1.0 || current != (float) Mth.lerp(scale, 1.0, raw) || scale == 0.0
+                || walkingSpeed <= 0.0F || !Float.isFinite(walkingSpeed)) {
+            return current;
         }
 
-        float fovModifier = event.getFovModifier();
-
-        double currentSpeed = player.getAttributeValue(Attributes.MOVEMENT_SPEED);
-        // 去除所有模组减速及增幅护盾加速后的速度
-        double speedWithoutCompensation = currentSpeed / (totalDecayMultiplier * amplificationMultiplier);
-        float walkingSpeed = player.getAbilities().getWalkingSpeed();
-
-        // 按原版公式重新计算速度部分的FOV贡献
-        float correctedSpeedFov = (float)((speedWithoutCompensation / walkingSpeed + 1.0) / 2.0);
-        float currentSpeedFov = (float)((currentSpeed / walkingSpeed + 1.0) / 2.0);
-
-        // 将整个 fovModifier 乘以修正比来抵消减速/增幅护盾加速影响
-        if (currentSpeedFov > 0.0F && !Float.isNaN(currentSpeedFov) && !Float.isInfinite(currentSpeedFov)) {
-            float correctedFovModifier = fovModifier * (correctedSpeedFov / currentSpeedFov);
-            float fovEffectScale = Minecraft.getInstance().options.fovEffectScale().get().floatValue();
-            float correctedNewFovModifier = Mth.lerp(fovEffectScale, 1.0F, correctedFovModifier);
-            event.setNewFovModifier(correctedNewFovModifier);
-        }
+        // 原版速度因子为 (speed / walkingSpeed + 1) / 2，比值中 1/2 抵消。
+        float withMod = (float) value / walkingSpeed + 1.0F;
+        float withoutMod = (float) (value / multiplier) / walkingSpeed + 1.0F;
+        float corrected = (float) Mth.lerp(scale, 1.0, raw / withMod * withoutMod);
+        return Float.isFinite(corrected) ? corrected : current;
     }
 }

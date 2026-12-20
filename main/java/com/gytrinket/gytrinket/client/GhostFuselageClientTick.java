@@ -90,7 +90,7 @@ public class GhostFuselageClientTick {
         double threshold = DefsManager.clientResolveMechanicValue(player, "ghost_fuselage_items",
                 "move_speed_threshold",
                 com.gytrinket.gytrinket.core.defs.MechanicValueDefs.defaultValueOf(
-                        "ghost_fuselage_items", "move_speed_threshold", 0.25));
+                        "ghost_fuselage_items", "move_speed_threshold", 0.275));
         if (movingFast) {
             // 高速移动中：平滑速度降至阈值以下才退出
             if (smoothedSpeed < threshold) {

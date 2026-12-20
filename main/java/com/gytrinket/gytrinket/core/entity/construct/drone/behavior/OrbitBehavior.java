@@ -1,28 +1,19 @@
 package com.gytrinket.gytrinket.core.entity.construct.drone.behavior;
 
-import com.gytrinket.gytrinket.config.Config;
-import com.gytrinket.gytrinket.core.defs.MechanicValueDefs;
 import com.gytrinket.gytrinket.core.entity.construct.ConstructGroupCache;
 import com.gytrinket.gytrinket.core.entity.construct.ConstructManager;
-import com.gytrinket.gytrinket.core.entity.construct.IConstructEntity;
 import com.gytrinket.gytrinket.core.entity.construct.drone.DroneArrayType;
 import com.gytrinket.gytrinket.core.entity.construct.drone.DroneArrayParams;
-import com.gytrinket.gytrinket.core.entity.construct.drone.DroneConstructTypes;
 import com.gytrinket.gytrinket.core.entity.construct.drone.DroneConstructEntity;
 import com.gytrinket.gytrinket.core.entity.construct.HostileTargetManager;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.level.Level;
-import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
-import java.util.Comparator;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
-import java.util.Map;
 import java.util.UUID;
-import java.util.stream.Collectors;
 
 /**
  * 环绕行为
@@ -39,9 +30,6 @@ public class OrbitBehavior implements IDroneBehavior {
     /** 角速度（弧度/秒） */
     private static final float ANGULAR_VELOCITY = 0.2f;
 
-    /** 移动速度（格/秒） */
-    private static final float MOVE_SPEED = 10.0f;
-
     @Override
     public Set<String> getRequiredTags() {
         return Set.of(DroneArrayType.Tags.ARRAY, DroneArrayType.Tags.ORBIT);
@@ -49,21 +37,14 @@ public class OrbitBehavior implements IDroneBehavior {
 
     @Override
     public Vec3 updatePosition(Entity drone, LivingEntity owner, float orbitAngle, float deltaTime) {
-        // 阵列刚性跟随：客户端也要自行算位置（否则会吃服务端同步延迟）。
-        // 服务端读活跃实体表，客户端扫描本地世界（见 ArrayGroupResolver），两边 index/总数对齐。
-        List<DroneConstructEntity> allDrones = ArrayGroupResolver.collect(
-                drone, owner, DroneConstructEntity::isOrbitArray);
-
-        int totalDrones = allDrones.size();
-        int droneIndex = allDrones.indexOf(drone);
-        if (droneIndex < 0) {
-            droneIndex = 0;
-        }
+        if (!(drone instanceof DroneConstructEntity member)) return Vec3.ZERO;
+        int totalDrones = member.getTotalDrones();
+        int droneIndex = member.getDroneIndex();
 
         // 使用游戏时间计算旋转角度
         double gameTime = owner.getLevel().getGameTime() / 20.0;
         // 环绕转速受 orbitSpeedMultiplier 影响（炉心融解等模块）
-        double orbitMultiplier = drone instanceof IConstructEntity cEntity ? cEntity.getOrbitSpeedMultiplier() : 1.0;
+        double orbitMultiplier = member.getOrbitSpeedMultiplier();
         // 阵列物品级环绕速度倍率（独立乘区，客户端也按 owner 镜像解析，保证模型位置与实际一致）
         orbitMultiplier *= DroneArrayParams.getOrbitSpeedMultiplier(owner);
         double rotationAngle = gameTime * ANGULAR_VELOCITY * Math.PI * 2 * orbitMultiplier;
@@ -77,7 +58,7 @@ public class OrbitBehavior implements IDroneBehavior {
 
         // 计算目标位置
         float verticalOffset = VERTICAL_OFFSET;
-        if (drone instanceof DroneConstructEntity droneEntity && droneEntity.isDefenseDrone()) {
+        if (member.isDefenseDrone()) {
             verticalOffset = 0.0f;
         }
 
@@ -88,17 +69,14 @@ public class OrbitBehavior implements IDroneBehavior {
         );
 
         // 检查与玩家的距离，超出40格视为丢失，移除无人机
-        double distanceToOwner = drone.distanceTo(owner);
-        if (distanceToOwner > 40.0) {
-            if (drone instanceof DroneConstructEntity droneEntity) {
-                UUID ownerUUID = owner.getUUID();
-                String constructId = droneEntity.getConstructTypeId();
-                UUID entityUUID = droneEntity.getUUID();
-                droneEntity.remove(Entity.RemovalReason.DISCARDED);
-                ConstructManager manager = ConstructManager.getInstance();
-                manager.unregisterConstructEntity(ownerUUID, constructId, entityUUID);
-                manager.removeConstruct(ownerUUID, entityUUID);
-            }
+        if (!drone.getLevel().isClientSide && drone.distanceToSqr(owner) > 40.0 * 40.0) {
+            UUID ownerUUID = owner.getUUID();
+            String constructId = member.getConstructTypeId();
+            UUID entityUUID = member.getUUID();
+            member.remove(Entity.RemovalReason.DISCARDED);
+            ConstructManager manager = ConstructManager.getInstance();
+            manager.unregisterConstructEntity(ownerUUID, constructId, entityUUID);
+            manager.removeConstruct(ownerUUID, entityUUID);
             return Vec3.ZERO;
         }
 
@@ -107,6 +85,11 @@ public class OrbitBehavior implements IDroneBehavior {
         drone.setDeltaMovement(Vec3.ZERO);
 
         return Vec3.ZERO;
+    }
+
+    @Override
+    public LivingEntity nearestTarget(Entity drone, LivingEntity owner, float range) {
+        return ConstructGroupCache.getInstance().findNearestTarget(owner.getUUID(), owner, drone.position(), range);
     }
 
     @Override
@@ -156,7 +139,8 @@ public class OrbitBehavior implements IDroneBehavior {
 
     @Override
     public float getAttackInterval() {
-        return (float) MechanicValueDefs.defaultValueOf("drone_module_items", "attack_interval", 0.5);
+        return (float) com.gytrinket.gytrinket.core.defs.MechanicValueDefs.defaultValueOf(
+                "drone_module_items", "attack_interval", 0.5);
     }
 
     @Override
@@ -164,4 +148,3 @@ public class OrbitBehavior implements IDroneBehavior {
         return false;
     }
 }
-

@@ -2,7 +2,9 @@ package com.gytrinket.gytrinket.client.shield;
 
 import com.gytrinket.gytrinket.client.screen.GuiCanvas;
 
+import com.gytrinket.gytrinket.client.HudNumber;
 import com.gytrinket.gytrinket.config.ClientConfig;
+import com.gytrinket.gytrinket.network.packet.SyncShieldMessage.InstanceShieldData;
 import com.mojang.blaze3d.platform.Window;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.PoseStack;
@@ -11,6 +13,8 @@ import net.minecraft.client.gui.Font;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.player.Player;
+
+import java.util.List;
 
 public class ShieldHudRenderer {
     private static ShieldHudRenderer instance;
@@ -35,9 +39,10 @@ public class ShieldHudRenderer {
     private static final int TEXTURE_WIDTH = 83;
     private static final int TEXTURE_HEIGHT = 11;
 
-    /** 护盾实例列表（服务端 ShieldInstance 镜像，实例列表序 = 装备扫描序） */
-    private final java.util.List<com.gytrinket.gytrinket.network.packet.SyncShieldMessage.InstanceShieldData> instances =
-            new java.util.ArrayList<>();
+    private InstanceShieldData focus;
+    private float cooldownTarget;
+    private final HudNumber shieldNumber = new HudNumber("%.1f");
+    private final HudNumber armorNumber = new HudNumber("适应性装甲: -%.1f%%");
 
     public static ShieldHudRenderer getInstance() {
         if (instance == null) {
@@ -55,22 +60,22 @@ public class ShieldHudRenderer {
         this.adaptiveArmorReduction = adaptiveArmorReduction;
     }
 
-    /** 同步护盾实例列表（HUD 焦点实例数据源） */
-    public void updateInstances(java.util.List<com.gytrinket.gytrinket.network.packet.SyncShieldMessage.InstanceShieldData> instances) {
-        this.instances.clear();
-        this.instances.addAll(instances);
-    }
-
-    /**
-     * 焦点实例（当前护盾）：第一个未破盾且有池量的实例 = 当前能够承受且最先承受伤害的护盾。
-     */
-    private com.gytrinket.gytrinket.network.packet.SyncShieldMessage.InstanceShieldData findFocusInstance() {
-        for (com.gytrinket.gytrinket.network.packet.SyncShieldMessage.InstanceShieldData inst : instances) {
+    /** 同步包中的实例是不可变快照，只在收到新数据时选择焦点和冷却来源。 */
+    public void updateInstances(List<InstanceShieldData> instances) {
+        focus = null;
+        InstanceShieldData cooldown = null;
+        for (InstanceShieldData inst : instances) {
             if (!inst.broken && inst.currentShield > 0) {
-                return inst;
+                focus = inst;
+                cooldown = inst;
+                break;
             }
+            // 全部破盾时才用第一个处于充能中的实例。
+            if (cooldown == null && inst.isCoolingDown() && inst.maxCooldown > 0) cooldown = inst;
         }
-        return null;
+        cooldownTarget = cooldown != null && cooldown.isCoolingDown() && cooldown.maxCooldown > 0
+                ? Mth.clamp((float) cooldown.cooldownProgress / cooldown.maxCooldown, 0.0f, 1.0f)
+                : 0.0f;
     }
 
     public double getCurrentShield() {
@@ -124,7 +129,6 @@ public class ShieldHudRenderer {
 
     /** 焦点实例（当前护盾）平滑：目标 = 可用实例的当前池量，冷却/破盾实例计 0 */
     private void lerpFocusShield(float speed) {
-        var focus = findFocusInstance();
         double target = (focus != null && !focus.broken) ? focus.currentShield : 0;
         double diff = target - this.displayFocusShield;
         if (Math.abs(diff) > LERP_THRESHOLD) {
@@ -137,27 +141,8 @@ public class ShieldHudRenderer {
         }
     }
 
-    /**
-     * 冷却条数据源：焦点实例的冷却充能进度；无焦点实例（全部破盾）时
-     * 回退显示第一个冷却充能实例（破盾回满 / 装备入场充能可见）。
-     */
-    private float cooldownTargetRatio() {
-        var focus = findFocusInstance();
-        if (focus != null) {
-            return focus.isCoolingDown() && focus.maxCooldown > 0
-                    ? Mth.clamp((float) focus.cooldownProgress / focus.maxCooldown, 0.0f, 1.0f)
-                    : 0.0f;
-        }
-        for (com.gytrinket.gytrinket.network.packet.SyncShieldMessage.InstanceShieldData inst : instances) {
-            if (inst.isCoolingDown() && inst.maxCooldown > 0) {
-                return Mth.clamp((float) inst.cooldownProgress / inst.maxCooldown, 0.0f, 1.0f);
-            }
-        }
-        return 0.0f;
-    }
-
     private void lerpCooldownValues(float speed) {
-        float targetRatio = cooldownTargetRatio();
+        float targetRatio = cooldownTarget;
         float diffRatio = targetRatio - this.displayCooldownRatio;
 
         if (diffRatio > 0) {
@@ -198,10 +183,6 @@ public class ShieldHudRenderer {
         int barHeight = ClientConfig.HUD_DEFAULT_BAR_HEIGHT.get();
         int cooldownHeight = ClientConfig.HUD_DEFAULT_COOLDOWN_HEIGHT.get();
 
-        // 只显示当前护盾值；锁定部分用黑色段表示
-        String shieldText = String.format("%.1f", displayShield);
-        int textWidth = (int) (font.width(shieldText) * TEXT_SCALE);
-
         int bgX = x - barWidth / 2;
         int bgY = y;
 
@@ -217,7 +198,6 @@ public class ShieldHudRenderer {
             }
 
             // 亮层：当前护盾值（最先承受伤害的护盾），同一位置叠加
-            var focus = findFocusInstance();
             if (focus != null && !focus.broken && focus.maxShield > 0 && displayFocusShield > 0) {
                 float focusRatio = Mth.clamp((float) (displayFocusShield / focus.maxShield), 0.0f, 1.0f);
                 int focusWidth = (int) (barWidth * focusRatio);
@@ -232,6 +212,8 @@ public class ShieldHudRenderer {
                 guiGraphics.fill(bgX + barWidth - lockedWidth, bgY, bgX + barWidth, bgY + barHeight, 0xFF000000);
             }
 
+            String shieldText = shieldNumber.format(displayShield);
+            int textWidth = (int) (font.width(shieldText) * TEXT_SCALE);
             int textX = bgX + (barWidth - textWidth) / 2;
             int textY = bgY + (int) ((barHeight - font.lineHeight * TEXT_SCALE) / 2);
 
@@ -257,7 +239,7 @@ public class ShieldHudRenderer {
 
         if (displayAdaptiveArmorReduction > 0.001) {
             int textY = maxShield > 0 ? bgY + barHeight + cooldownHeight + 4 : y;
-            String armorText = String.format("适应性装甲: -%.1f%%", displayAdaptiveArmorReduction * 100);
+            String armorText = armorNumber.format(displayAdaptiveArmorReduction * 100);
             int armorTextWidth = (int) (font.width(armorText) * TEXT_SCALE);
             int armorTextX = bgX + (barWidth - armorTextWidth) / 2;
 
@@ -305,7 +287,6 @@ public class ShieldHudRenderer {
             }
 
             // 亮层：当前护盾值（最先承受伤害的护盾），同一位置叠加
-            var focus = findFocusInstance();
             if (focus != null && !focus.broken && focus.maxShield > 0 && displayFocusShield > 0) {
                 float focusRatio = Mth.clamp((float) (displayFocusShield / focus.maxShield), 0.0f, 1.0f);
                 int focusVisibleWidth = Mth.clamp((int) (TEXTURE_WIDTH * focusRatio), 0, TEXTURE_WIDTH);
@@ -340,7 +321,7 @@ public class ShieldHudRenderer {
 
             // 只显示当前护盾值；锁定部分用黑色段表示
             double displayShieldCapped = Math.min(displayShield, 999.9);
-            String shieldText = String.format("%.1f", displayShieldCapped);
+            String shieldText = shieldNumber.format(displayShieldCapped);
             int textWidth = font.width(shieldText);
             int scaledTextureWidth = (int) (TEXTURE_WIDTH * scale);
             int textX = left + scaledTextureWidth - textWidth + ClientConfig.HUD_VANILLA_TEXT_OFFSET_X.get();
@@ -357,8 +338,9 @@ public class ShieldHudRenderer {
         this.displayShield = 0;
         this.displayFocusShield = 0;
         this.displayCooldownRatio = 0;
-        this.instances.clear();
         this.displayAdaptiveArmorReduction = 0;
+        this.focus = null;
+        this.cooldownTarget = 0;
     }
 }
 

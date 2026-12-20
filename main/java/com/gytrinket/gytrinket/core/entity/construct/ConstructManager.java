@@ -148,6 +148,13 @@ public class ConstructManager {
         }
     }
 
+    /** 仅供即时只读查询。并发注册表允许弱一致遍历，批量移除等操作仍使用下方独立快照。 */
+    public Map<UUID, net.minecraft.world.entity.Entity> activeEntityView(UUID playerUUID, String constructId) {
+        Map<String, Map<UUID, net.minecraft.world.entity.Entity>> byType = activeConstructEntities.get(playerUUID);
+        Map<UUID, net.minecraft.world.entity.Entity> entities = byType == null ? null : byType.get(constructId);
+        return entities == null ? Collections.emptyMap() : Collections.unmodifiableMap(entities);
+    }
+
     /**
      * 获取玩家指定类型的活跃构造体实体
      *

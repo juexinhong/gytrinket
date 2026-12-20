@@ -25,6 +25,7 @@ import java.util.List;
 public class ConfigEntriesScreen extends AbstractPanelScreen {
 
     private static final int ROW_HEIGHT = 14;
+    private static final String[] GROUP_KEYS = {"config.gytrinket.group.general", "config.gytrinket.group.client"};
 
     /** 数值编辑 overlay 布局常量 */
     private static final int OVERLAY_W = 240;
@@ -34,6 +35,8 @@ public class ConfigEntriesScreen extends AbstractPanelScreen {
 
     /** 当前分组：false=通用配置，true=客户端配置 */
     private boolean clientGroup = false;
+    private final List<ConfigValueRegistry.Entry> commonRows = new ArrayList<>();
+    private final List<ConfigValueRegistry.Entry> clientRows = new ArrayList<>();
 
     private final ScrollBarComponent scrollBar = new ScrollBarComponent();
     private int hoveredRowIndex = -1;
@@ -59,6 +62,10 @@ public class ConfigEntriesScreen extends AbstractPanelScreen {
         super(Component.translatable("screen.gytrinket.config_entries_title"),
                 resolveParent(parentScreen), SolidUIRenderer.CONFIG);
         this.clientGroup = clientTab;
+        // 配置项在注册表静态初始化时确定，分组只做一次，值仍从 getter 实时读取。
+        for (ConfigValueRegistry.Entry entry : ConfigValueRegistry.entries()) {
+            (entry.clientOnly ? clientRows : commonRows).add(entry);
+        }
     }
 
     private static Screen resolveParent(Screen parentScreen) {
@@ -81,13 +88,7 @@ public class ConfigEntriesScreen extends AbstractPanelScreen {
 
     /** 当前分组的配置项列表 */
     private List<ConfigValueRegistry.Entry> currentRows() {
-        List<ConfigValueRegistry.Entry> rows = new ArrayList<>();
-        for (ConfigValueRegistry.Entry e : ConfigValueRegistry.entries()) {
-            if (e.clientOnly == clientGroup) {
-                rows.add(e);
-            }
-        }
-        return rows;
+        return clientGroup ? clientRows : commonRows;
     }
 
     /** 服务端广播同步后刷新（值实时读取，仅需重置悬停状态） */
@@ -133,14 +134,10 @@ public class ConfigEntriesScreen extends AbstractPanelScreen {
 
     /** 分组 tab（当前组高亮，其余可点击切换） */
     private void renderTabs(GuiCanvas guiGraphics, int mouseX, int mouseY) {
-        String[] keys = {
-                "config.gytrinket.group.general",
-                "config.gytrinket.group.client"
-        };
         int tabW = (panelWidth - 20) / 2;
         int tabY = panelY + 17;
         int tabH = 13;
-        for (int k = 0; k < keys.length; k++) {
+        for (int k = 0; k < GROUP_KEYS.length; k++) {
             int tx = panelX + 5 + k * (tabW + 5);
             boolean active = (k == 1) == clientGroup;
             boolean hovered = !isEditing
@@ -151,7 +148,7 @@ public class ConfigEntriesScreen extends AbstractPanelScreen {
             } else {
                 renderer.drawSlot(guiGraphics, tx, tabY, tabW, tabH, hovered);
             }
-            String text = ScreenUtils.fitText(font, Component.translatable(keys[k]).getString(), tabW - 8);
+            String text = ScreenUtils.fitText(font, translated(GROUP_KEYS[k]), tabW - 8);
             guiGraphics.drawString(font, text,
                     tx + (tabW - font.width(text)) / 2, tabY + (tabH - 8) / 2,
                     active ? renderer.getAccentColor()
@@ -178,11 +175,9 @@ public class ConfigEntriesScreen extends AbstractPanelScreen {
                 && mouseY >= top && mouseY < bottom;
 
         guiGraphics.enableScissor(panelX + 1, top, panelX + panelWidth - 1, bottom);
-        for (int i = 0; i < rows.size(); i++) {
+        for (int i = scrollOffset / ROW_HEIGHT; i < rows.size(); i++) {
             int y = top + i * ROW_HEIGHT - scrollOffset;
-            if (y + ROW_HEIGHT <= top || y >= bottom) {
-                continue;
-            }
+            if (y >= bottom) break;
             ConfigValueRegistry.Entry entry = rows.get(i);
 
             boolean hovered = mouseInClip && mouseY >= y && mouseY < y + ROW_HEIGHT;
@@ -194,12 +189,12 @@ public class ConfigEntriesScreen extends AbstractPanelScreen {
             // 值（右对齐；客户端专属项带 * 标记）
             String valueText;
             if (entry.bool) {
-                valueText = Component.translatable(entry.getter.getAsDouble() != 0.0
-                        ? "config.gytrinket.value_on" : "config.gytrinket.value_off").getString();
+                valueText = translated(entry.getter.getAsDouble() != 0.0
+                        ? "config.gytrinket.value_on" : "config.gytrinket.value_off");
             } else if (entry.choices > 0) {
                 // 多选一：显示当前选项名（config.gytrinket.option.<id>.<n>）
-                valueText = Component.translatable("config.gytrinket.option." + entry.id + "."
-                        + (int) Math.round(entry.getter.getAsDouble())).getString();
+                valueText = translated("config.gytrinket.option." + entry.id + "."
+                        + (int) Math.round(entry.getter.getAsDouble()));
             } else {
                 valueText = formatDouble(entry.getter.getAsDouble());
             }
@@ -208,7 +203,7 @@ public class ConfigEntriesScreen extends AbstractPanelScreen {
             }
             String shownValue = ScreenUtils.fitText(font, valueText, (rowW - 12) / 2);
             int valueX = rowX + rowW - 4 - font.width(shownValue);
-            String name = Component.translatable("config.gytrinket.entry." + entry.id).getString();
+            String name = translated("config.gytrinket.entry." + entry.id);
             drawFittedText(guiGraphics, name, rowX + 4, y + 3, valueX - rowX - 8,
                     hovered ? renderer.getAccentColor() : renderer.getTextColor());
             drawText(guiGraphics, shownValue, valueX, y + 3, renderer.getValueColor());
@@ -241,7 +236,7 @@ public class ConfigEntriesScreen extends AbstractPanelScreen {
         renderer.drawOverlayBackground(guiGraphics, overlayX, overlayY, OVERLAY_W, OVERLAY_H);
         renderer.drawOverlayBorder(guiGraphics, overlayX, overlayY, OVERLAY_W, OVERLAY_H);
 
-        String name = Component.translatable("config.gytrinket.entry." + editingEntry.id).getString();
+        String name = translated("config.gytrinket.entry." + editingEntry.id);
         name = font.plainSubstrByWidth(name, OVERLAY_W - 16);
         guiGraphics.drawString(font, name, overlayX + 8, overlayY + 6, renderer.getAccentColor(), false);
 
@@ -259,11 +254,11 @@ public class ConfigEntriesScreen extends AbstractPanelScreen {
         hoveredCancel = mouseX >= cancelX && mouseX < cancelX + OVERLAY_BTN_W
                 && mouseY >= cancelY && mouseY < cancelY + OVERLAY_BTN_H;
         drawOverlayButton(guiGraphics, confirmX, confirmY, OVERLAY_BTN_W, OVERLAY_BTN_H,
-                Component.translatable("config.gytrinket.confirm").getString(), hoveredConfirm);
+                translated("config.gytrinket.confirm"), hoveredConfirm);
         drawOverlayButton(guiGraphics, cancelX, cancelY, OVERLAY_BTN_W, OVERLAY_BTN_H,
-                Component.translatable("config.gytrinket.cancel").getString(), hoveredCancel);
+                translated("config.gytrinket.cancel"), hoveredCancel);
 
-        String hint = Component.translatable("config.gytrinket.edit_hint").getString();
+        String hint = translated("config.gytrinket.edit_hint");
         hint = font.plainSubstrByWidth(hint, OVERLAY_W - 16);
         guiGraphics.drawString(font, hint,
                 overlayX + (OVERLAY_W - font.width(hint)) / 2, overlayY + OVERLAY_H - 10,

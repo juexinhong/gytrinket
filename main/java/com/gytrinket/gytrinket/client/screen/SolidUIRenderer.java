@@ -60,20 +60,28 @@ public final class SolidUIRenderer implements UIRenderer {
         // 柔和外发光（随配置界面同款蓝青流动色变化，无额外加亮边角）
         int glow = ScreenUtils.withAlpha(
                 ScreenUtils.flowingColor(ScreenUtils.FLOW_BASE, ScreenUtils.FLOW_SECONDARY, System.currentTimeMillis(), 0.5f, 2.0f), 40);
-        ScreenUtils.drawChamferRectStatic(g, x - 1, y - 1, w + 2, h + 2, 5, glow);
+        GuiBatch batch = new GuiBatch(g);
+        batch.chamfer(x - 1, y - 1, w + 2, h + 2, 5, glow);
         // 主边框（右上/左下切角，沿整条周长动态滚动蓝青变换）
-        ScreenUtils.drawChamferRect(g, x, y, w, h, 4, ScreenUtils.FLOW_BASE, ScreenUtils.FLOW_SECONDARY);
+        batch.flowingChamfer(x, y, w, h, 4, ScreenUtils.FLOW_BASE, ScreenUtils.FLOW_SECONDARY);
+        batch.flush();
     }
 
     @Override
     public void drawSlot(GuiCanvas g, int x, int y, int w, int h, boolean hovered) {
-        // 旧版槽位样式：完整矩形底色 + 切角描边（切角沿用旧版像素样式，无斜向连线）
-        g.fill(x, y, x + w, y + h, hovered ? slotHoverColor : slotColor);
+        GuiBatch batch = new GuiBatch(g);
+        drawSlot(batch, x, y, w, h, hovered);
+        batch.flush();
+    }
+
+    void drawSlot(GuiBatch batch, int x, int y, int w, int h, boolean hovered) {
+        batch.fill(x, y, x + w, y + h, hovered ? slotHoverColor : slotColor);
         if (hovered) {
-            ScreenUtils.drawChamferRect(g, x, y, w, h, 2, ScreenUtils.FLOW_BASE, ScreenUtils.FLOW_SECONDARY);
+            batch.flowingChamfer(x, y, w, h, 2, ScreenUtils.FLOW_BASE, ScreenUtils.FLOW_SECONDARY);
         } else {
-            ScreenUtils.drawChamferRectUniform(g, x, y, w, h, 2,
-                    ScreenUtils.withAlpha(ScreenUtils.FLOW_BASE, 95), ScreenUtils.FLOW_SECONDARY);
+            int color = ScreenUtils.flowingColor(ScreenUtils.FLOW_BASE, ScreenUtils.FLOW_SECONDARY,
+                    System.currentTimeMillis(), 0.5f, 2.0f);
+            batch.chamfer(x, y, w, h, 2, ScreenUtils.withAlpha(color, 95));
         }
     }
 
@@ -127,25 +135,27 @@ public final class SolidUIRenderer implements UIRenderer {
     @Override
     public void drawTitleUnderline(GuiCanvas g, int x, int y, int w) {
         long time = System.currentTimeMillis();
-        ScreenUtils.flowingHLine(g, x, y, w, ScreenUtils.FLOW_BASE, ScreenUtils.FLOW_SECONDARY, time);
-        ScreenUtils.flowingHLine(g, x, y + 1, w, ScreenUtils.withAlpha(ScreenUtils.FLOW_BASE, 75), ScreenUtils.FLOW_SECONDARY, time);
+        GuiBatch batch = new GuiBatch(g);
+        for (int i = 0; i < w; i++) {
+            int color = ScreenUtils.flowingColor(ScreenUtils.FLOW_BASE, ScreenUtils.FLOW_SECONDARY,
+                    time, (i + 0.5f) / w, 1.0f);
+            batch.fill(x + i, y, x + i + 1, y + 1, color);
+            batch.fill(x + i, y + 1, x + i + 1, y + 2, ScreenUtils.withAlpha(color, 75));
+        }
+        batch.flush();
     }
 
     @Override
     public void drawProgressBar(GuiCanvas g, int x, int y, int w, int h, float progress, int fillColor) {
-        g.fill(x, y, x + w, y + h, 0xFF0B1222);
+        GuiBatch batch = new GuiBatch(g);
+        batch.fill(x, y, x + w, y + h, 0xFF0B1222);
         float p = Math.max(0.0f, Math.min(1.0f, progress));
         int fillWidth = (int) (w * p);
         long time = System.currentTimeMillis();
-        if (fillWidth > 0) {
-            for (int i = 0; i < fillWidth; i++) {
-                float sp = (i + 0.5f) / Math.max(1, fillWidth);
-                g.fill(x + i, y, x + i + 1, y + h,
-                        ScreenUtils.flowingColor(fillColor, ScreenUtils.FLOW_SECONDARY, time, sp, 1.0f));
-            }
-        }
+        batch.flowingBar(x, y, fillWidth, h, fillColor, ScreenUtils.FLOW_SECONDARY, time);
         int bc = ScreenUtils.withAlpha(ScreenUtils.flowingColor(fillColor, ScreenUtils.FLOW_SECONDARY, time, 0.5f, 1.0f), 155);
-        ScreenUtils.drawBorder(g, x, y, w, h, bc);
+        batch.border(x, y, w, h, bc);
+        batch.flush();
     }
 
     @Override

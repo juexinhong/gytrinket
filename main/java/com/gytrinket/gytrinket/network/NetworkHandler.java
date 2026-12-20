@@ -131,6 +131,7 @@ public class NetworkHandler {
         specs.add(spec(Direction.S2C, "reflect_shield_wave", ReflectShieldWavePacket.class, ReflectShieldWavePacket::toBytes, ReflectShieldWavePacket::new, ReflectShieldWavePacket::handle));
         specs.add(spec(Direction.S2C, "drone_beam", DroneBeamMessage.class, DroneBeamMessage::toBytes, DroneBeamMessage::new, DroneBeamMessage::handle));
         specs.add(spec(Direction.C2S, "architect_self_destruct", ArchitectSelfDestructMessage.class, ArchitectSelfDestructMessage::toBytes, ArchitectSelfDestructMessage::new, ArchitectSelfDestructMessage::handle));
+        specs.add(spec(Direction.S2C, "swarm_wave_batch", SwarmWaveBatchMessage.class, SwarmWaveBatchMessage::toBytes, SwarmWaveBatchMessage::new, SwarmWaveBatchMessage::handle));
         NetChannel.registerAll(specs);
     }
 
@@ -296,6 +297,10 @@ public class NetworkHandler {
      * 发送蜂群能量波渲染包给所有玩家
      */
     public static void sendSwarmEnergyWaveToAll(net.minecraft.server.level.ServerLevel level, int entityId, Vec3 position, Vec3 direction, boolean isRepair) {
+        if (entityId == -1 && !isRepair) {
+            SwarmWaveSync.queue(level, position, direction);
+            return;
+        }
         INSTANCE.send(PacketDistributor.NEAR.with(() -> new PacketDistributor.TargetPoint(
                 position.x, position.y, position.z, 96, level.dimension())),
                 new SwarmEnergyWavePacket(entityId, position.x, position.y, position.z, direction.x, direction.y, direction.z, isRepair));

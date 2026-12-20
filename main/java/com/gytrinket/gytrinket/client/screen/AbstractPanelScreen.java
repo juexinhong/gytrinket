@@ -4,10 +4,25 @@ import com.gytrinket.gytrinket.key.KeyInputHandler;
 import com.mojang.blaze3d.platform.InputConstants;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.core.Registry;
+import net.minecraft.locale.Language;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.util.FormattedCharSequence;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
+
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
 
 public abstract class AbstractPanelScreen extends Screen {
 
+    private final Map<String, ItemStack> icons = new HashMap<>();
+    private final Map<String, String> labels = new HashMap<>();
+    private final Map<String, List<FormattedCharSequence>> paragraphs = new HashMap<>();
+    private Language language;
+    private int paragraphWidth;
     protected UIRenderer renderer;
     protected final Screen parentScreen;
     protected int panelX;
@@ -25,7 +40,41 @@ public abstract class AbstractPanelScreen extends Screen {
         return parentScreen;
     }
 
+    /** 仅缓存本界面只读的默认物品图标，名称、提示和模型仍由当前帧解析。 */
+    protected ItemStack itemIcon(String itemId) {
+        return icons.computeIfAbsent(itemId, key -> {
+            Item item = Registry.ITEM.get(new ResourceLocation(key));
+            return item == null ? ItemStack.EMPTY : new ItemStack(item);
+        });
+    }
+
+    private void checkLanguage() {
+        Language current = Language.getInstance();
+        if (language != current) {
+            language = current;
+            labels.clear();
+            paragraphs.clear();
+        }
+    }
+
+    /** 只用于无参数的翻译键。切换语言或重载资源后重新解析。 */
+    protected String translated(String key) {
+        checkLanguage();
+        return labels.computeIfAbsent(key, k -> Component.translatable(k).getString());
+    }
+
+    protected List<FormattedCharSequence> wrappedLabel(String key, int width) {
+        checkLanguage();
+        if (width != paragraphWidth) {
+            paragraphs.clear();
+            paragraphWidth = width;
+        }
+        return paragraphs.computeIfAbsent(key, k -> font.split(Component.translatable(k), width));
+    }
+
     protected void initPanelSize(int maxWidth, int maxHeight, int marginX, int marginY) {
+        icons.clear();
+        paragraphs.clear();
         this.panelWidth = Math.min(maxWidth, this.width - marginX);
         this.panelHeight = Math.min(maxHeight, this.height - marginY);
         this.panelX = (this.width - panelWidth) / 2;

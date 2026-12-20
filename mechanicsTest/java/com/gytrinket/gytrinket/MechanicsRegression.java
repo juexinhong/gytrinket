@@ -14,6 +14,7 @@ import com.gytrinket.gytrinket.core.entity.boss.glaucus.GlaucusVenomSpitEntity;
 import com.gytrinket.gytrinket.core.projectile.MultipartHitScan;
 import com.gytrinket.gytrinket.core.world.terrain.GlaucusLairLayout;
 import com.gytrinket.gytrinket.core.entity.construct.ConstructAnimationMath;
+import com.gytrinket.gytrinket.core.entity.construct.drone.client.renderer.DroneBulletTrail;
 import com.gytrinket.gytrinket.core.entity.construct.drone.client.renderer.TrailType;
 import com.gytrinket.gytrinket.core.entity.construct.drone.behavior.CounterPulseBehavior;
 import com.gytrinket.gytrinket.core.ghost_fuselage.GhostFuselageManager;
@@ -63,14 +64,32 @@ public final class MechanicsRegression {
         adaptiveArmorNovaDrift();
         swarmFlight();
         swarmClientMotion();
+        com.gytrinket.gytrinket.core.entity.construct.drone.client.renderer.SwarmWaveRegression.run();
         idleFade();
         com.gytrinket.gytrinket.core.entity.construct.OwnedMobAttributesRegression.run();
         pursuitFormation();
+        com.gytrinket.gytrinket.core.entity.construct.drone.DroneLayoutRegression.run();
+        com.gytrinket.gytrinket.core.entity.construct.drone.behavior.BoidSeparationRegression.run();
+        com.gytrinket.shared.client.EmissiveModelRegression.run();
 
         LightningRegression.run();
         com.gytrinket.gytrinket.core.modifier.player.knockback.KnockbackRegression.run();
         com.gytrinket.gytrinket.client.FovRegression.run();
         com.gytrinket.shared.client.SharedFrameworkRegression.run();
+        // Close-range hit reported after a full client tick, including backwards and vertical shots.
+        for (Vec3 direction : new Vec3[]{new Vec3(1, 0, 0), new Vec3(0, -1, 0), new Vec3(-1, 1, -1)}) {
+            Vec3 muzzle = new Vec3(1.0E6, 75, -1.0E6);
+            Vec3 hit = muzzle.add(direction.scale(0.15));
+            Vec3[] trail = {muzzle.add(direction.scale(1.8)), muzzle.add(direction), hit, muzzle};
+            DroneBulletTrail.stopAtImpact(trail, hit, direction);
+            if (!trail[0].equals(hit) || !trail[1].equals(hit) || !trail[2].equals(hit) || !trail[3].equals(muzzle)) {
+                throw new AssertionError("Turret trail must stop at the impact and retain its tail");
+            }
+            DroneBulletTrail.stopAtImpact(trail, muzzle, direction);
+            for (Vec3 node : trail) {
+                if (!node.equals(muzzle)) throw new AssertionError("Overlapping target must not leave a forward streak");
+            }
+        }
         com.gytrinket.shared.defs.DefinitionsRegression.run();
         com.gytrinket.shared.defs.ExpeditionOverridesRegression.run();
         com.gytrinket.shared.construct.ConstructAttributesRegression.run();

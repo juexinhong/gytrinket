@@ -36,10 +36,9 @@ public final class ScreenUtils {
     }
 
     public static void drawBorder(GuiCanvas guiGraphics, int x, int y, int width, int height, int color) {
-        guiGraphics.fill(x, y, x + width, y + 1, color);
-        guiGraphics.fill(x, y + height - 1, x + width, y + height, color);
-        guiGraphics.fill(x, y, x + 1, y + height, color);
-        guiGraphics.fill(x + width - 1, y, x + width, y + height, color);
+        GuiBatch batch = new GuiBatch(guiGraphics);
+        batch.border(x, y, width, height, color);
+        batch.flush();
     }
 
     // ==================== 新星漂移风格矢量图元（1.19.2 GuiCanvas 实现） ====================
@@ -54,30 +53,33 @@ public final class ScreenUtils {
             g.fillGradient(x, y, x + w, y + h, topColor, bottomColor);
             return;
         }
+        GuiBatch batch = new GuiBatch(g);
         if (h <= 2 * c) {
             for (int ry = 0; ry < h; ry++) {
                 int left = x + Math.max(0, ry - (h - c));
                 int right = x + w - Math.max(0, c - ry);
                 if (right <= left) continue;
-                g.fill(left, y + ry, right, y + ry + 1, mix(topColor, bottomColor, (ry + 0.5f) / h));
+                batch.fill(left, y + ry, right, y + ry + 1, mix(topColor, bottomColor, (ry + 0.5f) / h));
             }
+            batch.flush();
             return;
         }
         for (int ry = 0; ry < c; ry++) {
             int right = x + w - (c - ry);
             if (right > x) {
-                g.fill(x, y + ry, right, y + ry + 1, mix(topColor, bottomColor, (ry + 0.5f) / h));
+                batch.fill(x, y + ry, right, y + ry + 1, mix(topColor, bottomColor, (ry + 0.5f) / h));
             }
         }
         int midTop = mix(topColor, bottomColor, (float) c / h);
         int midBot = mix(topColor, bottomColor, (float) (h - c) / h);
-        g.fillGradient(x, y + c, x + w, y + h - c, midTop, midBot);
+        batch.fillGradient(x, y + c, x + w, y + h - c, midTop, midBot);
         for (int ry = h - c; ry < h; ry++) {
             int left = x + (ry - (h - c));
             if (left < x + w) {
-                g.fill(left, y + ry, x + w, y + ry + 1, mix(topColor, bottomColor, (ry + 0.5f) / h));
+                batch.fill(left, y + ry, x + w, y + ry + 1, mix(topColor, bottomColor, (ry + 0.5f) / h));
             }
         }
+        batch.flush();
     }
 
     public static void fillChamferRect(GuiCanvas g, int x, int y, int w, int h, int cut, int color) {
@@ -88,16 +90,9 @@ public final class ScreenUtils {
      * 静态切角边框（右上/左下 45° 切角，沿用旧版像素切角样式，不绘制跨越切角的斜向连线）。
      */
     public static void drawChamferRectStatic(GuiCanvas g, int x, int y, int w, int h, int cut, int color) {
-        if (w <= 1 || h <= 1) return;
-        int c = Math.max(0, Math.min(cut, Math.min(w / 2, h / 2)));
-        g.fill(x, y, x + w - c, y + 1, color);
-        g.fill(x + c, y + h - 1, x + w, y + h, color);
-        g.fill(x, y, x + 1, y + h - c, color);
-        g.fill(x + w - 1, y + c, x + w, y + h, color);
-        for (int i = 0; i < c; i++) {
-            g.fill(x + w - c + i, y + i, x + w - c + i + 1, y + i + 1, color);
-            g.fill(x + c - 1 - i, y + h - 1 - i, x + c - i, y + h - i, color);
-        }
+        GuiBatch batch = new GuiBatch(g);
+        batch.chamfer(x, y, w, h, cut, color);
+        batch.flush();
     }
 
     public static void drawCornerBrackets(GuiCanvas g, int x, int y, int w, int h, int cut, int armLen, int color) {
@@ -114,12 +109,14 @@ public final class ScreenUtils {
 
     public static void drawSubtleGrid(GuiCanvas g, int x, int y, int w, int h, int step, int gridColor) {
         if ((gridColor >>> 24) == 0 || step <= 4) return;
+        GuiBatch batch = new GuiBatch(g);
         for (int gx = x + step; gx < x + w - 2; gx += step) {
-            g.fill(gx, y + 2, gx + 1, y + h - 2, gridColor);
+            batch.fill(gx, y + 2, gx + 1, y + h - 2, gridColor);
         }
         for (int gy = y + step; gy < y + h - 2; gy += step) {
-            g.fill(x + 2, gy, x + w - 2, gy + 1, gridColor);
+            batch.fill(x + 2, gy, x + w - 2, gy + 1, gridColor);
         }
+        batch.flush();
     }
 
     public static void drawSteppedHLine(GuiCanvas g, int x, int y, int w, int stepX, int stepDy, int primaryColor, int dimColor) {
@@ -140,6 +137,12 @@ public final class ScreenUtils {
      * 任意方向线段：1.19.2 用像素阶梯填充实现。
      */
     public static void drawLine(GuiCanvas g, float x1, float y1, float x2, float y2, float thickness, int color) {
+        GuiBatch batch = new GuiBatch(g);
+        emitLine(batch, x1, y1, x2, y2, thickness, color);
+        batch.flush();
+    }
+
+    private static void emitLine(GuiBatch batch, float x1, float y1, float x2, float y2, float thickness, int color) {
         float dx = x2 - x1;
         float dy = y2 - y1;
         float len = (float) Math.hypot(dx, dy);
@@ -150,7 +153,7 @@ public final class ScreenUtils {
             float t = i / (float) steps;
             int px = Math.round(x1 + dx * t - size * 0.5f);
             int py = Math.round(y1 + dy * t - size * 0.5f);
-            g.fill(px, py, px + size, py + size, color);
+            batch.fill(px, py, px + size, py + size, color);
         }
     }
 
@@ -161,6 +164,7 @@ public final class ScreenUtils {
         float dx = radius * SQRT3_HALF;
         int yStart = (int) Math.floor(cy - radius);
         int yEnd = (int) Math.ceil(cy + radius);
+        GuiBatch batch = new GuiBatch(g);
         for (int py = yStart; py < yEnd; py++) {
             float yMid = py + 0.5f;
             float dy = Math.abs(yMid - cy);
@@ -174,20 +178,23 @@ public final class ScreenUtils {
             int left = (int) Math.ceil(cx - halfWidth - 0.5f);
             int right = (int) Math.floor(cx + halfWidth + 0.5f);
             if (right > left) {
-                g.fill(left, py, right, py + 1, color);
+                batch.fill(left, py, right, py + 1, color);
             }
         }
+        batch.flush();
     }
 
     public static void drawHexagonOutline(GuiCanvas g, float cx, float cy, float radius, float thickness, int color) {
         float dx = radius * SQRT3_HALF;
         float hy = radius * 0.5f;
-        float[] xs = {cx, cx + dx, cx + dx, cx, cx - dx, cx - dx};
-        float[] ys = {cy - radius, cy - hy, cy + hy, cy + radius, cy + hy, cy - hy};
-        for (int i = 0; i < 6; i++) {
-            int j = (i + 1) % 6;
-            drawLine(g, xs[i], ys[i], xs[j], ys[j], thickness, color);
-        }
+        GuiBatch batch = new GuiBatch(g);
+        emitLine(batch, cx, cy - radius, cx + dx, cy - hy, thickness, color);
+        emitLine(batch, cx + dx, cy - hy, cx + dx, cy + hy, thickness, color);
+        emitLine(batch, cx + dx, cy + hy, cx, cy + radius, thickness, color);
+        emitLine(batch, cx, cy + radius, cx - dx, cy + hy, thickness, color);
+        emitLine(batch, cx - dx, cy + hy, cx - dx, cy - hy, thickness, color);
+        emitLine(batch, cx - dx, cy - hy, cx, cy - radius, thickness, color);
+        batch.flush();
     }
 
     public static void drawHexSlot(GuiCanvas g, float cx, float cy, float radius,
@@ -221,9 +228,11 @@ public final class ScreenUtils {
 
     public static void drawArrowRight(GuiCanvas g, float x1, float y, float x2, int color) {
         if (x2 <= x1 + 3) return;
-        drawLine(g, x1, y, x2 - 2.5f, y, 1.0f, color);
-        drawLine(g, x2 - 3.5f, y - 2.5f, x2, y, 1.0f, color);
-        drawLine(g, x2 - 3.5f, y + 2.5f, x2, y, 1.0f, color);
+        GuiBatch batch = new GuiBatch(g);
+        emitLine(batch, x1, y, x2 - 2.5f, y, 1.0f, color);
+        emitLine(batch, x2 - 3.5f, y - 2.5f, x2, y, 1.0f, color);
+        emitLine(batch, x2 - 3.5f, y + 2.5f, x2, y, 1.0f, color);
+        batch.flush();
     }
 
     public static void drawModeEmblem(GuiCanvas g, int mode, float cx, float cy, float r, int color, boolean selected) {
@@ -280,29 +289,9 @@ public final class ScreenUtils {
     }
 
     public static void drawChamferRect(GuiCanvas g, int x, int y, int w, int h, int cut, int color, int secondaryColor) {
-        long time = System.currentTimeMillis();
-        int tl = Math.max(1, w - cut);
-        int rt = Math.max(1, h - cut);
-        int br = Math.max(1, w - cut);
-        int lt = Math.max(1, h - cut + 1);
-        int total = tl + cut + rt + br + cut + lt;
-        float acc = 0;
-        acc = flowH(g, x, y, tl, color, secondaryColor, time, acc, total);
-        for (int i = 0; i < cut; i++) {
-            float s = (acc + 0.5f) / total;
-            g.fill(x + w - cut + i, y + i, x + w - cut + i + 1, y + i + 1,
-                    flowingColor(color, secondaryColor, time, s, 2.0f));
-            acc += 1;
-        }
-        acc = flowV(g, x + w - 1, y + cut, rt, color, secondaryColor, time, acc, total);
-        acc = flowHRev(g, x + w - 1, y + h - 1, br, color, secondaryColor, time, acc, total);
-        for (int i = 0; i < cut; i++) {
-            float s = (acc + 0.5f) / total;
-            g.fill(x + cut - 1 - i, y + h - 1 - i, x + cut - i, y + h - i,
-                    flowingColor(color, secondaryColor, time, s, 2.0f));
-            acc += 1;
-        }
-        flowVRev(g, x, y + h - cut, lt, color, secondaryColor, time, acc, total);
+        GuiBatch batch = new GuiBatch(g);
+        batch.flowingChamfer(x, y, w, h, cut, color, secondaryColor);
+        batch.flush();
     }
 
     public static void drawChamferRectUniform(GuiCanvas g, int x, int y, int w, int h, int cut, int baseColor) {
@@ -326,21 +315,26 @@ public final class ScreenUtils {
         if (alpha <= 2) return;
         int lowAlpha = Math.round(alpha * (1.0f - frac));
         int highAlpha = Math.round(alpha * frac);
+        GuiBatch batch = new GuiBatch(g);
         if (lowAlpha > 1) {
-            drawPulseRing(g, x - grow0, y - grow0, w + grow0 * 2, h + grow0 * 2, cut, color, lowAlpha);
+            drawPulseRing(batch, x - grow0, y - grow0, w + grow0 * 2, h + grow0 * 2,
+                    cut, color, lowAlpha);
         }
         if (highAlpha > 1) {
             int grow1 = grow0 + 1;
-            drawPulseRing(g, x - grow1, y - grow1, w + grow1 * 2, h + grow1 * 2, cut, color, highAlpha);
+            drawPulseRing(batch, x - grow1, y - grow1, w + grow1 * 2, h + grow1 * 2,
+                    cut, color, highAlpha);
         }
+        batch.flush();
     }
 
-    private static void drawPulseRing(GuiCanvas g, int x, int y, int w, int h, int cut, int color, int alpha) {
+    private static void drawPulseRing(GuiBatch batch, int x, int y, int w, int h, int cut,
+                                      int color, int alpha) {
         int glowAlpha = alpha / 3;
         if (glowAlpha > 1) {
-            drawChamferRectStatic(g, x - 1, y - 1, w + 2, h + 2, cut, withAlpha(color, glowAlpha));
+            batch.chamfer(x - 1, y - 1, w + 2, h + 2, cut, withAlpha(color, glowAlpha));
         }
-        drawChamferRectStatic(g, x, y, w, h, cut, withAlpha(color, alpha));
+        batch.chamfer(x, y, w, h, cut, withAlpha(color, alpha));
     }
 
     public static void drawDisabledOverlay(GuiCanvas g, int x, int y, int size) {
@@ -360,46 +354,9 @@ public final class ScreenUtils {
 
     public static void flowingHLine(GuiCanvas g, int x, int y, int len, int color, int secondaryColor, long time) {
         if (len <= 0) return;
-        for (int i = 0; i < len; i++) {
-            float sp = (i + 0.5f) / len;
-            g.fill(x + i, y, x + i + 1, y + 1, flowingColor(color, secondaryColor, time, sp, 1.0f));
-        }
-    }
-
-    private static float flowH(GuiCanvas g, int x, int y, int len, int color, int secondary, long time, float acc, float total) {
-        for (int i = 0; i < len; i++) {
-            float s = (acc + 0.5f) / total;
-            g.fill(x + i, y, x + i + 1, y + 1, flowingColor(color, secondary, time, s, 2.0f));
-            acc += 1;
-        }
-        return acc;
-    }
-
-    private static float flowV(GuiCanvas g, int x, int y, int len, int color, int secondary, long time, float acc, float total) {
-        for (int i = 0; i < len; i++) {
-            float s = (acc + 0.5f) / total;
-            g.fill(x, y + i, x + 1, y + i + 1, flowingColor(color, secondary, time, s, 2.0f));
-            acc += 1;
-        }
-        return acc;
-    }
-
-    private static float flowHRev(GuiCanvas g, int xRight, int y, int len, int color, int secondary, long time, float acc, float total) {
-        for (int i = 0; i < len; i++) {
-            float s = (acc + 0.5f) / total;
-            g.fill(xRight - i, y, xRight - i + 1, y + 1, flowingColor(color, secondary, time, s, 2.0f));
-            acc += 1;
-        }
-        return acc;
-    }
-
-    private static float flowVRev(GuiCanvas g, int x, int yBottom, int len, int color, int secondary, long time, float acc, float total) {
-        for (int i = 0; i < len; i++) {
-            float s = (acc + 0.5f) / total;
-            g.fill(x, yBottom - i, x + 1, yBottom - i + 1, flowingColor(color, secondary, time, s, 2.0f));
-            acc += 1;
-        }
-        return acc;
+        GuiBatch batch = new GuiBatch(g);
+        batch.flowingBar(x, y, len, 1, color, secondaryColor, time);
+        batch.flush();
     }
 
     public static int mix(int c1, int c2, float t) {

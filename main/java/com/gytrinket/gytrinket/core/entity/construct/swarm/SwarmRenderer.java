@@ -2,6 +2,9 @@ package com.gytrinket.gytrinket.core.entity.construct.swarm;
 
 import com.gytrinket.gytrinket.core.entity.construct.ConstructAnimationMath;
 import com.gytrinket.gytrinket.core.entity.construct.client.ConstructAnimRenderer;
+import com.gytrinket.shared.client.ConstructDetail;
+import net.minecraft.client.model.EntityModel;
+import net.minecraft.client.model.geom.ModelPart;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.math.Vector3f;
 import net.minecraft.client.renderer.MultiBufferSource;
@@ -15,13 +18,17 @@ import net.minecraft.world.level.LightLayer;
 /**
  * 蜂群构造体渲染器（标准 Minecraft 实体渲染，不依赖 GeckoLib）
  */
-public class SwarmRenderer extends LivingEntityRenderer<SwarmConstructEntity, SwarmEntityModel> {
+public class SwarmRenderer extends LivingEntityRenderer<SwarmConstructEntity, EntityModel<SwarmConstructEntity>> {
+    private final ModelPart root;
+    private final ConstructDetail<SwarmConstructEntity> detail;
     private static final ResourceLocation TEXTURE =
             new ResourceLocation("gytrinket", "textures/entity/swarm.png");
 
     public SwarmRenderer(EntityRendererProvider.Context context) {
         super(context, new SwarmEntityModel(context.bakeLayer(SwarmEntityModel.LAYER_LOCATION)), 0.0F);
         this.shadowRadius = 0.0F;
+        root = ((SwarmEntityModel) model).getRootPart();
+        detail = new ConstructDetail<>(model, root, null);
     }
 
     @Override
@@ -29,6 +36,7 @@ public class SwarmRenderer extends LivingEntityRenderer<SwarmConstructEntity, Sw
                        PoseStack poseStack, MultiBufferSource bufferSource, int packedLight) {
         float opacity = entity.getIdleOpacity(partialTicks);
         if (opacity <= 0.0F && !entity.isDeathAnimating()) return;
+        this.model = detail.select(entity, entityRenderDispatcher.distanceToSqr(entity), 0.6F);
         if (entity.isDeathAnimating() || entity.isSpawnAnimating() || opacity < 1.0F) {
             poseStack.pushPose();
             float bodyYaw = Mth.rotLerp(partialTicks, entity.yBodyRotO, entity.yBodyRot);
@@ -39,15 +47,15 @@ public class SwarmRenderer extends LivingEntityRenderer<SwarmConstructEntity, Sw
 
             if (entity.isDeathAnimating()) {
                 ConstructAnimRenderer.renderShatterDeath(
-                        entity, this.model.getRootPart(), TEXTURE, null, false,
+                        entity, root, TEXTURE, null, false,
                         partialTicks, poseStack, bufferSource, packedLight);
             } else if (entity.isSpawnAnimating()) {
                 ConstructAnimRenderer.renderMechanicalSpawn(
-                        entity, this.model.getRootPart(), ConstructAnimationMath.SpawnStyle.SWARM,
+                        entity, root, ConstructAnimationMath.SpawnStyle.SWARM,
                         TEXTURE, null, false,
                         partialTicks, poseStack, bufferSource, packedLight);
             } else {
-                ConstructAnimRenderer.renderArticulatedSpawnPass(this.model.getRootPart(), TEXTURE, null, false,
+                ConstructAnimRenderer.renderArticulatedSpawnPass(model == detail ? detail.posedRoot() : root, TEXTURE, null, false,
                         opacity, 1.0F, 0.0F, entity.hurtTime > 0, poseStack, bufferSource, packedLight);
             }
             poseStack.popPose();

@@ -2,6 +2,10 @@ package com.gytrinket.gytrinket.core.entity.construct.wingman;
 
 import com.gytrinket.gytrinket.core.entity.construct.ConstructAnimationMath;
 import com.gytrinket.gytrinket.core.entity.construct.client.ConstructAnimRenderer;
+import com.gytrinket.shared.client.EmissiveModel;
+import com.gytrinket.shared.client.ConstructDetail;
+import net.minecraft.client.model.EntityModel;
+import net.minecraft.client.model.geom.ModelPart;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.mojang.math.Vector3f;
@@ -27,13 +31,17 @@ import java.util.concurrent.ConcurrentHashMap;
  * 使用 Blockbench 导出的 Java 模型（WingmanEntityModel），
  * 保留发光层与拦截机武器渲染（含近战攻击动画）。
  */
-public class WingmanRenderer extends LivingEntityRenderer<WingmanConstructEntity, WingmanEntityModel<WingmanConstructEntity>> {
+public class WingmanRenderer extends LivingEntityRenderer<WingmanConstructEntity, EntityModel<WingmanConstructEntity>> {
+    private final ModelPart root;
+    private final ConstructDetail<WingmanConstructEntity> detail;
     private final float defaultShadowRadius;
 
     private static final ResourceLocation TEXTURE = new ResourceLocation("gytrinket", "textures/entity/wingman.png");
     private static final ResourceLocation GLOW_TEXTURE = new ResourceLocation("gytrinket", "textures/entity/wingman2.png");
 
     private final ItemInHandRenderer itemInHandRenderer;
+    private final EmissiveModel glow;
+    private final ConstructAnimRenderer.RecoilModel recoilModel;
 
     // 客户端动画状态跟踪：每个实体的近战动画开始时间（毫秒）
     private static final Map<Integer, Long> meleeAnimStartTime = new ConcurrentHashMap<>();
@@ -43,13 +51,17 @@ public class WingmanRenderer extends LivingEntityRenderer<WingmanConstructEntity
         this.defaultShadowRadius = this.shadowRadius;
         this.itemInHandRenderer = context.getItemInHandRenderer();
 
+        root = ((WingmanEntityModel<WingmanConstructEntity>) this.model).getRootPart();
+        glow = EmissiveModel.bake(context.getResourceManager(), GLOW_TEXTURE, root);
+        detail = new ConstructDetail<>(this.model, root, glow);
+        recoilModel = new ConstructAnimRenderer.RecoilModel(root, glow, detail::includes, true, 0.28F);
         // 发光层
         this.addLayer(new RenderLayer<>(this) {
             @Override
             public void render(PoseStack poseStack, MultiBufferSource bufferSource, int packedLight, WingmanConstructEntity entity,
                                float limbSwing, float limbSwingAmount, float partialTick, float ageInTicks, float netHeadYaw, float headPitch) {
                 VertexConsumer glowBuffer = bufferSource.getBuffer(RenderType.eyes(GLOW_TEXTURE));
-                getParentModel().renderToBuffer(poseStack, glowBuffer, packedLight, OverlayTexture.NO_OVERLAY, 1.0F, 1.0F, 1.0F, 1.0F);
+                glow.posedRoot().render(poseStack, glowBuffer, packedLight, OverlayTexture.NO_OVERLAY, 1.0F, 1.0F, 1.0F, 1.0F);
             }
         });
     }
@@ -107,12 +119,12 @@ public class WingmanRenderer extends LivingEntityRenderer<WingmanConstructEntity
 
             if (entity.isDeathAnimating()) {
                 ConstructAnimRenderer.renderShatterDeath(
-                        entity, this.model.getRootPart(), TEXTURE, GLOW_TEXTURE, true,
+                        entity, root, TEXTURE, glow, true,
                         partialTicks, poseStack, bufferSource, packedLight);
             } else {
                 ConstructAnimRenderer.renderMechanicalSpawn(
-                        entity, this.model.getRootPart(), ConstructAnimationMath.SpawnStyle.WINGMAN,
-                        TEXTURE, GLOW_TEXTURE, true,
+                        entity, root, ConstructAnimationMath.SpawnStyle.WINGMAN,
+                        TEXTURE, glow, true,
                         partialTicks, poseStack, bufferSource, packedLight);
             }
             poseStack.popPose();
@@ -133,6 +145,7 @@ public class WingmanRenderer extends LivingEntityRenderer<WingmanConstructEntity
             return;
         }
         // 局部部件开火后坐动画（机身核心与上方挂载武器保持静止，仅左右外侧前掠武器翼沿导轨向后推坐复位）
+        this.model = detail.select(entity, entityRenderDispatcher.distanceToSqr(entity));
         float recoil = ConstructAnimationMath.computeAttackRecoilFactor(
                 entity.getTicksSinceAttack(partialTicks),
                 ConstructAnimationMath.WINGMAN_ATTACK_RECOIL_PEAK_TICKS,
@@ -146,9 +159,7 @@ public class WingmanRenderer extends LivingEntityRenderer<WingmanConstructEntity
             poseStack.scale(-1.0F, -1.0F, 1.0F);
             this.scale(entity, poseStack, partialTicks);
             poseStack.translate(0.0F, -1.501F, 0.0F);
-            ConstructAnimRenderer.renderSelectivePartRecoil(
-                    entity, this.model.getRootPart(), TEXTURE, GLOW_TEXTURE, true,
-                    0.28F, 0.16F * recoil, poseStack, bufferSource, packedLight);
+            recoilModel.render(entity, model == detail, TEXTURE, 0.16F * recoil, 1.0F, poseStack, bufferSource, packedLight);
             poseStack.popPose();
             renderWeapon(entity, partialTicks, poseStack, bufferSource, packedLight);
             return;

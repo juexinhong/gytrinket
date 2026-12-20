@@ -9,6 +9,29 @@ uniform float UseSceneDepth;
 
 out vec4 fragColor;
 
+// 蜂群短波：用连续截面近似原体积火焰，圆根、白炽核心、琥珀色外焰和收尖的辉光。
+vec4 swarmWave(vec2 uv, float brightness, float fade) {
+    float u = uv.x - 2.0;
+    float z = max(u, 0.0);
+    // (0.525 - 0.036) / (0.036 / 0.55)，与 SwarmWaveBatch 的长宽比一致。
+    float radial = length(vec2(min(u, 0.0) * 7.471, uv.y));
+    float radius = 0.55 * (1.0 - z * (0.38 + 0.62 * z * z));
+    float edge = radial - radius;
+    float aa = clamp(fwidth(edge) * 0.55, 0.018, 0.32);
+    float body = 1.0 - smoothstep(-aa, aa, edge);
+    float core = 1.0 - smoothstep(-0.12 - aa, 0.04 + aa, radial - radius * 0.74 + z * z * 0.64);
+    float inner = 1.0 - smoothstep(0.0, 0.22, edge + z * z * 0.40 + 0.15);
+    vec3 flame = mix(vec3(0.98, 0.24, 0.025), vec3(1.0, 0.68, 0.08), inner);
+    vec3 hot = mix(vec3(1.0, 1.0, 0.94), vec3(1.0, 0.95, 0.34), smoothstep(0.0, 0.45, z));
+    vec3 tint = mix(flame, hot, core);
+    float alpha = body * mix(0.84, 0.98, core);
+    float glow = max(0.0, 1.0 - max(edge, 0.0) * 2.3);
+    glow *= glow * (1.0 - body) * (1.0 - z);
+    float opacity = fade * (1.0 - smoothstep(0.93, 1.0, z));
+    vec3 rgb = tint * alpha * (1.0 + 0.36 * core) + vec3(0.66, 0.24, 0.02) * glow;
+    return vec4(rgb * brightness, alpha + 0.24 * glow) * opacity;
+}
+
 void main() {
     if (UseSceneDepth > 0.5) {
         vec2 depthUv = clamp(gl_FragCoord.xy / max(ViewportSize, vec2(1.0)), vec2(0.0), vec2(1.0));
@@ -18,6 +41,10 @@ void main() {
 
     float baseAlpha = vColor.a;
     if (baseAlpha <= 0.001) discard;
+    if (vUv.x > 1.5) {
+        fragColor = swarmWave(vUv, vColor.r, baseAlpha);
+        return;
+    }
 
     vec3 baseTint = vColor.rgb;
     bool isCool = baseTint.b > baseTint.r;

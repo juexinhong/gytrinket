@@ -126,8 +126,8 @@ public abstract class AbstractConstructEntity extends PathfinderMob implements I
     protected static final float PLAYER_MAX_TARGET_RANGE = 35.0f;
     /** 目标记忆持续时间（tick），3秒=60tick */
     protected static final long TARGET_MEMORY_DURATION = 60L;
-    /** 目标记忆表：实体UUID -> 记忆条目，避免视野内无目标时立即丢失追击 */
-    protected final Map<UUID, TargetMemory> targetMemoryMap = new HashMap<>();
+    /** 每个实体只追踪自己的一个目标。 */
+    @Nullable private TargetMemory targetMemory;
 
     protected AbstractConstructEntity(EntityType<? extends PathfinderMob> type, Level level) {
         super(type, level);
@@ -558,61 +558,36 @@ public abstract class AbstractConstructEntity extends PathfinderMob implements I
 
     // ===== 索敌模板方法 =====
 
-    /**
-     * 通用索敌流程：在自身周围 searchRange 内查找合法目标，命中则更新目标记忆；
-     * 未命中时尝试沿用未过期的记忆目标（仍需满足玩家距离限制）。
-     * <p>
-     * 子类提供 {@param isValidTarget} 谓词实现类型特定的过滤规则
-     * （如排除傀儡、玩家保护实体、玩家自己的构造体等）。
-     *
-     * @param owner         归属者
-     * @param searchRange   搜索半径（格）
-     * @param isValidTarget 目标合法性谓词
-     * @return 选定的攻击目标，无则 null
-     */
-    protected LivingEntity findTarget(LivingEntity owner, float searchRange,
+    /** 共享候选列表后仍按本机的 AABB 和距离选敌。等距时保持世界查询顺序。 */
+    @Nullable
+    protected LivingEntity findTarget(LivingEntity owner, float searchRange, List<LivingEntity> candidates,
                                       Predicate<LivingEntity> isValidTarget) {
-        Level level = this.getLevel();
         Vec3 pos = this.position();
-        long currentTick = level.getGameTime();
-        UUID myUUID = this.getUUID();
-
-        AABB searchBox = new AABB(
-            pos.x - searchRange, pos.y - searchRange, pos.z - searchRange,
-            pos.x + searchRange, pos.y + searchRange, pos.z + searchRange
-        );
-
-        List<LivingEntity> allTargets = level.getEntitiesOfClass(LivingEntity.class, searchBox,
-                isValidTarget);
-        HostileTargetManager.includeMarkedTargets(level, owner.getUUID(), allTargets, isValidTarget);
-
-        if (!allTargets.isEmpty()) {
-            LivingEntity newTarget = allTargets.stream()
-                    .min(Comparator.comparingDouble(t -> pos.distanceTo(t.position())))
-                    .orElse(null);
-
-            if (newTarget != null) {
-                TargetMemory existing = targetMemoryMap.get(myUUID);
-                if (existing != null && existing.target == newTarget) {
-                    existing.endTick = currentTick + TARGET_MEMORY_DURATION;
-                } else {
-                    targetMemoryMap.put(myUUID, new TargetMemory(newTarget, currentTick + TARGET_MEMORY_DURATION));
-                }
-                return newTarget;
-            }
+        AABB box = new AABB(pos, pos).inflate(searchRange);
+        long tick = this.getLevel().getGameTime();
+        double best = Double.POSITIVE_INFINITY;
+        LivingEntity nearest = null;
+        for (LivingEntity candidate : candidates) {
+            double distance = pos.distanceToSqr(candidate.position());
+            if (distance >= best || candidate.getLevel() != this.getLevel()) continue;
+            if (!box.intersects(candidate.getBoundingBox()) && !HostileTargetManager.isMarkedBy(owner.getUUID(), candidate)) continue;
+            if (!isValidTarget.test(candidate)) continue;
+            nearest = candidate;
+            best = distance;
         }
-
-        TargetMemory memory = targetMemoryMap.get(myUUID);
-        if (memory != null) {
-            if (memory.endTick > currentTick && memory.target.getLevel() == level && isValidTarget.test(memory.target)) {
-                if (HostileTargetManager.isMarkedBy(owner.getUUID(), memory.target)
-                        || memory.target.distanceTo(owner) <= PLAYER_MAX_TARGET_RANGE) {
-                    return memory.target;
-                }
+        if (nearest != null) {
+            if (targetMemory == null) targetMemory = new TargetMemory(nearest, tick + TARGET_MEMORY_DURATION);
+            else {
+                targetMemory.target = nearest;
+                targetMemory.endTick = tick + TARGET_MEMORY_DURATION;
             }
-            targetMemoryMap.remove(myUUID);
+            return nearest;
         }
-
+        if (targetMemory != null && tick < targetMemory.endTick
+                && targetMemory.target.getLevel() == this.getLevel() && isValidTarget.test(targetMemory.target)) {
+            return targetMemory.target;
+        }
+        targetMemory = null;
         return null;
     }
 
@@ -785,8 +760,8 @@ public abstract class AbstractConstructEntity extends PathfinderMob implements I
 
         ConstructManager cm = ConstructManager.getInstance();
 
-        Map<UUID, Entity> activeEntities = cm.getActiveConstructEntities(ownerUUID, getConstructTypeId());
-        boolean inActiveEntities = activeEntities != null && activeEntities.containsKey(this.getUUID());
+        Map<UUID, Entity> activeEntities = cm.activeEntityView(ownerUUID, getConstructTypeId());
+        boolean inActiveEntities = activeEntities.containsKey(this.getUUID());
 
         boolean inPlayerConstructs = false;
         Map<String, List<ConstructData>> constructsMap = cm.getPlayerConstructs(ownerUUID);

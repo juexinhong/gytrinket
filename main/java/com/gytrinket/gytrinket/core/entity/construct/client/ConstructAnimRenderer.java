@@ -2,6 +2,7 @@ package com.gytrinket.gytrinket.core.entity.construct.client;
 
 import com.gytrinket.gytrinket.core.entity.construct.AbstractConstructEntity;
 import com.gytrinket.gytrinket.core.entity.construct.ConstructAnimationMath;
+import com.gytrinket.shared.client.EmissiveModel;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import net.minecraft.client.model.geom.ModelPart;
@@ -19,9 +20,10 @@ import javax.annotation.Nullable;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
-import java.util.IdentityHashMap;
+import java.util.WeakHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Predicate;
 
 /**
  * 构造体通用程序化动画渲染工具：
@@ -31,7 +33,7 @@ import java.util.Map;
  *   <li>入场机械拉伸变形动画：驱动飞行构造体的非均匀底盘轴向拉伸 + 分块滑轨推出/铰链展开 + 棘爪锁止过冲与核心激活亮闪。</li>
  * </ul>
  * <p>
- * 仅在构造体处于入场（约 0.9s）或死亡（1.0s）动画窗口时触发，常态渲染零额外开销。
+ * 还用于开火后坐与待机淡出。模型分块与后坐部件按模型实例复用。
  */
 public final class ConstructAnimRenderer {
 
@@ -40,7 +42,7 @@ public final class ConstructAnimRenderer {
     /**
      * 缓存每个模型根部件的静态分块蓝图（按 ModelPart 实例缓存，避免每帧重新聚类）。
      */
-    private static final Map<ModelPart, FractureBlueprint> BLUEPRINT_CACHE = new IdentityHashMap<>();
+    private static final Map<ModelPart, FractureBlueprint> BLUEPRINT_CACHE = new WeakHashMap<>();
 
     private ConstructAnimRenderer() {}
 
@@ -51,9 +53,32 @@ public final class ConstructAnimRenderer {
         final int chunkCount;
         final int[] cubeChunkByVisitOrder;
         final float modelRadius;
+        // 仅渲染线程访问，同一模型的不同实体依次捕获和提交，关节姿态仍然逐帧更新。
+        final List<CapturedCube> captured;
+        final float[] cx, cy, cz, weight, distances;
+        final Matrix4f[] poses;
+        final Matrix3f[] normals;
+        final int[] colors, glowColors;
+        final boolean[] visible;
+        final PoseStack scratch = new PoseStack();
+        final PoseStack chassis = new PoseStack();
+        final PoseStack identity = new PoseStack();
 
         FractureBlueprint(int chunkCount, int[] cubeChunkByVisitOrder, float modelRadius) {
             this.chunkCount = chunkCount;
+            cx = new float[chunkCount];
+            cy = new float[chunkCount];
+            cz = new float[chunkCount];
+            weight = new float[chunkCount];
+            distances = new float[chunkCount];
+            poses = new Matrix4f[chunkCount];
+            normals = new Matrix3f[chunkCount];
+            Arrays.setAll(poses, i -> new Matrix4f());
+            Arrays.setAll(normals, i -> new Matrix3f());
+            colors = new int[chunkCount];
+            glowColors = new int[chunkCount];
+            visible = new boolean[chunkCount];
+            this.captured = new ArrayList<>(cubeChunkByVisitOrder.length);
             this.cubeChunkByVisitOrder = cubeChunkByVisitOrder;
             this.modelRadius = Math.max(0.25F, modelRadius);
         }
@@ -66,8 +91,14 @@ public final class ConstructAnimRenderer {
             Matrix4f pose,
             Matrix3f normal,
             ModelPart.Cube cube,
-            int chunkId
-    ) {}
+            int chunkId,
+            float weight
+    ) {
+        CapturedCube(Matrix4f pose, Matrix3f normal, ModelPart.Cube cube, int chunkId) {
+            this(pose, normal, cube, chunkId, (float) Math.cbrt(Math.max(0.25F,
+                    (cube.maxX - cube.minX) * (cube.maxY - cube.minY) * (cube.maxZ - cube.minZ))));
+        }
+    }
 
     /**
      * 渲染飞行类构造体的入场机械拉伸变形动画（含底盘轴向拉伸 + 各结构分块滑轨展开与铰链翻开）。
@@ -79,7 +110,7 @@ public final class ConstructAnimRenderer {
                                              ModelPart rootPart,
                                              ConstructAnimationMath.SpawnStyle style,
                                              ResourceLocation baseTexture,
-                                             @Nullable ResourceLocation glowTexture,
+                                             @Nullable EmissiveModel glow,
                                              boolean glowUsesAdditiveEyes,
                                              float partialTick,
                                              PoseStack poseStack,
@@ -99,14 +130,14 @@ public final class ConstructAnimRenderer {
         }
 
         int chunkCount = bp.chunkCount;
-        float[] cx = new float[chunkCount];
-        float[] cy = new float[chunkCount];
-        float[] cz = new float[chunkCount];
-        float[] weight = new float[chunkCount];
+        float[] cx = bp.cx;
+        float[] cy = bp.cy;
+        float[] cz = bp.cz;
+        float[] weight = bp.weight;
         Vector3f modelCenter = computeLiveCentroids(captured, cx, cy, cz, weight);
 
         float maxChunkDist = 0.001F;
-        float[] chunkDist = new float[chunkCount];
+        float[] chunkDist = bp.distances;
         for (int k = 0; k < chunkCount; k++) {
             float dx = cx[k] - modelCenter.x();
             float dy = cy[k] - modelCenter.y();
@@ -118,7 +149,7 @@ public final class ConstructAnimRenderer {
         }
 
         // 预先构建刚体底盘变换矩阵（纯刚体平移与齿轮分度旋转，严禁任何缩放形变）
-        PoseStack chassisStack = new PoseStack();
+        PoseStack chassisStack = bp.chassis;
         chassisStack.last().pose().load(poseStack.last().pose());
         chassisStack.last().normal().load(poseStack.last().normal());
         chassisStack.translate(
@@ -132,9 +163,9 @@ public final class ConstructAnimRenderer {
         chassisStack.translate(-modelCenter.x(), -modelCenter.y(), -modelCenter.z());
 
         // 为每个刚体分块构建两段正交滑轨位移 + 垂直卡槽咬合矩阵（严格 1:1 刚体，零缩放）
-        Matrix4f[] chunkPoses = new Matrix4f[chunkCount];
-        Matrix3f[] chunkNormals = new Matrix3f[chunkCount];
-        PoseStack scratch = new PoseStack();
+        Matrix4f[] chunkPoses = bp.poses;
+        Matrix3f[] chunkNormals = bp.normals;
+        PoseStack scratch = bp.scratch;
         for (int k = 0; k < chunkCount; k++) {
             float relX = cx[k] - modelCenter.x();
             float relY = cy[k] - modelCenter.y();
@@ -143,7 +174,6 @@ public final class ConstructAnimRenderer {
             ConstructAnimationMath.SpawnChunkPose sp =
                     ConstructAnimationMath.computeSpawnChunkPose(progress, style, relX, relY, relZ, normDist, k);
 
-            scratch.pushPose();
             scratch.last().pose().load(chassisStack.last().pose());
             scratch.last().normal().load(chassisStack.last().normal());
             scratch.translate(cx[k] + sp.offsetX(), cy[k] + sp.offsetY(), cz[k] + sp.offsetZ());
@@ -151,9 +181,8 @@ public final class ConstructAnimRenderer {
             if (sp.rotXRad() != 0.0F) scratch.mulPose(Vector3f.XP.rotation(sp.rotXRad()));
             if (sp.rotZRad() != 0.0F) scratch.mulPose(Vector3f.ZP.rotation(sp.rotZRad()));
             scratch.translate(-cx[k], -cy[k], -cz[k]);
-            chunkPoses[k] = new Matrix4f(scratch.last().pose());
-            chunkNormals[k] = new Matrix3f(scratch.last().normal());
-            scratch.popPose();
+            chunkPoses[k].load(scratch.last().pose());
+            chunkNormals[k].load(scratch.last().normal());
         }
 
         int overlay = OverlayTexture.pack(
@@ -171,16 +200,16 @@ public final class ConstructAnimRenderer {
         emitCapturedCubes(captured, chunkPoses, chunkNormals, scratch, baseConsumer, packedLight, overlay, baseColor, null);
 
         // 批次 2：自发光层（先完成主体批次再切换 RenderType，遵守 1.21 BufferSource 约束）
-        if (glowTexture != null) {
+        if (glow != null) {
             float glowStrength = Mth.clamp(chassis.alpha() * chassis.glowIntensity(), 0.0F, 1.0F);
             if (glowStrength > 0.01F) {
                 int glowColor = packGlowColor(glowStrength, glowUsesAdditiveEyes);
                 RenderType glowType = glowUsesAdditiveEyes
-                        ? RenderType.eyes(glowTexture)
-                        : RenderType.entityTranslucent(glowTexture);
+                        ? RenderType.eyes(glow.texture())
+                        : RenderType.entityTranslucent(glow.texture());
                 VertexConsumer glowConsumer = bufferSource.getBuffer(glowType);
                 emitCapturedCubes(captured, chunkPoses, chunkNormals, scratch, glowConsumer, packedLight,
-                        OverlayTexture.NO_OVERLAY, glowColor, null);
+                        OverlayTexture.NO_OVERLAY, glowColor, null, null, glow);
             }
         }
     }
@@ -191,7 +220,7 @@ public final class ConstructAnimRenderer {
     public static void renderShatterDeath(AbstractConstructEntity entity,
                                           ModelPart rootPart,
                                           ResourceLocation baseTexture,
-                                          @Nullable ResourceLocation glowTexture,
+                                          @Nullable EmissiveModel glow,
                                           boolean glowUsesAdditiveEyes,
                                           float partialTick,
                                           PoseStack poseStack,
@@ -213,25 +242,25 @@ public final class ConstructAnimRenderer {
                 ConstructAnimationMath.computeDeathGlobal(progress, seed);
 
         int chunkCount = bp.chunkCount;
-        float[] cx = new float[chunkCount];
-        float[] cy = new float[chunkCount];
-        float[] cz = new float[chunkCount];
-        float[] weight = new float[chunkCount];
+        float[] cx = bp.cx;
+        float[] cy = bp.cy;
+        float[] cz = bp.cz;
+        float[] weight = bp.weight;
         Vector3f modelCenter = computeLiveCentroids(captured, cx, cy, cz, weight);
 
         boolean heavyGravity = entity.usesHeavyDeathGravity();
         float baseBurst = Math.max(0.58F, bp.modelRadius * (heavyGravity ? 1.22F : 1.50F));
         float gravity = heavyGravity ? 1.55F : 0.44F;
 
-        Matrix4f[] chunkPoses = new Matrix4f[chunkCount];
-        Matrix3f[] chunkNormals = new Matrix3f[chunkCount];
-        int[] baseColors = new int[chunkCount];
-        int[] glowColors = new int[chunkCount];
-        boolean[] chunkVisible = new boolean[chunkCount];
+        Matrix4f[] chunkPoses = bp.poses;
+        Matrix3f[] chunkNormals = bp.normals;
+        int[] baseColors = bp.colors;
+        int[] glowColors = bp.glowColors;
+        boolean[] chunkVisible = bp.visible;
         boolean anyBaseTranslucent = false;
         boolean anyGlowVisible = false;
 
-        PoseStack scratch = new PoseStack();
+        PoseStack scratch = bp.scratch;
         int hullByte = Mth.clamp(Math.round(global.hullBrightness() * 255.0F), 0, 255);
 
         for (int k = 0; k < chunkCount; k++) {
@@ -301,7 +330,6 @@ public final class ConstructAnimRenderer {
             }
 
             // 构造该碎块绕自身质心 (cx[k], cy[k], cz[k]) 的刚体爆炸 + 翻滚 + 收缩矩阵
-            scratch.pushPose();
             scratch.last().pose().load(poseStack.last().pose());
             scratch.last().normal().load(poseStack.last().normal());
             scratch.translate(
@@ -315,9 +343,8 @@ public final class ConstructAnimRenderer {
             float s = sample.scale();
             scratch.scale(s, s, s);
             scratch.translate(-cx[k], -cy[k], -cz[k]);
-            chunkPoses[k] = new Matrix4f(scratch.last().pose());
-            chunkNormals[k] = new Matrix3f(scratch.last().normal());
-            scratch.popPose();
+            chunkPoses[k].load(scratch.last().pose());
+            chunkNormals[k].load(scratch.last().normal());
         }
 
         int overlay = OverlayTexture.pack(
@@ -330,16 +357,16 @@ public final class ConstructAnimRenderer {
                 ? RenderType.entityTranslucent(baseTexture)
                 : RenderType.entityCutoutNoCull(baseTexture);
         VertexConsumer baseConsumer = bufferSource.getBuffer(baseType);
-        emitCapturedCubes(captured, chunkPoses, chunkNormals, scratch, baseConsumer, packedLight, overlay, 0, baseColors, chunkVisible);
+        emitCapturedCubes(captured, chunkPoses, chunkNormals, scratch, baseConsumer, packedLight, overlay, 0, baseColors, chunkVisible, null);
 
         // 批次 2：碎块自发光层（随断电闪烁与熄灭同步贴附在对应碎块上）
-        if (glowTexture != null && anyGlowVisible) {
+        if (glow != null && anyGlowVisible) {
             RenderType glowType = glowUsesAdditiveEyes
-                    ? RenderType.eyes(glowTexture)
-                    : RenderType.entityTranslucent(glowTexture);
+                    ? RenderType.eyes(glow.texture())
+                    : RenderType.entityTranslucent(glow.texture());
             VertexConsumer glowConsumer = bufferSource.getBuffer(glowType);
             emitCapturedCubes(captured, chunkPoses, chunkNormals, scratch, glowConsumer, packedLight,
-                    OverlayTexture.NO_OVERLAY, 0, glowColors, chunkVisible);
+                    OverlayTexture.NO_OVERLAY, 0, glowColors, chunkVisible, glow);
         }
     }
 
@@ -382,21 +409,21 @@ public final class ConstructAnimRenderer {
         }
 
         int chunkCount = bp.chunkCount;
-        float[] cx = new float[chunkCount];
-        float[] cy = new float[chunkCount];
-        float[] cz = new float[chunkCount];
-        float[] weight = new float[chunkCount];
+        float[] cx = bp.cx;
+        float[] cy = bp.cy;
+        float[] cz = bp.cz;
+        float[] weight = bp.weight;
         Vector3f modelCenter = computeLiveCentroids(captured, cx, cy, cz, weight);
 
         float baseBurst = Math.max(0.55F, bp.modelRadius * (heavyGravity ? 1.25F : 1.55F));
         float gravity = heavyGravity ? 1.45F : 0.48F;
         int hullByte = Mth.clamp(Math.round(global.hullBrightness() * 255.0F), 0, 255);
 
-        Matrix4f[] chunkPoses = new Matrix4f[chunkCount];
-        Matrix3f[] chunkNormals = new Matrix3f[chunkCount];
-        int[] colors = new int[chunkCount];
-        boolean[] chunkVisible = new boolean[chunkCount];
-        PoseStack scratch = new PoseStack();
+        Matrix4f[] chunkPoses = bp.poses;
+        Matrix3f[] chunkNormals = bp.normals;
+        int[] colors = bp.colors;
+        boolean[] chunkVisible = bp.visible;
+        PoseStack scratch = bp.scratch;
 
         for (int k = 0; k < chunkCount; k++) {
             if (weight[k] <= 0.0F) {
@@ -455,7 +482,6 @@ public final class ConstructAnimRenderer {
                 colors[k] = FastColor.ARGB32.color(alphaByte, hullByte, hullByte, hullByte);
             }
 
-            scratch.pushPose();
             scratch.last().pose().load(poseStack.last().pose());
             scratch.last().normal().load(poseStack.last().normal());
             scratch.translate(
@@ -469,15 +495,14 @@ public final class ConstructAnimRenderer {
             float s = sample.scale();
             scratch.scale(s, s, s);
             scratch.translate(-cx[k], -cy[k], -cz[k]);
-            chunkPoses[k] = new Matrix4f(scratch.last().pose());
-            chunkNormals[k] = new Matrix3f(scratch.last().normal());
-            scratch.popPose();
+            chunkPoses[k].load(scratch.last().pose());
+            chunkNormals[k].load(scratch.last().normal());
         }
 
         int overlay = emissivePass
                 ? OverlayTexture.NO_OVERLAY
                 : OverlayTexture.pack(OverlayTexture.u(global.whiteOverlay()), OverlayTexture.v(false));
-        emitCapturedCubes(captured, chunkPoses, chunkNormals, scratch, consumer, packedLight, overlay, 0, colors, chunkVisible);
+        emitCapturedCubes(captured, chunkPoses, chunkNormals, scratch, consumer, packedLight, overlay, 0, colors, chunkVisible, null);
     }
 
     /**
@@ -485,7 +510,7 @@ public final class ConstructAnimRenderer {
      */
     public static void renderArticulatedSpawnPass(ModelPart rootPart,
                                                   ResourceLocation baseTexture,
-                                                  @Nullable ResourceLocation glowTexture,
+                                                  @Nullable EmissiveModel glow,
                                                   boolean glowUsesAdditiveEyes,
                                                   float alpha,
                                                   float glowIntensity,
@@ -507,132 +532,126 @@ public final class ConstructAnimRenderer {
         VertexConsumer baseConsumer = bufferSource.getBuffer(baseType);
         renderPart(rootPart, poseStack, baseConsumer, packedLight, overlay, baseColor);
 
-        if (glowTexture != null) {
+        if (glow != null) {
             float glowStrength = Mth.clamp(alpha * glowIntensity, 0.0F, 1.0F);
             if (glowStrength > 0.01F) {
                 int glowColor = packGlowColor(glowStrength, glowUsesAdditiveEyes);
                 RenderType glowType = glowUsesAdditiveEyes
-                        ? RenderType.eyes(glowTexture)
-                        : RenderType.entityTranslucent(glowTexture);
+                        ? RenderType.eyes(glow.texture())
+                        : RenderType.entityTranslucent(glow.texture());
                 VertexConsumer glowConsumer = bufferSource.getBuffer(glowType);
-                renderPart(rootPart, poseStack, glowConsumer, packedLight, OverlayTexture.NO_OVERLAY, glowColor);
+                renderPart(glow.posedRoot(), poseStack, glowConsumer, packedLight, OverlayTexture.NO_OVERLAY, glowColor);
             }
         }
     }
 
     /**
-     * 局部部件开火后坐动画渲染（整机中心主体完全静止不动，仅左右外侧武器翼/发射臂沿开火反方向 {@code +Z} 刚体后坐复位）。
-     * 适用于单根多立方体模型（如防御无人机、僚机），避免整体实体后移。
-     *
-     * @param lateralThreshold 模型空间横向阈值（质心距中轴 {@code |x - centerX| > lateralThreshold} 的外侧武器部件才后坐）
-     * @param recoilBackBlocks 沿模型空间 {@code +Z}（后向）的刚体后坐位移（方块单位）
+     * 防御无人机、僚机的静态骨骼在加载时完成分组。每个部件只算一次静止和后坐矩阵，
+     * 主体和发光层共用结果，并保留原始立方体顺序（防御无人机使用半透明层）。
      */
-    public static void renderSelectivePartRecoil(AbstractConstructEntity entity,
-                                                 ModelPart rootPart,
-                                                 ResourceLocation baseTexture,
-                                                 @Nullable ResourceLocation glowTexture,
-                                                 boolean glowUsesAdditiveEyes,
-                                                 float lateralThreshold,
-                                                 float recoilBackBlocks,
-                                                 PoseStack poseStack,
-                                                 MultiBufferSource bufferSource,
-                                                 int packedLight) {
-        renderSelectivePartRecoil(entity, rootPart, baseTexture, glowTexture, glowUsesAdditiveEyes,
-                lateralThreshold, recoilBackBlocks, 1.0F, poseStack, bufferSource, packedLight);
-    }
+    public static final class RecoilModel {
+        private static final class Part {
+            final Matrix4f pose;
+            final Matrix3f normal;
+            final Matrix4f fixedPose = new Matrix4f();
+            final Matrix4f movingPose = new Matrix4f();
+            final Matrix3f fixedNormal = new Matrix3f();
+            final Matrix3f movingNormal = new Matrix3f();
 
-    public static void renderSelectivePartRecoil(AbstractConstructEntity entity,
-                                                 ModelPart rootPart,
-                                                 ResourceLocation baseTexture,
-                                                 @Nullable ResourceLocation glowTexture,
-                                                 boolean glowUsesAdditiveEyes,
-                                                 float lateralThreshold,
-                                                 float recoilBackBlocks, float opacity,
-                                                 PoseStack poseStack,
-                                                 MultiBufferSource bufferSource,
-                                                 int packedLight) {
-        FractureBlueprint bp = getOrBuildBlueprint(rootPart);
-        List<CapturedCube> captured = captureCubes(rootPart, bp);
-        if (captured.isEmpty()) {
-            return;
+            Part(PoseStack.Pose local) {
+                this.pose = new Matrix4f(local.pose());
+                this.normal = new Matrix3f(local.normal());
+            }
+
+            void update(PoseStack.Pose parent, float recoil) {
+                fixedPose.load(parent.pose());
+                fixedPose.multiply(pose);
+                movingPose.load(parent.pose());
+                movingPose.multiplyWithTranslation(0, 0, recoil);
+                movingPose.multiply(pose);
+                fixedNormal.load(parent.normal());
+                fixedNormal.mul(normal);
+                movingNormal.load(fixedNormal);
+            }
         }
 
-        // 计算整体中心 X（作为判断左右外侧武器部件的对称中轴）
-        float sumX = 0.0F;
-        float sumW = 0.0F;
-        Vector3f tmp = new Vector3f();
-        float[] cubeCenterX = new float[captured.size()];
-        for (int i = 0; i < captured.size(); i++) {
-            CapturedCube cc = captured.get(i);
-            ModelPart.Cube c = cc.cube();
-            tmp.set(
-                    (c.minX + c.maxX) * 0.5F / 16.0F,
-                    (c.minY + c.maxY) * 0.5F / 16.0F,
-                    (c.minZ + c.maxZ) * 0.5F / 16.0F
-            );
-            transformPosition(cc.pose(), tmp);
-            cubeCenterX[i] = tmp.x();
-            float vol = Math.max(0.25F, (c.maxX - c.minX) * (c.maxY - c.minY) * (c.maxZ - c.minZ));
-            float w = (float) Math.cbrt(vol);
-            sumX += tmp.x() * w;
-            sumW += w;
+        private static final class Piece {
+            final ModelPart.Cube cube;
+            final Part part;
+            final boolean moving;
+            Piece(ModelPart.Cube cube, Part part, boolean moving) {
+                this.cube = cube;
+                this.part = part;
+                this.moving = moving;
+            }
         }
-        float centerX = sumW > 0.0F ? sumX / sumW : 0.0F;
 
-        Matrix4f staticPose = new Matrix4f(poseStack.last().pose());
-        Matrix3f staticNormal = new Matrix3f(poseStack.last().normal());
+        private final Part[] parts;
+        private final Piece[] body;
+        private final Piece[] distantBody;
+        private final Piece[] lights;
+        private final EmissiveModel glow;
+        private final boolean additive;
+        private final PoseStack scratch = new PoseStack();
 
-        PoseStack recoilStack = new PoseStack();
-        recoilStack.last().pose().load(staticPose);
-        recoilStack.last().normal().load(staticNormal);
-        recoilStack.translate(0.0F, 0.0F, recoilBackBlocks);
-        Matrix4f recoilPose = new Matrix4f(recoilStack.last().pose());
-        Matrix3f recoilNormal = new Matrix3f(recoilStack.last().normal());
-
-        int overlay = OverlayTexture.pack(OverlayTexture.u(0.0F), OverlayTexture.v(entity.hurtTime > 0));
-        PoseStack scratch = new PoseStack();
-
-        // 批次 1：主体漫反射
-        VertexConsumer baseConsumer = bufferSource.getBuffer(opacity < 1.0F
-                ? RenderType.entityTranslucent(baseTexture) : RenderType.entityCutoutNoCull(baseTexture));
-        emitSelectiveRecoilCubes(captured, cubeCenterX, centerX, lateralThreshold,
-                staticPose, staticNormal, recoilPose, recoilNormal, scratch, baseConsumer, packedLight, overlay,
-                packGlowColor(opacity, false));
-
-        // 批次 2：自发光层（与外侧武器部件同步后坐）
-        if (glowTexture != null) {
-            RenderType glowType = glowUsesAdditiveEyes
-                    ? RenderType.eyes(glowTexture)
-                    : RenderType.entityTranslucent(glowTexture);
-            VertexConsumer glowConsumer = bufferSource.getBuffer(glowType);
-            emitSelectiveRecoilCubes(captured, cubeCenterX, centerX, lateralThreshold,
-                    staticPose, staticNormal, recoilPose, recoilNormal, scratch, glowConsumer, packedLight,
-                    OverlayTexture.NO_OVERLAY, packGlowColor(opacity, glowUsesAdditiveEyes));
+        public RecoilModel(ModelPart root, EmissiveModel glow, Predicate<ModelPart.Cube> distant,
+                           boolean additive, float threshold) {
+            this.glow = glow;
+            this.additive = additive;
+            List<Part> joints = new ArrayList<>();
+            List<ModelPart.Cube> cubes = new ArrayList<>();
+            List<Part> parents = new ArrayList<>();
+            root.visit(new PoseStack(), (pose, path, index, cube) -> {
+                if (index == 0) joints.add(new Part(pose));
+                cubes.add(cube);
+                parents.add(joints.get(joints.size() - 1));
+            });
+            parts = joints.toArray(Part[]::new);
+            float[] x = new float[cubes.size()];
+            float sum = 0, weight = 0;
+            Vector3f tmp = new Vector3f();
+            for (int i = 0; i < cubes.size(); i++) {
+                ModelPart.Cube c = cubes.get(i);
+                tmp.set((c.minX + c.maxX) / 32, (c.minY + c.maxY) / 32, (c.minZ + c.maxZ) / 32);
+                transformPosition(parents.get(i).pose, tmp);
+                x[i] = tmp.x();
+                float volume = (c.maxX - c.minX) * (c.maxY - c.minY) * (c.maxZ - c.minZ);
+                float w = (float) Math.cbrt(Math.max(0.25F, volume));
+                sum += x[i] * w;
+                weight += w;
+            }
+            float center = weight > 0 ? sum / weight : 0;
+            body = new Piece[cubes.size()];
+            List<Piece> lit = new ArrayList<>();
+            for (int i = 0; i < cubes.size(); i++) {
+                Part parent = parents.get(i);
+                boolean moves = Math.abs(x[i] - center) > threshold;
+                body[i] = new Piece(cubes.get(i), parent, moves);
+                if (glow.includes(cubes.get(i))) lit.add(body[i]);
+            }
+            distantBody = Arrays.stream(body).filter(piece -> distant.test(piece.cube)).toArray(Piece[]::new);
+            lights = lit.toArray(Piece[]::new);
         }
-    }
 
-    private static void emitSelectiveRecoilCubes(List<CapturedCube> captured,
-                                                 float[] cubeCenterX,
-                                                 float centerX,
-                                                 float lateralThreshold,
-                                                 Matrix4f staticPose,
-                                                 Matrix3f staticNormal,
-                                                 Matrix4f recoilPose,
-                                                 Matrix3f recoilNormal,
-                                                 PoseStack scratch,
-                                                 VertexConsumer consumer,
-                                                 int packedLight,
-                                                 int overlay, int color) {
-        for (int i = 0; i < captured.size(); i++) {
-            CapturedCube cc = captured.get(i);
-            boolean moves = Math.abs(cubeCenterX[i] - centerX) > lateralThreshold;
-            scratch.pushPose();
-            scratch.last().pose().load(moves ? recoilPose : staticPose);
-            scratch.last().pose().multiply(cc.pose());
-            scratch.last().normal().load(moves ? recoilNormal : staticNormal);
-            scratch.last().normal().mul(cc.normal());
-            compileCube(cc.cube(), scratch, consumer, packedLight, overlay, color);
-            scratch.popPose();
+        public void render(AbstractConstructEntity entity, boolean distant, ResourceLocation base, float recoil, float opacity,
+                           PoseStack stack, MultiBufferSource buffers, int light) {
+            for (Part part : parts) part.update(stack.last(), recoil);
+            int overlay = OverlayTexture.pack(OverlayTexture.u(0.0F), OverlayTexture.v(entity.hurtTime > 0));
+            VertexConsumer consumer = buffers.getBuffer(opacity < 1.0F
+                    ? RenderType.entityTranslucent(base) : RenderType.entityCutoutNoCull(base));
+            emit(distant ? distantBody : body, consumer, light, overlay, packGlowColor(opacity, false));
+            if (lights.length == 0) return;
+            VertexConsumer glowConsumer = buffers.getBuffer(additive
+                    ? RenderType.eyes(glow.texture()) : RenderType.entityTranslucent(glow.texture()));
+            emit(lights, glowConsumer, light, OverlayTexture.NO_OVERLAY, packGlowColor(opacity, additive));
+        }
+
+        private void emit(Piece[] pieces, VertexConsumer consumer, int light, int overlay, int color) {
+            for (Piece piece : pieces) {
+                scratch.last().pose().load(piece.moving ? piece.part.movingPose : piece.part.fixedPose);
+                scratch.last().normal().load(piece.moving ? piece.part.movingNormal : piece.part.fixedNormal);
+                compileCube(piece.cube, scratch.last(), consumer, light, overlay, color);
+            }
         }
     }
 
@@ -657,7 +676,7 @@ public final class ConstructAnimRenderer {
                                           int uniformColor,
                                           @Nullable int[] perChunkColors) {
         emitCapturedCubes(captured, chunkPoses, chunkNormals, scratch, consumer, packedLight, overlay,
-                uniformColor, perChunkColors, null);
+                uniformColor, perChunkColors, null, null);
     }
 
     private static void emitCapturedCubes(List<CapturedCube> captured,
@@ -669,30 +688,29 @@ public final class ConstructAnimRenderer {
                                           int overlay,
                                           int uniformColor,
                                           @Nullable int[] perChunkColors,
-                                          @Nullable boolean[] visibleFlags) {
+                                          @Nullable boolean[] visibleFlags,
+                                          @Nullable EmissiveModel glow) {
         for (int i = 0; i < captured.size(); i++) {
             CapturedCube cc = captured.get(i);
             int k = cc.chunkId();
-            if (visibleFlags != null && !visibleFlags[k]) {
+            if ((visibleFlags != null && !visibleFlags[k]) || (glow != null && !glow.includes(cc.cube()))) {
                 continue;
             }
             int color = perChunkColors != null ? perChunkColors[k] : uniformColor;
             if ((color >>> 24) == 0) {
                 continue;
             }
-            scratch.pushPose();
             scratch.last().pose().load(chunkPoses[k]);
             scratch.last().pose().multiply(cc.pose());
             scratch.last().normal().load(chunkNormals[k]);
             scratch.last().normal().mul(cc.normal());
-            compileCube(cc.cube(), scratch, consumer, packedLight, overlay, color);
-            scratch.popPose();
+            compileCube(cc.cube(), scratch.last(), consumer, packedLight, overlay, color);
         }
     }
 
     private static List<CapturedCube> captureCubes(ModelPart rootPart, FractureBlueprint bp) {
-        List<CapturedCube> list = new ArrayList<>(bp.cubeChunkByVisitOrder.length);
-        PoseStack identity = new PoseStack();
+        List<CapturedCube> list = bp.captured;
+        PoseStack identity = bp.identity;
         int[] visitCursor = {0};
         rootPart.visit(identity, (pose, path, cubeIndex, cube) -> {
             if (isExcludedPartPath(path)) {
@@ -702,13 +720,17 @@ public final class ConstructAnimRenderer {
             int chunkId = idx < bp.cubeChunkByVisitOrder.length
                     ? bp.cubeChunkByVisitOrder[idx]
                     : (idx % bp.chunkCount);
-            list.add(new CapturedCube(
-                    new Matrix4f(pose.pose()),
-                    new Matrix3f(pose.normal()),
-                    cube,
-                    chunkId
-            ));
+            if (idx < list.size() && list.get(idx).cube == cube) {
+                CapturedCube cached = list.get(idx);
+                cached.pose.load(pose.pose());
+                cached.normal.load(pose.normal());
+            } else {
+                CapturedCube captured = new CapturedCube(new Matrix4f(pose.pose()), new Matrix3f(pose.normal()), cube, chunkId);
+                if (idx == list.size()) list.add(captured);
+                else list.set(idx, captured);
+            }
         });
+        while (list.size() > visitCursor[0]) list.remove(list.size() - 1);
         return list;
     }
 
@@ -718,6 +740,10 @@ public final class ConstructAnimRenderer {
 
     private static Vector3f computeLiveCentroids(List<CapturedCube> captured,
                                                  float[] cx, float[] cy, float[] cz, float[] weight) {
+        Arrays.fill(cx, 0);
+        Arrays.fill(cy, 0);
+        Arrays.fill(cz, 0);
+        Arrays.fill(weight, 0);
         float totalX = 0.0F;
         float totalY = 0.0F;
         float totalZ = 0.0F;
@@ -733,8 +759,7 @@ public final class ConstructAnimRenderer {
             tmp.set(lx, ly, lz);
             transformPosition(cc.pose(), tmp);
 
-            float vol = Math.max(0.25F, (c.maxX - c.minX) * (c.maxY - c.minY) * (c.maxZ - c.minZ));
-            float w = (float) Math.cbrt(vol);
+            float w = cc.weight();
             int k = cc.chunkId();
             cx[k] += tmp.x() * w;
             cy[k] += tmp.y() * w;
@@ -997,8 +1022,14 @@ public final class ConstructAnimRenderer {
     private static float hashUnitSigned(long v) {
         return hashUnit01(v) * 2.0F - 1.0F;
     }
-    private static void compileCube(ModelPart.Cube cube, PoseStack stack, VertexConsumer consumer, int light, int overlay, int color) {
-        cube.compile(stack.last(), consumer, light, overlay, FastColor.ARGB32.red(color) / 255.0F,
+
+    private static void compileCube(ModelPart.Cube cube, PoseStack.Pose pose, VertexConsumer consumer, int light, int overlay, int color) {
+        cube.compile(pose, consumer, light, overlay, FastColor.ARGB32.red(color) / 255.0F,
+                FastColor.ARGB32.green(color) / 255.0F, FastColor.ARGB32.blue(color) / 255.0F,
+                FastColor.ARGB32.alpha(color) / 255.0F);
+    }
+    private static void renderPart(ModelPart part, PoseStack stack, VertexConsumer consumer, int light, int overlay, int color) {
+        part.render(stack, consumer, light, overlay, FastColor.ARGB32.red(color) / 255.0F,
                 FastColor.ARGB32.green(color) / 255.0F, FastColor.ARGB32.blue(color) / 255.0F,
                 FastColor.ARGB32.alpha(color) / 255.0F);
     }
@@ -1007,9 +1038,5 @@ public final class ConstructAnimRenderer {
         vector.transform(matrix);
         point.set(vector.x(), vector.y(), vector.z());
     }
-    private static void renderPart(ModelPart part, PoseStack stack, VertexConsumer consumer, int light, int overlay, int color) {
-        part.render(stack, consumer, light, overlay, FastColor.ARGB32.red(color) / 255.0F,
-                FastColor.ARGB32.green(color) / 255.0F, FastColor.ARGB32.blue(color) / 255.0F,
-                FastColor.ARGB32.alpha(color) / 255.0F);
-    }
+
 }

@@ -157,7 +157,7 @@ public class PursuitBehavior implements IDroneBehavior {
                 long expiresAt = currentTick + TARGET_MEMORY_DURATION;
                 TargetMemory sharedMemory = new TargetMemory(found, expiresAt, true);
                 Map<UUID, Entity> activeDrones = ConstructManager.getInstance()
-                        .getActiveConstructEntities(ownerId, DroneConstructTypes.DRONE);
+                        .activeEntityView(ownerId, DroneConstructTypes.DRONE);
                 for (Entity candidate : activeDrones.values()) {
                     if (candidate instanceof DroneConstructEntity d
                             && d.getLevel() == level

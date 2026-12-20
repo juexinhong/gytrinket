@@ -13,6 +13,7 @@ import com.gytrinket.gytrinket.network.packet.RandomBuildEquipMessage;
 import com.gytrinket.gytrinket.network.packet.RequestConfigDataMessage;
 import com.gytrinket.gytrinket.network.packet.RequestRandomBuildMessage;
 import com.gytrinket.gytrinket.network.packet.RequestRefreshRandomPoolMessage;
+import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.Registry;
@@ -23,7 +24,6 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.item.Items;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -120,7 +120,11 @@ public class PlayerPanelScreen extends AbstractPanelScreen {
     private static final int POOL_SLOTS = 7;
 
     private Map<String, Double> attributes;
-    private List<ItemStack> equippedItems;
+    private ItemStack[] equippedItems;
+    private int[] shownSlots;
+    private int shownCount;
+    private int[] upgradeReadySlots;
+    private final Object2IntOpenHashMap<ResourceLocation> inventoryCounts = new Object2IntOpenHashMap<>();
     private int slotCount;
     private CompoundTag upgradeDataTag;
     private ListTag upgradeTargets;
@@ -133,6 +137,7 @@ public class PlayerPanelScreen extends AbstractPanelScreen {
 
     private int activeAttrFilter = FILTER_SHIELD;
     private StatSpec[] activeStatSpecs = SHIELD_STATS;
+    private String[] formattedStats;
     private int attrVisibleLines;
     private Component hoveredText;
     private final ScrollBarComponent scrollBar = new ScrollBarComponent(3, 10);
@@ -146,7 +151,7 @@ public class PlayerPanelScreen extends AbstractPanelScreen {
     private final Map<ResourceLocation, List<CompoundTag>> upgradesByBaseItem = new HashMap<>();
 
     // 随机构建随机池
-    private List<String> randomPool = new ArrayList<>();
+    private List<String> randomPool = List.of();
     private int hoveredPoolIndex = -1;
 
     // 底部升级点悬停区域
@@ -178,7 +183,6 @@ public class PlayerPanelScreen extends AbstractPanelScreen {
         this.randomPoints = randomPoints;
         this.tokenCount = tokenCount;
         this.disabledReasons = disabledReasons != null ? disabledReasons : new String[0];
-        this.equippedItems = new ArrayList<>();
         parseItems(items);
         rebuildUpgradeIndex();
         rebuildSortedAttrs();
@@ -198,13 +202,8 @@ public class PlayerPanelScreen extends AbstractPanelScreen {
 
     /** 装备实际列数：按非空物品数纵向分列，最多 MAX_ITEMS_COLUMNS 列 */
     private int equipColumns() {
-        int count = 0;
-        for (ItemStack s : equippedItems) {
-            if (!s.isEmpty()) count++;
-        }
-        if (count == 0) return 0;
         int perCol = itemsPerColumn();
-        return Math.min((count + perCol - 1) / perCol, MAX_ITEMS_COLUMNS);
+        return Math.min((shownCount + perCol - 1) / perCol, MAX_ITEMS_COLUMNS);
     }
 
     private int equipColX() { return panelX + 10; }
@@ -231,10 +230,11 @@ public class PlayerPanelScreen extends AbstractPanelScreen {
     private int refreshBtnY() { return poolY0() + POOL_ROW_COLS.length * POOL_STEP + 8; }
 
     private void parseItems(ListTag items) {
-        this.equippedItems = new ArrayList<>();
-        for (int i = 0; i < slotCount; i++) {
-            equippedItems.add(ItemStack.EMPTY);
-        }
+        int size = Math.max(0, slotCount);
+        equippedItems = new ItemStack[size];
+        shownSlots = new int[size];
+        upgradeReadySlots = new int[size];
+        shownCount = 0;
         Minecraft mc = Minecraft.getInstance();
         if (items == null || mc.level == null) return;
         for (int i = 0; i < items.size(); i++) {
@@ -242,8 +242,12 @@ public class PlayerPanelScreen extends AbstractPanelScreen {
             int slot = tag.contains("slot") ? tag.getInt("slot") : i;
             if (slot >= 0 && slot < slotCount && tag.contains("id")) {
                 ItemStack stack = ItemStack.of(tag);
-                equippedItems.set(slot, stack);
+                equippedItems[slot] = stack;
             }
+        }
+        // 同一槽位可能被覆盖，全部解析完毕后再按真实槽位顺序压紧显示列表。
+        for (int slot = 0; slot < size; slot++) {
+            if (equippedItems[slot] != null && !equippedItems[slot].isEmpty()) shownSlots[shownCount++] = slot;
         }
     }
 
@@ -279,7 +283,7 @@ public class PlayerPanelScreen extends AbstractPanelScreen {
     }
 
     public void updateRandomPool(List<String> pool) {
-        this.randomPool = pool != null ? new ArrayList<>(pool) : new ArrayList<>();
+        this.randomPool = pool != null ? new ArrayList<>(pool) : List.of();
     }
 
     private void rebuildSortedAttrs() {
@@ -289,6 +293,7 @@ public class PlayerPanelScreen extends AbstractPanelScreen {
             case FILTER_OTHER -> OTHER_STATS;
             default -> SHIELD_STATS;
         };
+        formattedStats = new String[activeStatSpecs.length];
         scrollBar.updateMaxScroll(activeStatSpecs.length, Math.max(1, attrVisibleLines));
     }
 
@@ -309,28 +314,25 @@ public class PlayerPanelScreen extends AbstractPanelScreen {
 
     private static String formatStatNumber(double value) {
         String formatted = String.format(Locale.ROOT, "%.2f", value);
-        if (formatted.contains(".")) {
-            formatted = formatted.replaceAll("0+$", "").replaceAll("\\.$", "");
-        }
+        if (formatted.endsWith(".00")) return formatted.substring(0, formatted.length() - 3);
+        if (formatted.endsWith("0")) return formatted.substring(0, formatted.length() - 1);
         return formatted;
     }
 
-    /** 统计玩家背包中各物品数量，用于自动判断哪些已装备物品当前材料充足可升级 */
-    private Map<ResourceLocation, Integer> snapshotInventoryCounts() {
-        Map<ResourceLocation, Integer> counts = new HashMap<>();
+    /** 逐帧读取实际背包，避免依赖可能漏掉堆叠数量变化的槽位更新标记。 */
+    private void snapshotInventoryCounts() {
+        inventoryCounts.clear();
         Minecraft mc = Minecraft.getInstance();
-        if (mc.player == null) return counts;
+        if (mc.player == null) return;
         Inventory inv = mc.player.getInventory();
         for (ItemStack stack : inv.items) {
             if (!stack.isEmpty()) {
-                ResourceLocation id = Registry.ITEM.getKey(stack.getItem());
-                counts.merge(id, stack.getCount(), Integer::sum);
+                inventoryCounts.addTo(Registry.ITEM.getKey(stack.getItem()), stack.getCount());
             }
         }
-        return counts;
     }
 
-    private boolean hasEnoughMaterialsForTarget(CompoundTag targetTag, Map<ResourceLocation, Integer> invCounts) {
+    private boolean hasEnoughMaterialsForTarget(CompoundTag targetTag) {
         ListTag ingredients = targetTag.getList("ingredients", 10);
         if (ingredients.isEmpty()) return false;
         for (int i = 0; i < ingredients.size(); i++) {
@@ -340,7 +342,7 @@ public class PlayerPanelScreen extends AbstractPanelScreen {
             int remaining = Math.max(0, required - collected);
             if (remaining <= 0) continue;
             ResourceLocation key = ResourceLocation.tryParse(ing.getString("itemKey"));
-            int owned = key != null ? invCounts.getOrDefault(key, 0) : 0;
+            int owned = key != null ? inventoryCounts.getInt(key) : 0;
             if (owned < remaining) {
                 return false;
             }
@@ -348,9 +350,9 @@ public class PlayerPanelScreen extends AbstractPanelScreen {
         return true;
     }
 
-    private boolean hasEnoughMaterialsForAny(List<CompoundTag> targets, Map<ResourceLocation, Integer> invCounts) {
+    private boolean hasEnoughMaterialsForAny(List<CompoundTag> targets) {
         for (CompoundTag tag : targets) {
-            if (hasEnoughMaterialsForTarget(tag, invCounts)) {
+            if (hasEnoughMaterialsForTarget(tag)) {
                 return true;
             }
         }
@@ -549,8 +551,7 @@ public class PlayerPanelScreen extends AbstractPanelScreen {
         hoveredText = null;
         hoveredPoolIndex = -1;
 
-        Map<ResourceLocation, Integer> invCounts = snapshotInventoryCounts();
-        renderEquipment(g, mouseX, mouseY, invCounts);
+        renderEquipment(g, mouseX, mouseY);
         renderAttributes(g, mouseX, mouseY);
         if (Config.isRandomBuildEnabled()) {
             renderRandomPool(g, mouseX, mouseY);
@@ -581,7 +582,7 @@ public class PlayerPanelScreen extends AbstractPanelScreen {
 
         // 模式徽章（蓝色系）
         int badgeX = tx + font.width(boldTitle) + 8;
-        String badgeText = Component.translatable(activeTheme.badgeTranslationKey).getString();
+        String badgeText = translated(activeTheme.badgeTranslationKey);
         int maxBadgeW = (configButton != null ? configButton.getX() - badgeX - 8 : 110);
         if (maxBadgeW > 28) {
             String shownBadge = ScreenUtils.fitText(font, badgeText, maxBadgeW - 10);
@@ -601,7 +602,7 @@ public class PlayerPanelScreen extends AbstractPanelScreen {
      * 左栏：恢复纵向按列排列（col = j / perColumn, row = j % perColumn）。
      * 自动检查每个已装备物品是否有足够材料升级，材料足够时高亮其边框。
      */
-    private void renderEquipment(GuiCanvas g, int mouseX, int mouseY, Map<ResourceLocation, Integer> invCounts) {
+    private void renderEquipment(GuiCanvas g, int mouseX, int mouseY) {
         int x = equipColX();
         int colW = equipColWidth();
         int top = bodyTop();
@@ -611,19 +612,9 @@ public class PlayerPanelScreen extends AbstractPanelScreen {
         hoveredItemUpgrades = List.of();
         hoveredItemUpgradeReady = false;
 
-        List<ItemStack> shown = new ArrayList<>();
-        List<Integer> shownSlots = new ArrayList<>();
-        for (int i = 0; i < equippedItems.size(); i++) {
-            ItemStack s = equippedItems.get(i);
-            if (!s.isEmpty()) {
-                shown.add(s);
-                shownSlots.add(i);
-            }
-        }
-
         // 栏头：已装备 + X/27
-        String header = Component.translatable("screen.gytrinket.equipped_short").getString();
-        String countStr = shown.size() + "/" + Math.max(slotCount, shown.size());
+        String header = translated("screen.gytrinket.equipped_short");
+        String countStr = shownCount + "/" + Math.max(slotCount, shownCount);
         int countW = font.width(countStr);
         if (colW >= font.width(header) + countW + 4) {
             drawText(g, header, x, top, activeTheme.accent);
@@ -634,16 +625,17 @@ public class PlayerPanelScreen extends AbstractPanelScreen {
         renderer.drawTitleUnderline(g, x, top + 10, colW);
 
         int gridTop = equipGridTop();
-        if (shown.isEmpty()) {
-            drawFittedText(g, Component.translatable("screen.gytrinket.no_equipped").getString(),
+        if (shownCount == 0) {
+            drawFittedText(g, translated("screen.gytrinket.no_equipped"),
                     x, gridTop + 4, colW, renderer.getHintColor());
             return;
         }
 
         int perColumn = itemsPerColumn();
         int displayLimit = perColumn * MAX_ITEMS_COLUMNS;
-        int limit = Math.min(shown.size(), displayLimit);
-        List<int[]> upgradeReadySlots = new ArrayList<>();
+        int limit = Math.min(shownCount, displayLimit);
+        int readyCount = 0;
+        boolean inventoryRead = false;
 
         for (int j = 0; j < limit; j++) {
             int col = j / perColumn;
@@ -651,13 +643,17 @@ public class PlayerPanelScreen extends AbstractPanelScreen {
             int sx = x + col * SLOT_STEP;
             int sy = gridTop + row * SLOT_STEP;
 
-            ItemStack stack = shown.get(j);
-            int realSlot = shownSlots.get(j);
+            int realSlot = shownSlots[j];
+            ItemStack stack = equippedItems[realSlot];
             boolean hovered = mouseX >= sx && mouseX < sx + SLOT_SIZE && mouseY >= sy && mouseY < sy + SLOT_SIZE;
 
             ResourceLocation itemId = Registry.ITEM.getKey(stack.getItem());
             List<CompoundTag> itemTargets = upgradesByBaseItem.getOrDefault(itemId, List.of());
-            boolean upgradeReady = !itemTargets.isEmpty() && hasEnoughMaterialsForAny(itemTargets, invCounts);
+            if (!inventoryRead && !itemTargets.isEmpty()) {
+                snapshotInventoryCounts();
+                inventoryRead = true;
+            }
+            boolean upgradeReady = !itemTargets.isEmpty() && hasEnoughMaterialsForAny(itemTargets);
 
             if (upgradeReady) {
                 // 材料足够升级：高亮槽位底色 + 配置同款蓝青流动边框
@@ -667,7 +663,7 @@ public class PlayerPanelScreen extends AbstractPanelScreen {
                 g.fill(sx, sy, sx + SLOT_SIZE, sy + SLOT_SIZE, fill);
                 ScreenUtils.drawChamferRect(g, sx, sy, SLOT_SIZE, SLOT_SIZE, 2,
                         ScreenUtils.FLOW_BASE, ScreenUtils.FLOW_SECONDARY);
-                upgradeReadySlots.add(new int[]{sx, sy});
+                upgradeReadySlots[readyCount++] = j;
             } else {
                 renderer.drawSlot(g, sx, sy, SLOT_SIZE, SLOT_SIZE, hovered);
             }
@@ -689,8 +685,11 @@ public class PlayerPanelScreen extends AbstractPanelScreen {
 
         // 可升级物品：额外周期性扩散提示框（尺寸渐大、透明度渐低）
         long now = System.currentTimeMillis();
-        for (int[] pos : upgradeReadySlots) {
-            ScreenUtils.drawPulseHighlight(g, pos[0], pos[1], SLOT_SIZE, SLOT_SIZE, 2,
+        for (int i = 0; i < readyCount; i++) {
+            int j = upgradeReadySlots[i];
+            int sx = x + (j / perColumn) * SLOT_STEP;
+            int sy = gridTop + (j % perColumn) * SLOT_STEP;
+            ScreenUtils.drawPulseHighlight(g, sx, sy, SLOT_SIZE, SLOT_SIZE, 2,
                     ThemeColors.UPGRADE_READY_COLOR, now, 1500L, 4);
         }
     }
@@ -703,7 +702,7 @@ public class PlayerPanelScreen extends AbstractPanelScreen {
         int colW = attrColWidth();
         int top = bodyTop();
 
-        String attrTitle = Component.translatable("screen.gytrinket.attributes").getString();
+        String attrTitle = translated("screen.gytrinket.attributes");
         drawFittedText(g, attrTitle, colX, top, colW, activeTheme.accent);
         renderer.drawTitleUnderline(g, colX, top + 10, Math.min(56, colW));
 
@@ -711,7 +710,7 @@ public class PlayerPanelScreen extends AbstractPanelScreen {
         filterTabY = top + 13;
         int tx = colX;
         for (int i = 0; i < FILTER_KEYS.length; i++) {
-            String label = Component.translatable(FILTER_KEYS[i]).getString();
+            String label = translated(FILTER_KEYS[i]);
             int tw = font.width(label) + 6;
             if (tx + tw > colX + colW + 2) {
                 filterTabW[i] = 0;
@@ -746,8 +745,9 @@ public class PlayerPanelScreen extends AbstractPanelScreen {
                 renderer.drawSlot(g, colX, ay, colW, ATTR_ROW_H - 1, true);
             }
 
-            String name = Component.translatable(spec.labelKey()).getString();
-            String value = formatStatValue(spec);
+            String name = translated(spec.labelKey());
+            if (formattedStats[i] == null) formattedStats[i] = formatStatValue(spec);
+            String value = formattedStats[i];
             drawStatLine(g, name, value, colX + 4, ay + 2, colW - 8,
                     rowHover ? 0xFFFFFFFF : renderer.getTextColor(),
                     activeTheme.valueColor, mouseX, mouseY);
@@ -774,7 +774,6 @@ public class PlayerPanelScreen extends AbstractPanelScreen {
         if (refreshButton != null) {
             int pts = Math.max(0, ClientDataCenter.getRandomPoints());
             refreshButton.active = pts > 0;
-            refreshButton.setMessage(refreshButtonLabel());
         }
 
         if (tokenMode) {
@@ -787,8 +786,8 @@ public class PlayerPanelScreen extends AbstractPanelScreen {
                 g.pose().popPose();
             }
             int labelX = tokenStack.isEmpty() ? colX : colX + 16;
-            String tokenLabel = Component.translatable("screen.gytrinket.token").getString();
-            String costBadge = Component.translatable("screen.gytrinket.pool_cost_token").getString();
+            String tokenLabel = translated("screen.gytrinket.token");
+            String costBadge = translated("screen.gytrinket.pool_cost_token");
             int badgeW = font.width(costBadge) + 6;
             int bx = colX + colW - badgeW;
             int badgeColor = affordable ? activeTheme.accent : ThemeColors.NEGATIVE_COLOR;
@@ -802,7 +801,7 @@ public class PlayerPanelScreen extends AbstractPanelScreen {
             drawText(g, countText, countX, top, affordable ? activeTheme.valueColor : ThemeColors.NEGATIVE_COLOR);
             drawFittedText(g, tokenLabel, labelX, top, Math.max(20, countX - labelX - 2), activeTheme.accent);
         } else {
-            String poolTitle = Component.translatable("screen.gytrinket.random_pool").getString();
+            String poolTitle = translated("screen.gytrinket.random_pool");
             int cost = RandomBuildManager.getEquipUpgradePointCost();
             String costStr = Component.translatable("screen.gytrinket.pool_cost_points", cost).getString();
             int badgeW = font.width(costStr) + 6;
@@ -840,10 +839,8 @@ public class PlayerPanelScreen extends AbstractPanelScreen {
                     renderer.drawSlot(g, sx, sy, POOL_SIZE, POOL_SIZE, hovered);
                 }
 
-                Item item = Registry.ITEM.get(new ResourceLocation(randomPool.get(idx)));
-                if (item != null && item != Items.AIR) {
-                    g.renderItem(new ItemStack(item), sx + 1, sy + 1);
-                }
+                ItemStack icon = itemIcon(randomPool.get(idx));
+                if (!icon.isEmpty()) g.renderItem(icon, sx + 1, sy + 1);
                 if (hovered) hoveredPoolIndex = idx;
                 idx++;
             }
@@ -876,8 +873,8 @@ public class PlayerPanelScreen extends AbstractPanelScreen {
         pointsPenalized = false;
 
         if (activeTheme == UITheme.CRAFTING_HEAVY) {
-            String freeTag = Component.translatable("screen.gytrinket.footer.quick_free").getString();
-            String expTag = Component.translatable("screen.gytrinket.footer.expensive_on").getString();
+            String freeTag = translated("screen.gytrinket.footer.quick_free");
+            String expTag = translated("screen.gytrinket.footer.expensive_on");
             int w1 = font.width(freeTag);
             int x1 = rightEdge - w1;
             drawText(g, freeTag, x1, fy, activeTheme.valueColor);
@@ -890,7 +887,7 @@ public class PlayerPanelScreen extends AbstractPanelScreen {
             int equipCost = RandomBuildManager.getEquipUpgradePointCost();
             this.pointsPenalized = equipCost > 1;
             int shownPts = pointsPenalized ? upgradePoints / equipCost : upgradePoints;
-            String ptsText = Component.translatable("screen.gytrinket.upgrade_points").getString() + ": " + shownPts;
+            String ptsText = translated("screen.gytrinket.upgrade_points") + ": " + shownPts;
             int w1 = font.width(ptsText);
             int x1 = rightEdge - w1;
             drawText(g, ptsText, x1, fy, activeTheme.valueColor);
@@ -898,20 +895,20 @@ public class PlayerPanelScreen extends AbstractPanelScreen {
             this.pointsHoverY = fy;
             this.pointsHoverW = w1;
 
-            String stdTag = Component.translatable("screen.gytrinket.footer.standard_craft").getString();
+            String stdTag = translated("screen.gytrinket.footer.standard_craft");
             int w2 = font.width(stdTag);
             drawText(g, stdTag, x1 - 10 - w2, fy, activeTheme.accent);
             return;
         }
 
         int randPts = Math.max(0, ClientDataCenter.getRandomPoints());
-        String refreshStr = Component.translatable("screen.gytrinket.random_points").getString() + ": " + randPts;
+        String refreshStr = translated("screen.gytrinket.random_points") + ": " + randPts;
         int rw = font.width(refreshStr);
         int rx = rightEdge - rw;
         drawText(g, refreshStr, rx, fy, randPts > 0 ? activeTheme.valueColor : renderer.getHintColor());
 
         if (activeTheme == UITheme.TOKEN) {
-            String ptsStr = Component.translatable("screen.gytrinket.upgrade_points").getString() + ": " + upgradePoints;
+            String ptsStr = translated("screen.gytrinket.upgrade_points") + ": " + upgradePoints;
             int pw = font.width(ptsStr);
             int px = rx - 10 - pw;
             drawText(g, ptsStr, px, fy, renderer.getHintColor());
@@ -936,10 +933,7 @@ public class PlayerPanelScreen extends AbstractPanelScreen {
 
     private ItemStack resolveTokenStack() {
         try {
-            Item item = Registry.ITEM.get(new ResourceLocation(Config.getRandomBuildTokenItemId()));
-            if (item != null && item != Items.AIR) {
-                return new ItemStack(item);
-            }
+            return itemIcon(Config.getRandomBuildTokenItemId());
         } catch (Exception ignored) {
         }
         return ItemStack.EMPTY;
@@ -981,9 +975,8 @@ public class PlayerPanelScreen extends AbstractPanelScreen {
             return;
         }
         if (hoveredPoolIndex >= 0 && hoveredPoolIndex < randomPool.size()) {
-            Item item = Registry.ITEM.get(new ResourceLocation(randomPool.get(hoveredPoolIndex)));
-            if (item != null && item != Items.AIR) {
-                ItemStack stack = new ItemStack(item);
+            ItemStack stack = itemIcon(randomPool.get(hoveredPoolIndex));
+            if (!stack.isEmpty()) {
                 List<Component> lines = new ArrayList<>(stack.getTooltipLines(
                         Minecraft.getInstance().player,
                         net.minecraft.world.item.TooltipFlag.Default.NORMAL));

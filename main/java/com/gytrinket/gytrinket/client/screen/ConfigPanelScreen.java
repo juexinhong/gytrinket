@@ -15,8 +15,6 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.network.chat.Component;
-import net.minecraft.resources.ResourceLocation;
-import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.core.Registry;
 
@@ -807,16 +805,13 @@ public class ConfigPanelScreen extends AbstractPanelScreen {
     }
 
     /** 状态行特殊机制文本（多个机制名排列；未声明时返回"未声明"文案） */
-    private String buildStatusMechanicText(String itemId) {
-        List<String> mechanicNames = DefsClientView.clientSpecialMechanicNames(itemId);
-        boolean isMechanic = DefsClientView.clientIsSpecialMechanic(itemId);
-        if (isMechanic && !mechanicNames.isEmpty()) {
-            return String.join("  ", mechanicNames);
-        } else if (isMechanic) {
-            return Component.translatable("screen.gytrinket.status_mechanic_declared").getString();
-        } else {
+    private String buildStatusMechanicText(String itemId, boolean isMechanic) {
+        if (!isMechanic) {
             return Component.translatable("screen.gytrinket.status_mechanic_undeclared").getString();
         }
+        List<String> names = DefsClientView.clientSpecialMechanicNames(itemId);
+        return names.isEmpty() ? Component.translatable("screen.gytrinket.status_mechanic_declared").getString()
+                : String.join("  ", names);
     }
 
     /** 状态行护盾类型文本（"护盾类型:xxx,yyy"） */
@@ -838,12 +833,6 @@ public class ConfigPanelScreen extends AbstractPanelScreen {
         return panelX + panelWidth - 27;
     }
 
-    /** 状态行是否换行：特殊机制文本 + 护盾类型按钮超出面板可用宽度（含右侧滑块预留）时，护盾类型按钮换到下一行 */
-    private boolean isStatusWrap(String statusText, String shieldTypeText) {
-        int attrX = panelX + 28;
-        return attrX + font.width(statusText) + 12 + font.width(shieldTypeText) > attributeRight();
-    }
-
     /** 文本超宽时按宽度截断并追加省略号（防止机制文本自身溢出到滑块区域） */
     private String truncateToWidth(String text, int maxWidth) {
         return ScreenUtils.fitText(font, text, maxWidth);
@@ -852,45 +841,63 @@ public class ConfigPanelScreen extends AbstractPanelScreen {
     private String attributeCellText(CompoundTag attr) {
         String name = attr.getString("name");
         String value = isEditing && name.equals(editingAttrName) ? editingValue + "_" : formatValue(attr.getDouble("value"));
-        return Component.translatable("tooltip.gytrinket.attr." + name).getString() + "=" + value;
+        return translated("tooltip.gytrinket.attr." + name) + "=" + value;
     }
 
-    private int calcRowHeight(int itemIndex) {
-        if (itemIndex < 0 || itemIndex >= itemConfigData.size()) return BASE_ROW_HEIGHT;
-        boolean isSelected = (itemIndex == selectedItemIndex);
+    // 每次布局只测量一次展开行，滚动范围、拖拽和绘制共用。下次布局仍读取最新的编辑值和翻译。
+    private final ExpandedRow expanded = new ExpandedRow();
 
-        if (!isSelected) return BASE_ROW_HEIGHT;
+    private final class ExpandedRow {
+        boolean mechanic;
+        String status, shield;
+        int statusWidth;
+        boolean wrap;
+        int height;
+        int count;
+        String[] texts = new String[0];
+        int[] widths = new int[0];
 
-        CompoundTag itemTag = itemConfigData.getCompound(itemIndex);
-        ListTag attrs = itemTag.getList("attributes", 10);
+        void measure(CompoundTag item) {
+            String id = item.getString("itemId");
+            mechanic = DefsClientView.clientIsSpecialMechanic(id);
+            status = buildStatusMechanicText(id, mechanic);
+            shield = buildShieldTypeText(id);
+            statusWidth = font.width(status);
+            int maxWidth = attributeRight() - (panelX + 28);
+            wrap = statusWidth + 12 + font.width(shield) > maxWidth;
 
-        // 状态行可能换行：特殊机制 + 护盾类型超宽时占 2 行
-        String itemId = itemTag.getString("itemId");
-        int statusLines = isStatusWrap(buildStatusMechanicText(itemId), buildShieldTypeText(itemId)) ? 2 : 1;
-
-        // 选中行额外显示：特殊机制/护盾类型状态行 + 属性编辑区
-        if (attrs.isEmpty()) {
-            return BASE_ROW_HEIGHT + statusLines * ATTR_LINE_HEIGHT + ATTR_LINE_HEIGHT + ATTR_LINE_HEIGHT;
-        }
-
-        int attrCellMaxWidth = panelWidth - 55;
-        int usedWidth = 0;
-        int attrLines = 1;
-        for (int j = 0; j < attrs.size(); j++) {
-            int cellWidth = Math.min(attrCellMaxWidth, font.width(attributeCellText(attrs.getCompound(j))) + 8);
-            if (usedWidth + cellWidth > attrCellMaxWidth) {
-                usedWidth = 0;
-                attrLines++;
+            ListTag attrs = item.getList("attributes", 10);
+            count = attrs.size();
+            if (texts.length < count) {
+                texts = new String[count];
+                widths = new int[count];
             }
-            usedWidth += cellWidth + 2;
+            int used = 0;
+            int lines = 1;
+            for (int j = 0; j < count; j++) {
+                texts[j] = attributeCellText(attrs.getCompound(j));
+                widths[j] = font.width(texts[j]);
+                int cellWidth = Math.min(maxWidth, widths[j] + 8);
+                if (used + cellWidth > maxWidth) {
+                    used = 0;
+                    lines++;
+                }
+                used += cellWidth + 2;
+            }
+            height = BASE_ROW_HEIGHT + ((wrap ? 2 : 1) + lines + 1) * ATTR_LINE_HEIGHT;
         }
-        return BASE_ROW_HEIGHT + statusLines * ATTR_LINE_HEIGHT + attrLines * ATTR_LINE_HEIGHT + ATTR_LINE_HEIGHT;
+    }
+
+    private int calcRowHeight(int index) {
+        return index == selectedItemIndex && index >= 0 && index < itemConfigData.size()
+                ? expanded.height : BASE_ROW_HEIGHT;
     }
 
     private int calcTotalHeight() {
-        int total = 0;
-        for (int i = 0; i < itemConfigData.size(); i++) {
-            total += calcRowHeight(i);
+        int total = itemConfigData.size() * BASE_ROW_HEIGHT;
+        if (selectedItemIndex >= 0 && selectedItemIndex < itemConfigData.size()) {
+            expanded.measure(itemConfigData.getCompound(selectedItemIndex));
+            total += expanded.height - BASE_ROW_HEIGHT;
         }
         return total;
     }
@@ -976,16 +983,25 @@ public class ConfigPanelScreen extends AbstractPanelScreen {
         boolean mouseInClip = mouseY >= contentY && mouseY < contentBottom;
 
         if (isDraggingItem && dragFromIndex >= 0 && dragFromIndex < itemConfigData.size()) {
-            int dragRowHeight = calcRowHeight(dragFromIndex);
             dragTargetIndex = calcDragTargetIndex(mouseY, contentY);
-            int adjustedTotal = totalHeight;
-            scrollBar.updateMaxScroll(adjustedTotal, visibleHeight);
         }
 
         guiGraphics.enableScissor(panelX + 1, contentY, panelX + panelWidth - 1, contentBottom);
 
-        int y = contentY - scrollBar.getScrollOffset();
-        for (int i = 0; i < itemConfigData.size(); i++) {
+        int offset = scrollBar.getScrollOffset();
+        int first = 0;
+        int y = contentY - offset;
+        if (!isDraggingItem) {
+            // 只有一行高度可变。保留恰好贴住裁剪上沿的行，拖拽时仍按原顺序处理插入占位。
+            int extra = totalHeight - itemConfigData.size() * BASE_ROW_HEIGHT;
+            int skip = Math.max(0, offset - 1);
+            if (extra > 0 && skip >= selectedItemIndex * BASE_ROW_HEIGHT) {
+                skip = Math.max(selectedItemIndex * BASE_ROW_HEIGHT, skip - extra);
+            }
+            first = skip / BASE_ROW_HEIGHT;
+            y += first * BASE_ROW_HEIGHT + (first > selectedItemIndex ? extra : 0);
+        }
+        for (int i = first; i < itemConfigData.size(); i++) {
             if (isDraggingItem && i == dragFromIndex) {
                 y += calcRowHeight(i);
                 continue;
@@ -1003,7 +1019,6 @@ public class ConfigPanelScreen extends AbstractPanelScreen {
 
             CompoundTag itemTag = itemConfigData.getCompound(i);
             String itemId = itemTag.getString("itemId");
-            ListTag attrs = itemTag.getList("attributes", 10);
             boolean isSelected = (i == selectedItemIndex);
 
             boolean itemHovered = mouseInClip
@@ -1018,11 +1033,10 @@ public class ConfigPanelScreen extends AbstractPanelScreen {
             }
 
             int delX = panelX + panelWidth - 22;
-            Item item = Registry.ITEM.get(new ResourceLocation(itemId));
+            ItemStack itemStack = itemIcon(itemId);
             boolean uiDisabled = itemTag.getBoolean("uiDisabled");
-            String disabledLabel = uiDisabled ? " " + Component.translatable("screen.gytrinket.item_disabled").getString() : "";
-            if (item != null) {
-                ItemStack itemStack = new ItemStack(item);
+            String disabledLabel = uiDisabled ? " " + translated("screen.gytrinket.item_disabled") : "";
+            if (itemStack != ItemStack.EMPTY) {
                 guiGraphics.renderItem(itemStack, panelX + 10, y + 1);
                 String itemName = itemStack.getHoverName().getString();
                 drawFittedText(guiGraphics, itemName + disabledLabel, panelX + 28, y + 3, delX - panelX - 32,
@@ -1050,14 +1064,12 @@ public class ConfigPanelScreen extends AbstractPanelScreen {
 
                 // 状态行：左侧特殊机制名称（多个排列），右侧护盾类型按钮（显示当前类型，可点击编辑）
                 // 超宽时自动换行：护盾类型按钮移到状态行下一行
-                String itemIdForStatus = itemTag.getString("itemId");
-                boolean isMechanic = DefsClientView.clientIsSpecialMechanic(itemIdForStatus);
-                String statusText = buildStatusMechanicText(itemIdForStatus);
+                boolean isMechanic = expanded.mechanic;
+                String statusText = expanded.status;
                 int statusColor = isMechanic ? renderer.getValueColor() : renderer.getHintColor();
-                String shieldTypeText = buildShieldTypeText(itemIdForStatus);
-                int statusW = font.width(statusText);
-
-                boolean statusWrap = isStatusWrap(statusText, shieldTypeText);
+                String shieldTypeText = expanded.shield;
+                int statusW = expanded.statusWidth;
+                boolean statusWrap = expanded.wrap;
                 int shieldTypeX;
                 int shieldTypeY = attrY;
                 if (statusWrap) {
@@ -1100,16 +1112,15 @@ public class ConfigPanelScreen extends AbstractPanelScreen {
                 // 状态行占位：换行时占 2 行（护盾类型按钮在下一行），后续属性区从状态行之后开始
                 attrY += statusWrap ? 2 * ATTR_LINE_HEIGHT : ATTR_LINE_HEIGHT;
 
-                if (attrs.isEmpty()) {
+                if (expanded.count == 0) {
                     if (!isEditing && !isDeletingAttr) {
                         drawFittedText(guiGraphics, Component.translatable("screen.gytrinket.no_attributes").getString(),
                                 attrX, attrY + 2, attrCellMaxWidth, renderer.getHintColor());
                     }
                 }
-                for (int j = 0; j < attrs.size() && attrY < contentBottom; j++) {
-                    CompoundTag attr = attrs.getCompound(j);
-                    String attrText = attributeCellText(attr);
-                    int cellWidth = Math.min(attrCellMaxWidth, font.width(attrText) + 8);
+                for (int j = 0; j < expanded.count && attrY < contentBottom; j++) {
+                    String attrText = expanded.texts[j];
+                    int cellWidth = Math.min(attrCellMaxWidth, expanded.widths[j] + 8);
                     if (attrX + cellWidth > attributeRight()) {
                         attrX = panelX + 28;
                         attrY += ATTR_LINE_HEIGHT;
@@ -1122,13 +1133,13 @@ public class ConfigPanelScreen extends AbstractPanelScreen {
                     if (attrHovered) {
                         hoveredAttrIndex = j;
                         hoveredItemIndex = i;
-                        if (font.width(attrText) > cellWidth - 8) hoveredText = attrText;
+                        if (expanded.widths[j] > cellWidth - 8) hoveredText = attrText;
                     }
 
                     int color = isDeletingAttr ? (attrHovered ? renderer.getDeleteColor() : renderer.getHintColor())
                             : renderer.getValueColor();
                     String shownText = attrText;
-                    if (font.width(attrText) > cellWidth - 8) {
+                    if (expanded.widths[j] > cellWidth - 8) {
                         int separator = attrText.lastIndexOf('=');
                         String shownValue = font.plainSubstrByWidth(attrText.substring(separator), (cellWidth - 8) * 2 / 3, true);
                         shownText = truncateToWidth(attrText.substring(0, separator), cellWidth - 8 - font.width(shownValue)) + shownValue;
@@ -1147,7 +1158,6 @@ public class ConfigPanelScreen extends AbstractPanelScreen {
         }
 
         if (isDraggingItem && dragTargetIndex >= itemConfigData.size()) {
-            int dragRowHeight = calcRowHeight(dragFromIndex);
             guiGraphics.fill(panelX + 5, y, panelX + panelWidth - 5, y + 2, renderer.getAccentColor());
         }
 
@@ -1217,9 +1227,8 @@ public class ConfigPanelScreen extends AbstractPanelScreen {
 
         guiGraphics.fill(panelX + 5, dragY, panelX + panelWidth - 5, dragY + rowHeight, 0xE6283D66);
 
-        Item item = Registry.ITEM.get(new ResourceLocation(itemId));
-        if (item != null) {
-            ItemStack itemStack = new ItemStack(item);
+        ItemStack itemStack = itemIcon(itemId);
+        if (itemStack != ItemStack.EMPTY) {
             guiGraphics.renderItem(itemStack, panelX + 10, dragY + 1);
             String itemName = itemStack.getHoverName().getString();
             drawFittedText(guiGraphics, itemName, panelX + 28, dragY + 3, panelWidth - 36, renderer.getTextColor());

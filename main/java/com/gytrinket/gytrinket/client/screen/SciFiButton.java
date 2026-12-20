@@ -61,9 +61,10 @@ public class SciFiButton extends Button {
         Component message = this.getMessage();
         Minecraft mc = Minecraft.getInstance();
         int textSpace = Math.max(0, w - 8);
-        boolean clipped = mc.font.width(message) > textSpace;
+        int fullWidth = mc.font.width(message);
+        boolean clipped = fullWidth > textSpace;
         Component display = clipped ? Component.literal(ScreenUtils.fitText(mc.font, message.getString(), textSpace)) : message;
-        int textWidth = mc.font.width(display);
+        int textWidth = clipped ? mc.font.width(display) : fullWidth;
         int textX = x + (w - textWidth) / 2;
         int textY = y + (h - 8) / 2;
         int textColor = !this.active

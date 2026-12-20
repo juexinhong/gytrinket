@@ -14,8 +14,12 @@ import net.minecraft.world.BossEvent;
 import net.minecraft.world.entity.Entity;
 import net.minecraftforge.client.event.CustomizeGuiOverlayEvent;
 import net.minecraftforge.client.event.RenderGuiEvent;
+import net.minecraftforge.event.entity.EntityJoinLevelEvent;
+import net.minecraftforge.event.entity.EntityLeaveLevelEvent;
 
+import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 
@@ -44,6 +48,8 @@ public final class GlaucusBossBarHudEvent {
     private static final String GLAUCUS_NAME_KEY = "entity.gytrinket.glaucus";
 
     private static ClientLevel lastTrackedLevel = null;
+    private static final List<GlaucusBossEntity> trackedBosses = new ArrayList<>();
+    private static boolean bossesDirty;
     private static final Set<UUID> announcedBossIds = new HashSet<>();
     private static Component activeBannerTitle = null;
     private static long activeBannerStartNanos = 0L;
@@ -56,15 +62,25 @@ public final class GlaucusBossBarHudEvent {
     private GlaucusBossBarHudEvent() {
     }
 
+    // 加入事件发生在实体正式插入之前。等到下一次 HUD 查询时再读取实际列表，兼容取消加入和同 ID 替换。
+    public static void onEntityJoin(EntityJoinLevelEvent event) {
+        if (event.getLevel().isClientSide() && event.getEntity() instanceof GlaucusBossEntity) bossesDirty = true;
+    }
+
+    public static void onEntityLeave(EntityLeaveLevelEvent event) {
+        if (event.getLevel().isClientSide() && event.getEntity() instanceof GlaucusBossEntity) bossesDirty = true;
+    }
+
     public static void onCustomizeBossBar(CustomizeGuiOverlayEvent.BossEventProgress event) {
         Minecraft mc = Minecraft.getInstance();
         LerpingBossEvent bossEvent = event.getBossEvent();
-        if (!isGlaucusBossEvent(mc, bossEvent)) {
+        syncLevelTracking(mc);
+        if (!isGlaucusBossEvent(bossEvent)) {
             return;
         }
 
         event.setCanceled(true);
-        maybeTriggerBanner(mc, bossEvent.getId(), bossEvent.getName());
+        if (announcedBossIds.add(bossEvent.getId())) startBanner(bossEvent.getName());
 
         PoseStack poseStack = event.getPoseStack();
         int guiWidth = mc.getWindow().getGuiScaledWidth();
@@ -116,10 +132,10 @@ public final class GlaucusBossBarHudEvent {
         }
 
         // 兼顾直接生成与信标入场：发现新的存活蓝龙即触发一次屏幕中上 Boss 名横幅
-        for (Entity entity : mc.level.entitiesForRendering()) {
-            if (entity instanceof GlaucusBossEntity boss && boss.isAlive() && boss.deathTime == 0) {
+        for (GlaucusBossEntity boss : trackedBosses) {
+            if (boss.isAlive() && boss.deathTime == 0) {
                 UUID key = boss.getBossBarId().orElse(boss.getUUID());
-                maybeTriggerBanner(mc, key, boss.getDisplayName());
+                if (announcedBossIds.add(key)) startBanner(boss.getDisplayName());
             }
         }
 
@@ -202,30 +218,31 @@ public final class GlaucusBossBarHudEvent {
     private static void syncLevelTracking(Minecraft mc) {
         if (mc.level != lastTrackedLevel) {
             lastTrackedLevel = mc.level;
+            bossesDirty = true;
             announcedBossIds.clear();
             activeBannerTitle = null;
             lastBarFrameKey = Long.MIN_VALUE;
             expectedNextYFromGlaucus = Integer.MIN_VALUE;
         }
-    }
-
-    private static void maybeTriggerBanner(Minecraft mc, UUID bossKey, Component displayName) {
-        syncLevelTracking(mc);
-        if (bossKey != null && announcedBossIds.add(bossKey)) {
-            activeBannerTitle = displayName != null ? displayName : Component.translatable(GLAUCUS_NAME_KEY);
-            activeBannerStartNanos = System.nanoTime();
-        }
-    }
-
-    private static boolean isGlaucusBossEvent(Minecraft mc, LerpingBossEvent bossEvent) {
-        UUID eventId = bossEvent.getId();
+        if (!bossesDirty) return;
+        trackedBosses.clear();
         if (mc.level != null) {
             for (Entity entity : mc.level.entitiesForRendering()) {
-                if (entity instanceof GlaucusBossEntity boss
-                        && boss.getBossBarId().filter(eventId::equals).isPresent()) {
-                    return true;
-                }
+                if (entity instanceof GlaucusBossEntity boss) trackedBosses.add(boss);
             }
+        }
+        bossesDirty = false;
+    }
+
+    private static void startBanner(Component displayName) {
+        activeBannerTitle = displayName != null ? displayName : Component.translatable(GLAUCUS_NAME_KEY);
+        activeBannerStartNanos = System.nanoTime();
+    }
+
+    private static boolean isGlaucusBossEvent(LerpingBossEvent bossEvent) {
+        UUID eventId = bossEvent.getId();
+        for (GlaucusBossEntity boss : trackedBosses) {
+            if (eventId.equals(boss.getBossBarId().orElse(null))) return true;
         }
         return bossEvent.getColor() == BossEvent.BossBarColor.WHITE
                 && bossEvent.getOverlay() == BossEvent.BossBarOverlay.PROGRESS

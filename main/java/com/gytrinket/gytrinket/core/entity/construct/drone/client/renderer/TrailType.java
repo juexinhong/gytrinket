@@ -6,6 +6,8 @@ package com.gytrinket.gytrinket.core.entity.construct.drone.client.renderer;
 public enum TrailType {
     /** 无人机子弹 - 灵动高能亮黄光带，白炽弹头向暖金橙渐变 */
     DRONE_BULLET(0.042F, 10, 1.0F, 0.92F, 0.22F, 0.92F),
+    /** 炮台机炮共用无人机弹外观，命中点由服务端同步。 */
+    TURRET_BULLET(DRONE_BULLET),
     /** 爆破弹 - 略微饱满的高热金橙光带 */
     EXPLOSIVE(0.050F, 10, 1.0F, 0.80F, 0.14F, 0.96F),
     /** 战争机器追踪导弹 - 纤细修长的纯能量尾迹（无火焰粒子），清晰勾勒慢起加速弧线 */
@@ -21,6 +23,10 @@ public enum TrailType {
     public final float r, g, b;
     /** 透明度/辉光基准系数 */
     public final float alphaMult;
+
+    TrailType(TrailType source) {
+        this(source.maxWidth, source.trailLength, source.r, source.g, source.b, source.alphaMult);
+    }
 
     TrailType(float maxWidth, int trailLength, float r, float g, float b, float alphaMult) {
         this.maxWidth = maxWidth;

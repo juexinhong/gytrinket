@@ -6,6 +6,8 @@ import com.gytrinket.gytrinket.core.entity.construct.AbstractConstructEntity;
 import com.gytrinket.gytrinket.core.entity.construct.ConstructAttributeApplier;
 import com.gytrinket.gytrinket.core.entity.construct.ConstructData;
 import com.gytrinket.gytrinket.core.entity.construct.ConstructManager;
+import com.gytrinket.gytrinket.core.entity.construct.ConstructGroupCache;
+import com.gytrinket.gytrinket.core.entity.construct.ConstructGroupCache.WingmanScan;
 import com.gytrinket.gytrinket.core.entity.construct.ConstructType;
 import com.gytrinket.gytrinket.core.entity.construct.drone.ModEntities;
 import com.gytrinket.gytrinket.core.entity.construct.drone.behavior.BoidConfig;
@@ -98,6 +100,10 @@ public class WingmanConstructEntity extends AbstractConstructEntity {
     /** 实例键（来源物品 ID）：同步到客户端，使客户端能按覆盖表镜像解析实例参数 */
     static final EntityDataAccessor<String> DATA_INSTANCE_KEY =
             SynchedEntityData.defineId(WingmanConstructEntity.class, EntityDataSerializers.STRING);
+
+    private static final EntityDataAccessor<Integer> DATA_FACING_TARGET =
+            SynchedEntityData.defineId(WingmanConstructEntity.class, EntityDataSerializers.INT);
+    private static final int NO_TARGET = -1;
 
     // ===== 拦截机状态 =====
     /** 上一次同步到客户端的有效武器（用于检测玩家手持物品变化） */
@@ -263,6 +269,7 @@ public class WingmanConstructEntity extends AbstractConstructEntity {
         this.entityData.define(DATA_INTERCEPTOR_ATTACK_MODE, InterceptorAttackMode.MELEE.getSerializedName());
         this.entityData.define(DATA_MELEE_ANIM_TICKS, 0);
         this.entityData.define(DATA_INSTANCE_KEY, "");
+        this.entityData.define(DATA_FACING_TARGET, NO_TARGET);
     }
 
     // ===== 拦截机统一查询方法（从Manager读取，所有僚机共享同一份数据） =====
@@ -373,19 +380,32 @@ public class WingmanConstructEntity extends AbstractConstructEntity {
     public void tick() {
         super.tick();
 
-        if (!this.getLevel().isClientSide && this.tickCount > 100 && this.tickCount % 20 == 0) {
+        LivingEntity owner = getOwner();
+        if (this.getLevel().isClientSide) {
+            // 客户端按原版位置插值，只负责模型朝向，不查世界或重复执行移动和攻击。
+            if (owner != null && owner.isAlive() && isAlive()) {
+                int targetId = entityData.get(DATA_FACING_TARGET);
+                if (targetId == NO_TARGET) faceOwnerDirection(owner);
+                else if (this.getLevel().getEntity(targetId) instanceof LivingEntity target && target.isAlive()) {
+                    faceTargetWithPitch(target);
+                } else {
+                    yBodyRot = getYRot();
+                }
+            }
+            return;
+        }
+
+        if (this.tickCount > 100 && this.tickCount % 20 == 0) {
             checkManagerRegistration();
         }
 
         // 拦截机模式下，检测玩家手持物品变化并同步到客户端（仅当未显式设置武器时）
-        if (!this.getLevel().isClientSide && getInterceptorMode() && getInterceptorWeaponFromManager().isEmpty()) {
-            Entity owner = this.getOwner();
-            if (owner instanceof Player player) {
-                ItemStack currentMainHand = player.getMainHandItem();
-                if (!ItemStack.matches(this.lastSyncedEffectiveWeapon, currentMainHand)) {
-                    this.entityData.set(DATA_INTERCEPTOR_WEAPON, currentMainHand);
-                    this.lastSyncedEffectiveWeapon = currentMainHand.copy();
-                }
+        boolean interceptor = owner instanceof Player player && WingmanManager.getInstance().hasInterceptorModule(player);
+        if (interceptor && getInterceptorWeaponFromManager().isEmpty()) {
+            ItemStack currentMainHand = owner.getMainHandItem();
+            if (!ItemStack.matches(this.lastSyncedEffectiveWeapon, currentMainHand)) {
+                this.entityData.set(DATA_INTERCEPTOR_WEAPON, currentMainHand);
+                this.lastSyncedEffectiveWeapon = currentMainHand.copy();
             }
         }
 
@@ -395,36 +415,28 @@ public class WingmanConstructEntity extends AbstractConstructEntity {
         }
 
         // 近战攻击动画计时器递减（服务端递减，自动同步到客户端）
-        if (!this.getLevel().isClientSide) {
-            int animTicks = this.entityData.get(DATA_MELEE_ANIM_TICKS);
-            if (animTicks > 0) {
-                this.entityData.set(DATA_MELEE_ANIM_TICKS, animTicks - 1);
-            }
-        }
+        int animTicks = this.entityData.get(DATA_MELEE_ANIM_TICKS);
+        if (animTicks > 0) this.entityData.set(DATA_MELEE_ANIM_TICKS, animTicks - 1);
 
         if (this.isNoGravity()) {
             this.setDeltaMovement(this.getDeltaMovement().multiply(0.98, 0.98, 0.98));
         }
 
-        Entity owner = this.getOwner();
         if (owner != null && owner.isAlive() && this.isAlive()) {
-            // 拦截机攻击模式管理（tick 由 InterceptorAttackModeManager.onServerTick 事件统一处理）
+            WingmanScan scan = ConstructGroupCache.getInstance().wingmanScan(owner, position(), SEARCH_RANGE);
+            LivingEntity target = findTarget(owner, scan);
+            int targetId = target == null ? NO_TARGET : target.getId();
+            if (entityData.get(DATA_FACING_TARGET) != targetId) entityData.set(DATA_FACING_TARGET, targetId);
 
-            // 搜索目标
-            LivingEntity target = findTarget((LivingEntity) owner);
-
-            // 检测目标变更，通知攻击模式管理器
-            if (!this.getLevel().isClientSide && getInterceptorMode()) {
-                if (target != lastTrackedTarget) {
-                    InterceptorAttackModeManager.onTargetChanged(this, lastTrackedTarget, target);
-                    lastTrackedTarget = target;
-                }
+            if (interceptor && target != lastTrackedTarget) {
+                InterceptorAttackModeManager.onTargetChanged(this, lastTrackedTarget, target);
+                lastTrackedTarget = target;
             }
 
             if (target != null) {
                 // 近战冲锋逻辑（覆盖正常追击移动）
-                boolean isMeleeMode = getInterceptorMode() && getInterceptorAttackModeFromManager() == InterceptorAttackMode.MELEE;
-                if (!this.getLevel().isClientSide && isMeleeMode && shouldStartMeleeCharge()) {
+                boolean isMeleeMode = interceptor && getInterceptorAttackModeFromManager() == InterceptorAttackMode.MELEE;
+                if (isMeleeMode && shouldStartMeleeCharge()) {
                     meleeCharging = true;
                 }
 
@@ -442,23 +454,23 @@ public class WingmanConstructEntity extends AbstractConstructEntity {
                         endMeleeCharge();
                     }
                     // 正常追击模式
-                    pursuitMovement(this, (LivingEntity) owner, target);
+                    pursuitMovement(this, scan, target, interceptor);
                     // 朝向目标（偏航+俯仰插值调整，指向目标高度）
                     faceTargetWithPitch(target);
                 }
 
                 // 攻击
-                executeAttack(this, (LivingEntity) owner, target);
+                executeAttack(this, owner, target, interceptor);
             } else {
                 // 无目标时结束冲锋
                 if (this.meleeCharging) {
                     endMeleeCharge();
                 }
                 // 待机模式
-                standbyMovement(this, (LivingEntity) owner);
+                standbyMovement(this, owner, scan);
 
                 // 朝向玩家方向
-                faceOwnerDirection((LivingEntity) owner);
+                faceOwnerDirection(owner);
             }
         }
     }
@@ -555,15 +567,14 @@ public class WingmanConstructEntity extends AbstractConstructEntity {
      * 搜索目标
      * 不可选择以玩家为中心半径 PLAYER_MAX_TARGET_RANGE 格之外的敌人
      */
-    private LivingEntity findTarget(LivingEntity owner) {
+    private LivingEntity findTarget(LivingEntity owner, WingmanScan scan) {
         Player player = owner instanceof Player p ? p : null;
-        return findTarget(owner, SEARCH_RANGE, entity -> {
+        return findTarget(owner, SEARCH_RANGE, scan.targets(), entity -> {
             if (entity == owner || entity == this) return false;
             if (!entity.isAlive()) return false;
             if (entity instanceof net.minecraft.world.entity.animal.AbstractGolem) return false;
             // 排除玩家自己的构造体（避免友伤）
             if (isOwnConstruct(entity, owner.getUUID())) return false;
-            if (player != null && HostileTargetManager.isEntityProtectedByPlayer(entity, player)) return false;
             if (!HostileTargetManager.shouldAttackPlayer(entity, player)) return false;
             // 限制：不可选择玩家 PLAYER_MAX_TARGET_RANGE 格外的敌人
             return entity.distanceTo(owner) <= PLAYER_MAX_TARGET_RANGE;
@@ -581,7 +592,7 @@ public class WingmanConstructEntity extends AbstractConstructEntity {
      * 高度保持在目标身高的80%-100%之间
      * 所有状态下都叠加Boid集群力（分离+聚合+对齐）
      */
-    private void pursuitMovement(Entity wingman, LivingEntity owner, LivingEntity target) {
+    private void pursuitMovement(Entity wingman, WingmanScan scan, LivingEntity target, boolean interceptor) {
         Vec3 pos = wingman.position();
         Vec3 targetPos = target.position();
 
@@ -591,7 +602,7 @@ public class WingmanConstructEntity extends AbstractConstructEntity {
 
         // 根据攻击模式确定追击距离
         double idealDistMin, idealDistMax, farDist;
-        if (getInterceptorMode()) {
+        if (interceptor) {
             InterceptorWeaponMode weaponMode = InterceptorAttackModeManager.getCurrentWeaponMode(this);
             double[] range = weaponMode != null
                     ? weaponMode.getIdealDistanceRange(this)
@@ -657,10 +668,10 @@ public class WingmanConstructEntity extends AbstractConstructEntity {
             finalMovement = finalMovement.add(verticalDirection);
         }
 
-        applyBoidAndSetMovement(wingman, owner, finalMovement);
+        applyBoidAndSetMovement(wingman, scan, finalMovement);
     }
 
-    private void standbyMovement(Entity wingman, LivingEntity owner) {
+    private void standbyMovement(Entity wingman, LivingEntity owner, WingmanScan scan) {
         Vec3 pos = wingman.position();
         Vec3 ownerPos = owner.position();
         float moveMultiplier = (float) ((com.gytrinket.gytrinket.core.entity.construct.IConstructEntity) wingman).getMoveSpeedMultiplier();
@@ -699,15 +710,15 @@ public class WingmanConstructEntity extends AbstractConstructEntity {
             finalMovement = finalMovement.add(verticalDir);
         }
 
-        applyBoidAndSetMovement(wingman, owner, finalMovement);
+        applyBoidAndSetMovement(wingman, scan, finalMovement);
     }
 
     /**
      * 应用boid力、速度限制和阻尼，然后设置移动向量
      */
-    private void applyBoidAndSetMovement(Entity wingman, LivingEntity owner, Vec3 movement) {
+    private void applyBoidAndSetMovement(Entity wingman, WingmanScan scan, Vec3 movement) {
         // 叠加Boid集群力（分离+聚合+对齐）
-        Vec3 boidForce = BoidHelper.calculateBoidForce(wingman, owner, WingmanConstructEntity.class, BOID_CONFIG);
+        Vec3 boidForce = BoidHelper.calculateBoidForce(wingman, scan.allies(), BOID_CONFIG);
         Vec3 finalMovement = movement.add(boidForce);
 
         // 限制最大速度
@@ -722,8 +733,8 @@ public class WingmanConstructEntity extends AbstractConstructEntity {
 
     // ===== 攻击逻辑 =====
 
-    private void executeAttack(Entity wingman, LivingEntity owner, LivingEntity target) {
-        if (this.getLevel().isClientSide) return;
+    private void executeAttack(Entity wingman, LivingEntity owner, LivingEntity target, boolean interceptor) {
+        if (attackCooldown > 0 && !interceptor) return;
 
         double distance = wingman.distanceTo(target);
         float attackRange = getBaseAttackRange();
@@ -733,7 +744,7 @@ public class WingmanConstructEntity extends AbstractConstructEntity {
         executeExplosiveAttack(wingman, owner, target);
 
         // 拦截机模式：额外执行武器攻击（独立冷却）
-        if (getInterceptorMode() && owner instanceof Player player) {
+        if (interceptor && owner instanceof Player player) {
             executeInterceptorWeaponAttack(player, target);
         }
     }

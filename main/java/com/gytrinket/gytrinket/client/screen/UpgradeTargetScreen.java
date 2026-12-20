@@ -7,14 +7,10 @@ import com.gytrinket.gytrinket.network.NetworkHandler;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
-import net.minecraft.core.Registry;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.network.chat.Component;
-import net.minecraft.resources.ResourceLocation;
-import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.item.Items;
 
 import java.util.List;
 import java.util.Optional;
@@ -95,14 +91,15 @@ public class UpgradeTargetScreen extends AbstractPanelScreen {
         int rowW = panelWidth - (scrollBar.needsScrollbar() ? 25 : 20);
 
         g.enableScissor(panelX + 2, topY, panelX + panelWidth - 2, bottomY);
-        for (int i = 0; i < upgradeTargets.size(); i++) {
-            CompoundTag targetTag = upgradeTargets.getCompound(i);
-            Item baseItem = Registry.ITEM.get(new ResourceLocation(targetTag.getString("baseItemKey")));
-            Item upgradedItem = Registry.ITEM.get(new ResourceLocation(targetTag.getString("upgradedItemKey")));
-            if (baseItem == null || upgradedItem == null || baseItem == Items.AIR || upgradedItem == Items.AIR) continue;
-
+        for (int i = scrollOffset / step; i < upgradeTargets.size(); i++) {
             int rowY = topY + i * step - scrollOffset;
-            if (rowY + ROW_HEIGHT < topY || rowY > bottomY) continue;
+            if (rowY > bottomY) break;
+            if (rowY + ROW_HEIGHT < topY) continue;
+
+            CompoundTag targetTag = upgradeTargets.getCompound(i);
+            ItemStack baseStack = itemIcon(targetTag.getString("baseItemKey"));
+            ItemStack upgradedStack = itemIcon(targetTag.getString("upgradedItemKey"));
+            if (baseStack.isEmpty() || upgradedStack.isEmpty()) continue;
 
             boolean hovered = mouseX >= rowX && mouseX < rowX + rowW
                     && mouseY >= rowY && mouseY < rowY + ROW_HEIGHT
@@ -131,12 +128,12 @@ public class UpgradeTargetScreen extends AbstractPanelScreen {
                         ScreenUtils.withAlpha(ScreenUtils.FLOW_BASE, 110), ScreenUtils.FLOW_SECONDARY);
             }
 
-            g.renderItem(new ItemStack(baseItem), rowX + 6, rowY + 6);
+            g.renderItem(baseStack, rowX + 6, rowY + 6);
             ScreenUtils.drawArrowRight(g, rowX + 25, rowY + 14, rowX + 37, rowAccent);
-            g.renderItem(new ItemStack(upgradedItem), rowX + 40, rowY + 6);
+            g.renderItem(upgradedStack, rowX + 40, rowY + 6);
 
-            String baseName = new ItemStack(baseItem).getHoverName().getString();
-            String upgradedName = new ItemStack(upgradedItem).getHoverName().getString();
+            String baseName = baseStack.getHoverName().getString();
+            String upgradedName = upgradedStack.getHoverName().getString();
             String titleName = baseName + " → " + upgradedName;
             String progress = totalCol + "/" + totalReq;
             int pw = font.width(progress);
@@ -149,9 +146,9 @@ public class UpgradeTargetScreen extends AbstractPanelScreen {
             StringBuilder summary = new StringBuilder();
             for (int j = 0; j < ingredients.size(); j++) {
                 CompoundTag ing = ingredients.getCompound(j);
-                Item ingItem = Registry.ITEM.get(new ResourceLocation(ing.getString("itemKey")));
-                String ingName = ingItem != null && ingItem != Items.AIR
-                        ? new ItemStack(ingItem).getHoverName().getString() : ing.getString("itemKey");
+                String key = ing.getString("itemKey");
+                ItemStack ingredient = itemIcon(key);
+                String ingName = ingredient.isEmpty() ? key : ingredient.getHoverName().getString();
                 if (j > 0) summary.append(" · ");
                 summary.append(ingName).append(" ").append(ing.getInt("collected")).append("/").append(ing.getInt("required"));
             }

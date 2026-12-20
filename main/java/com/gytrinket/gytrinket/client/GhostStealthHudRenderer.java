@@ -9,6 +9,8 @@ import com.gytrinket.gytrinket.core.ghost_fuselage.GhostFuselageClientData;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 
+import java.util.Locale;
+
 /**
  * 幽灵隐身进度HUD渲染器
  * <p>
@@ -29,6 +31,10 @@ public class GhostStealthHudRenderer {
         return INSTANCE;
     }
 
+    private int lastPercent;
+    private Locale lastLocale;
+    private String text;
+
     private GhostStealthHudRenderer() {}
 
     public void render(PoseStack poseStack) {
@@ -44,7 +50,13 @@ public class GhostStealthHudRenderer {
         }
 
         Font font = minecraft.font;
-        String text = String.format("隐身 %d%%", (int) (progress * 100.0f));
+        int percent = (int) (progress * 100.0f);
+        Locale locale = Locale.getDefault(Locale.Category.FORMAT);
+        if (percent != lastPercent || locale != lastLocale) {
+            text = String.format(locale, "隐身 %d%%", percent);
+            lastPercent = percent;
+            lastLocale = locale;
+        }
 
         // 准星位置：屏幕中心
         int screenWidth = minecraft.getWindow().getGuiScaledWidth();

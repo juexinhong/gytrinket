@@ -1,6 +1,7 @@
 package com.gytrinket.gytrinket.client.screen;
 
 import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.blaze3d.vertex.BufferBuilder;
 import com.mojang.blaze3d.vertex.PoseStack;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
@@ -62,6 +63,11 @@ public class GuiCanvas extends GuiComponent {
     public void fillGradient(int x1, int y1, int x2, int y2, int colorFrom, int colorTo) {
         // 1.19.2 的实例方法会带上当前 blitOffset，语义与 1.20 的 GuiCanvas#fillGradient 一致
         this.fillGradient(pose, x1, y1, x2, y2, colorFrom, colorTo);
+    }
+
+    /** 写入当前色块批次，沿用原版渐变的顶点顺序与 blitOffset。 */
+    void appendGradient(BufferBuilder buffer, int x1, int y1, int x2, int y2, int from, int to) {
+        fillGradient(pose.last().pose(), buffer, x1, y1, x2, y2, getBlitOffset(), from, to);
     }
 
     /** 1.20 的带 RenderType 重载：1.19.2 立即模式不需要批次类型，忽略之。 */

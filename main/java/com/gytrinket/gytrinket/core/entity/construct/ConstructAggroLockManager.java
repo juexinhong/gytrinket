@@ -42,7 +42,7 @@ public class ConstructAggroLockManager {
 
         // 获取同一玩家的所有守卫阵列防御无人机
         Map<UUID, Entity> entitiesMap = ConstructManager.getInstance()
-                .getActiveConstructEntities(owner.getUUID(), DroneConstructTypes.DRONE);
+                .activeEntityView(owner.getUUID(), DroneConstructTypes.DRONE);
 
         java.util.List<DroneConstructEntity> guardDrones = new java.util.ArrayList<>();
         for (Entity entity : entitiesMap.values()) {

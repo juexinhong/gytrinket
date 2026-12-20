@@ -1,5 +1,6 @@
 package com.gy_mod.gy_trinket.client.effect.energywave;
 
+import com.gy_mod.gy_trinket.core.entity.construct.drone.client.renderer.DroneBulletTrailManager;
 import com.gy_mod.gy_trinket.core.entity.construct.swarm.client.EnergyWaveVolumetricRenderer;
 import com.gy_mod.gy_trinket.client.effect.WorldEffectRender;
 import com.mojang.blaze3d.pipeline.RenderTarget;
@@ -50,17 +51,6 @@ public class EnergyWaveVisualManager {
         return colorType == 1 ? BLUE_COLORS : DEFAULT_COLORS;
     }
 
-    // ===== 蜂群默认参数 =====
-    private static final float SWARM_SIZE_SCALE = 0.25f;
-    private static final float SWARM_WIDTH_COEFF = 1.2f;
-    private static final float SWARM_LENGTH_COEFF = 14.0f;
-    private static final float SWARM_CENTER_WIDTH_MULT = 0.8f;
-    private static final float SWARM_CENTER_LENGTH_MULT = 0.8f;
-    private static final float SWARM_COLOR_WIDTH_MULT = 1.1f;
-    private static final float SWARM_COLOR_LENGTH_MULT = 1.2f;
-    private static final float SWARM_OUTER_WIDTH_MULT = 1.2f;
-    private static final float SWARM_OUTER_LENGTH_MULT = 1.5f;
-
     // ===== 爆炸参数 =====
     private static final float EXPLOSION_CENTER_WIDTH_MULT = 0.8f;
     private static final float EXPLOSION_CENTER_LENGTH_MULT = 0.8f;
@@ -98,31 +88,10 @@ public class EnergyWaveVisualManager {
     // ===== 光影兼容：保存的矩阵状态 =====
     // 在AFTER_PARTICLES（Iris composite之前）保存，在AFTER_LEVEL（composite之后）使用
 
-    /**
-     * 添加蜂群能量波视觉（使用蜂群默认尺寸参数）
-     */
-    public static void addSwarmWave(int entityId, double x, double y, double z,
-                                     double dirX, double dirY, double dirZ, boolean isRepair) {
-        long currentTime = Minecraft.getInstance().level != null ? Minecraft.getInstance().level.getGameTime() : 0;
-
-        // 计算蜂群默认的目标尺寸（满生长时 currentScale = SWARM_SIZE_SCALE）
-        float scale = SWARM_SIZE_SCALE;
-        float targetCenterHW = SWARM_WIDTH_COEFF * scale * 0.1f * SWARM_CENTER_WIDTH_MULT;
-        float targetCenterLen = SWARM_LENGTH_COEFF * scale * 0.1f * SWARM_CENTER_LENGTH_MULT;
-        float targetColorHW = SWARM_WIDTH_COEFF * scale * 0.1f * SWARM_COLOR_WIDTH_MULT;
-        float targetColorLen = SWARM_LENGTH_COEFF * scale * 0.1f * SWARM_COLOR_LENGTH_MULT;
-        float targetOuterHW = SWARM_WIDTH_COEFF * scale * 0.1f * SWARM_OUTER_WIDTH_MULT;
-        float targetOuterLen = SWARM_LENGTH_COEFF * scale * 0.1f * SWARM_OUTER_LENGTH_MULT;
-
-        // 蜂群能量波一旦发出即固定在发射点与初始朝向，不再跟随蜂群转向或移动
-        waves.add(new WaveVisualData(-1, -1, x, y, z, dirX, dirY, dirZ, isRepair, currentTime,
-            targetCenterHW, targetCenterLen, targetColorHW, targetColorLen, targetOuterHW, targetOuterLen,
-            DEFAULT_COLORS[0], DEFAULT_COLORS[1], DEFAULT_COLORS[2], DEFAULT_COLORS[3],
-            DEFAULT_COLORS[4], DEFAULT_COLORS[5], DEFAULT_COLORS[6], DEFAULT_COLORS[7],
-            DEFAULT_COLORS[8], DEFAULT_COLORS[9], DEFAULT_COLORS[10], DEFAULT_COLORS[11],
-            DEFAULT_COLORS[12], DEFAULT_COLORS[13], DEFAULT_COLORS[14], DEFAULT_COLORS[15],
-            END_SCALE, TOTAL_DURATION_TICKS, 0.0f  // 蜂群波尺寸小，使用基础持续时间，无偏移
-        ));
+    /** 发射点和朝向在发射时固定，不跟随实体。 */
+    public static void addSwarmWave(Vec3 origin, Vec3 direction) {
+        var level = Minecraft.getInstance().level;
+        if (level != null) DroneBulletTrailManager.addSwarmWave(origin, direction, level.getGameTime());
     }
 
     /**

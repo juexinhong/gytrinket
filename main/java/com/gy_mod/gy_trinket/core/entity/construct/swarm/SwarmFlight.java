@@ -5,6 +5,7 @@ import net.minecraft.util.Mth;
 import net.minecraft.world.phys.Vec3;
 
 import java.util.List;
+import java.util.concurrent.ConcurrentHashMap;
 
 /** 绕飞轨道与同队蜂群之间的近距离避让。 */
 public final class SwarmFlight {
@@ -12,6 +13,10 @@ public final class SwarmFlight {
     private static final double FULL_TURN = 2.0D * Math.PI;
     private static final double ORBIT_STEP = FULL_TURN / ORBIT_PERIOD_TICKS;
     private static final double SEPARATION_RANGE = 0.95D;
+
+    // 槽位只与数量有关。覆盖配置允许的 1~100，只缓存不可变的几何数据。
+    private static final ConcurrentHashMap<Integer, Layout> LAYOUTS = new ConcurrentHashMap<>();
+    private record Layout(Slot[] slots, Vec3[] offsets) {}
 
     private SwarmFlight() {}
 
@@ -88,6 +93,14 @@ public final class SwarmFlight {
      */
     public static Member[] plan(List<Vec3> positions) {
         int count = positions.size();
+        Layout layout = count <= 100 ? LAYOUTS.computeIfAbsent(count, SwarmFlight::layout) : layout(count);
+        Vec3[] separation = BoidCalculator.groupSeparation(positions, layout.offsets, SEPARATION_RANGE);
+        Member[] members = new Member[count];
+        for (int i = 0; i < count; i++) members[i] = new Member(layout.slots[i], separation[i]);
+        return members;
+    }
+
+    private static Layout layout(int count) {
         Slot[] slots = new Slot[count];
         Vec3[] slotPositions = new Vec3[count];
         int bands = count <= 9 ? 1 : count <= 21 ? 2 : 3;
@@ -100,12 +113,7 @@ public final class SwarmFlight {
             slotPositions[i] = new Vec3(Math.cos(angle), heightBand * 0.45D, Math.sin(angle));
         }
 
-        Vec3[] separation = BoidCalculator.groupSeparation(positions, slotPositions, SEPARATION_RANGE);
-        Member[] members = new Member[count];
-        for (int i = 0; i < count; i++) {
-            members[i] = new Member(slots[i], separation[i]);
-        }
-        return members;
+        return new Layout(slots, slotPositions);
     }
 
     /**

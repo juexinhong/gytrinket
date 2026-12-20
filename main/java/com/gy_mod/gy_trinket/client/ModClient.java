@@ -73,6 +73,8 @@ public class ModClient {
                     com.gy_mod.gy_trinket.items.ModMenus.LIGHT_POINT_CORE.get(), com.gy_mod.gy_trinket.client.screen.LightPointCoreScreen::new);
         });
 
+        MinecraftForge.EVENT_BUS.addListener(GlaucusBossBarHudEvent::onEntityJoin);
+        MinecraftForge.EVENT_BUS.addListener(GlaucusBossBarHudEvent::onEntityLeave);
         MinecraftForge.EVENT_BUS.addListener(GlaucusBossBarHudEvent::onCustomizeBossBar);
         MinecraftForge.EVENT_BUS.addListener(GlaucusBossBarHudEvent::onRenderGuiPost);
         MinecraftForge.EVENT_BUS.addListener(GlaucusBeaconRenderer::onRenderLevelStage);

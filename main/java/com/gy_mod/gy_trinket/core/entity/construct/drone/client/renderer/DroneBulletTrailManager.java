@@ -6,9 +6,11 @@ import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.mojang.blaze3d.vertex.BufferBuilder;
 import com.mojang.blaze3d.vertex.DefaultVertexFormat;
 import com.mojang.blaze3d.vertex.VertexFormat;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.ShaderInstance;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.client.renderer.culling.Frustum;
+import net.minecraft.world.phys.Vec3;
 
 import java.util.ArrayList;
 import java.util.IdentityHashMap;
@@ -25,6 +27,7 @@ public class DroneBulletTrailManager {
     private static final Map<Entity, DroneBulletTrail> trailMap = new IdentityHashMap<>();
     private static final ArrayList<DroneBulletTrail> visibleTrails = new ArrayList<>();
     private static final DroneBulletTrail.MeshScratch scratch = new DroneBulletTrail.MeshScratch();
+    private static final SwarmWaveBatch swarmWaves = new SwarmWaveBatch();
 
     private static final BufferBuilder BUFFER = new BufferBuilder(8192);
 
@@ -46,14 +49,21 @@ public class DroneBulletTrailManager {
         }
     }
 
+    public static void addSwarmWave(Vec3 origin, Vec3 direction, long gameTime) {
+        swarmWaves.add(origin, direction, gameTime);
+    }
+
     public static void clear() {
         trailMap.clear();
         visibleTrails.clear();
+        swarmWaves.clear();
     }
 
     public static boolean advance(float partialTicks, Frustum frustum, long nowNanos) {
+        Minecraft mc = Minecraft.getInstance();
+        swarmWaves.prepare(mc.level != null ? mc.level.getGameTime() : 0, partialTicks, frustum);
         visibleTrails.clear();
-        if (trailMap.isEmpty()) return false;
+        if (trailMap.isEmpty()) return swarmWaves.hasVisible();
         long now = nowNanos / 1_000_000L;
         Iterator<DroneBulletTrail> it = trailMap.values().iterator();
         while (it.hasNext()) {
@@ -66,7 +76,7 @@ public class DroneBulletTrailManager {
                 visibleTrails.add(trail);
             }
         }
-        return !visibleTrails.isEmpty();
+        return !visibleTrails.isEmpty() || swarmWaves.hasVisible();
     }
 
     public static void render(WorldEffectRender.Frame frame, RenderTarget target, int sceneDepth) {
@@ -77,6 +87,7 @@ public class DroneBulletTrailManager {
         for (DroneBulletTrail trail : visibleTrails) {
             trail.appendVertices(BUFFER, frame.camera(), frame.right(), frame.up(), frame.partialTick(), scratch);
         }
+        swarmWaves.appendVertices(BUFFER, frame.camera(), frame.right(), frame.up(), scratch);
         BufferBuilder.RenderedBuffer mesh = BUFFER.endOrDiscardIfEmpty();
         if (mesh == null) return;
 

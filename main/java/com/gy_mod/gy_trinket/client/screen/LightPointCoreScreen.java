@@ -35,16 +35,19 @@ public class LightPointCoreScreen extends AbstractContainerScreen<LightPointCore
         ScreenUtils.drawChamferRect(g, x, y, this.imageWidth, this.imageHeight, 4,
                 ScreenUtils.FLOW_BASE, ScreenUtils.FLOW_SECONDARY);
 
-        g.fill(x + 8, y + 77, x + this.imageWidth - 8, y + 78, ScreenUtils.withAlpha(theme.dividerColor, 185));
+        GuiBatch batch = new GuiBatch(g);
+        batch.fill(x + 8, y + 77, x + this.imageWidth - 8, y + 78, ScreenUtils.withAlpha(theme.dividerColor, 185));
 
+        int border = ScreenUtils.flowingColor(ScreenUtils.FLOW_BASE, ScreenUtils.FLOW_SECONDARY,
+                System.currentTimeMillis(), 0.5f, 2.0f);
         for (Slot slot : this.menu.slots) {
             int sx = x + slot.x - 1;
             int sy = y + slot.y - 1;
             boolean isCore = slot.index < 27;
-            g.fill(sx, sy, sx + 18, sy + 18, theme.slotFill);
-            ScreenUtils.drawChamferRectUniform(g, sx, sy, 18, 18, 2,
-                    ScreenUtils.withAlpha(ScreenUtils.FLOW_BASE, isCore ? 105 : 70), ScreenUtils.FLOW_SECONDARY);
+            batch.fill(sx, sy, sx + 18, sy + 18, theme.slotFill);
+            batch.chamfer(sx, sy, 18, 18, 2, ScreenUtils.withAlpha(border, isCore ? 105 : 70));
         }
+        batch.flush();
     }
 
     @Override

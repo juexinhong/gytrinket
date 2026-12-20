@@ -41,7 +41,8 @@ public class SwarmEnergyWavePacket {
         context.enqueueWork(() -> {
             DistExecutor.unsafeRunWhenOn(Dist.CLIENT, () -> () ->
                 com.gy_mod.gy_trinket.client.effect.energywave.EnergyWaveVisualManager.addSwarmWave(
-                    entityId, x, y, z, dirX, dirY, dirZ, isRepair
+                    new net.minecraft.world.phys.Vec3(x, y, z),
+                    new net.minecraft.world.phys.Vec3(dirX, dirY, dirZ).normalize()
                 ));
         });
         context.setPacketHandled(true);

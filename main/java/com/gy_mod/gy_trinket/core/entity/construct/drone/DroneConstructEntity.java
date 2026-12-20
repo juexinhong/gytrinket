@@ -65,9 +65,14 @@ public class DroneConstructEntity extends AbstractConstructEntity {
     private static final EntityDataAccessor<Integer> DATA_EFFECT_TAGS = SynchedEntityData.defineId(DroneConstructEntity.class, EntityDataSerializers.INT);
     /** 实例键（来源物品 ID）：同步到客户端，使客户端能按覆盖表镜像解析实例参数（攻击范围/索敌范围等） */
     private static final EntityDataAccessor<String> DATA_INSTANCE_KEY = SynchedEntityData.defineId(DroneConstructEntity.class, EntityDataSerializers.STRING);
-    private static final int NO_PURSUIT_TARGET = -1;
-    private static final EntityDataAccessor<Integer> DATA_PURSUIT_TARGET =
+    private static final int NO_FACING_TARGET = -1;
+    private static final EntityDataAccessor<Integer> DATA_FACING_TARGET =
             SynchedEntityData.defineId(DroneConstructEntity.class, EntityDataSerializers.INT);
+
+    // 高 32 位为成员总数，低 32 位为槽位。仅在队形发生变化时同步。
+    private static final EntityDataAccessor<Long> DATA_SLOT =
+            SynchedEntityData.defineId(DroneConstructEntity.class, EntityDataSerializers.LONG);
+    private long slotTick = Long.MIN_VALUE;
 
     private final Set<DroneEffectTag> effectTags = new HashSet<>();
 
@@ -85,10 +90,10 @@ public class DroneConstructEntity extends AbstractConstructEntity {
     // 列队阵列相关字段
     private int droneIndex = 0;
     private int totalDrones = 1;
-    private boolean isLeftSide = false;
+    private boolean isLeftSide = true;
     private int sideIndex = 0;
     private int wingIndex = 0;
-    private boolean isWingEndDrone = false;
+    private boolean isWingEndDrone = true;
     private boolean isCommander = false;
 
     /**
@@ -251,12 +256,18 @@ public class DroneConstructEntity extends AbstractConstructEntity {
         this.entityData.define(DATA_ARRAY_TYPE, 0);
         this.entityData.define(DATA_EFFECT_TAGS, 0);
         this.entityData.define(DATA_INSTANCE_KEY, "");
-        this.entityData.define(DATA_PURSUIT_TARGET, NO_PURSUIT_TARGET);
+        this.entityData.define(DATA_FACING_TARGET, NO_FACING_TARGET);
+        this.entityData.define(DATA_SLOT, 1L << 32);
     }
 
     @Override
     public void onSyncedDataUpdated(EntityDataAccessor<?> key) {
         super.onSyncedDataUpdated(key);
+        if (DATA_SLOT.equals(key)) {
+            long slot = entityData.get(DATA_SLOT);
+            applySlot((int) slot, (int) (slot >>> 32));
+        }
+        if (DATA_ARRAY_TYPE.equals(key)) slotTick = Long.MIN_VALUE;
         if (DATA_EFFECT_TAGS.equals(key)) {
             int data = entityData.get(DATA_EFFECT_TAGS);
             effectTags.clear();
@@ -267,6 +278,23 @@ public class DroneConstructEntity extends AbstractConstructEntity {
             }
             this.refreshDimensions();
         }
+    }
+
+    void assignSlot(long tick, int index, int count) {
+        slotTick = tick;
+        long packed = ((long) count << 32) | (index & 0xffffffffL);
+        if (entityData.get(DATA_SLOT) != packed) entityData.set(DATA_SLOT, packed);
+        else applySlot(index, count);
+    }
+
+    private void applySlot(int index, int count) {
+        droneIndex = index;
+        totalDrones = count;
+        int left = (count + 1) / 2;
+        isLeftSide = index < left;
+        sideIndex = isLeftSide ? index : index - left;
+        wingIndex = sideIndex;
+        isWingEndDrone = index + 1 == (isLeftSide ? left : count);
     }
 
     // ===== 阵列类型判定 =====
@@ -326,6 +354,7 @@ public class DroneConstructEntity extends AbstractConstructEntity {
         } else {
             index = 0;
         }
+        if (!this.level().isClientSide && this.entityData.get(DATA_ARRAY_TYPE) != index) syncFacingTarget(null);
         this.entityData.set(DATA_ARRAY_TYPE, index);
         if (this.droneConstruct != null) {
             this.droneConstruct.setArrayType(arrayType);
@@ -706,117 +735,106 @@ public class DroneConstructEntity extends AbstractConstructEntity {
             this.setDeltaMovement(this.getDeltaMovement().multiply(0.98, 0.98, 0.98));
         }
 
-        Entity owner = this.getOwner();
+        LivingEntity owner = this.getOwner();
         if (owner != null && owner.isAlive() && this.isAlive()) {
-            // 更新列队阵列的攻击传递状态
-            if (this.isFormationArray() && this.getOwnerUUID() != null) {
-                FormationBehavior.tickAttackPass(this.getOwnerUUID());
+            if (!this.level().isClientSide && (isOrbitArray() || isGuardArray() || isFormationArray())) {
+                long tick = level().getGameTime();
+                if (slotTick != tick) DroneLayout.assign(owner, this, tick);
+                if (isFormationArray()) FormationBehavior.tickAttackPass(owner.getUUID());
             }
 
             IDroneBehavior behavior = getBehavior();
             if (behavior != null) {
                 // 更新位置
-                behavior.updatePosition(this, (LivingEntity) owner, 0, 1.0f / 20.0f);
+                behavior.updatePosition(this, owner, 0, 1.0f / 20.0f);
 
                 // 根据阵列类型执行不同的朝向和攻击逻辑
                 if (this.isPursuitArray()) {
                     if (behavior instanceof PursuitBehavior pursuit) {
-                        tickPursuitFacingAndAttack(pursuit, (LivingEntity) owner);
+                        tickPursuitFacingAndAttack(pursuit, owner);
                     }
                 } else if (this.isFormationArray()) {
-                    // 列队阵列：先更新朝向，确保视线判定使用正确的俯仰角
-                    faceFormationDirection((LivingEntity) owner, null);
-
-                    // 翼根无人机自由攻击并触发传递，非翼根无人机等待传递
-                    List<LivingEntity> targets = behavior.searchTargets(this, (LivingEntity) owner, getEffectiveTargetRange(DroneArrayParams.SET_FORMATION));
-
-                    if (this.getWingIndex() == 0) {
-                        if (!targets.isEmpty() && this.attackCooldown <= 0) {
-                            LivingEntity nearestTarget = targets.get(0);
-                            boolean canAttack = HostileTargetManager.isMarkedBy(owner.getUUID(), nearestTarget)
-                                    || this.distanceTo(nearestTarget) <= getEffectiveAttackRange(DroneArrayParams.SET_FORMATION);
-
-                            if (canAttack) {
-                                faceFormationDirection((LivingEntity) owner, nearestTarget);
-                                FormationBehavior.performBeamAttack(this, nearestTarget);
-                                // 阵列攻速修正：基础间隔 × 列队阵列倍率（独立乘区）
-                                this.applyArrayAttackCooldown(DroneArrayParams.SET_FORMATION);
-                                FormationBehavior.onWingRootAttack(this, nearestTarget);
-                            } else {
-                                faceFormationDirection((LivingEntity) owner, null);
-                            }
-                        } else {
-                            faceFormationDirection((LivingEntity) owner, null);
-                        }
-                    } else {
-                        // 非翼根无人机：收到传递才能攻击，无目标则终止传递
-                        if (FormationBehavior.canNonWingRootAttack(this)) {
-                            if (!targets.isEmpty()) {
-                                LivingEntity nearestTarget = targets.get(0);
-                                boolean canAttack = HostileTargetManager.isMarkedBy(owner.getUUID(), nearestTarget)
-                                        || this.distanceTo(nearestTarget) <= getEffectiveAttackRange(DroneArrayParams.SET_FORMATION);
-
-                                if (canAttack) {
-                                    faceFormationDirection((LivingEntity) owner, nearestTarget);
-                                    FormationBehavior.performBeamAttack(this, nearestTarget);
-                                    FormationBehavior.onNonWingRootAttack(this);
-                                } else {
-                                    faceFormationDirection((LivingEntity) owner, null);
-                                }
-                            } else {
-                                faceFormationDirection((LivingEntity) owner, null);
-                                FormationBehavior.terminateAttackPass(this);
-                            }
-                        } else {
-                            faceFormationDirection((LivingEntity) owner, null);
-                        }
-                    }
+                    tickFormation(behavior, owner);
                 } else if (this.isGuardArray()) {
-                    List<LivingEntity> targets = behavior.searchTargets(this, (LivingEntity) owner, getEffectiveTargetRange(DroneArrayParams.SET_GUARD));
-                    if (!targets.isEmpty()) {
-                        LivingEntity nearestTarget = targets.get(0);
-                        boolean canAttack = HostileTargetManager.isMarkedBy(owner.getUUID(), nearestTarget)
-                                || this.distanceTo(nearestTarget) <= getEffectiveAttackRange(DroneArrayParams.SET_GUARD);
-
-                        faceOutwardFromOwner((LivingEntity) owner);
-
-                        behavior.executeAttack(this, (LivingEntity) owner, nearestTarget, canAttack);
-                    } else {
-                        faceOutwardFromOwner((LivingEntity) owner);
+                    faceOutwardFromOwner(owner);
+                    if (!this.level().isClientSide && attackCooldown <= 0) {
+                        LivingEntity target = behavior.nearestTarget(this, owner,
+                                getEffectiveTargetRange(DroneArrayParams.SET_GUARD));
+                        if (target != null) behavior.executeAttack(this, owner, target, true);
                     }
+                } else if (isOrbitArray()) {
+                    idleOrbit = tickOrbit(behavior, owner);
                 } else {
-                    // 环绕阵列
-                    List<LivingEntity> targets = behavior.searchTargets(this, (LivingEntity) owner, getEffectiveTargetRange(DroneArrayParams.SET_ORBIT));
-                    idleOrbit = isOrbitArray() && targets.isEmpty();
-                    if (!targets.isEmpty()) {
-                        LivingEntity nearestTarget = targets.get(0);
-                        boolean canAttack = HostileTargetManager.isMarkedBy(owner.getUUID(), nearestTarget)
-                                || this.distanceTo(nearestTarget) <= getEffectiveAttackRange(DroneArrayParams.SET_ORBIT);
-
-                        if (this.isDefenseDrone()) {
-                            faceOutwardFromOwner((LivingEntity) owner);
-                        } else if (canAttack) {
-                            faceTarget(nearestTarget);
-                        }
-
-                        behavior.executeAttack(this, (LivingEntity) owner, nearestTarget, canAttack);
-                    } else {
-                        if (this.isDefenseDrone()) {
-                            faceOutwardFromOwner((LivingEntity) owner);
-                        } else {
-                            faceOwnerPerpendicular();
-                        }
-                    }
+                    if (isDefenseDrone()) faceOutwardFromOwner(owner);
+                    else faceOwnerPerpendicular();
                 }
             }
         }
         tickIdleFade(idleOrbit);
     }
 
+    private void syncFacingTarget(@Nullable LivingEntity target) {
+        int id = target == null ? NO_FACING_TARGET : target.getId();
+        if (entityData.get(DATA_FACING_TARGET) != id) entityData.set(DATA_FACING_TARGET, id);
+    }
+
+    @Nullable
+    private LivingEntity syncedFacingTarget() {
+        int id = entityData.get(DATA_FACING_TARGET);
+        return id != NO_FACING_TARGET && level().getEntity(id) instanceof LivingEntity target
+                && target.isAlive() ? target : null;
+    }
+
+    private void tickFormation(IDroneBehavior behavior, LivingEntity owner) {
+        if (level().isClientSide) {
+            faceFormationDirection(owner, syncedFacingTarget());
+            return;
+        }
+        // 视锥以默认朝向为准。只有翼根看冷却，其他成员只看传递令牌。
+        faceFormationDirection(owner, null);
+        boolean root = wingIndex == 0;
+        LivingEntity target = null;
+        if (root ? attackCooldown <= 0 : FormationBehavior.canNonWingRootAttack(this)) {
+            target = behavior.nearestTarget(this, owner, getEffectiveTargetRange(DroneArrayParams.SET_FORMATION));
+            if (target == null) {
+                if (!root) FormationBehavior.terminateAttackPass(this);
+            } else if (HostileTargetManager.isMarkedBy(owner.getUUID(), target)
+                    || distanceTo(target) <= getEffectiveAttackRange(DroneArrayParams.SET_FORMATION)) {
+                faceFormationDirection(owner, target);
+                FormationBehavior.performBeamAttack(this, target);
+                if (root) {
+                    applyArrayAttackCooldown(DroneArrayParams.SET_FORMATION);
+                    FormationBehavior.onWingRootAttack(this, target);
+                } else {
+                    FormationBehavior.onNonWingRootAttack(this);
+                }
+            } else {
+                // 有目标但尚未进入射程时，保留传递令牌。
+                target = null;
+            }
+        }
+        syncFacingTarget(target);
+    }
+
+    private boolean tickOrbit(IDroneBehavior behavior, LivingEntity owner) {
+        LivingEntity target = level().isClientSide ? syncedFacingTarget()
+                : behavior.nearestTarget(this, owner, getEffectiveTargetRange(DroneArrayParams.SET_ORBIT));
+        if (isDefenseDrone()) faceOutwardFromOwner(owner);
+        else if (target == null) faceOwnerPerpendicular();
+        boolean canAttack = target != null && (HostileTargetManager.isMarkedBy(owner.getUUID(), target)
+                || distanceTo(target) <= getEffectiveAttackRange(DroneArrayParams.SET_ORBIT));
+        if (canAttack && !isDefenseDrone()) faceTarget(target);
+        if (!level().isClientSide) {
+            syncFacingTarget(target);
+            if (canAttack && attackCooldown <= 0) behavior.executeAttack(this, owner, target, true);
+        }
+        return target == null;
+    }
+
     private void tickPursuitFacingAndAttack(PursuitBehavior pursuit, LivingEntity owner) {
         if (this.level().isClientSide) {
-            int targetId = this.entityData.get(DATA_PURSUIT_TARGET);
-            if (targetId == NO_PURSUIT_TARGET) {
+            int targetId = this.entityData.get(DATA_FACING_TARGET);
+            if (targetId == NO_FACING_TARGET) {
                 faceOwnerDirection(owner);
             } else if (this.level().getEntity(targetId) instanceof LivingEntity target && target.isAlive()) {
                 faceTargetWithInterpolation(target);
@@ -826,13 +844,13 @@ public class DroneConstructEntity extends AbstractConstructEntity {
 
         PursuitBehavior.TargetMemory memory = pursuit.getTrackedTarget(this);
         if (memory == null) {
-            this.entityData.set(DATA_PURSUIT_TARGET, NO_PURSUIT_TARGET);
+            syncFacingTarget(null);
             faceOwnerDirection(owner);
             return;
         }
 
         LivingEntity target = memory.target();
-        this.entityData.set(DATA_PURSUIT_TARGET, target.getId());
+        syncFacingTarget(target);
         faceTargetWithInterpolation(target);
         if (memory.attackable()) {
             pursuit.executeAttack(this, owner, target, true);

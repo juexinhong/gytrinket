@@ -1,22 +1,18 @@
 package com.gy_mod.gy_trinket.core.entity.construct.drone.behavior;
 
 import com.gy_mod.gy_trinket.config.Config;
-import com.gy_mod.gy_trinket.core.defs.MechanicValueDefs;
 import com.gy_mod.gy_trinket.core.entity.construct.drone.DroneArrayParams;
-import com.gy_mod.gy_trinket.core.entity.construct.drone.DroneConstructEntity;
 import com.gy_mod.gy_trinket.core.entity.construct.drone.DroneBeamManager;
-import com.gy_mod.gy_trinket.core.entity.construct.drone.DroneConstructTypes;
-import com.gy_mod.gy_trinket.core.entity.construct.HostileTargetManager;
+import com.gy_mod.gy_trinket.core.entity.construct.drone.DroneConstructEntity;
+import com.gy_mod.gy_trinket.core.entity.construct.ConstructGroupCache;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.Level;
-import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
 import java.util.*;
-import java.util.stream.Collectors;
 
 /**
  * 列队阵列行为处理器
@@ -26,7 +22,7 @@ import java.util.stream.Collectors;
  */
 public class FormationBehavior implements IDroneBehavior {
     private static int getConfigAttackPassDelay() { return Config.FORMATION_ATTACK_PASS_DELAY.get(); }
-    private static final float VIEW_ANGLE = 30.0F;
+    private static final double MIN_DOT = Math.cos(Math.toRadians(30.0D));
 
     private final float lineSpacing = 0.7F;
     private final float lineHeight = 1.0F;
@@ -56,8 +52,6 @@ public class FormationBehavior implements IDroneBehavior {
         if (!(drone instanceof DroneConstructEntity droneEntity)) return Vec3.ZERO;
         if (owner == null || !owner.isAlive()) return Vec3.ZERO;
 
-        updateDroneIndices(droneEntity, owner);
-
         Vec3 targetPos = calculateTargetPosition(owner, droneEntity);
 
         droneEntity.getNavigation().stop();
@@ -66,113 +60,6 @@ public class FormationBehavior implements IDroneBehavior {
         droneEntity.teleportTo(targetPos.x, targetPos.y, targetPos.z);
 
         return targetPos;
-    }
-
-    private void updateDroneIndices(DroneConstructEntity drone, LivingEntity owner) {
-        // 使用 ConstructManager 直接获取玩家的无人机，避免世界范围内的实体搜索
-        Map<UUID, Entity> activeDrones = com.gy_mod.gy_trinket.core.entity.construct.ConstructManager.getInstance()
-                .getActiveConstructEntities(owner.getUUID(), DroneConstructTypes.DRONE);
-
-        List<DroneConstructEntity> allDrones = activeDrones.values().stream()
-                .filter(e -> e instanceof DroneConstructEntity)
-                .map(e -> (DroneConstructEntity) e)
-                .filter(d -> d.isAlive() && d.isFormationArray())
-                .collect(Collectors.toList());
-
-        List<DroneConstructEntity> commanders = new ArrayList<>();
-        List<DroneConstructEntity> nonCommanders = new ArrayList<>();
-
-        for (DroneConstructEntity d : allDrones) {
-            if (d.isCommander()) {
-                commanders.add(d);
-            } else {
-                nonCommanders.add(d);
-            }
-        }
-
-        commanders.sort(Comparator.comparingLong(Entity::getId));
-        nonCommanders.sort(Comparator.comparingLong(Entity::getId));
-
-        List<DroneConstructEntity> sortedDrones = new ArrayList<>();
-
-        if (!commanders.isEmpty()) {
-            List<DroneConstructEntity> leftCommanders = new ArrayList<>();
-            List<DroneConstructEntity> rightCommanders = new ArrayList<>();
-
-            for (int i = 0; i < commanders.size(); i++) {
-                if (i % 2 == 0) {
-                    leftCommanders.add(commanders.get(i));
-                } else {
-                    rightCommanders.add(commanders.get(i));
-                }
-            }
-
-            int total = allDrones.size();
-            int leftCount = (int) Math.ceil((double) total / 2.0D);
-            int rightCount = total - leftCount;
-
-            int leftNonCommandersNeeded = Math.max(0, leftCount - leftCommanders.size());
-            int rightNonCommandersNeeded = Math.max(0, rightCount - rightCommanders.size());
-
-            List<DroneConstructEntity> leftNonCommanders = new ArrayList<>();
-            List<DroneConstructEntity> rightNonCommanders = new ArrayList<>();
-
-            for (int i = 0; i < nonCommanders.size(); i++) {
-                if (leftNonCommanders.size() < leftNonCommandersNeeded) {
-                    leftNonCommanders.add(nonCommanders.get(i));
-                } else {
-                    rightNonCommanders.add(nonCommanders.get(i));
-                }
-            }
-
-            sortedDrones.addAll(leftCommanders);
-            sortedDrones.addAll(leftNonCommanders);
-            sortedDrones.addAll(rightCommanders);
-            sortedDrones.addAll(rightNonCommanders);
-        } else {
-            sortedDrones.addAll(nonCommanders);
-        }
-
-        int totalDrones = sortedDrones.size();
-        int leftCount = (int) Math.ceil((double) totalDrones / 2.0D);
-
-        for (int i = 0; i < sortedDrones.size(); i++) {
-            DroneConstructEntity currentDrone = sortedDrones.get(i);
-            int droneIndex = i;
-            boolean isLeftSide = droneIndex < leftCount;
-            int sideIndex = isLeftSide ? droneIndex : droneIndex - leftCount;
-
-            currentDrone.setDroneIndex(droneIndex);
-            currentDrone.setTotalDrones(totalDrones);
-            currentDrone.setSideIndex(sideIndex);
-            currentDrone.setLeftSide(isLeftSide);
-        }
-
-        List<DroneConstructEntity> leftDrones = new ArrayList<>();
-        List<DroneConstructEntity> rightDrones = new ArrayList<>();
-
-        for (DroneConstructEntity d : sortedDrones) {
-            if (d.isLeftSide()) {
-                leftDrones.add(d);
-            } else {
-                rightDrones.add(d);
-            }
-        }
-
-        leftDrones.sort(Comparator.comparingInt(DroneConstructEntity::getSideIndex));
-        rightDrones.sort(Comparator.comparingInt(DroneConstructEntity::getSideIndex));
-
-        for (int i = 0; i < leftDrones.size(); i++) {
-            DroneConstructEntity d = leftDrones.get(i);
-            d.setWingIndex(i);
-            d.setWingEndDrone(i == leftDrones.size() - 1);
-        }
-
-        for (int i = 0; i < rightDrones.size(); i++) {
-            DroneConstructEntity d = rightDrones.get(i);
-            d.setWingIndex(i);
-            d.setWingEndDrone(i == rightDrones.size() - 1);
-        }
     }
 
     private Vec3 calculateTargetPosition(LivingEntity owner, DroneConstructEntity drone) {
@@ -203,64 +90,41 @@ public class FormationBehavior implements IDroneBehavior {
     }
 
     @Override
-    public List<LivingEntity> searchTargets(Entity drone, LivingEntity owner, float range) {
-        if (!(drone instanceof DroneConstructEntity)) return Collections.emptyList();
-        if (owner == null) return Collections.emptyList();
-
-        // 范围由调用方按实例基础索敌范围 × 列队阵列索敌范围倍率传入
-        AABB searchAABB = new AABB(
-                owner.getX() - range, owner.getY() - range, owner.getZ() - range,
-                owner.getX() + range, owner.getY() + range, owner.getZ() + range
-        );
-
-        List<LivingEntity> targets = drone.level().getEntitiesOfClass(LivingEntity.class, searchAABB);
-        HostileTargetManager.includeMarkedTargets(drone.level(), owner.getUUID(), targets,
-                target -> owner instanceof Player player && HostileTargetManager.shouldAttackPlayer(target, player));
-        List<LivingEntity> validTargets = new ArrayList<>();
-
-        for (LivingEntity target : targets) {
-            if (target == owner) continue;
-            if (target.isDeadOrDying()) continue;
-            if (target instanceof Player player && !player.isCreative()) {
-                continue;
+    public LivingEntity nearestTarget(Entity drone, LivingEntity owner, float range) {
+        if (!(drone instanceof DroneConstructEntity member) || owner == null) return null;
+        Vec3 look = drone.getLookAngle().normalize();
+        LivingEntity nearest = null;
+        double best = Double.POSITIVE_INFINITY;
+        for (LivingEntity target : ConstructGroupCache.getInstance().formationCandidates(owner, range)) {
+            double distance = target.distanceToSqr(owner);
+            if (distance < best && inView(member, owner, target, look)) {
+                best = distance;
+                nearest = target;
             }
-            if (target instanceof DroneConstructEntity droneEntity) {
-                if (droneEntity.getOwnerUUID() != null && droneEntity.getOwnerUUID().equals(((DroneConstructEntity) drone).getOwnerUUID())) {
-                    continue;
-                }
-            }
-
-            if (!hasLineOfSight(drone, target)) {
-                continue;
-            }
-
-            validTargets.add(target);
         }
-
-        validTargets.sort(Comparator.comparingDouble(target -> target.distanceToSqr(owner)));
-        return validTargets;
+        return nearest;
     }
 
-    /**
-     * 视线判定：仅检查无人机朝向是否指向目标（含俯仰角），不检查墙体遮挡
-     * 列队阵列的子弹可以越过障碍攻击，因此只需确认目标在视野范围内即可
-     */
-    private boolean hasLineOfSight(Entity drone, LivingEntity target) {
-        return isInViewAngle(drone, target);
+    @Override
+    public List<LivingEntity> searchTargets(Entity drone, LivingEntity owner, float range) {
+        if (!(drone instanceof DroneConstructEntity member) || owner == null) return List.of();
+        Vec3 look = drone.getLookAngle().normalize();
+        List<LivingEntity> valid = new ArrayList<>();
+        for (LivingEntity target : ConstructGroupCache.getInstance().formationCandidates(owner, range)) {
+            if (inView(member, owner, target, look)) valid.add(target);
+        }
+        valid.sort(Comparator.comparingDouble(target -> target.distanceToSqr(owner)));
+        return valid;
     }
 
-    private boolean isInViewAngle(Entity drone, LivingEntity target) {
-        Vec3 dronePos = drone.position();
-        Vec3 targetPos = target.position().add(0, target.getBbHeight() / 2, 0);
-
-        Vec3 lookDir = drone.getLookAngle().normalize();
-        Vec3 toTarget = targetPos.subtract(dronePos).normalize();
-
-        double dotProduct = lookDir.dot(toTarget);
-        double viewAngleRad = Math.toRadians(VIEW_ANGLE);
-        double minDot = Math.cos(viewAngleRad);
-
-        return dotProduct >= minDot;
+    // 光束允许越障，保留列队原有的目标过滤与视锥规则。
+    private static boolean inView(DroneConstructEntity drone, LivingEntity owner, LivingEntity target, Vec3 look) {
+        if (target == owner || target.isRemoved() || target.isDeadOrDying()) return false;
+        if (target instanceof Player player && !player.isCreative()) return false;
+        if (target instanceof DroneConstructEntity other && other.getOwnerUUID() != null
+                && other.getOwnerUUID().equals(drone.getOwnerUUID())) return false;
+        Vec3 toTarget = target.position().add(0, target.getBbHeight() / 2, 0).subtract(drone.position()).normalize();
+        return look.dot(toTarget) >= MIN_DOT;
     }
 
     @Override
@@ -371,7 +235,7 @@ public class FormationBehavior implements IDroneBehavior {
         Vec3 pos = drone.position().add(0, drone.getBbHeight() * 0.5, 0);
         Level level = drone.level();
 
-        if (!level.isClientSide) {
+        if (level instanceof ServerLevel serverLevel) {
             UUID ownerUUID = drone.getOwnerUUID();
             Vec3 direction;
 
@@ -388,16 +252,15 @@ public class FormationBehavior implements IDroneBehavior {
                     drone.getServer(), drone.getOwnerUUID(), DroneArrayParams.SET_FORMATION);
             float beamDamage = droneDamage * (float) damageMult;
 
-            if (level instanceof net.minecraft.server.level.ServerLevel serverLevel) {
-                DroneBeamManager.fireBeam(serverLevel, drone, pos, direction, beamDamage, ownerUUID);
+            DroneBeamManager.fireBeam(serverLevel, drone, pos, direction, beamDamage, ownerUUID);
             drone.triggerAttackAnimation();
-            }
         }
     }
 
     @Override
     public float getAttackInterval() {
-        return (float) MechanicValueDefs.defaultValueOf("drone_module_items", "attack_interval", 0.5);
+        return (float) com.gy_mod.gy_trinket.core.defs.MechanicValueDefs.defaultValueOf(
+                "drone_module_items", "attack_interval", 0.5);
     }
 
     @Override
@@ -405,4 +268,3 @@ public class FormationBehavior implements IDroneBehavior {
         return true;
     }
 }
-

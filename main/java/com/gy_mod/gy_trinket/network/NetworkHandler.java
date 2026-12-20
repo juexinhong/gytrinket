@@ -35,7 +35,7 @@ import java.util.List;
 import java.util.Map;
 
 public class NetworkHandler {
-    private static final String PROTOCOL_VERSION = "6";
+    private static final String PROTOCOL_VERSION = "7";
 
     public static final SimpleChannel INSTANCE = NetworkRegistry.newSimpleChannel(
         new ResourceLocation("gytrinket", "main"),
@@ -100,6 +100,7 @@ public class NetworkHandler {
         INSTANCE.registerMessage(messageId++, SyncBurstFiringMessage.class, SyncBurstFiringMessage::toBytes, SyncBurstFiringMessage::new, SyncBurstFiringMessage::handle);
         INSTANCE.registerMessage(messageId++, ChargedSweepParticleMessage.class, ChargedSweepParticleMessage::toBytes, ChargedSweepParticleMessage::new, ChargedSweepParticleMessage::handle);
         INSTANCE.registerMessage(messageId++, SwarmEnergyWavePacket.class, SwarmEnergyWavePacket::toBytes, SwarmEnergyWavePacket::new, SwarmEnergyWavePacket::handle);
+        INSTANCE.registerMessage(messageId++, SwarmWaveBatchMessage.class, SwarmWaveBatchMessage::toBytes, SwarmWaveBatchMessage::new, SwarmWaveBatchMessage::handle);
         INSTANCE.registerMessage(messageId++, EnergyWaveExplosionPacket.class, EnergyWaveExplosionPacket::toBytes, EnergyWaveExplosionPacket::new, EnergyWaveExplosionPacket::handle);
         INSTANCE.registerMessage(messageId++, ReflectShieldWavePacket.class, ReflectShieldWavePacket::toBytes, ReflectShieldWavePacket::new, ReflectShieldWavePacket::handle);
         // 模拟爆炸贴图特效
@@ -298,6 +299,10 @@ public class NetworkHandler {
      * 发送蜂群能量波渲染包给所有玩家
      */
     public static void sendSwarmEnergyWaveToAll(net.minecraft.server.level.ServerLevel level, int entityId, Vec3 position, Vec3 direction, boolean isRepair) {
+        if (entityId == -1 && !isRepair) {
+            SwarmWaveSync.queue(level, position, direction);
+            return;
+        }
         INSTANCE.send(PacketDistributor.NEAR.with(() -> new PacketDistributor.TargetPoint(
                 position.x, position.y, position.z, 96, level.dimension())),
                 new SwarmEnergyWavePacket(entityId, position.x, position.y, position.z, direction.x, direction.y, direction.z, isRepair));

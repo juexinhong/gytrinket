@@ -18,6 +18,8 @@
     "PlayerMixin",
     "TargetingConditionsMixin",
     "DroneBulletCollisionMixin",
+    "EntityWaterParticleMixin",
+    "ThrowableProjectileMixin",
     "LevelMixin",
     "WorldDimensionsMixin"
   ],

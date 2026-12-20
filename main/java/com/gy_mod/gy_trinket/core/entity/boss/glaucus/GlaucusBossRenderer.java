@@ -4,6 +4,7 @@ import com.gy_mod.gy_trinket.client.compat.ShaderModCompat;
 import com.gy_mod.gy_trinket.client.shader.ModShaders;
 import com.gy_mod.gy_trinket.core.entity.construct.ConstructAnimationMath;
 import com.gy_mod.gy_trinket.core.entity.construct.client.ConstructAnimRenderer;
+import com.gytrinket.shared.client.EmissiveModel;
 import com.gy_mod.gy_trinket.gytrinket;
 import com.mojang.blaze3d.vertex.DefaultVertexFormat;
 import com.mojang.blaze3d.vertex.PoseStack;
@@ -118,7 +119,7 @@ public class GlaucusBossRenderer extends EntityRenderer<GlaucusBossEntity> {
 
         this.headPart = headModel.getRootPart().getChild("head");
         this.segmentPart = segModel.getRootPart().getChild("segment");
-        this.segmentGlowPart = GlaucusEmissiveModel.bake(context.getResourceManager(), SEG_EMIS, segmentPart);
+        this.segmentGlowPart = EmissiveModel.bakeStatic(context.getResourceManager(), SEG_EMIS, segmentPart);
         this.finPart = finModel.getRootPart().getChild("fin_palm");
         this.fingerPart = fingerModel.getRootPart().getChild("finger");
     }

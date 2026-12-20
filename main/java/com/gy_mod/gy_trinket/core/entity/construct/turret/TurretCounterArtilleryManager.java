@@ -286,7 +286,8 @@ public final class TurretCounterArtilleryManager {
         }
 
         applyInterceptHit(closest, bullet.getDamage(), params, closestHitPos);
-        bullet.discard();
+        bullet.setPos(closestHitPos.x, closestHitPos.y, closestHitPos.z);
+        bullet.finishFlight();
         return true;
     }
 

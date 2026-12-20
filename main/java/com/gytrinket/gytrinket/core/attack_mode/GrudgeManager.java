@@ -167,10 +167,9 @@ public class GrudgeManager {
             return;
         }
 
-        double fadeBase = DefsQueries.resolveMechanicValue(player.getServer(), uuid,
-                "grudge_items", "fade_base", DEFAULT_FADE_BASE_PER_TICK);
-        double fadePercent = DefsQueries.resolveMechanicValue(player.getServer(), uuid,
-                "grudge_items", "fade_percent", DEFAULT_FADE_PERCENT_PER_TICK);
+        var values = DefsQueries.mechanicValues(player.getServer(), uuid, "grudge_items");
+        double fadeBase = values.get("fade_base", DEFAULT_FADE_BASE_PER_TICK);
+        double fadePercent = values.get("fade_percent", DEFAULT_FADE_PERCENT_PER_TICK);
         double remaining = stepRancorDecayTick(scale, fadePercent, fadeBase);
         if (remaining > 0.0) {
             PLAYER_GRUDGE_DATA.put(uuid, remaining);

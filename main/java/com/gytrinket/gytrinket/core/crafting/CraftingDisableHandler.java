@@ -189,6 +189,8 @@ public class CraftingDisableHandler {
         if (itemKey == null) {
             return false;
         }
+        // 模式 1 不影响其他命名空间的输出，跳过后续属性、护盾和机制查询。
+        if (mode == 1 && !itemKey.getNamespace().equals(gytrinket.MODID)) return false;
         String itemId = itemKey.toString();
         // 未注册本模组属性/特殊机制的物品不受影响
         if (!QuickEquipEvent.isQuickEquipItem(itemId, result.getItem())) {

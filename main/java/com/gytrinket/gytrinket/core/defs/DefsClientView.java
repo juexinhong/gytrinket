@@ -7,12 +7,15 @@ import com.gytrinket.gytrinket.core.defs.DefsTypes.SpecialMechanicOverride;
 import com.gytrinket.gytrinket.core.defs.DefsTypes.ShieldTypeOverride;
 import com.gytrinket.gytrinket.core.defs.DefsTypes.ItemDefinition;
 import com.gytrinket.gytrinket.config.Config;
+import com.gytrinket.gytrinket.core.shield.DisableSystem;
 import com.gytrinket.gytrinket.engine.math.AttributeType;
 import com.gytrinket.gytrinket.gytrinket;
 import com.gytrinket.gytrinket.storage.PlayerStoreUtils;
+import net.minecraft.core.Registry;
 import net.minecraft.world.entity.player.Player;
 import com.gytrinket.shared.defs.DefinitionIndex;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
@@ -20,6 +23,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -292,21 +296,21 @@ public final class DefsClientView {
 
     /** 客户端查询：物品当前生效的特殊机制集合（覆盖层优先，其次服务端同步的生效集合） */
     public static List<String> clientSpecialMechanicSets(String itemId) {
+        return List.copyOf(clientMechanicSetsView(itemId));
+    }
+
+    private static Collection<String> clientMechanicSetsView(String itemId) {
         ClientSnapshot snap = CLIENT_SNAPSHOT.get();
         if (snap != null) {
             SpecialMechanicOverride ov = snap.smOverrides.get(itemId);
-            if (ov != null) {
-                return ov.removed() ? List.of() : List.copyOf(ov.sets());
-            }
+            if (ov != null) return ov.removed() ? List.of() : ov.sets();
             Set<String> sets = snap.effectiveSets.get(itemId);
-            return sets == null ? List.of() : List.copyOf(sets);
+            return sets == null ? List.of() : sets;
         }
         SpecialMechanicOverride ov2 = DefsManager.CLIENT_SPECIAL_MECHANIC_OVERRIDES.get(itemId);
-        if (ov2 != null) {
-            return ov2.removed() ? List.of() : List.copyOf(ov2.sets());
-        }
+        if (ov2 != null) return ov2.removed() ? List.of() : ov2.sets();
         Set<String> sets2 = CLIENT_EFFECTIVE_SETS.get(itemId);
-        return sets2 == null ? List.of() : List.copyOf(sets2);
+        return sets2 == null ? List.of() : sets2;
     }
 
     /** 客户端查询：所有可选的特殊机制集合名（覆盖层优先合并） */
@@ -401,12 +405,36 @@ public final class DefsClientView {
      */
     public static double clientResolveMechanicValue(Player player, String mechanicSet, String paramKey, double fallback) {
         if (player == null) return fallback;
-        return DefsQueries.mergeMechanicValue(player.getUUID(), PlayerStoreUtils.getAllEquippedStacks(player),
-                itemId -> clientSpecialMechanicSets(itemId).contains(mechanicSet),
-                itemId -> {
-                    SpecialMechanicOverride ov = getClientSpecialMechanicOverride(itemId);
-                    return ov != null && !ov.removed() ? ov.values() : null;
-                }, mechanicSet, paramKey, fallback);
+        UUID uuid = player.getUUID();
+        DefsQueries.MechanicValues result = new DefsQueries.MechanicValues();
+        PlayerStoreUtils.forEachEquipped(uuid, player, stack -> {
+            String id = Registry.ITEM.getKey(stack.getItem()).toString();
+            if (DisableSystem.isItemDisabled(uuid, id)) return;
+            if (clientMechanicSetsView(id).contains(mechanicSet)) {
+                result.add(clientEffectiveMechanicValues(id), mechanicSet);
+            }
+        });
+        return result.get(paramKey, fallback);
+    }
+
+    /** 客户端机制数值来源：同步快照/本地定义 + UI 覆写按机制整体覆盖。 */
+    private static Map<String, Map<String, ParamValue>> clientEffectiveMechanicValues(String itemId) {
+        DefsLoader.ensureClientLoaded();
+        ClientSnapshot snap = CLIENT_SNAPSHOT.get();
+        SpecialMechanicOverride ov = snap == null ? DefsManager.CLIENT_SPECIAL_MECHANIC_OVERRIDES.get(itemId)
+                : snap.smOverrides.get(itemId);
+        Map<String, Map<String, ParamValue>> base;
+        if (snap == null) {
+            ItemDefinition def = DefsManager.ITEM_DEFINITIONS.get(itemId);
+            base = def != null && !def.removed() && def.values() != null ? def.values() : null;
+        } else {
+            base = snap.itemValues.get(itemId);
+        }
+        if (ov == null || ov.removed() || ov.values() == null || ov.values().isEmpty()) return base;
+        if (base == null || base.isEmpty()) return ov.values();
+        Map<String, Map<String, ParamValue>> merged = new LinkedHashMap<>(base);
+        merged.putAll(ov.values());
+        return merged;
     }
 
     /** 客户端查询：护盾类型名 -> 是否兼容（shield_types 定义） */

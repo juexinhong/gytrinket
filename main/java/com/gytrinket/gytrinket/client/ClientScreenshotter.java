@@ -31,6 +31,7 @@ public final class ClientScreenshotter {
     private static final Deque<String[]> QUEUE = new ArrayDeque<>();
     private static int remaining = -1;
     private static boolean prepared = false;
+    private static int pollTicks;
 
     private ClientScreenshotter() {
     }
@@ -44,8 +45,10 @@ public final class ClientScreenshotter {
         if (mc.player == null || mc.level == null) {
             return;
         }
-        Path job = mc.gameDirectory.toPath().resolve("gytrinket_cams.txt");
         if (!prepared) {
+            // 只降低空闲轮询频率，已排队的机位与命令仍逐刻执行。
+            if ((pollTicks++ & 3) != 2) return;
+            Path job = mc.gameDirectory.toPath().resolve("gytrinket_cams.txt");
             if (!Files.exists(job)) {
                 QUEUE.clear();
                 remaining = -1;

@@ -7,6 +7,7 @@ import com.gytrinket.gytrinket.core.entity.boss.glaucus.GlaucusFingerEntityModel
 import com.gytrinket.gytrinket.core.entity.boss.glaucus.GlaucusHeadEntityModel;
 import com.gytrinket.gytrinket.core.entity.boss.glaucus.GlaucusMaelstromRenderer;
 import com.gytrinket.gytrinket.core.entity.boss.glaucus.GlaucusProjectileRenderer;
+import com.gytrinket.gytrinket.core.entity.boss.glaucus.GlaucusVfxVolumetricRenderer;
 import com.gytrinket.gytrinket.core.entity.boss.glaucus.GlaucusSegmentEntityModel;
 import com.gytrinket.gytrinket.core.entity.boss.glaucus.GlaucusVenomSpitRenderer;
 import com.gytrinket.gytrinket.blocks.ModBlockEntities;
@@ -80,6 +81,8 @@ public class ModClient {
         MinecraftForge.EVENT_BUS.addListener(GlaucusBeaconRenderer::onRenderLevelLast);
         MinecraftForge.EVENT_BUS.addListener(GlaucusBeaconRenderer::onLevelUnload);
         MinecraftForge.EVENT_BUS.addListener(LightningRenderManager::onRenderLevelLast);
+        MinecraftForge.EVENT_BUS.addListener(GlaucusVfxVolumetricRenderer::onEntityJoin);
+        MinecraftForge.EVENT_BUS.addListener(GlaucusVfxVolumetricRenderer::onEntityLeave);
         MinecraftForge.EVENT_BUS.addListener(WorldEffectRender::onRenderStage);
         MinecraftForge.EVENT_BUS.addListener(WorldEffectRender::onRenderLevelLast);
         MinecraftForge.EVENT_BUS.addListener(LightningRenderManager::onRenderLevelLastEvent);

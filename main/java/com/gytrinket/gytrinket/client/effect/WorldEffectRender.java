@@ -92,6 +92,8 @@ public final class WorldEffectRender {
     private static void render(Frame frame, boolean shaders) {
         RenderTarget main = Minecraft.getInstance().getMainRenderTarget();
         if (main.viewWidth <= 0 || main.viewHeight <= 0) return;
+        boolean glaucusVisible = frame.glaucus()
+                && GlaucusVfxVolumetricRenderer.prepareVisibleBatch(frame.frustum(), frame.camera(), frame.partialTick());
         try (MemoryStack stack = MemoryStack.stackPush()) {
             int read = GL11.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING);
             int write = GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING);
@@ -117,14 +119,14 @@ public final class WorldEffectRender {
 
             try {
                 if (scissor) RenderSystem.disableScissor();
-                int sceneDepth = resolveSceneDepth(frame, main, shaders);
+                int sceneDepth = resolveSceneDepth(frame, main, shaders, glaucusVisible);
                 main.bindWrite(true);
                 RenderSystem.colorMask(true, true, true, true);
                 if (frame.energy()) EnergyWaveVisualManager.render(frame, main, sceneDepth);
                 if (frame.reflect()) ReflectShieldVisualManager.render(frame, main, sceneDepth);
                 if (frame.beam()) DroneBeamVisualManager.render(frame, main, sceneDepth);
                 if (frame.explosion()) SimulatedExplosionFXRenderer.render(frame, main, sceneDepth);
-                if (frame.glaucus()) GlaucusVfxVolumetricRenderer.render(frame, main, sceneDepth);
+                if (glaucusVisible) GlaucusVfxVolumetricRenderer.render(frame, main, sceneDepth);
                 if (frame.trails()) DroneBulletTrailManager.render(frame, main, shaders ? sceneDepth : -1);
             } finally {
                 GlStateManager._glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, read);
@@ -146,7 +148,7 @@ public final class WorldEffectRender {
         }
     }
 
-    private static int resolveSceneDepth(Frame frame, RenderTarget main, boolean shaders) {
+    private static int resolveSceneDepth(Frame frame, RenderTarget main, boolean shaders, boolean glaucusVisible) {
         int sceneDepth = -1;
         if (shaders) {
             int mainDepth = main.getDepthTextureId();
@@ -161,7 +163,7 @@ public final class WorldEffectRender {
                 }
             }
         }
-        if (sceneDepth <= 0 && (frame.energy() || frame.reflect() || frame.beam() || frame.explosion() || frame.glaucus())) {
+        if (sceneDepth <= 0 && (frame.energy() || frame.reflect() || frame.beam() || frame.explosion() || glaucusVisible)) {
             sceneDepth = VolumetricDepthHelper.copySceneDepth(main, main);
         }
         return sceneDepth;

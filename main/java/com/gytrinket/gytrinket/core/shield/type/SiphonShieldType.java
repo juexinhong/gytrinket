@@ -26,16 +26,11 @@ import java.util.*;
 
 public class SiphonShieldType implements IShieldType {
 
-    /** 虹吸状态：键 = playerUUID + "|" + itemId（每物品实例独立；同物品多件共享同一实例状态） */
-    private static final Map<String, SiphonData> PLAYER_SIPHON_DATA = new HashMap<>();
+    /** 虹吸状态：按玩家、物品 ID 分组（每物品实例独立；同物品多件共享同一实例状态） */
+    private static final Map<UUID, Map<String, SiphonData>> PLAYER_SIPHON_DATA = new HashMap<>();
 
     // 方案B追踪Map：目标UUID → (玩家UUID, 物品id)，用于SiphonDamageListener按实例取 heal_ratio
     private static final Map<UUID, SiphonTargetRef> SIPHON_TARGET_TO_PLAYER = new HashMap<>();
-
-    /** 物品实例状态键（UUID 与 itemId 均不含 '|'，可安全拼接） */
-    private static String instanceKey(UUID playerUUID, ItemStack source) {
-        return playerUUID + "|" + Registry.ITEM.getKey(source.getItem());
-    }
 
     /**
      * 实例级激活条件：该物品的虹吸护盾池实例存在且有池量。
@@ -84,7 +79,7 @@ public class SiphonShieldType implements IShieldType {
     public void onRemoved(Player player) {
         if (player.getLevel().isClientSide) return;
         UUID uuid = player.getUUID();
-        PLAYER_SIPHON_DATA.keySet().removeIf(key -> key.startsWith(uuid + "|"));
+        PLAYER_SIPHON_DATA.remove(uuid);
         AttributeManager.removeDynamicAttribute(uuid, "siphon", "shield_effect_percent");
         AttributeManager.removeDynamicAttribute(uuid, "siphon", "shield_effect_radius");
         if (player instanceof ServerPlayer serverPlayer) {
@@ -100,12 +95,12 @@ public class SiphonShieldType implements IShieldType {
         if (currentShield <= 0) return;
 
         UUID uuid = player.getUUID();
-        String itemKey = instanceKey(uuid, source);
+        var instances = PLAYER_SIPHON_DATA.computeIfAbsent(uuid, ignored -> new LinkedHashMap<>());
         String itemId = Registry.ITEM.getKey(source.getItem()).toString();
 
         // [实例级闸门] 本实例护盾池量归零或实例不存在时：清空实例层数并重算聚合属性（破裂实例不再虹吸、层数加成关闭）
         if (isInstancePoolEmpty(uuid, itemId)) {
-            SiphonData removed = PLAYER_SIPHON_DATA.remove(itemKey);
+            SiphonData removed = instances.remove(itemId);
             if (removed != null && (removed.stacks > 0 || removed.hasTargets)) {
                 updateSiphonAttributes(uuid);
                 syncSiphonStacksToClient(player, 0);
@@ -113,7 +108,7 @@ public class SiphonShieldType implements IShieldType {
             return;
         }
 
-        SiphonData data = PLAYER_SIPHON_DATA.computeIfAbsent(itemKey, k -> new SiphonData());
+        SiphonData data = instances.computeIfAbsent(itemId, k -> new SiphonData());
 
         data.tickCounter++;
         int tickInterval = Math.max(1, (int) DefsQueries.resolveShieldTypeValueForItem(player.getServer(), itemId,
@@ -158,11 +153,10 @@ public class SiphonShieldType implements IShieldType {
 
             AABB broadBox = ShieldRangeUtil.cylinderBroadBox(center, radius);
             // 多体节：采用精确圆柱范围判定（半径 = radius，高度 = 身高 × 1.5，以脚底为中心正负各一半）
-            for (MultipartHitScan.Hit hit : MultipartHitScan.collectInRegion(
+            for (MultipartHitScan.Hit hit : MultipartHitScan.collectShieldHits(
                     player.getLevel(), broadBox, center.position(),
                     entity -> isValidTarget((LivingEntity) entity, center),
-                    box -> ShieldRangeUtil.intersectsCylinder(center, radius, box),
-                    false)) {
+                    box -> ShieldRangeUtil.intersectsCylinder(center, radius, box))) {
                 LivingEntity target = hit.target();
                 if (target.isAlive() && target.getHealth() > 0) {
                     targets.add(new SiphonHit(target, center, hit.hitbox().getBoundingBox()));
@@ -253,14 +247,12 @@ public class SiphonShieldType implements IShieldType {
      */
     private void updateSiphonAttributes(UUID uuid) {
         var server = ServerLifecycleHooks.getCurrentServer();
-        String prefix = uuid + "|";
         double shieldEffectBonus = 0;
         double shieldEffectRadiusBonus = 0;
-        for (var e : PLAYER_SIPHON_DATA.entrySet()) {
-            if (!e.getKey().startsWith(prefix)) continue;
+        for (var e : PLAYER_SIPHON_DATA.getOrDefault(uuid, Map.of()).entrySet()) {
             SiphonData data = e.getValue();
             if (data.stacks <= 0) continue;
-            String instItemId = e.getKey().substring(prefix.length());
+            String instItemId = e.getKey();
             double effectPerStack = Math.max(0.0, DefsQueries.resolveShieldTypeValueForItem(server, instItemId,
                     "siphon", "effect_per_stack", ShieldValueDefs.defaultValueOf("siphon", "effect_per_stack", 0.025)));
             double maxEffect = Math.max(0.0, DefsQueries.resolveShieldTypeValueForItem(server, instItemId,
@@ -294,25 +286,22 @@ public class SiphonShieldType implements IShieldType {
 
     /** 单实例查询：该物品实例当前是否需要显示虹吸特效（有目标或叠层尚未归零时保持显示，仅当叠层为 0 且无目标时渐隐） */
     public static boolean isSiphoningForItem(UUID playerUUID, String itemId) {
-        SiphonData data = PLAYER_SIPHON_DATA.get(playerUUID + "|" + itemId);
+        SiphonData data = PLAYER_SIPHON_DATA.getOrDefault(playerUUID, Map.of()).get(itemId);
         return data != null && (data.hasTargets || data.stacks > 0);
     }
 
     /** 玩家全部 siphon 实例的层数总和（显示/HUD 用） */
     public static int getSiphonStacks(UUID playerUUID) {
         int total = 0;
-        String prefix = playerUUID + "|";
-        for (var e : PLAYER_SIPHON_DATA.entrySet()) {
-            if (e.getKey().startsWith(prefix)) {
-                total += e.getValue().stacks;
-            }
+        for (var data : PLAYER_SIPHON_DATA.getOrDefault(playerUUID, Map.of()).values()) {
+            total += data.stacks;
         }
         return total;
     }
 
     /** 单实例查询：该物品实例的虹吸层数 */
     public static int getSiphonStacksForItem(UUID playerUUID, String itemId) {
-        SiphonData data = PLAYER_SIPHON_DATA.get(playerUUID + "|" + itemId);
+        SiphonData data = PLAYER_SIPHON_DATA.getOrDefault(playerUUID, Map.of()).get(itemId);
         return data != null ? data.stacks : 0;
     }
 
@@ -326,25 +315,14 @@ public class SiphonShieldType implements IShieldType {
     }
 
     public static void clearPlayerData(UUID playerUUID) {
-        boolean removed = PLAYER_SIPHON_DATA.keySet().removeIf(key -> key.startsWith(playerUUID + "|"));
-        if (removed) {
+        if (PLAYER_SIPHON_DATA.remove(playerUUID) != null) {
             AttributeManager.removeDynamicAttribute(playerUUID, "siphon", "shield_effect_percent");
             AttributeManager.removeDynamicAttribute(playerUUID, "siphon", "shield_effect_radius");
         }
     }
 
     public static void clearAllData() {
-        Set<UUID> uuids = new HashSet<>();
-        for (String key : PLAYER_SIPHON_DATA.keySet()) {
-            int idx = key.indexOf('|');
-            if (idx > 0) {
-                try {
-                    uuids.add(UUID.fromString(key.substring(0, idx)));
-                } catch (IllegalArgumentException ignored) {
-                }
-            }
-        }
-        for (UUID uuid : uuids) {
+        for (UUID uuid : List.copyOf(PLAYER_SIPHON_DATA.keySet())) {
             AttributeManager.removeDynamicAttribute(uuid, "siphon", "shield_effect_percent");
             AttributeManager.removeDynamicAttribute(uuid, "siphon", "shield_effect_radius");
         }

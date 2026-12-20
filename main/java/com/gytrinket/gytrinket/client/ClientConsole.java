@@ -46,6 +46,7 @@ public final class ClientConsole {
 
     /** worldcheck 的可选世界类型 id（如 flat / amplified），非空时在倒计时中途切换预设 */
     private static String pendingWorldCheckPreset = null;
+    private static int pollTicks;
 
     private ClientConsole() {
     }
@@ -68,7 +69,7 @@ public final class ClientConsole {
         // 控制台命令文件先读出来：join/quit 这类命令在主菜单阶段就要能执行（自动化验证用）
         Path file = mc.gameDirectory.toPath().resolve("gytrinket_cmd.txt");
         String line = null;
-        if (Files.exists(file)) {
+        if ((pollTicks++ & 3) == 0 && Files.exists(file)) {
             try {
                 line = Files.readString(file).trim();
             } catch (Exception e) {

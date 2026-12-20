@@ -6,6 +6,7 @@ import com.gytrinket.gytrinket.core.defs.DefsTypes.SpecialMechanicOverride;
 import com.gytrinket.gytrinket.core.defs.DefsTypes.ShieldTypeOverride;
 import com.gytrinket.gytrinket.core.defs.DefsTypes.ItemDefinition;
 import com.gytrinket.gytrinket.config.Config;
+import com.gytrinket.gytrinket.compat.CuriosCompat;
 import com.gytrinket.gytrinket.core.shield.DisableSystem;
 import com.gytrinket.gytrinket.gytrinket;
 import com.gytrinket.gytrinket.storage.PlayerStoreUtils;
@@ -21,8 +22,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
-import java.util.function.Function;
-import java.util.function.Predicate;
 
 /**
  * 定义数据的<b>服务端运行时查询</b>（P5-5c 从 DefsManager 拆出）。
@@ -39,23 +38,28 @@ public final class DefsQueries {
      *  按物品 id 直接查它的机制声明（special_mechanics 路径定义），
      *  而非遍历 DefsManager.ITEM_SETS——避免把 item_sets 普通集合（如 primary_shield_amplification_items）误当机制 */
     public static List<String> getEffectiveSpecialMechanicSets(String itemId) {
+        return new ArrayList<>(effectiveMechanicSets(itemId));
+    }
+
+    // 内部只读查询不复制列表，保留公开方法原有的可修改副本语义。
+    private static List<String> effectiveMechanicSets(String itemId) {
         ItemDefinition item = DefsManager.SERVER_ITEM_OVERRIDES.get(itemId);
         if (item != null) {
             if (item.removed()) {
-                return new ArrayList<>();
+                return List.of();
             }
             if (item.mechanic() != null) {
                 // mechanic 显式声明：true 时 sets 整体覆盖（null = 无分类），false 时无机制
-                return item.mechanic() ? new ArrayList<>(item.sets() != null ? item.sets() : List.of()) : new ArrayList<>();
+                return item.mechanic() && item.sets() != null ? item.sets() : List.of();
             }
             // mechanic=null：部分定义不接管机制，落到旧逻辑
         }
         SpecialMechanicOverride ov = DefsManager.SERVER_SPECIAL_MECHANIC_OVERRIDES.get(itemId);
         if (ov != null) {
-            return new ArrayList<>(ov.removed() ? List.of() : ov.sets());
+            return ov.removed() ? List.of() : ov.sets();
         }
         List<String> sets = DefsManager.SPECIAL_MECHANIC_SETS.get(itemId);
-        return sets == null ? new ArrayList<>() : new ArrayList<>(sets);
+        return sets == null ? List.of() : sets;
     }
     /**
      * 服务端：玩家是否装备了声明指定特殊机制集合的物品（覆盖层优先）。
@@ -63,9 +67,9 @@ public final class DefsQueries {
     public static boolean playerHasEquippedMechanic(MinecraftServer server, UUID playerUUID, String mechanicSet) {
         for (ItemStack stack : PlayerStoreUtils.getEquippedStacks(playerUUID)) {
             if (stack.isEmpty()) continue;
-            if (DisableSystem.isItemDisabled(playerUUID, stack)) continue;
             String itemId = Registry.ITEM.getKey(stack.getItem()).toString();
-            if (getEffectiveSpecialMechanicSets(itemId).contains(mechanicSet)) {
+            if (DisableSystem.isItemDisabled(playerUUID, itemId)) continue;
+            if (effectiveMechanicSets(itemId).contains(mechanicSet)) {
                 return true;
             }
         }
@@ -82,10 +86,21 @@ public final class DefsQueries {
      * server==null 时直接回退（客户端上下文防御）。
      */
     public static double resolveMechanicValue(MinecraftServer server, UUID playerUUID, String mechanicSet, String paramKey, double fallback) {
-        if (server == null) return fallback;
-        return mergeMechanicValue(playerUUID, PlayerStoreUtils.getEquippedStacks(playerUUID),
-                itemId -> getEffectiveSpecialMechanicSets(itemId).contains(mechanicSet),
-                DefsQueries::effectiveMechanicValuesOf, mechanicSet, paramKey, fallback);
+        return mechanicValues(server, playerUUID, mechanicSet).get(paramKey, fallback);
+    }
+
+    /** 一次结算只读取一次装备。每个命中物品保留一项，未配置的参数也按各自默认值参与合并。 */
+    public static MechanicValues mechanicValues(MinecraftServer server, UUID playerUUID, String mechanicSet) {
+        MechanicValues result = new MechanicValues();
+        if (server == null) return result;
+        PlayerStoreUtils.forEachEquipped(playerUUID, CuriosCompat.getServerPlayer(playerUUID), stack -> {
+            String id = Registry.ITEM.getKey(stack.getItem()).toString();
+            if (DisableSystem.isItemDisabled(playerUUID, id)) return;
+            if (effectiveMechanicSets(id).contains(mechanicSet)) {
+                result.add(effectiveMechanicValuesOf(id), mechanicSet);
+            }
+        });
+        return result;
     }
 
     /** 物品级机制数值查询（统一 items 覆写 → 权威 item_definitions.values → 旧段覆盖；供多物品合并管线取值） */
@@ -115,10 +130,10 @@ public final class DefsQueries {
         Set<String> seen = new HashSet<>();
         for (ItemStack stack : PlayerStoreUtils.getEquippedStacks(playerUUID)) {
             if (stack.isEmpty()) continue;
-            if (DisableSystem.isItemDisabled(playerUUID, stack)) continue;
             String itemId = Registry.ITEM.getKey(stack.getItem()).toString();
+            if (DisableSystem.isItemDisabled(playerUUID, itemId)) continue;
             if (!seen.add(itemId)) continue;
-            if (getEffectiveSpecialMechanicSets(itemId).contains(mechanicSet)) {
+            if (effectiveMechanicSets(itemId).contains(mechanicSet)) {
                 result.add(stack);
             }
         }
@@ -156,51 +171,38 @@ public final class DefsQueries {
         return pv != null ? pv.value() : fallback;
     }
 
-    /**
-     * 多物品机制参数合并（服务端/客户端共用算法）：遍历装备物品逐件取值——有 UI 覆盖取覆盖值，
-     * 否则取 fallback（未覆盖物品视为不可叠加）。可叠加项求和，不可叠加项比对取最大，
-     * 最终值 = max(可叠加和, 最大的不可叠加项)。未装备声明物品时返回 fallback。
-     */
-    static double mergeMechanicValue(UUID playerUUID, List<ItemStack> stacks,
-                                             Predicate<String> hasMechanicSet,
-                                             Function<String, Map<String, Map<String, ParamValue>>> valuesOf,
-                                             String mechanicSet, String paramKey, double fallback) {
-        return mergeParamValue(playerUUID, stacks, hasMechanicSet, itemId -> {
-            Map<String, Map<String, ParamValue>> values = valuesOf.apply(itemId);
-            return values == null ? null : values.get(mechanicSet);
-        }, paramKey, fallback);
-    }
+    /** 多物品机制参数合并结果：可叠加项求和、不可叠加项取最大值，最终取两者较大值。 */
+    public static final class MechanicValues {
+        private Map<String, ParamValue> first;
+        private List<Map<String, ParamValue>> extra;
 
-    /** 多物品参数合并通用核心（机制/护盾类型共用）：paramsOf 给出物品在目标集合/类型下的参数覆盖（无则 null） */
-    static double mergeParamValue(UUID playerUUID, List<ItemStack> stacks,
-                                          Predicate<String> hasSet,
-                                          Function<String, Map<String, ParamValue>> paramsOf,
-                                          String paramKey, double fallback) {
-        double stackableSum = 0.0D;
-        double bestNonStackable = Double.NEGATIVE_INFINITY;
-        boolean hasProvider = false;
-        for (ItemStack stack : stacks) {
-            if (stack.isEmpty()) continue;
-            if (DisableSystem.isItemDisabled(playerUUID, stack)) continue;
-            String itemId = Registry.ITEM.getKey(stack.getItem()).toString();
-            if (!hasSet.test(itemId)) continue;
-            hasProvider = true;
-            double value = fallback;
-            boolean stackable = false;
-            Map<String, ParamValue> params = paramsOf.apply(itemId);
-            ParamValue pv = params == null ? null : params.get(paramKey);
-            if (pv != null) {
-                value = pv.value();
-                stackable = pv.stackable();
-            }
-            if (stackable) {
-                stackableSum += value;
-            } else if (value > bestNonStackable) {
-                bestNonStackable = value;
+        void add(Map<String, Map<String, ParamValue>> values, String mechanicSet) {
+            Map<String, ParamValue> params = values == null ? null : values.get(mechanicSet);
+            if (params == null) params = Map.of();
+            if (first == null) {
+                first = params;
+            } else {
+                if (extra == null) extra = new ArrayList<>(2);
+                extra.add(params);
             }
         }
-        if (!hasProvider) return fallback;
-        return Math.max(stackableSum, bestNonStackable);
+
+        public double get(String key, double fallback) {
+            if (first == null) return fallback;
+            double sum = 0;
+            double best = Double.NEGATIVE_INFINITY;
+            int count = extra == null ? 1 : 1 + extra.size();
+            for (int i = 0; i < count; i++) {
+                ParamValue param = (i == 0 ? first : extra.get(i - 1)).get(key);
+                if (param != null && param.stackable()) {
+                    sum += param.value();
+                } else {
+                    double value = param == null ? fallback : param.value();
+                    if (value > best) best = value;
+                }
+            }
+            return Math.max(sum, best);
+        }
     }
     /**
      * 服务端：解析某物品实例在指定护盾类型上的参数生效值（物品级覆盖，不跨物品合并）。

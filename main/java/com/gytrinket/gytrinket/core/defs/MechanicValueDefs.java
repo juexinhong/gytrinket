@@ -83,7 +83,8 @@ public final class MechanicValueDefs {
     private static final double GHOST_STEALTH_SPEED_PER_LEVEL = 0.005;
     private static final double GHOST_MAX_BONUS_PER_LEVEL = 0.005;
     private static final double GHOST_BASE_MAX_DAMAGE_BONUS = 3.0;
-    private static final double GHOST_MOVE_SPEED_THRESHOLD = 0.25;
+    /** 移速阈值：5.5 格/秒 = 0.275 格/tick */
+    private static final double GHOST_MOVE_SPEED_THRESHOLD = 0.275;
     private static final double GHOST_DECAY_RATE = 0.075;
     private static final double GHOST_FULL_STEALTH_TICKS = 40.0;
 

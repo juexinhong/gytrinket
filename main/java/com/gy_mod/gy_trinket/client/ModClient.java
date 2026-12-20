@@ -7,6 +7,7 @@ import com.gy_mod.gy_trinket.core.entity.boss.glaucus.GlaucusFingerEntityModel;
 import com.gy_mod.gy_trinket.core.entity.boss.glaucus.GlaucusHeadEntityModel;
 import com.gy_mod.gy_trinket.core.entity.boss.glaucus.GlaucusMaelstromRenderer;
 import com.gy_mod.gy_trinket.core.entity.boss.glaucus.GlaucusProjectileRenderer;
+import com.gy_mod.gy_trinket.core.entity.boss.glaucus.GlaucusVfxVolumetricRenderer;
 import com.gy_mod.gy_trinket.core.entity.boss.glaucus.GlaucusSegmentEntityModel;
 import com.gy_mod.gy_trinket.core.entity.boss.glaucus.GlaucusVenomSpitRenderer;
 import com.gy_mod.gy_trinket.blocks.ModBlockEntities;
@@ -80,6 +81,8 @@ public class ModClient {
         MinecraftForge.EVENT_BUS.addListener(GlaucusBeaconRenderer::onRenderLevelStage);
         MinecraftForge.EVENT_BUS.addListener(GlaucusBeaconRenderer::onLevelUnload);
         MinecraftForge.EVENT_BUS.addListener(LightningRenderManager::onRenderLevelLast);
+        MinecraftForge.EVENT_BUS.addListener(GlaucusVfxVolumetricRenderer::onEntityJoin);
+        MinecraftForge.EVENT_BUS.addListener(GlaucusVfxVolumetricRenderer::onEntityLeave);
         MinecraftForge.EVENT_BUS.addListener(WorldEffectRender::onRenderStage);
         // 孤岛天空补画必须在 AFTER_LEVEL 的护盾粒子/能量波/闪电之前（HIGHEST），
         // 否则全屏天空会盖住天空像素里的粒子。

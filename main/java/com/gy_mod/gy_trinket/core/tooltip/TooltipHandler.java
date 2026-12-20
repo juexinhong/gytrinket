@@ -25,7 +25,7 @@ import net.minecraftforge.event.entity.player.ItemTooltipEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 
-import java.util.ArrayList;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.List;
 
 @Mod.EventBusSubscriber(modid = "gytrinket", bus = Mod.EventBusSubscriber.Bus.FORGE)
@@ -33,19 +33,38 @@ public class TooltipHandler {
 
     private static final String TOOLTIP_PREFIX = "tooltip.gytrinket.";
 
-    // 数据驱动的工具提示规则列表（从 datapack tooltip_rules 惰性加载）
-    private static List<TooltipConfig> tooltipRules = null;
+    // 配方搜索索引会在多个工作线程上读取 tooltip，发布完整的不可变规则列表。
+    private record Matches(DefsManager.SpecialMechanicOverride override, List<TooltipConfig> rules) {}
 
-    private static void ensureTooltipRules() {
-        List<DefsManager.TooltipRuleDef> rules = DefsManager.clientTooltipRules();
-        // 数据源数量变化时重建缓存（datapack 可能晚于首次查询加载完成或 /reload 刷新）
-        if (tooltipRules != null && tooltipRules.size() == rules.size()) {
-            return;
+    private static final class TooltipRules {
+        final List<DefsManager.TooltipRuleDef> definitions;
+        final List<TooltipConfig> rules;
+        final ConcurrentHashMap<String, Matches> byItem = new ConcurrentHashMap<>();
+
+        TooltipRules(List<DefsManager.TooltipRuleDef> definitions) {
+            this.definitions = definitions;
+            this.rules = definitions.stream().map(TooltipConfig::new).toList();
         }
-        tooltipRules = new ArrayList<>();
-        for (DefsManager.TooltipRuleDef def : rules) {
-            tooltipRules.add(new TooltipConfig(def));
+    }
+
+    private static volatile TooltipRules tooltipRules;
+
+    private static List<TooltipConfig> matchedRules(String itemId) {
+        List<DefsManager.TooltipRuleDef> definitions = DefsManager.clientTooltipRules();
+        if (definitions.isEmpty()) return List.of();
+        TooltipRules snapshot = tooltipRules;
+        if (snapshot == null || snapshot.definitions != definitions) {
+            snapshot = new TooltipRules(definitions);
+            tooltipRules = snapshot;
         }
+        var override = DefsManager.getClientSpecialMechanicOverride(itemId);
+        Matches cached = snapshot.byItem.get(itemId);
+        if (cached != null && cached.override() == override) return cached.rules();
+        List<TooltipConfig> matches = snapshot.rules.stream()
+                .filter(rule -> rule.matchesItem(itemId))
+                .toList();
+        snapshot.byItem.put(itemId, new Matches(override, matches));
+        return matches;
     }
 
     @SubscribeEvent
@@ -64,13 +83,7 @@ public class TooltipHandler {
         addAdaptiveArmorTooltip(event, itemId);
 
         // 机制折叠决策：统计 tooltip_rules 匹配项 + 模块硬编码机制命中数，超过 1 个机制时折叠只剩标题
-        ensureTooltipRules();
-        List<TooltipConfig> matchedRules = new ArrayList<>();
-        for (TooltipConfig config : tooltipRules) {
-            if (config.matchesItem(itemId)) {
-                matchedRules.add(config);
-            }
-        }
+        List<TooltipConfig> matchedRules = matchedRules(itemId);
         boolean collapse = (matchedRules.size() + countModuleMechanicHits(itemId)) > 1
                 && !net.minecraft.client.gui.screens.Screen.hasShiftDown();
 
@@ -177,10 +190,6 @@ public class TooltipHandler {
      * @param collapse 多个特殊机制时折叠：只显示标题行（详细描述在按住 Shift 时展开）
      */
     private static void addConfiguredTooltip(ItemTooltipEvent event, String itemId, TooltipConfig config, boolean collapse) {
-        if (!config.matchesItem(itemId)) {
-            return;
-        }
-
         if (collapse) {
             if (config.hasTitle()) {
                 addTooltip(event, config.getTitleKey(), config.getTitleColor());

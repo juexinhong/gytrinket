@@ -41,6 +41,8 @@ import java.nio.file.Path;
 @EventBusSubscriber(modid = gytrinket.MODID, value = Dist.CLIENT)
 public final class ClientConsole {
 
+    private static int pollTicks;
+
     private ClientConsole() {
     }
 
@@ -55,6 +57,7 @@ public final class ClientConsole {
         }
         // 观察台的自动循环（每 20 刻换一批），与 1.21.1 对齐
         ShieldDemoHarness.tick(mc);
+        if ((pollTicks++ & 3) != 0) return;
         Path file = mc.gameDirectory.toPath().resolve("gytrinket_cmd.txt");
         if (!Files.exists(file)) {
             return;

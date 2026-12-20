@@ -168,10 +168,28 @@ public final class MultipartHitScan {
     public static List<Hit> collectInRegion(Level level, AABB region, Vec3 reference,
                                             Predicate<Entity> canHit, Predicate<AABB> hitboxTest,
                                             boolean parentBoxRequiresPickable, double searchMargin) {
+        return collectInRegion(level, region, reference, canHit, hitboxTest, parentBoxRequiresPickable,
+                searchMargin, e -> true);
+    }
+
+    /** 护盾先用实际形状筛掉远处的普通生物。保留父实体在范围外但体节在范围内的目标。 */
+    public static List<Hit> collectShieldHits(Level level, AABB region, Vec3 reference,
+                                              Predicate<Entity> canHit, Predicate<AABB> hitboxTest) {
+        return collectInRegion(level, region, reference, canHit, hitboxTest, false, PART_SEARCH_MARGIN, target -> {
+            if (hitboxTest.test(target.getBoundingBox())) return true;
+            Entity[] parts = target.getParts();
+            return parts != null && parts.length > 0;
+        });
+    }
+
+    private static List<Hit> collectInRegion(Level level, AABB region, Vec3 reference,
+                                             Predicate<Entity> canHit, Predicate<AABB> hitboxTest,
+                                             boolean parentBoxRequiresPickable, double searchMargin,
+                                             Predicate<LivingEntity> candidateFilter) {
         AABB queryBox = region.inflate(searchMargin);
         Map<LivingEntity, RegionBest> bestByTarget = new LinkedHashMap<>();
 
-        for (LivingEntity target : level.getEntitiesOfClass(LivingEntity.class, queryBox, e -> true)) {
+        for (LivingEntity target : level.getEntitiesOfClass(LivingEntity.class, queryBox, candidateFilter)) {
             if (!canHit.test(target)) {
                 continue;
             }

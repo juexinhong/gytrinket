@@ -14,6 +14,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Consumer;
 import java.util.function.Predicate;
 
 /**
@@ -91,6 +92,16 @@ public class PlayerStoreUtils {
         List<ItemStack> result = new ArrayList<>();
         addCoreStacks(playerUUID, result);
         return result;
+    }
+
+    /** 按核心、饰品顺序读取，无需为每次查询创建完整的装备列表。 */
+    public static void forEachEquipped(UUID id, Player player, Consumer<ItemStack> action) {
+        Predicate<ItemStack> visit = stack -> {
+            action.accept(stack);
+            return false;
+        };
+        anyCoreStack(id, visit);
+        if (player != null && CuriosCompat.isCuriosLoaded()) CuriosCompat.anyEquippedCurio(player, visit);
     }
 
     private static void addCoreStacks(UUID playerUUID, List<ItemStack> result) {

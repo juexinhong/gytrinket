@@ -14,13 +14,18 @@ import com.mojang.blaze3d.vertex.BufferBuilder;
 import com.mojang.blaze3d.vertex.BufferUploader;
 import com.mojang.blaze3d.vertex.DefaultVertexFormat;
 import com.mojang.blaze3d.vertex.VertexFormat;
+import it.unimi.dsi.fastutil.ints.Int2ObjectLinkedOpenHashMap;
+import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.ShaderInstance;
 import net.minecraft.client.renderer.culling.Frustum;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
+import net.minecraftforge.event.entity.EntityJoinLevelEvent;
+import net.minecraftforge.event.entity.EntityLeaveLevelEvent;
 import org.joml.Matrix4f;
 import org.joml.Vector4f;
 import org.lwjgl.opengl.GL11;
@@ -65,9 +70,52 @@ public final class GlaucusVfxVolumetricRenderer {
     private static TextureTarget maelstromVolumeTarget = null;
     private static final float[] TRANSPARENT_BLACK = {0, 0, 0, 0};
 
+    private static ClientLevel trackedLevel;
+    private static final Int2ObjectLinkedOpenHashMap<Entity> candidates = new Int2ObjectLinkedOpenHashMap<>();
+    private static final IntOpenHashSet changedIds = new IntOpenHashSet();
+    private static SceneBatch preparedBatch;
+
     private GlaucusVfxVolumetricRenderer() {}
 
+    private static boolean isCandidate(Entity entity) {
+        return entity instanceof GlaucusBossEntity || entity instanceof GlaucusMaelstromEntity
+                || entity instanceof GlaucusProjectileEntity || entity instanceof GlaucusVenomSpitEntity;
+    }
+
+    public static void onEntityJoin(EntityJoinLevelEvent event) {
+        if (event.getLevel() == trackedLevel && isCandidate(event.getEntity())) changedIds.add(event.getEntity().getId());
+    }
+
+    public static void onEntityLeave(EntityLeaveLevelEvent event) {
+        if (event.getLevel() == trackedLevel && isCandidate(event.getEntity())) changedIds.add(event.getEntity().getId());
+    }
+
+    // 加入事件早于正式插入，渲染时按 ID 确认，兼容事件取消和同 ID 替换。
+    private static void refreshCandidates(ClientLevel level) {
+        if (level != trackedLevel) {
+            trackedLevel = level;
+            candidates.clear();
+            changedIds.clear();
+            preparedBatch = null;
+            for (Entity entity : level.entitiesForRendering()) {
+                if (isCandidate(entity)) candidates.put(entity.getId(), entity);
+            }
+        } else if (!changedIds.isEmpty()) {
+            for (var ids = changedIds.iterator(); ids.hasNext();) {
+                int id = ids.nextInt();
+                Entity entity = level.getEntity(id);
+                if (isCandidate(entity)) candidates.put(id, entity);
+                else candidates.remove(id);
+            }
+            changedIds.clear();
+        }
+    }
+
     public static void clear() {
+        trackedLevel = null;
+        candidates.clear();
+        changedIds.clear();
+        preparedBatch = null;
         releaseTarget(sceneColorCopy);
         releaseTarget(maelstromVolumeTarget);
         sceneColorCopy = null;
@@ -87,7 +135,8 @@ public final class GlaucusVfxVolumetricRenderer {
 
     public static void registerProjectileTrails(Minecraft mc) {
         if (mc.level == null) return;
-        for (Entity entity : mc.level.entitiesForRendering()) {
+        refreshCandidates(mc.level);
+        for (Entity entity : candidates.values()) {
             if (entity instanceof GlaucusProjectileEntity proj) {
                 DroneBulletTrailManager.registerTrail(proj, TrailType.GLAUCUS_BARRAGE_DART);
             } else if (entity instanceof GlaucusVenomSpitEntity spit) {
@@ -131,21 +180,34 @@ public final class GlaucusVfxVolumetricRenderer {
         if (client.level == null) {
             return false;
         }
-        for (Entity entity : client.level.entitiesForRendering()) {
-            if (entity instanceof GlaucusBossEntity || entity instanceof GlaucusMaelstromEntity
-                    || entity instanceof GlaucusProjectileEntity || entity instanceof GlaucusVenomSpitEntity) {
-                return true;
-            }
+        refreshCandidates(client.level);
+        return !candidates.isEmpty();
+    }
+
+    /** 在请求场景深度前收集本帧可见批次，供 render 复用，避免重复遍历候选实体。 */
+    public static boolean prepareVisibleBatch(Frustum frustum, Vec3 camPos, float partialTick) {
+        Minecraft client = Minecraft.getInstance();
+        if (client.level == null) {
+            preparedBatch = null;
+            return false;
         }
-        return false;
+        refreshCandidates(client.level);
+        preparedBatch = collectVisible(frustum, camPos, partialTick);
+        return !preparedBatch.isEmpty();
     }
 
     public static void render(WorldEffectRender.Frame frame, RenderTarget target, int sceneDepth) {
         Minecraft client = Minecraft.getInstance();
         if (client.level == null) {
+            preparedBatch = null;
             return;
         }
-        SceneBatch batch = collectVisible(client, frame.frustum(), frame.camera(), frame.partialTick());
+        SceneBatch batch = preparedBatch;
+        preparedBatch = null;
+        if (batch == null) {
+            refreshCandidates(client.level);
+            batch = collectVisible(frame.frustum(), frame.camera(), frame.partialTick());
+        }
         ShaderInstance bossAura = ModShaders.getGlaucusAuraVolShader();
         ShaderInstance maelstrom = ModShaders.getGlaucusMaelstromVolShader();
         ShaderInstance projectile = ModShaders.getGlaucusProjectileVolShader();
@@ -167,12 +229,12 @@ public final class GlaucusVfxVolumetricRenderer {
         }
     }
 
-    private static SceneBatch collectVisible(Minecraft mc, Frustum frustum, Vec3 camPos, float partialTick) {
+    private static SceneBatch collectVisible(Frustum frustum, Vec3 camPos, float partialTick) {
         List<BossAuraItem> bossAuras = new ArrayList<>();
         List<MaelstromItem> maelstroms = new ArrayList<>();
         List<ProjectileOrChargeItem> projectiles = new ArrayList<>();
 
-        for (Entity entity : mc.level.entitiesForRendering()) {
+        for (Entity entity : candidates.values()) {
             if (entity instanceof GlaucusMaelstromEntity maelstrom) {
                 float radius = maelstrom.getRenderRadius(partialTick);
                 if (radius <= 0.03F) continue;
@@ -624,5 +686,8 @@ public final class GlaucusVfxVolumetricRenderer {
 
     private record SceneBatch(List<BossAuraItem> bossAuras, List<MaelstromItem> maelstroms,
                               List<ProjectileOrChargeItem> projectiles) {
+        boolean isEmpty() {
+            return bossAuras.isEmpty() && maelstroms.isEmpty() && projectiles.isEmpty();
+        }
     }
 }

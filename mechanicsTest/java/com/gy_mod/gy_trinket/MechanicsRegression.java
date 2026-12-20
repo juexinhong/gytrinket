@@ -116,6 +116,7 @@ public final class MechanicsRegression {
         glaucusSounds();
         constructSpawnAndDeathAnimations();
         ghostFuselageNovaDrift();
+        com.gy_mod.gy_trinket.core.defs.MechanicValuesRegression.run();
         counterPulseNovaDrift();
         networkPackets();
         shieldCells();

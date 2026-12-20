@@ -174,7 +174,7 @@ public class GhostFuselageManager {
         data.progress = 0.0;
         data.firingTicks = 0;
         data.wasFullyStealthed = false;
-        updateDamageAttribute(server, playerUUID, 0.0);
+        AttributeManager.setDynamicAttribute(playerUUID, NAMESPACE, ATTR_DAMAGE_INDEPENDENT, 0.0);
 
         if (server != null) {
             ServerPlayer player = server.getPlayerList().getPlayer(playerUUID);
@@ -259,18 +259,14 @@ public class GhostFuselageManager {
 
         GhostData data = PLAYER_GHOST_DATA.computeIfAbsent(uuid, k -> new GhostData());
 
-        // 物品级数值覆盖：取首个生效物品的覆盖值，未覆盖回退 Config 默认
-        MinecraftServer server = player.getServer();
-        double decayPerTick = DefsManager.resolveMechanicValue(server, uuid,
-                "ghost_fuselage_items", "decay_rate",
+        var values = DefsManager.mechanicValues(player.getServer(), uuid, "ghost_fuselage_items");
+        double decayPerTick = values.get("decay_rate",
                 com.gy_mod.gy_trinket.core.defs.MechanicValueDefs.defaultValueOf(
                         "ghost_fuselage_items", "decay_rate", DEFAULT_DECAY_PER_TICK));
-        double stealthBonusPerLevel = DefsManager.resolveMechanicValue(server, uuid,
-                "ghost_fuselage_items", "stealth_speed_bonus_per_level",
+        double stealthBonusPerLevel = values.get("stealth_speed_bonus_per_level",
                 com.gy_mod.gy_trinket.core.defs.MechanicValueDefs.defaultValueOf(
                         "ghost_fuselage_items", "stealth_speed_bonus_per_level", 0.005));
-        int fullStealthTicks = Math.max(1, (int) DefsManager.resolveMechanicValue(server, uuid,
-                "ghost_fuselage_items", "full_stealth_ticks",
+        int fullStealthTicks = Math.max(1, (int) values.get("full_stealth_ticks",
                 com.gy_mod.gy_trinket.core.defs.MechanicValueDefs.defaultValueOf(
                         "ghost_fuselage_items", "full_stealth_ticks", 40.0)));
 
@@ -289,7 +285,7 @@ public class GhostFuselageManager {
                 data.progress, shouldDecay, decayPerTick, fullStealthTicks, modLevel, stealthBonusPerLevel);
 
         // 更新伤害属性（隐身加伤随隐身进度同步变化）
-        updateDamageAttribute(server, uuid, data.progress);
+        updateDamageAttribute(values, uuid, modLevel, data.progress);
 
         // 完全隐身时设置原版invisible标签（供渲染/其他系统识别）
         // 目标选取排除由 TargetingConditionsMixin 处理
@@ -445,15 +441,12 @@ public class GhostFuselageManager {
     /**
      * 更新动态伤害属性
      */
-    private static void updateDamageAttribute(MinecraftServer server, UUID playerUUID, double progress) {
-        int modLevel = Math.max(0, ModLevelManager.getModLevel(playerUUID));
-        // 物品级数值覆盖：取首个生效物品的覆盖值，未覆盖回退 Config 默认
-        double baseMaxDamage = DefsManager.resolveMechanicValue(server, playerUUID,
-                "ghost_fuselage_items", "base_max_damage_bonus",
+    private static void updateDamageAttribute(DefsManager.MechanicValues values, UUID playerUUID,
+                                              int modLevel, double progress) {
+        double baseMaxDamage = values.get("base_max_damage_bonus",
                 com.gy_mod.gy_trinket.core.defs.MechanicValueDefs.defaultValueOf(
                         "ghost_fuselage_items", "base_max_damage_bonus", 3.0));
-        double maxBonusPerLevel = DefsManager.resolveMechanicValue(server, playerUUID,
-                "ghost_fuselage_items", "max_bonus_per_level",
+        double maxBonusPerLevel = values.get("max_bonus_per_level",
                 com.gy_mod.gy_trinket.core.defs.MechanicValueDefs.defaultValueOf(
                         "ghost_fuselage_items", "max_bonus_per_level", 0.005));
         double currentBonus = computeDamageBonus(progress, modLevel, baseMaxDamage, maxBonusPerLevel);

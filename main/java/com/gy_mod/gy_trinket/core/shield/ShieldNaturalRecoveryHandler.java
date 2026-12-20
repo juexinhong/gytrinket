@@ -59,6 +59,16 @@ public class ShieldNaturalRecoveryHandler {
         return PLAYER_HAS_SHIELD_RECOVERY_ITEM.contains(playerUUID);
     }
 
+    record RecoveryRates(double regen, double healthModifier, double shieldModifier) {}
+
+    static RecoveryRates rates(UUID id, boolean hasShield) {
+        var values = DefsManager.mechanicValues(ServerLifecycleHooks.getCurrentServer(), id, MECHANIC_SET);
+        return new RecoveryRates(values.get(PARAM_REGEN_PER_SECOND, DEFAULT_REGEN_PER_SECOND),
+                hasShield ? values.get(PARAM_PRESENT_HEALTH, DEFAULT_PRESENT_HEALTH)
+                        : values.get(PARAM_NO_SHIELD_HEALTH, DEFAULT_NO_SHIELD_HEALTH),
+                hasShield ? values.get(PARAM_PRESENT_SHIELD, DEFAULT_PRESENT_SHIELD) : 1.0);
+    }
+
     /** 护盾再生速度（%/秒）：每个受损实例按其自身最大护盾值 × 该比例 / 秒恢复 */
     public static double getShieldRegenPerSecond(UUID playerUUID) {
         return resolve(playerUUID, PARAM_REGEN_PER_SECOND, DEFAULT_REGEN_PER_SECOND);

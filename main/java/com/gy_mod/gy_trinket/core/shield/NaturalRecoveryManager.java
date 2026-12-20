@@ -106,13 +106,10 @@ public class NaturalRecoveryManager {
         double moduleRegenPerSecond = 0.0;
 
         if (hasModule) {
-            moduleRegenPerSecond = ShieldNaturalRecoveryHandler.getShieldRegenPerSecond(playerUUID);
-            healthModifier = shieldPresent
-                    ? ShieldNaturalRecoveryHandler.getShieldPresentHealthModifier(playerUUID)
-                    : ShieldNaturalRecoveryHandler.getNoShieldHealthModifier(playerUUID);
-            if (shieldPresent) {
-                shieldModifier = ShieldNaturalRecoveryHandler.getShieldPresentShieldModifier(playerUUID);
-            }
+            var rates = ShieldNaturalRecoveryHandler.rates(playerUUID, shieldPresent);
+            moduleRegenPerSecond = rates.regen();
+            healthModifier = rates.healthModifier();
+            shieldModifier = rates.shieldModifier();
         }
 
         double playerHealthRecovery;

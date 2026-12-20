@@ -35,6 +35,7 @@ import net.minecraft.world.level.levelgen.structure.StructureStart;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.EnumSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
@@ -63,6 +64,16 @@ public class IslandChunkGenerator extends ChunkGenerator {
     /** 用来从世界种子派生「战场种子」的固定键（同一世界恒定） */
     private static final ResourceLocation TERRAIN_SALT = new ResourceLocation("gytrinket", "battlefield");
 
+    // 仅在填充和铺设地表之间交接已完成的采样。中断、乱序或淘汰时可重新计算。
+    private record SampleKey(long salt, long chunkPos) {}
+    private final Map<SampleKey, BattlefieldTerrain.Sample[]> pendingSamples =
+            Collections.synchronizedMap(new LinkedHashMap<>() {
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<SampleKey, BattlefieldTerrain.Sample[]> eldest) {
+                    return size() > 256;
+                }
+            });
+
     public IslandChunkGenerator(BiomeSource biomeSource) {
         super(biomeSource);
     }
@@ -73,9 +84,12 @@ public class IslandChunkGenerator extends ChunkGenerator {
     }
 
     /** 由世界种子派生的战场地形（同一世界恒定，跨区块一致） */
+    private static long terrainSalt(RandomState random) {
+        return random.getOrCreateRandomFactory(TERRAIN_SALT).at(0, 0, 0).nextLong();
+    }
+
     private BattlefieldTerrain terrain(RandomState random) {
-        long salt = random.getOrCreateRandomFactory(TERRAIN_SALT).at(0, 0, 0).nextLong();
-        return new BattlefieldTerrain(salt);
+        return new BattlefieldTerrain(terrainSalt(random));
     }
 
     private int surfaceHeight(int x, int z, RandomState random) {
@@ -90,11 +104,15 @@ public class IslandChunkGenerator extends ChunkGenerator {
         BlockState stone = Blocks.STONE.defaultBlockState();
         BlockState bedrock = Blocks.BEDROCK.defaultBlockState();
         BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
-        BattlefieldTerrain terrain = terrain(random);
+        long salt = terrainSalt(random);
+        BattlefieldTerrain terrain = new BattlefieldTerrain(salt);
+        BattlefieldTerrain.Sample[] samples = new BattlefieldTerrain.Sample[256];
 
         for (int x = 0; x < 16; x++) {
             for (int z = 0; z < 16; z++) {
-                int top = (int) Math.floor(terrain.height(minX + x, minZ + z));
+                BattlefieldTerrain.Sample sample = terrain.sample(minX + x, minZ + z);
+                samples[x * 16 + z] = sample;
+                int top = (int) Math.floor(sample.height());
                 for (int y = getMinY(); y <= top; y++) {
                     pos.set(minX + x, y, minZ + z);
                     chunk.setBlockState(pos, y == getMinY() ? bedrock : stone, false);
@@ -103,6 +121,7 @@ public class IslandChunkGenerator extends ChunkGenerator {
         }
 
         Heightmap.primeHeightmaps(chunk, EnumSet.of(Heightmap.Types.OCEAN_FLOOR_WG, Heightmap.Types.WORLD_SURFACE_WG));
+        pendingSamples.put(new SampleKey(salt, chunk.getPos().toLong()), samples);
         return CompletableFuture.completedFuture(chunk);
     }
 
@@ -110,7 +129,9 @@ public class IslandChunkGenerator extends ChunkGenerator {
     public void buildSurface(WorldGenRegion region, StructureManager structureManager, RandomState random, ChunkAccess chunk) {
         int minX = chunk.getPos().getMinBlockX();
         int minZ = chunk.getPos().getMinBlockZ();
-        BattlefieldTerrain terrain = terrain(random);
+        long salt = terrainSalt(random);
+        var samples = pendingSamples.remove(new SampleKey(salt, chunk.getPos().toLong()));
+        BattlefieldTerrain terrain = samples == null ? new BattlefieldTerrain(salt) : null;
         var columnRandom = random.getOrCreateRandomFactory(TERRAIN_SALT);
         BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
 
@@ -118,7 +139,7 @@ public class IslandChunkGenerator extends ChunkGenerator {
             for (int z = 0; z < 16; z++) {
                 int wx = minX + x;
                 int wz = minZ + z;
-                BattlefieldTerrain.Sample sample = terrain.sample(wx, wz);
+                BattlefieldTerrain.Sample sample = samples == null ? terrain.sample(wx, wz) : samples[x * 16 + z];
                 int top = (int) Math.floor(sample.height());
                 if (top <= getMinY() + 1 || top >= getGenDepth() + getMinY() - 1) {
                     continue;

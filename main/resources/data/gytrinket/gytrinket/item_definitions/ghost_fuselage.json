@@ -20,7 +20,7 @@
             "stackable": false
           },
           "move_speed_threshold": {
-            "value": 0.25,
+            "value": 0.275,
             "stackable": false
           },
           "decay_rate": {

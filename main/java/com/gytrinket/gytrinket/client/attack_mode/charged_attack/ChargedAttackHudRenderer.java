@@ -1,5 +1,6 @@
 package com.gytrinket.gytrinket.client.attack_mode.charged_attack;
 
+import com.gytrinket.gytrinket.client.HudNumber;
 import com.gytrinket.gytrinket.core.attack_mode.charged_attack.ChargedAttackManager;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
@@ -15,6 +16,9 @@ public class ChargedAttackHudRenderer {
 
     private static double chargeValue = 0;
     private static double chargedDamage = 0;
+
+    private final HudNumber chargeNumber = new HudNumber("%.2f");
+    private final HudNumber damageNumber = new HudNumber("%.1f");
 
     // 平滑显示值
     private double displayChargeValue = 0;
@@ -87,10 +91,10 @@ public class ChargedAttackHudRenderer {
         }
 
         Font font = minecraft.font;
-        String chargeText = String.format("%.2f", displayChargeValue);
+        String chargeText = chargeNumber.format(displayChargeValue);
 
         // 服务端计算的充能影响下的攻击伤害
-        String damageText = String.format("%.1f", displayChargedDamage);
+        String damageText = damageNumber.format(displayChargedDamage);
 
         // 准星位置：屏幕中心
         int screenWidth = minecraft.getWindow().getGuiScaledWidth();

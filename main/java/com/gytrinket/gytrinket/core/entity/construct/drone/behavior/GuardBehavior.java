@@ -1,14 +1,13 @@
 package com.gytrinket.gytrinket.core.entity.construct.drone.behavior;
 
-import com.gytrinket.gytrinket.config.Config;
 import com.gytrinket.gytrinket.core.entity.construct.ConstructGroupCache;
 import com.gytrinket.gytrinket.core.entity.construct.ConstructManager;
 import com.gytrinket.gytrinket.core.entity.construct.drone.DroneArrayType;
 import com.gytrinket.gytrinket.core.entity.construct.drone.DroneArrayParams;
 import com.gytrinket.gytrinket.core.entity.construct.drone.DroneConstructEntity;
-import com.gytrinket.gytrinket.core.entity.construct.drone.DroneConstructTypes;
 import com.gytrinket.gytrinket.core.entity.construct.HostileTargetManager;
 import com.gytrinket.gytrinket.core.projectile.MultipartHitScan;
+import it.unimi.dsi.fastutil.ints.IntArrayList;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
@@ -17,7 +16,6 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
 import java.util.*;
-import java.util.stream.Collectors;
 
 public class GuardBehavior implements IDroneBehavior {
 
@@ -26,6 +24,8 @@ public class GuardBehavior implements IDroneBehavior {
     private static final float VERTICAL_OFFSET = 0.3f;
     private static final float ARC_LENGTH_PER_DRONE = (float) (Math.PI * 0.26);
     private static final float THREAT_SEARCH_RANGE = 30.0f;
+    // 编队半径 2~3 格，复用附近 8 格的候选，外沿留两格移动余量。
+    private static final double CONTACT_RANGE = 8.0;
     private static final float REPEL_SPEED = 0.05f;
     private static final double HORIZONTAL_SPEED = 0.7;
     private static final double VERTICAL_SPEED_NORMAL = 0.04;
@@ -33,12 +33,23 @@ public class GuardBehavior implements IDroneBehavior {
     private static final double FAST_VERTICAL_THRESHOLD = 1.5;
     private static final double SPEED_BOOST_DISTANCE = 3.0;
     private static final double SPEED_BOOST_PER_BLOCK = 0.2;
-    // 阵列整体旋转角速度限制：每tick最大2度
-    private static final double MAX_ANGULAR_VELOCITY_PER_TICK = Math.toRadians(2.0);
+    // 每个守卫更新时的最大转向步长为 2 度。
+    private static final double MAX_TURN_STEP = Math.toRadians(2.0);
     // 丢失距离：超出40格自毁
     private static final double LOST_DISTANCE = 40.0;
 
-    private final Map<UUID, Double> playerTargetAngles = new HashMap<>();
+    // 集成服和客户端可能使用相同的实体 ID，分开保存朝向和危险物快照。
+    private final ThreadLocal<Map<LivingEntity, Heading>> headings = ThreadLocal.withInitial(WeakHashMap::new);
+
+    private static final class Heading {
+        long tick = Long.MIN_VALUE;
+        double desired = Double.NaN;
+        double current = Double.NaN;
+        // 弱键缓存仅保留 ID，避免通过实体或世界反向持有玩家。
+        final IntArrayList contacts = new IntArrayList();
+        AABB coverage;
+        boolean multipart;
+    }
 
     @Override
     public Set<String> getRequiredTags() {
@@ -53,23 +64,11 @@ public class GuardBehavior implements IDroneBehavior {
         if (!(drone instanceof DroneConstructEntity droneEntity)) return Vec3.ZERO;
         if (owner == null || !owner.isAlive()) return Vec3.ZERO;
 
-        Map<UUID, Entity> entitiesMap = ConstructManager.getInstance()
-                .getActiveConstructEntities(owner.getUUID(), DroneConstructTypes.DRONE);
+        int totalDrones = droneEntity.getTotalDrones();
+        int droneIndex = droneEntity.getDroneIndex();
 
-        List<DroneConstructEntity> allDrones = new ArrayList<>();
-        for (Entity entity : entitiesMap.values()) {
-            if (entity instanceof DroneConstructEntity d && d.isAlive() && d.isGuardArray()) {
-                allDrones.add(d);
-            }
-        }
-
-        allDrones.sort(Comparator.comparingInt(Entity::getId));
-
-        int totalDrones = allDrones.size();
-        int droneIndex = allDrones.indexOf(drone);
-        if (droneIndex < 0) droneIndex = 0;
-
-        double targetAngle = computeTargetAngle(droneEntity, owner);
+        Heading heading = headings.get().computeIfAbsent(owner, ignored -> new Heading());
+        double targetAngle = computeTargetAngle(owner, heading);
 
         boolean isDefenseDrone = droneEntity.isDefenseDrone();
         double radius = isDefenseDrone ? DEFENSE_ORBIT_RADIUS : ORBIT_RADIUS;
@@ -118,7 +117,7 @@ public class GuardBehavior implements IDroneBehavior {
         droneEntity.getNavigation().stop();
 
         // 检查与玩家距离，超出40格视为丢失，移除无人机
-        if (drone.distanceTo(owner) > LOST_DISTANCE) {
+        if (!drone.level().isClientSide && drone.distanceToSqr(owner) > LOST_DISTANCE * LOST_DISTANCE) {
             UUID ownerUUID = owner.getUUID();
             String constructId = droneEntity.getConstructTypeId();
             UUID entityUUID = droneEntity.getUUID();
@@ -137,67 +136,36 @@ public class GuardBehavior implements IDroneBehavior {
             droneEntity.setDeltaMovement(motionX, motionY, motionZ);
         }
 
-        repelEnemiesOnCollision(droneEntity, owner);
+        if (!drone.level().isClientSide) repelEnemiesOnCollision(droneEntity, owner, heading);
 
         return new Vec3(targetX, targetY, targetZ);
     }
 
-    private double computeTargetAngle(DroneConstructEntity drone, LivingEntity owner) {
-        UUID ownerUUID = owner.getUUID();
-
-        Optional<Vec3> nearestThreat = findNearestThreat(drone, owner);
-
-        if (nearestThreat.isPresent()) {
-            Vec3 threatPos = nearestThreat.get();
-            Vec3 ownerPos2D = new Vec3(owner.getX(), 0, owner.getZ());
-            Vec3 playerToThreat = threatPos.subtract(ownerPos2D).normalize();
-            double desiredAngle = Math.atan2(playerToThreat.z, playerToThreat.x);
-
-            double currentAngle = playerTargetAngles.getOrDefault(ownerUUID, desiredAngle);
-
-            // 计算角度差，归一化到[-PI, PI]
-            double diff = desiredAngle - currentAngle;
-            while (diff > Math.PI) diff -= 2 * Math.PI;
-            while (diff < -Math.PI) diff += 2 * Math.PI;
-
-            // 限制角速度：每tick最大6度
-            if (Math.abs(diff) > MAX_ANGULAR_VELOCITY_PER_TICK) {
-                diff = Math.signum(diff) * MAX_ANGULAR_VELOCITY_PER_TICK;
+    private double computeTargetAngle(LivingEntity owner, Heading heading) {
+        if (!(owner instanceof Player player)) return 0;
+        long tick = owner.level().getGameTime();
+        if (heading.tick != tick) {
+            heading.tick = tick;
+            Optional<Vec3> threat = scanNearestThreat(player, heading);
+            heading.desired = Double.NaN;
+            if (threat.isPresent()) {
+                Vec3 pos = threat.get();
+                heading.desired = Math.atan2(pos.z - owner.getZ(), pos.x - owner.getX());
+                if (Double.isNaN(heading.current)) heading.current = heading.desired;
             }
-
-            double newAngle = currentAngle + diff;
-            playerTargetAngles.put(ownerUUID, newAngle);
-            return newAngle;
         }
-
-        return playerTargetAngles.getOrDefault(ownerUUID, 0.0);
-    }
-
-    /** 朝向索敌缓存：每玩家每刻只扫描一次，所有守卫阵列无人机共用（危险物 = 敌对生物 + 危险弹射物） */
-    private static final Map<UUID, ThreatCacheEntry> THREAT_CACHE = new HashMap<>();
-
-    private record ThreatCacheEntry(Optional<Vec3> threatPos, long createdTick) {
-        boolean isValid(long currentTick) { return currentTick == createdTick; }
-    }
-
-    private Optional<Vec3> findNearestThreat(DroneConstructEntity drone, LivingEntity owner) {
-        if (!(owner instanceof Player player)) return Optional.empty();
-
-        // 朝向索敌独立于攻击索敌快照：直接使用危险物管理器（HostileTargetManager，含弹射物），
-        // 玩家中心 30 格，每刻查找并缓存一次，阵列整体朝向最近的危险弹射物或危险生物
-        long currentTick = drone.level().getGameTime();
-        ThreatCacheEntry cached = THREAT_CACHE.get(owner.getUUID());
-        if (cached != null && cached.isValid(currentTick)) {
-            return cached.threatPos();
+        // 保持原有的逐机转向步长，避免改变整队拦截速度。
+        if (!Double.isNaN(heading.desired)) {
+            double diff = heading.desired - heading.current;
+            if (diff > Math.PI) diff -= 2 * Math.PI;
+            if (diff < -Math.PI) diff += 2 * Math.PI;
+            heading.current += Math.clamp(diff, -MAX_TURN_STEP, MAX_TURN_STEP);
         }
-
-        Optional<Vec3> nearest = scanNearestThreat(player);
-        THREAT_CACHE.put(owner.getUUID(), new ThreatCacheEntry(nearest, currentTick));
-        return nearest;
+        return Double.isNaN(heading.current) ? 0.0 : heading.current;
     }
 
     /** 扫描玩家中心 THREAT_SEARCH_RANGE 内最近的危险物（敌对生物 + 危险弹射物） */
-    private Optional<Vec3> scanNearestThreat(Player player) {
+    private Optional<Vec3> scanNearestThreat(Player player, Heading heading) {
         AABB searchBox = new AABB(
             player.getX() - THREAT_SEARCH_RANGE,
             player.getY() - THREAT_SEARCH_RANGE,
@@ -206,10 +174,29 @@ public class GuardBehavior implements IDroneBehavior {
             player.getY() + THREAT_SEARCH_RANGE,
             player.getZ() + THREAT_SEARCH_RANGE);
 
+        heading.contacts.clear();
+        boolean server = !player.level().isClientSide;
+        AABB contactBox = searchBox.deflate(THREAT_SEARCH_RANGE - CONTACT_RANGE);
+        if (server) {
+            heading.coverage = contactBox.deflate(2.0D);
+            heading.multipart = false;
+            // 父实体可能远在搜索范围外，附近有注册体节时走原精确检测。
+            for (var part : player.level().getPartEntities()) {
+                if (part != null && part.getBoundingBox().intersects(contactBox)) {
+                    heading.multipart = true;
+                    break;
+                }
+            }
+        }
         Entity nearest = null;
         double nearestDistSq = Double.MAX_VALUE;
         for (Entity entity : player.level().getEntities(player, searchBox,
                 e -> HostileTargetManager.shouldAttackPlayer(e, player))) {
+            if (server && entity instanceof LivingEntity living && contactBox.intersects(living.getBoundingBox())) {
+                heading.contacts.add(entity.getId());
+                Entity[] parts = living.getParts();
+                if (parts != null && parts.length != 0) heading.multipart = true;
+            }
             double distSq = entity.distanceToSqr(player.getX(), player.getY(), player.getZ());
             if (distSq < nearestDistSq) {
                 nearestDistSq = distSq;
@@ -221,10 +208,25 @@ public class GuardBehavior implements IDroneBehavior {
                 : Optional.empty();
     }
 
-    private void repelEnemiesOnCollision(DroneConstructEntity drone, LivingEntity owner) {
+    private void repelEnemiesOnCollision(DroneConstructEntity drone, LivingEntity owner, Heading heading) {
         if (!(owner instanceof Player player)) return;
 
         AABB droneAABB = drone.getBoundingBox();
+        AABB area = heading.coverage;
+        if (!heading.multipart && area != null
+                && area.contains(droneAABB.minX, droneAABB.minY, droneAABB.minZ)
+                && area.contains(droneAABB.maxX, droneAABB.maxY, droneAABB.maxZ)) {
+            // 复用本刻朝向扫描的候选，仍按每架无人机的实时碰撞箱独立结算。
+            for (int i = 0; i < heading.contacts.size(); i++) {
+                Entity entity = drone.level().getEntity(heading.contacts.getInt(i));
+                if (entity instanceof LivingEntity living && living != drone && living != owner
+                        && droneAABB.intersects(living.getBoundingBox())
+                        && HostileTargetManager.shouldAttackPlayer(living, player)) {
+                    repel(living, owner);
+                }
+            }
+            return;
+        }
         // 多体节：体节不注册进 level 实体列表，只查父实体会漏掉伸出的身体节段；
         // 击退施加在父实体上（每个父实体只结算一次）。
         // 本方法每 tick 执行，体节探测外扩取 1 格（接触判定距离本身只有 0 格）
@@ -235,11 +237,18 @@ public class GuardBehavior implements IDroneBehavior {
                 droneAABB::intersects,
                 false,
                 1.0D)) {
-            LivingEntity entity = hit.target();
-
-            Vec3 awayDir = entity.position().subtract(owner.position()).normalize();
-            entity.setDeltaMovement(entity.getDeltaMovement().add(awayDir.scale(REPEL_SPEED)));
+            repel(hit.target(), owner);
         }
+    }
+
+    private static void repel(LivingEntity entity, LivingEntity owner) {
+        Vec3 awayDir = entity.position().subtract(owner.position()).normalize();
+        entity.setDeltaMovement(entity.getDeltaMovement().add(awayDir.scale(REPEL_SPEED)));
+    }
+
+    @Override
+    public LivingEntity nearestTarget(Entity drone, LivingEntity owner, float range) {
+        return ConstructGroupCache.getInstance().findNearestTarget(owner.getUUID(), owner, drone.position(), range);
     }
 
     @Override

@@ -29,8 +29,11 @@ import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.Connection;
 import net.minecraft.network.protocol.PacketFlow;
+import net.minecraft.network.protocol.game.ClientboundRemoveEntitiesPacket;
+import net.minecraft.network.protocol.game.ClientboundTeleportEntityPacket;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ChunkTrackingView;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.CommonListenerCookie;
 import net.minecraft.world.entity.EntityType;
@@ -332,6 +335,46 @@ public final class GyTrinketGameTests {
         test.assertTrue(bullet.isRemoved() && bullet.position().distanceToSqr(filtered.position()) < 1.0E-8,
                 "Fast bullet must pass its shooter and stop on the next target");
         test.succeed();
+    }
+
+    @GameTest(template = "empty", batch = "turret_impact")
+    public static void turretBulletSendsImpactBeforeRemoval(GameTestHelper test) {
+        var level = test.getLevel();
+        var viewer = newPlayer(test);
+        var start = test.absoluteVec(new Vec3(2, 2, 2));
+        viewer.setPos(start.add(0, 0, 3));
+        var channel = (EmbeddedChannel) viewer.connection.getConnection().channel();
+        // The embedded viewer has no client to acknowledge chunk batches.
+        viewer.setChunkTrackingView(ChunkTrackingView.of(viewer.chunkPosition(), 3));
+        var turret = test.spawn(ModEntities.TURRET_CONSTRUCT.get(), 1, 1, 2);
+        var target = test.spawn(EntityType.HUSK, 3, 1, 2);
+        target.setPos(start.add(0.85, -0.75, 0));
+        var bullet = new DroneBullet(level, turret, 1.0F);
+        bullet.setPos(start);
+        bullet.setDeltaMovement(1.8, 0, 0);
+        if (viewer.connection.chunkSender.isPending(bullet.chunkPosition().toLong())) {
+            viewer.connection.chunkSender.dropChunk(viewer, bullet.chunkPosition());
+        }
+        test.assertTrue(level.getChunkSource().chunkMap.getPlayers(bullet.chunkPosition(), false).contains(viewer),
+                "Viewer tracks the bullet chunk");
+        level.addFreshEntity(bullet);
+        bullet.tick();
+        channel.flushOutbound();
+        double expectedX = target.getBoundingBox().minX - MultipartHitScan.DEFAULT_HITBOX_INFLATE;
+        test.assertTrue(bullet.isRemoved(), "The first flight segment hits the nearby target");
+        boolean sent = false;
+        for (Object packet : channel.outboundMessages()) {
+            if (packet instanceof ClientboundTeleportEntityPacket move && move.getId() == bullet.getId()) {
+                near(test, expectedX, move.getX(), "The tracker receives the actual hitbox intersection");
+                sent = true;
+            }
+            if (packet instanceof ClientboundRemoveEntitiesPacket removal && removal.getEntityIds().contains(bullet.getId())) {
+                test.assertTrue(sent, "Impact position must arrive before removal");
+                test.succeed();
+                return;
+            }
+        }
+        test.fail("The nearby viewer did not receive bullet removal");
     }
 
     @GameTest(template = "empty")

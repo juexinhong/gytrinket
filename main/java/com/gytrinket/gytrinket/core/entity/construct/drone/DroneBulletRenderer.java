@@ -1,6 +1,8 @@
 package com.gytrinket.gytrinket.core.entity.construct.drone;
 
 import com.gytrinket.gytrinket.core.entity.construct.drone.client.renderer.DroneBulletTrailManager;
+import com.gytrinket.gytrinket.core.entity.construct.drone.client.renderer.TrailType;
+import com.gytrinket.gytrinket.core.entity.construct.turret.TurretConstructEntity;
 import com.mojang.blaze3d.vertex.PoseStack;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.entity.EntityRenderer;
@@ -31,7 +33,8 @@ public class DroneBulletRenderer extends EntityRenderer<DroneBullet> {
     @Override
     public void render(DroneBullet entity, float entityYaw, float partialTicks, PoseStack poseStack,
                        MultiBufferSource buffer, int packedLight) {
-        DroneBulletTrailManager.registerTrail(entity);
+        DroneBulletTrailManager.registerTrail(entity, entity.getOwner() instanceof TurretConstructEntity
+                ? TrailType.TURRET_BULLET : TrailType.DRONE_BULLET);
     }
 
     @Override

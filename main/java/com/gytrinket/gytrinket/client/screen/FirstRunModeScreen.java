@@ -161,7 +161,7 @@ public class FirstRunModeScreen extends AbstractPanelScreen {
         Component boldTitle = Component.literal(title.getString()).withStyle(ChatFormatting.BOLD);
         g.drawString(font, boldTitle, panelX + 10, panelY + 7, 0xFF3EE0C8, false);
         drawFittedText(g,
-                Component.translatable("screen.gytrinket.first_run.prompt").getString(),
+                translated("screen.gytrinket.first_run.prompt"),
                 panelX + 10, panelY + 19, panelWidth - 20, renderer.getHintColor());
         ScreenUtils.flowingHLine(g, panelX + 8, panelY + 30, panelWidth - 16,
                 ScreenUtils.FLOW_BASE, ScreenUtils.FLOW_SECONDARY, System.currentTimeMillis());
@@ -180,8 +180,8 @@ public class FirstRunModeScreen extends AbstractPanelScreen {
         int footerDivY = panelY + panelHeight - 29;
         ScreenUtils.flowingHLine(g, panelX + 8, footerDivY, panelWidth - 16,
                 ScreenUtils.withAlpha(ThemeColors.DIVIDER_COLOR, 200), ScreenUtils.FLOW_SECONDARY, System.currentTimeMillis());
-        String selPrefix = Component.translatable("screen.gytrinket.first_run.selected_prefix").getString();
-        String selName = Component.translatable("screen.gytrinket.first_run.card." + selectedMode + ".title").getString();
+        String selPrefix = translated("screen.gytrinket.first_run.selected_prefix");
+        String selName = translated("screen.gytrinket.first_run.card." + selectedMode + ".title");
         int footerTextY = panelY + panelHeight - 19;
         int availW = (confirmButton != null ? confirmButton.getX() - (panelX + 14) : panelWidth - 140);
         drawText(g, selPrefix, panelX + 10, footerTextY, renderer.getHintColor());
@@ -222,7 +222,7 @@ public class FirstRunModeScreen extends AbstractPanelScreen {
         String indexStr = "0" + (idx + 1);
         drawText(g, indexStr, tx, y + 7, selected ? theme.valueColor : renderer.getHintColor());
         if (mode == PlayModeManager.MODE_BUILD_POOL) {
-            String rec = Component.translatable("screen.gytrinket.first_run.recommended").getString();
+            String rec = translated("screen.gytrinket.first_run.recommended");
             int recW = font.width(rec) + 6;
             int rx = x + w - cut - recW - 4;
             int ry = y + 5;
@@ -233,7 +233,7 @@ public class FirstRunModeScreen extends AbstractPanelScreen {
         }
 
         // 模式标题
-        String cardTitle = Component.translatable("screen.gytrinket.first_run.card." + mode + ".title").getString();
+        String cardTitle = translated("screen.gytrinket.first_run.card." + mode + ".title");
         Component titleComp = selected
                 ? Component.literal(ScreenUtils.fitText(font, cardTitle, innerW)).withStyle(ChatFormatting.BOLD)
                 : Component.literal(ScreenUtils.fitText(font, cardTitle, innerW));
@@ -250,8 +250,8 @@ public class FirstRunModeScreen extends AbstractPanelScreen {
         // 中部自然段简介（自动换行）
         int descTop = y + 39;
         int maxDescLines = Math.max(2, (specDivY - descTop - 4) / 11);
-        List<FormattedCharSequence> descLines = font.split(
-                Component.translatable("screen.gytrinket.first_run.card." + mode + ".summary"), innerW);
+        List<FormattedCharSequence> descLines = wrappedLabel(
+                "screen.gytrinket.first_run.card." + mode + ".summary", innerW);
         int descColor = selected ? ThemeColors.TEXT_COLOR : renderer.getHintColor();
         for (int line = 0; line < descLines.size() && line < maxDescLines; line++) {
             g.drawString(font, descLines.get(line), tx, descTop + line * 11, descColor, false);
@@ -263,40 +263,40 @@ public class FirstRunModeScreen extends AbstractPanelScreen {
         // 3 行对齐规则摘要：构建池 / 合成配方 / 快速装备
         int r1Y = specDivY + 6;
         int rStep = 13;
-        String kPool = Component.translatable("screen.gytrinket.first_run.spec.pool").getString();
-        String kCraft = Component.translatable("screen.gytrinket.first_run.spec.craft").getString();
-        String kQuick = Component.translatable("screen.gytrinket.first_run.spec.quick").getString();
+        String kPool = translated("screen.gytrinket.first_run.spec.pool");
+        String kCraft = translated("screen.gytrinket.first_run.spec.craft");
+        String kQuick = translated("screen.gytrinket.first_run.spec.quick");
 
         switch (mode) {
             case PlayModeManager.MODE_BUILD_POOL -> {
                 drawSpecRow(g, tx, r1Y, innerW, kPool,
-                        Component.translatable("screen.gytrinket.first_run.spec.on").getString(), ThemeColors.POSITIVE_COLOR);
+                        translated("screen.gytrinket.first_run.spec.on"), ThemeColors.POSITIVE_COLOR);
                 drawSpecRow(g, tx, r1Y + rStep, innerW, kCraft,
-                        Component.translatable("screen.gytrinket.first_run.spec.disabled").getString(), ThemeColors.NEGATIVE_COLOR);
+                        translated("screen.gytrinket.first_run.spec.disabled"), ThemeColors.NEGATIVE_COLOR);
                 drawSpecRow(g, tx, r1Y + rStep * 2, innerW, kQuick,
                         Component.translatable("screen.gytrinket.first_run.spec.cost_pts", quickEquipCost).getString(), theme.accent);
             }
             case PlayModeManager.MODE_CRAFTING_LIGHT -> {
                 drawSpecRow(g, tx, r1Y, innerW, kPool,
-                        Component.translatable("screen.gytrinket.first_run.spec.off").getString(), ThemeColors.NEGATIVE_COLOR);
+                        translated("screen.gytrinket.first_run.spec.off"), ThemeColors.NEGATIVE_COLOR);
                 drawSpecRow(g, tx, r1Y + rStep, innerW, kCraft,
-                        Component.translatable("screen.gytrinket.first_run.spec.standard").getString(), ThemeColors.POSITIVE_COLOR);
+                        translated("screen.gytrinket.first_run.spec.standard"), ThemeColors.POSITIVE_COLOR);
                 drawSpecRow(g, tx, r1Y + rStep * 2, innerW, kQuick,
                         Component.translatable("screen.gytrinket.first_run.spec.cost_pts", quickEquipCost).getString(), theme.accent);
             }
             case PlayModeManager.MODE_CRAFTING_HEAVY -> {
                 drawSpecRow(g, tx, r1Y, innerW, kPool,
-                        Component.translatable("screen.gytrinket.first_run.spec.off").getString(), ThemeColors.NEGATIVE_COLOR);
+                        translated("screen.gytrinket.first_run.spec.off"), ThemeColors.NEGATIVE_COLOR);
                 drawSpecRow(g, tx, r1Y + rStep, innerW, kCraft,
-                        Component.translatable("screen.gytrinket.first_run.spec.expensive").getString(), ThemeColors.WARNING_COLOR);
+                        translated("screen.gytrinket.first_run.spec.expensive"), ThemeColors.WARNING_COLOR);
                 drawSpecRow(g, tx, r1Y + rStep * 2, innerW, kQuick,
-                        Component.translatable("screen.gytrinket.first_run.spec.free").getString(), ThemeColors.POSITIVE_COLOR);
+                        translated("screen.gytrinket.first_run.spec.free"), ThemeColors.POSITIVE_COLOR);
             }
             case PlayModeManager.MODE_BUILD_POOL_AND_CRAFTING -> {
                 drawSpecRow(g, tx, r1Y, innerW, kPool,
-                        Component.translatable("screen.gytrinket.first_run.spec.on").getString(), ThemeColors.POSITIVE_COLOR);
+                        translated("screen.gytrinket.first_run.spec.on"), ThemeColors.POSITIVE_COLOR);
                 drawSpecRow(g, tx, r1Y + rStep, innerW, kCraft,
-                        Component.translatable("screen.gytrinket.first_run.spec.expensive").getString(), ThemeColors.WARNING_COLOR);
+                        translated("screen.gytrinket.first_run.spec.expensive"), ThemeColors.WARNING_COLOR);
                 drawSpecRow(g, tx, r1Y + rStep * 2, innerW, kQuick,
                         Component.translatable("screen.gytrinket.first_run.spec.cost_pts", quickEquipCost).getString(), theme.accent);
             }

@@ -1,6 +1,7 @@
 package com.gytrinket.gytrinket.client.effect.energywave;
 
 import com.gytrinket.gytrinket.client.compat.ShaderModCompat;
+import com.gytrinket.gytrinket.core.entity.construct.drone.client.renderer.DroneBulletTrailManager;
 import com.gytrinket.gytrinket.core.entity.construct.swarm.client.EnergyWaveVolumetricRenderer;
 import com.mojang.blaze3d.systems.RenderSystem;
 import net.minecraft.client.Minecraft;
@@ -18,7 +19,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 /**
  * 能量波视觉特效公共管理器。
  * <p>
- * 统一管理蜂群和能量波爆炸的视觉特效，支持着色器和矢量两种渲染后端。
+ * 爆炸与焰矛使用体积渲染，蜂群攻击波交给光带批次。
  * 光影模式下使用体积渲染器，通过保存/恢复矩阵兼容Iris composite pass。
  */
 public class EnergyWaveVisualManager {
@@ -52,17 +53,6 @@ public class EnergyWaveVisualManager {
     private static float[] getColors(int colorType) {
         return colorType == 1 ? BLUE_COLORS : DEFAULT_COLORS;
     }
-
-    // ===== 蜂群默认参数 =====
-    private static final float SWARM_SIZE_SCALE = 0.25f;
-    private static final float SWARM_WIDTH_COEFF = 1.2f;
-    private static final float SWARM_LENGTH_COEFF = 14.0f;
-    private static final float SWARM_CENTER_WIDTH_MULT = 0.8f;
-    private static final float SWARM_CENTER_LENGTH_MULT = 0.8f;
-    private static final float SWARM_COLOR_WIDTH_MULT = 1.1f;
-    private static final float SWARM_COLOR_LENGTH_MULT = 1.2f;
-    private static final float SWARM_OUTER_WIDTH_MULT = 1.2f;
-    private static final float SWARM_OUTER_LENGTH_MULT = 1.5f;
 
     // ===== 爆炸参数 =====
     private static final float EXPLOSION_END_SCALE = 1.2f;
@@ -176,31 +166,10 @@ public class EnergyWaveVisualManager {
     private static Matrix4f savedModelViewMatrix = null;
     private static Matrix4f savedPoseStackMatrix = null;
 
-    /**
-     * 添加蜂群能量波视觉（使用蜂群默认尺寸参数）
-     */
-    public static void addSwarmWave(int entityId, double x, double y, double z,
-                                     double dirX, double dirY, double dirZ, boolean isRepair) {
-        long currentTime = Minecraft.getInstance().level != null ? Minecraft.getInstance().level.getGameTime() : 0;
-
-        // 计算蜂群默认的目标尺寸（满生长时 currentScale = SWARM_SIZE_SCALE）
-        float scale = SWARM_SIZE_SCALE;
-        float targetCenterHW = SWARM_WIDTH_COEFF * scale * 0.1f * SWARM_CENTER_WIDTH_MULT;
-        float targetCenterLen = SWARM_LENGTH_COEFF * scale * 0.1f * SWARM_CENTER_LENGTH_MULT;
-        float targetColorHW = SWARM_WIDTH_COEFF * scale * 0.1f * SWARM_COLOR_WIDTH_MULT;
-        float targetColorLen = SWARM_LENGTH_COEFF * scale * 0.1f * SWARM_COLOR_LENGTH_MULT;
-        float targetOuterHW = SWARM_WIDTH_COEFF * scale * 0.1f * SWARM_OUTER_WIDTH_MULT;
-        float targetOuterLen = SWARM_LENGTH_COEFF * scale * 0.1f * SWARM_OUTER_LENGTH_MULT;
-
-        // 蜂群能量波一旦发出即固定在发射点与初始朝向，不再跟随蜂群转向或移动
-        waves.add(new WaveVisualData(-1, -1, x, y, z, dirX, dirY, dirZ, isRepair, currentTime,
-            targetCenterHW, targetCenterLen, targetColorHW, targetColorLen, targetOuterHW, targetOuterLen,
-            DEFAULT_COLORS[0], DEFAULT_COLORS[1], DEFAULT_COLORS[2], DEFAULT_COLORS[3],
-            DEFAULT_COLORS[4], DEFAULT_COLORS[5], DEFAULT_COLORS[6], DEFAULT_COLORS[7],
-            DEFAULT_COLORS[8], DEFAULT_COLORS[9], DEFAULT_COLORS[10], DEFAULT_COLORS[11],
-            DEFAULT_COLORS[12], DEFAULT_COLORS[13], DEFAULT_COLORS[14], DEFAULT_COLORS[15],
-            END_SCALE, TOTAL_DURATION_TICKS, 0.0f  // 蜂群波尺寸小，使用基础持续时间，无偏移
-        ));
+    /** 发射点和朝向在发射时固定，不跟随实体。 */
+    public static void addSwarmWave(Vec3 origin, Vec3 direction) {
+        var level = Minecraft.getInstance().level;
+        if (level != null) DroneBulletTrailManager.addSwarmWave(origin, direction, level.getGameTime());
     }
 
     /**
@@ -301,8 +270,7 @@ public class EnergyWaveVisualManager {
         Minecraft mc = Minecraft.getInstance();
         if (mc.level == null) return;
 
-        // 阴影pass中跳过渲染
-        if (ShaderModCompat.isRenderingShadows()) return;
+        if (waves.isEmpty() || ShaderModCompat.isRenderingShadows()) return;
 
         long currentTime = mc.level.getGameTime();
         waves.removeIf(w -> w.isExpired(currentTime));

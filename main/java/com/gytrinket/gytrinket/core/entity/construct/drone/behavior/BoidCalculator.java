@@ -28,47 +28,97 @@ public final class BoidCalculator {
         double[] separationY = new double[count];
         double[] separationZ = new double[count];
 
-        for (int i = 0; i < count; i++) {
-            Vec3 position = positions.get(i);
-            for (int j = i + 1; j < count; j++) {
-                Vec3 other = positions.get(j);
-                double dx = position.x - other.x;
-                double dy = position.y - other.y;
-                double dz = position.z - other.z;
-                double distanceSquared = dx * dx + dy * dy + dz * dz;
-                if (distanceSquared >= rangeSquared) {
-                    continue;
+        if (count < 32 || range <= 0) {
+            for (int i = 0; i < count; i++) {
+                for (int j = i + 1; j < count; j++) {
+                    separatePair(positions, slots, i, j, range, rangeSquared, separationX, separationY, separationZ);
                 }
-
-                double distance = Math.sqrt(distanceSquared);
-                double weight = 1.0D - distance / range;
-                if (distance < 1.0E-4D) {
-                    Vec3 spread = slots[i].subtract(slots[j]);
-                    dx = spread.x;
-                    dy = spread.y;
-                    dz = spread.z;
-                    distance = spread.length();
-                    if (distance < 1.0E-4D) {
-                        continue;
-                    }
-                }
-                double scale = weight * weight / distance;
-                separationX[i] += dx * scale;
-                separationY[i] += dy * scale;
-                separationZ[i] += dz * scale;
-                separationX[j] -= dx * scale;
-                separationY[j] -= dy * scale;
-                separationZ[j] -= dz * scale;
             }
+        } else {
+            separateNearby(positions, slots, range, separationX, separationY, separationZ);
         }
 
         Vec3[] separation = new Vec3[count];
         for (int i = 0; i < count; i++) {
+            if (separationX[i] == 0 && separationY[i] == 0 && separationZ[i] == 0) {
+                separation[i] = Vec3.ZERO;
+                continue;
+            }
             Vec3 force = new Vec3(separationX[i], separationY[i], separationZ[i]);
             double squared = force.lengthSqr();
             separation[i] = squared > 1.0D ? force.scale(1.0D / Math.sqrt(squared)) : force;
         }
         return separation;
+    }
+
+    // X/Z 轴各用 16 个循环桶。桶碰撞只会增加候选，最后仍以三维距离精确判定。
+    // 每 64 个成员用一个 long，按原 i、j 顺序累加，避免改变重叠时的飞行轨迹。
+    private static void separateNearby(List<Vec3> positions, Vec3[] slots, double range,
+                                       double[] x, double[] y, double[] z) {
+        int count = positions.size();
+        int words = (count + 63) >>> 6;
+        long[] bins = new long[32 * words];
+        double cellSize = Math.max(1.0D, Math.ceil(range));
+        for (int i = 0; i < count; i++) {
+            Vec3 p = positions.get(i);
+            int bx = (int) Math.floor(p.x / cellSize) & 15;
+            int bz = (int) Math.floor(p.z / cellSize) & 15;
+            int offset = (i >>> 6) * 32;
+            bins[offset + bx] |= 1L << i;
+            bins[offset + 16 + bz] |= 1L << i;
+        }
+        for (int i = 0; i < count - 1; i++) {
+            Vec3 p = positions.get(i);
+            int bx = (int) Math.floor(p.x / cellSize) & 15;
+            int bz = (int) Math.floor(p.z / cellSize) & 15;
+            long later = -1L << (i + 1);
+            for (int word = (i + 1) >>> 6; word < words; word++) {
+                int offset = word * 32;
+                long candidates = later & adjacent(bins, offset, bx) & adjacent(bins, offset + 16, bz);
+                later = -1L;
+                while (candidates != 0) {
+                    int j = (word << 6) + Long.numberOfTrailingZeros(candidates);
+                    candidates &= candidates - 1;
+                    separatePair(positions, slots, i, j, range, range * range, x, y, z);
+                }
+            }
+        }
+    }
+
+    private static long adjacent(long[] bins, int offset, int cell) {
+        return bins[offset + ((cell - 1) & 15)] | bins[offset + cell] | bins[offset + ((cell + 1) & 15)];
+    }
+
+    private static void separatePair(List<Vec3> positions, Vec3[] slots, int i, int j, double range,
+                                     double rangeSquared, double[] x, double[] y, double[] z) {
+        Vec3 position = positions.get(i);
+        Vec3 other = positions.get(j);
+        double dx = position.x - other.x;
+        double dy = position.y - other.y;
+        double dz = position.z - other.z;
+        double distanceSquared = dx * dx + dy * dy + dz * dz;
+        if (distanceSquared >= rangeSquared) {
+            return;
+        }
+
+        double distance = Math.sqrt(distanceSquared);
+        double weight = 1.0D - distance / range;
+        if (distance < 1.0E-4D) {
+            dx = slots[i].x - slots[j].x;
+            dy = slots[i].y - slots[j].y;
+            dz = slots[i].z - slots[j].z;
+            distance = Math.sqrt(dx * dx + dy * dy + dz * dz);
+            if (distance < 1.0E-4D) {
+                return;
+            }
+        }
+        double scale = weight * weight / distance;
+        x[i] += dx * scale;
+        y[i] += dy * scale;
+        z[i] += dz * scale;
+        x[j] -= dx * scale;
+        y[j] -= dy * scale;
+        z[j] -= dz * scale;
     }
 
     /**
@@ -94,24 +144,27 @@ public final class BoidCalculator {
         for (Vec3 neighborPos : neighbors) {
             Vec3 diff = dronePos.subtract(neighborPos);
             double dist = diff.length();
-            if (dist < 0.001) {
-                // 完全重叠，使用随机方向打破对称
-                diff = new Vec3(
-                    Math.random() - 0.5,
-                    0,
-                    Math.random() - 0.5
-                ).normalize().scale(comfortRange * 0.5);
-                dist = diff.length();
-            }
-            if (dist < comfortRange) {
-                // 距离小于舒适区：产生分离力，力度与距离成反比
-                double weight = 1.0 - (dist / comfortRange);
-                separationForce = separationForce.add(diff.normalize().scale(weight));
+            if (dist < comfortRange || dist < 0.001) {
+                Vec3 contribution = separationContribution(diff, dist, comfortRange);
+                if (contribution == null) continue;
+                separationForce = separationForce.add(contribution);
                 count++;
             }
-            // comfortRange <= dist <= range：舒适区，不产生力
         }
+        return finishSeparation(separationForce, count, strength);
+    }
 
+    static Vec3 separationContribution(Vec3 diff, double dist, double comfortRange) {
+        if (dist < 0.001) {
+            // 完全重叠时仍以原来的随机方向打破对称。
+            diff = new Vec3(Math.random() - 0.5, 0, Math.random() - 0.5).normalize().scale(comfortRange * 0.5);
+            dist = diff.length();
+        }
+        if (dist >= comfortRange) return null;
+        return diff.normalize().scale(1.0 - dist / comfortRange);
+    }
+
+    static Vec3 finishSeparation(Vec3 separationForce, int count, double strength) {
         if (count == 0) return Vec3.ZERO;
 
         separationForce = separationForce.scale(1.0 / count);
@@ -158,6 +211,10 @@ public final class BoidCalculator {
             }
         }
 
+        return finishCohesion(dronePos, center, count, strength);
+    }
+
+    static Vec3 finishCohesion(Vec3 dronePos, Vec3 center, int count, double strength) {
         if (count == 0) return Vec3.ZERO;
 
         center = center.scale(1.0 / count);
@@ -198,6 +255,10 @@ public final class BoidCalculator {
             count++;
         }
 
+        return finishAlignment(droneVelocity, avgVelocity, count, strength);
+    }
+
+    static Vec3 finishAlignment(Vec3 droneVelocity, Vec3 avgVelocity, int count, double strength) {
         if (count == 0) return Vec3.ZERO;
 
         avgVelocity = avgVelocity.scale(1.0 / count);

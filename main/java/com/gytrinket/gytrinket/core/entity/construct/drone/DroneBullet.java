@@ -4,11 +4,14 @@ import com.gytrinket.gytrinket.config.Config;
 import com.gytrinket.gytrinket.core.damage.SecondaryDamageMerger;
 import com.gytrinket.gytrinket.core.entity.construct.AbstractConstructEntity;
 import com.gytrinket.gytrinket.core.entity.construct.HostileTargetManager;
+import com.gytrinket.gytrinket.core.entity.construct.turret.TurretConstructEntity;
 import com.gytrinket.gytrinket.core.entity.construct.turret.TurretCounterArtilleryManager;
 import com.gytrinket.gytrinket.core.modifier.player.knockback.KnockbackManager;
 import com.gytrinket.gytrinket.core.projectile.MultipartHitScan;
 import com.gytrinket.gytrinket.core.vulnerability.VulnerabilityApplyEvent;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.network.protocol.game.ClientboundTeleportEntityPacket;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
@@ -105,10 +108,18 @@ public class DroneBullet extends ThrowableItemProjectile {
         if (hit != null) {
             this.setPos(hit.position().x, hit.position().y, hit.position().z);
             dealDamageToTarget(hit);
-            this.discard();
+            finishFlight();
             return true;
         }
         return false;
+    }
+
+    /** 删除包没有坐标。已生成的炮台子弹先向跟踪者同步终点，枢轴内瞬时命中无需发包。 */
+    public void finishFlight() {
+        if (isAddedToLevel() && getOwner() instanceof TurretConstructEntity && level() instanceof ServerLevel server) {
+            server.getChunkSource().broadcast(this, new ClientboundTeleportEntityPacket(this));
+        }
+        discard();
     }
 
     @Override
@@ -142,7 +153,7 @@ public class DroneBullet extends ThrowableItemProjectile {
 
         // 3秒后销毁
         if (!this.level().isClientSide && this.tickCount >= 60) {
-            this.discard();
+            finishFlight();
         }
 
     }

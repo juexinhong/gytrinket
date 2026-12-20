@@ -80,6 +80,8 @@ public class ModClient {
         NeoForge.EVENT_BUS.addListener(GlaucusVfxVolumetricRenderer::onRenderLevelLast);
         NeoForge.EVENT_BUS.addListener(GlaucusBeaconRenderer::onRenderLevelStage);
         NeoForge.EVENT_BUS.addListener(GlaucusBeaconRenderer::onLevelUnload);
+        NeoForge.EVENT_BUS.addListener(GlaucusBossBarHudEvent::onEntityJoin);
+        NeoForge.EVENT_BUS.addListener(GlaucusBossBarHudEvent::onEntityLeave);
         NeoForge.EVENT_BUS.addListener(GlaucusBossBarHudEvent::onCustomizeBossBar);
         NeoForge.EVENT_BUS.addListener(GlaucusBossBarHudEvent::onRenderGuiPost);
         ShieldParticleRenderEvent.init();

@@ -1,62 +1,70 @@
-package com.gytrinket.gytrinket.core.entity.boss.glaucus;
+package com.gytrinket.shared.client;
 
-import com.gytrinket.gytrinket.gytrinket;
 import com.mojang.blaze3d.platform.NativeImage;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
+import com.mojang.logging.LogUtils;
 import net.minecraft.client.model.geom.ModelPart;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.packs.resources.ResourceManager;
 
 import java.io.IOException;
 import java.io.InputStream;
-import java.util.ArrayList;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
 
-/** 资源重载时裁掉发光贴图上六面均透明的方块。保留原层级和旋转顺序，使两遍绘制的深度一致。 */
-final class GlaucusEmissiveModel {
-    private final List<ModelPart.Cube> cubes = new ArrayList<>();
-    private final Map<String, GlaucusEmissiveModel> children = new LinkedHashMap<>();
+/** 每次创建渲染器时按实际发光贴图裁剪模型，保留原关节层级和绘制顺序。 */
+public final class EmissiveModel {
+    private final ResourceLocation texture;
+    private final ModelPartSubset geometry;
 
-    static ModelPart bake(ResourceManager resources, ResourceLocation texture, ModelPart source) {
+    private EmissiveModel(ResourceLocation texture, ModelPartSubset geometry) {
+        this.texture = texture;
+        this.geometry = geometry;
+    }
+
+    public ResourceLocation texture() {
+        return texture;
+    }
+
+    public boolean includes(ModelPart.Cube cube) {
+        return geometry.includes(cube);
+    }
+
+    public ModelPart posedRoot() {
+        return geometry.posedRoot();
+    }
+
+    public static EmissiveModel bake(ResourceManager resources, ResourceLocation texture, ModelPart source) {
+        return bake(resources, texture, source, 1);
+    }
+
+    public static ModelPart bakeStatic(ResourceManager resources, ResourceLocation texture, ModelPart source) {
+        return bake(resources, texture, source, 0).posedRoot();
+    }
+
+    private static EmissiveModel bake(ResourceManager resources, ResourceLocation texture, ModelPart source, int padding) {
         try (InputStream input = resources.open(texture); NativeImage image = NativeImage.read(input)) {
-            GlaucusEmissiveModel root = new GlaucusEmissiveModel();
-            MaskProbe probe = new MaskProbe(image);
-            source.visit(new PoseStack(), (pose, path, index, cube) -> {
-                if (!probe.hasEmission(cube, pose)) return;
-                GlaucusEmissiveModel node = root;
-                if (!path.isEmpty()) {
-                    for (String child : path.substring(1).split("/")) {
-                        node = node.children.computeIfAbsent(child, key -> new GlaucusEmissiveModel());
-                    }
-                }
-                node.cubes.add(cube);
-            });
-            return root.build(source);
+            return filter(image, texture, source, padding);
         } catch (IOException | RuntimeException e) {
-            gytrinket.LOGGER.warn("Cannot filter Glaucus emissive geometry for {}, using full model", texture, e);
-            return source;
+            LogUtils.getLogger().warn("Cannot filter emissive geometry for {}, using full model", texture, e);
+            return new EmissiveModel(texture, ModelPartSubset.full(source));
         }
     }
 
-    private ModelPart build(ModelPart source) {
-        Map<String, ModelPart> parts = new LinkedHashMap<>();
-        children.forEach((name, child) -> parts.put(name, child.build(source.getChild(name))));
-        ModelPart result = new ModelPart(cubes, parts);
-        result.copyFrom(source);
-        return result;
+    static EmissiveModel filter(NativeImage image, ResourceLocation texture, ModelPart source, int padding) {
+        MaskProbe probe = new MaskProbe(image, padding);
+        return new EmissiveModel(texture, ModelPartSubset.select(source, probe::hasEmission));
     }
 
     /** 从原版 Cube 的输出读取每个四边形的 UV，兼容资源包替换贴图和镜像面。 */
     private static final class MaskProbe implements VertexConsumer {
         private final NativeImage image;
+        private final int padding;
         private int vertices;
         private boolean visible;
         private float minU, maxU, minV, maxV;
 
-        MaskProbe(NativeImage image) {
+        MaskProbe(NativeImage image, int padding) {
+            this.padding = padding;
             this.image = image;
         }
 
@@ -84,13 +92,15 @@ final class GlaucusEmissiveModel {
 
         private boolean hasAlpha() {
             if (minU < 0 || maxU > 1 || minV < 0 || maxV > 1 || minU == maxU || minV == maxV) return true;
-            int x0 = (int) (minU * image.getWidth());
-            int x1 = (int) Math.ceil(maxU * image.getWidth());
-            int y0 = (int) (minV * image.getHeight());
-            int y1 = (int) Math.ceil(maxV * image.getHeight());
+            // 预留一个像素的线性采样边界。边缘处兼容纹理环绕。
+            int x0 = (int) (minU * image.getWidth()) - padding;
+            int x1 = (int) Math.ceil(maxU * image.getWidth()) + padding;
+            int y0 = (int) (minV * image.getHeight()) - padding;
+            int y1 = (int) Math.ceil(maxV * image.getHeight()) + padding;
             for (int y = y0; y < y1; y++) {
                 for (int x = x0; x < x1; x++) {
-                    if ((image.getPixelRGBA(x, y) >>> 24) != 0) return true;
+                    int pixel = image.getPixelRGBA(Math.floorMod(x, image.getWidth()), Math.floorMod(y, image.getHeight()));
+                    if (padding == 0 ? (pixel >>> 24) != 0 : pixel != 0) return true;
                 }
             }
             return false;

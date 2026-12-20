@@ -2,6 +2,8 @@ package com.gytrinket.gytrinket.core.entity.construct.drone;
 
 import com.gytrinket.gytrinket.core.entity.construct.ConstructAnimationMath;
 import com.gytrinket.gytrinket.core.entity.construct.client.ConstructAnimRenderer;
+import com.gytrinket.shared.client.ConstructDetail;
+import com.gytrinket.shared.client.EmissiveModel;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.mojang.math.Axis;
@@ -81,12 +83,15 @@ public class DroneRenderer extends LivingEntityRenderer<DroneConstructEntity, En
         }
     }
 
-    private final EntityModel<DroneConstructEntity> normalModel;
-    private final EntityModel<DroneConstructEntity> assaultModel;
-    private final EntityModel<DroneConstructEntity> defenseModel;
+    private final ConstructDetail<DroneConstructEntity> normalModel;
+    private final ConstructDetail<DroneConstructEntity> assaultModel;
+    private final ConstructDetail<DroneConstructEntity> defenseModel;
     private final ModelPart normalRoot;
     private final ModelPart assaultRoot;
     private final ModelPart defenseRoot;
+    private final EmissiveModel normalGlow, assaultGlow, defenseGlow;
+    private final ConstructAnimRenderer.RecoilModel defenseRecoilModel;
+    private final ConstructAnimRenderer.RecoilModel combinedRecoilModel;
     private final DroneRecoilParts normalRecoilParts;
     private final DroneRecoilParts assaultRecoilParts;
 
@@ -98,31 +103,32 @@ public class DroneRenderer extends LivingEntityRenderer<DroneConstructEntity, En
                 context.bakeLayer(AssaultDroneEntityModel.LAYER_LOCATION));
         DefenseDroneEntityModel defense = new DefenseDroneEntityModel(
                 context.bakeLayer(DefenseDroneEntityModel.LAYER_LOCATION));
-        this.normalModel = normal;
-        this.assaultModel = assault;
-        this.defenseModel = defense;
         this.normalRoot = normal.getRootPart();
         this.assaultRoot = assault.getRootPart();
         this.defenseRoot = defense.getRootPart();
         this.normalRecoilParts = DroneRecoilParts.bind(this.normalRoot);
         this.assaultRecoilParts = DroneRecoilParts.bind(this.assaultRoot);
 
-        // 发光层：同一模型 + 发光贴图
+        normalGlow = EmissiveModel.bake(context.getResourceManager(), DRONE_GLOW, normalRoot);
+        assaultGlow = EmissiveModel.bake(context.getResourceManager(), ASSAULT_GLOW, assaultRoot);
+        defenseGlow = EmissiveModel.bake(context.getResourceManager(), DEFENSE_GLOW, defenseRoot);
+        normalModel = new ConstructDetail<>(normal, normalRoot, normalGlow);
+        assaultModel = new ConstructDetail<>(assault, assaultRoot, assaultGlow);
+        defenseModel = new ConstructDetail<>(defense, defenseRoot, defenseGlow);
+        defenseRecoilModel = new ConstructAnimRenderer.RecoilModel(defenseRoot, defenseGlow, defenseModel::includes, false, 0.40F);
+        // 双标签仍使用突击机身，后坐方式和混合模式沿用防御无人机。
+        combinedRecoilModel = new ConstructAnimRenderer.RecoilModel(assaultRoot, assaultGlow, assaultModel::includes, false, 0.40F);
+
         this.addLayer(new RenderLayer<>(this) {
             @Override
             public void render(PoseStack poseStack, MultiBufferSource bufferSource, int packedLight,
                                DroneConstructEntity entity, float limbSwing, float limbSwingAmount,
                                float partialTick, float ageInTicks, float netHeadYaw, float headPitch) {
-                RenderType glowType;
-                if (entity.isAssaultDrone()) {
-                    glowType = RenderType.eyes(ASSAULT_GLOW);
-                } else if (entity.isDefenseDrone()) {
-                    glowType = RenderType.entityTranslucent(DEFENSE_GLOW);
-                } else {
-                    glowType = RenderType.eyes(DRONE_GLOW);
-                }
+                EmissiveModel glow = pickGlow(entity);
+                RenderType glowType = glow == defenseGlow ? RenderType.entityTranslucent(glow.texture())
+                        : RenderType.eyes(glow.texture());
                 VertexConsumer glowBuffer = bufferSource.getBuffer(glowType);
-                getParentModel().renderToBuffer(poseStack, glowBuffer, packedLight,
+                glow.posedRoot().render(poseStack, glowBuffer, packedLight,
                         OverlayTexture.NO_OVERLAY, 0xFFFFFFFF);
             }
         });
@@ -131,12 +137,13 @@ public class DroneRenderer extends LivingEntityRenderer<DroneConstructEntity, En
     @Override
     public void render(DroneConstructEntity entity, float entityYaw, float partialTicks,
                        PoseStack poseStack, MultiBufferSource bufferSource, int packedLight) {
-        this.model = pickModel(entity);
-        this.normalRecoilParts.reset();
-        this.assaultRecoilParts.reset();
-
         float opacity = entity.getIdleOpacity(partialTicks);
         if (opacity <= 0.0F && !entity.isDeathAnimating()) return;
+
+        var detail = pickModel(entity);
+        this.model = detail.select(entity, entityRenderDispatcher.distanceToSqr(entity), entity.isDefenseDrone() ? 0.64F : 0.8F);
+        var parts = entity.isAssaultDrone() ? assaultRecoilParts : normalRecoilParts;
+        if (detail != defenseModel) parts.reset();
 
         float recoil = ConstructAnimationMath.computeAttackRecoilFactor(
                 entity.getTicksSinceAttack(partialTicks),
@@ -144,7 +151,7 @@ public class DroneRenderer extends LivingEntityRenderer<DroneConstructEntity, En
                 ConstructAnimationMath.DRONE_ATTACK_RECOIL_DURATION_TICKS);
         boolean defenseRecoil = entity.isDefenseDrone() && recoil > 0.001F;
         if (!entity.isDefenseDrone() && !entity.isSpawnAnimating() && !entity.isDeathAnimating()) {
-            (entity.isAssaultDrone() ? assaultRecoilParts : normalRecoilParts).applyRecoil(recoil);
+            parts.applyRecoil(recoil);
         }
 
         if (entity.isDeathAnimating() || entity.isSpawnAnimating() || defenseRecoil || opacity < 1.0F) {
@@ -159,25 +166,25 @@ public class DroneRenderer extends LivingEntityRenderer<DroneConstructEntity, En
 
             ModelPart rootPart = pickRootPart(entity);
             ResourceLocation baseTex = getTextureLocation(entity);
-            ResourceLocation glowTex = getGlowTextureLocation(entity);
+            EmissiveModel glow = pickGlow(entity);
             boolean additiveGlow = !entity.isDefenseDrone();
 
             if (entity.isDeathAnimating()) {
                 ConstructAnimRenderer.renderShatterDeath(
-                        entity, rootPart, baseTex, glowTex, additiveGlow,
+                        entity, rootPart, baseTex, glow, additiveGlow,
                         partialTicks, poseStack, bufferSource, packedLight);
             } else if (entity.isSpawnAnimating()) {
                 ConstructAnimationMath.SpawnStyle style = entity.isDefenseDrone()
                         ? ConstructAnimationMath.SpawnStyle.DEFENSE_DRONE
                         : ConstructAnimationMath.SpawnStyle.DRONE;
                 ConstructAnimRenderer.renderMechanicalSpawn(
-                        entity, rootPart, style, baseTex, glowTex, additiveGlow,
+                        entity, rootPart, style, baseTex, glow, additiveGlow,
                         partialTicks, poseStack, bufferSource, packedLight);
             } else if (defenseRecoil) {
-                ConstructAnimRenderer.renderSelectivePartRecoil(entity, rootPart, baseTex, glowTex, false,
-                        0.40F, 0.13F * recoil, opacity, poseStack, bufferSource, packedLight);
+                var recoilModel = entity.isAssaultDrone() ? combinedRecoilModel : defenseRecoilModel;
+                recoilModel.render(entity, model == detail, baseTex, 0.13F * recoil, opacity, poseStack, bufferSource, packedLight);
             } else {
-                ConstructAnimRenderer.renderArticulatedSpawnPass(rootPart, baseTex, glowTex, additiveGlow,
+                ConstructAnimRenderer.renderArticulatedSpawnPass(model == detail ? detail.posedRoot() : rootPart, baseTex, glow, additiveGlow,
                         opacity, 1.0F, 0.0F, entity.hurtTime > 0, poseStack, bufferSource, packedLight);
             }
             poseStack.popPose();
@@ -197,17 +204,12 @@ public class DroneRenderer extends LivingEntityRenderer<DroneConstructEntity, En
         return this.normalRoot;
     }
 
-    private ResourceLocation getGlowTextureLocation(DroneConstructEntity entity) {
-        if (entity.isAssaultDrone()) {
-            return ASSAULT_GLOW;
-        }
-        if (entity.isDefenseDrone()) {
-            return DEFENSE_GLOW;
-        }
-        return DRONE_GLOW;
+    private EmissiveModel pickGlow(DroneConstructEntity entity) {
+        if (entity.isAssaultDrone()) return assaultGlow;
+        return entity.isDefenseDrone() ? defenseGlow : normalGlow;
     }
 
-    private EntityModel<DroneConstructEntity> pickModel(DroneConstructEntity entity) {
+    private ConstructDetail<DroneConstructEntity> pickModel(DroneConstructEntity entity) {
         if (entity.isAssaultDrone()) {
             return this.assaultModel;
         }

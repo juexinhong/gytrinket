@@ -16,7 +16,7 @@ public final class TurretBulletRenderer extends EntityRenderer<TurretBullet> {
     @Override
     public void render(TurretBullet bullet, float yaw, float partialTick, PoseStack pose,
                        MultiBufferSource buffer, int light) {
-        DroneBulletTrailManager.registerTrail(bullet);
+        DroneBulletTrailManager.registerTrail(bullet, TrailType.TURRET_BULLET);
     }
 
     @Override

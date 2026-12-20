@@ -17,7 +17,7 @@ import net.neoforged.neoforge.network.PacketDistributor;
  */
 public class InterceptorConfigContainerScreen extends AbstractContainerScreen<InterceptorConfigContainer> {
 
-    private final UIRenderer renderer = SolidUIRenderer.PANEL;
+    private final SolidUIRenderer renderer = SolidUIRenderer.PANEL;
 
     private SciFiButton attackModeButton;
 
@@ -71,41 +71,46 @@ public class InterceptorConfigContainerScreen extends AbstractContainerScreen<In
         renderer.drawPanelBackground(guiGraphics, x, y, this.imageWidth, 55);
         renderer.drawPanelBorder(guiGraphics, x, y, this.imageWidth, 55);
 
+        GuiBatch topSlots = new GuiBatch(guiGraphics);
         // 绘制武器槽背景（container中slot位置: 26, 22）
-        drawSlotBg(guiGraphics, x + 26 - 1, y + 22 - 1, mouseX, mouseY, 0, 18);
+        drawSlotBg(topSlots, x + 26 - 1, y + 22 - 1, mouseX, mouseY, 0, 18);
 
         // 绘制弹药槽背景（container中slot位置: 80, 22）
-        drawSlotBg(guiGraphics, x + 80 - 1, y + 22 - 1, mouseX, mouseY, 1, 18);
+        drawSlotBg(topSlots, x + 80 - 1, y + 22 - 1, mouseX, mouseY, 1, 18);
+
+        topSlots.flush();
 
         // 绘制玩家背包区域背景与边框
         renderer.drawPanelBackground(guiGraphics, x, y + 71, this.imageWidth, 96);
         renderer.drawPanelBorder(guiGraphics, x, y + 71, this.imageWidth, 96);
 
+        GuiBatch inventory = new GuiBatch(guiGraphics);
         // 绘制玩家背包槽位背景（3行9列，起始: 8, 84；格子 18px，间隔 20px → 2px 间隙）
         for (int row = 0; row < 3; row++) {
             for (int col = 0; col < 9; col++) {
                 int slotIndex = 2 + row * 9 + col;
-                drawSlotBg(guiGraphics, x + 8 + col * 20 - 1, y + 84 + row * 20 - 1, mouseX, mouseY, slotIndex, 18);
+                drawSlotBg(inventory, x + 8 + col * 20 - 1, y + 84 + row * 20 - 1, mouseX, mouseY, slotIndex, 18);
             }
         }
 
         // 绘制快捷栏槽位背景（9列，起始: 8, 148）
         for (int col = 0; col < 9; col++) {
             int slotIndex = 2 + 27 + col;
-            drawSlotBg(guiGraphics, x + 8 + col * 20 - 1, y + 148 - 1, mouseX, mouseY, slotIndex, 18);
+            drawSlotBg(inventory, x + 8 + col * 20 - 1, y + 148 - 1, mouseX, mouseY, slotIndex, 18);
         }
+        inventory.flush();
     }
 
     /**
      * 绘制物品槽背景（带悬停高亮），与其他拦截机界面风格一致
      */
-    private void drawSlotBg(GuiGraphics guiGraphics, int x, int y, int mouseX, int mouseY, int slotIndex, int size) {
+    private void drawSlotBg(GuiBatch batch, int x, int y, int mouseX, int mouseY, int slotIndex, int size) {
         boolean hovered = false;
         if (slotIndex >= 0 && slotIndex < this.menu.slots.size()) {
             Slot slot = this.menu.slots.get(slotIndex);
             hovered = this.isHovering(slot.x, slot.y, 16, 16, mouseX, mouseY);
         }
-        renderer.drawSlot(guiGraphics, x, y, size, size, hovered);
+        renderer.drawSlot(batch, x, y, size, size, hovered);
     }
 
     @Override

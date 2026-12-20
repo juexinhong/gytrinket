@@ -150,19 +150,23 @@ public class TurretMissileEntity extends ThrowableItemProjectile {
 
     @Nullable
     private LivingEntity resolveTarget(@Nullable Player ownerPlayer) {
-        if (cachedTarget != null && canHomeOn(cachedTarget, ownerPlayer)) {
-            return cachedTarget;
+        LivingEntity previous = cachedTarget;
+        if (previous != null && canHomeOn(previous, ownerPlayer)) {
+            return previous;
+        }
+        if (targetUuid != null && this.level() instanceof ServerLevel serverLevel) {
+            // 读档或实体重新加载时允许同 UUID 的新实例，避免重复检查刚失效的实例。
+            Entity found = serverLevel.getEntity(targetUuid);
+            if (found instanceof LivingEntity living && living != previous) {
+                if (canHomeOn(living, ownerPlayer)) {
+                    cachedTarget = living;
+                    return living;
+                }
+                previous = living;
+            }
         }
         cachedTarget = null;
-
-        if (targetUuid != null && this.level() instanceof ServerLevel serverLevel) {
-            Entity found = serverLevel.getEntity(targetUuid);
-            if (found instanceof LivingEntity living && canHomeOn(living, ownerPlayer)) {
-                cachedTarget = living;
-                return living;
-            }
-            targetUuid = null;
-        }
+        targetUuid = null;
 
         // 原目标失效后每 4 刻尝试就近重索敌
         if (this.tickCount % 4 != 0) {
@@ -170,16 +174,18 @@ public class TurretMissileEntity extends ThrowableItemProjectile {
         }
 
         AABB box = this.getBoundingBox().inflate(REACQUIRE_RANGE);
+        // 先按距离筛选，仅对可能更近的目标检查敌我关系和视线。
         List<LivingEntity> candidates = this.level().getEntitiesOfClass(
-                LivingEntity.class, box, e -> isValidMissileTarget(e, ownerPlayer));
+                LivingEntity.class, box, LivingEntity::isAlive);
         if (ownerPlayer != null) {
             HostileTargetManager.includeMarkedTargets(this.level(), ownerPlayer.getUUID(), candidates,
-                    target -> isValidMissileTarget(target, ownerPlayer));
+                    LivingEntity::isAlive);
         }
         LivingEntity nearest = null;
         double maxDistSqr = REACQUIRE_RANGE * REACQUIRE_RANGE;
         double bestDistSqr = Double.POSITIVE_INFINITY;
         for (LivingEntity c : candidates) {
+            if (c == previous) continue;
             double d2 = this.distanceToSqr(c);
             if (d2 < bestDistSqr && (d2 < maxDistSqr || isMarked(c, ownerPlayer)) && canHomeOn(c, ownerPlayer)) {
                 bestDistSqr = d2;
@@ -203,7 +209,7 @@ public class TurretMissileEntity extends ThrowableItemProjectile {
         if (getOwner() instanceof TurretConstructEntity turret && !turret.isRemoved()) {
             Vec3 pivot = turret.getMuzzlePivot();
             Vec3 aim = turret.resolveTargetAimPoint(pivot, target);
-            return aim != null && TurretLineOfSight.canSee(turret, pivot, aim);
+            return aim != null && turret.missileSight.canSee(pivot, aim);
         }
         Vec3 aim = target.position().add(0.0D, target.getBbHeight() * 0.5D, 0.0D);
         return TurretLineOfSight.canSee(this, this.position(), aim);

@@ -92,6 +92,7 @@ public final class PortableTurret extends PathfinderMob implements OwnableEntity
     private int volleyTotalPairs;
     private int lastShootSoundTick = -100;
     private int lastMissileSoundTick = -100;
+    final TurretLineOfSight.MissileCache missileSight = new TurretLineOfSight.MissileCache(this);
 
     private float clientPrevAimPitch;
     private float clientAimPitch;
@@ -529,19 +530,15 @@ public final class PortableTurret extends PathfinderMob implements OwnableEntity
             this.fireAccumulator = 0.0D;
 
             // 等待期间继续保持瞄准追踪（不丢目标）
-            LivingEntity target = acquireTarget(owner, pivot);
-            this.currentTarget = target;
-            if (target != null) {
-                Vec3 aimPoint = resolveTargetAimPoint(pivot, target);
-                if (aimPoint != null) {
-                    rotateTowardTarget(pivot, aimPoint);
-                }
+            Vec3 aimPoint = acquireTarget(owner, pivot);
+            if (aimPoint != null) {
+                rotateTowardTarget(pivot, aimPoint);
             } else {
                 returnPitchTowardIdle();
             }
 
             // 战争机器：装填等待期间均匀齐射本轮全部追踪导弹对
-            tickWarMachineReloadMissiles(target);
+            tickWarMachineReloadMissiles(currentTarget);
 
             this.reloadTicksRemaining--;
             if (this.reloadTicksRemaining <= 0) {
@@ -567,21 +564,13 @@ public final class PortableTurret extends PathfinderMob implements OwnableEntity
                     fireAccumulator = Math.min(fireAccumulator, 0.5D);
                 }
             } else {
-                LivingEntity target = acquireTarget(owner, pivot);
-                this.currentTarget = target;
-
-                if (target != null) {
-                    Vec3 aimPoint = resolveTargetAimPoint(pivot, target);
-                    if (aimPoint == null) {
-                        this.currentTarget = null;
-                        return;
-                    }
-
+                Vec3 aimPoint = acquireTarget(owner, pivot);
+                if (aimPoint != null) {
                     // 平滑转向目标
                     float aimErrorDeg = rotateTowardTarget(pivot, aimPoint);
 
                     double distToTarget = pivot.distanceTo(aimPoint);
-                    boolean faceHugging = target.getBoundingBox().inflate(getCloseOverlapMargin()).contains(pivot);
+                    boolean faceHugging = currentTarget.getBoundingBox().inflate(getCloseOverlapMargin()).contains(pivot);
                     float allowedAimError = faceHugging
                             ? 180.0F
                             : (distToTarget <= 1.6D * this.getScale()
@@ -707,14 +696,15 @@ public final class PortableTurret extends PathfinderMob implements OwnableEntity
         }
     }
 
+    /** 同时更新锁定目标并返回通过射界检查的瞄准点，供本刻直接使用。 */
     @Nullable
-    private LivingEntity acquireTarget(Player owner, Vec3 pivot) {
+    private Vec3 acquireTarget(Player owner, Vec3 pivot) {
         double rangeSquared = ATTACK_RANGE * ATTACK_RANGE;
         boolean hadTarget = currentTarget != null;
         if (hadTarget && TurretTargets.isTarget(currentTarget, owner)) {
             Vec3 aim = resolveTargetAimPoint(pivot, currentTarget);
             if (aim != null && canEngageTarget(currentTarget, owner, pivot, aim, rangeSquared)) {
-                return currentTarget;
+                return aim;
             }
         }
         if (!hadTarget && ((tickCount + getId()) & 3) != 0) {
@@ -725,6 +715,7 @@ public final class PortableTurret extends PathfinderMob implements OwnableEntity
         TurretTargets.includeMarkedTargets(level(), owner, candidates);
 
         LivingEntity best = null;
+        Vec3 bestAim = null;
         double bestDistSquared = Double.POSITIVE_INFINITY;
         for (LivingEntity candidate : candidates) {
             Vec3 aim = resolveTargetAimPoint(pivot, candidate);
@@ -733,9 +724,11 @@ public final class PortableTurret extends PathfinderMob implements OwnableEntity
             if (distance <= bestDistSquared && canEngageTarget(candidate, owner, pivot, aim, rangeSquared)) {
                 bestDistSquared = distance;
                 best = candidate;
+                bestAim = aim;
             }
         }
-        return best;
+        currentTarget = best;
+        return bestAim;
     }
 
     private boolean canEngageTarget(LivingEntity target, Player owner, Vec3 pivot, Vec3 aim, double rangeSquared) {

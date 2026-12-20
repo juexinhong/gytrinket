@@ -28,6 +28,13 @@ public interface IDroneBehavior {
      */
     List<LivingEntity> searchTargets(Entity drone, LivingEntity owner, float range);
 
+    /** 单目标攻击无需为每架无人机重新排序候选列表。 */
+    @javax.annotation.Nullable
+    default LivingEntity nearestTarget(Entity drone, LivingEntity owner, float range) {
+        List<LivingEntity> targets = searchTargets(drone, owner, range);
+        return targets.isEmpty() ? null : targets.getFirst();
+    }
+
     /**
      * 执行攻击
      */

@@ -2,11 +2,9 @@ package com.gytrinket.gytrinket.core.entity.construct.swarm;
 
 import com.gytrinket.gytrinket.config.Config;
 import com.gytrinket.gytrinket.core.entity.construct.AbstractConstructEntity;
-import com.gytrinket.gytrinket.core.entity.construct.ConstructAttributeApplier;
 import com.gytrinket.gytrinket.core.entity.construct.ConstructData;
 import com.gytrinket.gytrinket.core.entity.construct.ConstructGroupCache;
 import com.gytrinket.gytrinket.core.projectile.MultipartHitScan;
-import com.gytrinket.gytrinket.core.entity.construct.ConstructManager;
 import com.gytrinket.gytrinket.core.entity.construct.drone.ModEntities;
 import com.gytrinket.gytrinket.core.attack_mode.electric_discharge.ElectricDischargeManager;
 import com.gytrinket.gytrinket.core.damage.ModDamageTypes;
@@ -312,7 +310,7 @@ public class SwarmConstructEntity extends AbstractConstructEntity {
             double height = Math.max(target.getBbHeight() * 0.7D, 0.1D + heightSpacing);
             flyAround(member, target, height, radius, heightSpacing, speed, false);
             faceFlightTarget(target);
-            executeArcAttack(this, owner, target, range, shield.broken ? SHIELD_BROKEN_ATTACK_SPEED_MULT : 1.0D);
+            executeArcAttack(owner, target, range, shield.broken ? SHIELD_BROKEN_ATTACK_SPEED_MULT : 1.0D);
         } else {
             flyAround(member, owner, STANDBY_HEIGHT, STANDBY_RADIUS, 0.80D, speed, true);
             faceFlightDirection(this.getDeltaMovement());
@@ -407,56 +405,42 @@ public class SwarmConstructEntity extends AbstractConstructEntity {
 
     // ===== 攻击逻辑 =====
 
-    /** 蜂群攻击朝向容差（度）：必须朝向目标 20° 以内才允许发动攻击 */
-    private static final double ATTACK_FACING_TOLERANCE_DEGREES = 20.0;
-    private static final double ATTACK_FACING_COS_THRESHOLD = Math.cos(Math.toRadians(ATTACK_FACING_TOLERANCE_DEGREES));
-
     /**
      * 电弧攻击（范围）：目标在攻击范围内且自身朝向目标（容差 20°）时，对范围内合法敌人造成单次伤害并施加可叠加易伤。
      */
-    private void executeArcAttack(Entity swarm, LivingEntity owner, LivingEntity target,
+    private void executeArcAttack(LivingEntity owner, LivingEntity target,
                                   double baseAttackRange, double attackSpeedMult) {
         if (this.level().isClientSide) return;
         if (this.attackCooldown > 0) return;
 
-        // 使用目标身高7/10处为检查点
-        Vec3 targetCheckPos = target.position().add(0, target.getBbHeight() * 0.7, 0);
-        // 大碰撞箱优化：目标碰撞箱宽度每有1格，攻击范围增加1格
+        Vec3 origin = position();
         double effectiveAttackRange = baseAttackRange + (int) target.getBbWidth();
-
-        double distance = swarm.position().distanceTo(targetCheckPos);
+        double distanceSq = origin.distanceToSqr(target.getX(), target.getY() + target.getBbHeight() * 0.7, target.getZ());
         boolean marked = HostileTargetManager.isMarkedBy(owner.getUUID(), target);
-        if (distance > effectiveAttackRange && !marked) return;
+        if (distanceSq > effectiveAttackRange * effectiveAttackRange && !marked) return;
 
-        // 朝向校验：须朝向目标 20° 容差内；贴脸/接触碰撞箱或视线落入目标 3D 碰撞箱 20° 锥内均视为朝向目标
-        if (!isFacingTarget(swarm.position(), target)) {
-            return;
-        }
-
-        float damage = (float) this.getAttributeValue(Attributes.ATTACK_DAMAGE);
-        float vulnValue = (float) (Config.getSwarmVulnerabilityValue() * MothershipManager.getOverflowMultiplier(owner.getUUID()));
+        Vec3 look = getLookAngle().normalize();
+        if (!SwarmArc.isFacing(origin, look, target.getBoundingBox(),
+                target.getX(), target.getY() + target.getEyeHeight() * 0.5, target.getZ())) return;
 
         // 多体节：体节不注册进 level 实体列表，只查父实体会漏掉伸出的身体节段
         // （娜迦父实体只有头部 2×2，身体节段拖出 20+ 格）；每个父实体只结算一次，
         // 命中箱取离蜂群最近的那个
         float arcSearchRange = (float) (baseAttackRange + 4.0);
-        AABB arcBox = new AABB(swarm.position(), swarm.position()).inflate(arcSearchRange);
+        AABB arcBox = new AABB(origin, origin).inflate(arcSearchRange);
         List<MultipartHitScan.Hit> hits = MultipartHitScan.collectInRegion(
-            this.level(), arcBox, swarm.position(),
-            entity -> canArcHit(owner, entity),
-            box -> {
-                // 与大碰撞箱优化一致：检查点取碰撞箱 7/10 高度处，范围按碰撞箱宽度加成
-                Vec3 checkPos = new Vec3(box.getCenter().x, box.minY + box.getYsize() * 0.7, box.getCenter().z);
-                double effectiveRange = baseAttackRange + (int) box.getXsize();
-                return swarm.position().distanceToSqr(checkPos) <= effectiveRange * effectiveRange;
-            },
-            false);
+                level(), arcBox, origin,
+                entity -> isArcCandidate(owner, entity),
+                box -> SwarmArc.inRange(origin, box, baseAttackRange), false);
 
-        if (marked && canArcHit(owner, target) && hits.stream().noneMatch(hit -> hit.target() == target)) {
+        if (marked && isArcCandidate(owner, target) && hits.stream().noneMatch(hit -> hit.target() == target)) {
             hits.add(new MultipartHitScan.Hit(target, target, target.getBoundingBox().getCenter()));
         }
 
-        boolean hitAny = false;
+        // 只有几何命中且按父实体去重后才查移植保护与敌对关系。伤害前一次性完成过滤。
+        hits.removeIf(hit -> !isArcEnemy(owner, hit.target()));
+        float damage = (float) getAttributeValue(Attributes.ATTACK_DAMAGE);
+        float vulnValue = (float) (Config.getSwarmVulnerabilityValue() * MothershipManager.getOverflowMultiplier(owner.getUUID()));
         for (MultipartHitScan.Hit hit : hits) {
             LivingEntity hitTarget = hit.target();
             Entity hitbox = hit.hitbox();
@@ -473,7 +457,7 @@ public class SwarmConstructEntity extends AbstractConstructEntity {
                 // 预估致死时由 ExecuteDamageHandler 取消原伤害并改用归属玩家的
                 // 斩杀伤害源（execute_damage）完成最后一击。
                 // 命中体节时由体节自身结算，保留各模组的体节倍率
-                DamageSource source = ModDamageTypes.getSwarmDamageSource(t.level(), swarm);
+                DamageSource source = ModDamageTypes.getSwarmDamageSource(t.level(), this);
                 KnockbackManager.withoutKnockback(t.getUUID(), () -> hitbox.hurt(source, mergedDamage));
 
                 // 攻击后：取消无敌时间
@@ -486,14 +470,13 @@ public class SwarmConstructEntity extends AbstractConstructEntity {
                     );
                 }
             });
-
-            hitAny = true;
         }
 
         // 只生成一次能量波（不因多目标重复）
-        if (hitAny) {
-            spawnAttackEnergyWave(swarm);
-            this.level().playSound(null, swarm.blockPosition(), SoundEvents.SHULKER_SHOOT,
+        if (!hits.isEmpty() && level() instanceof ServerLevel serverLevel) {
+            Vec3 launch = origin.add(look.x * 0.3, getBbHeight() * 0.4 + look.y * 0.3, look.z * 0.3);
+            NetworkHandler.sendSwarmEnergyWaveToAll(serverLevel, -1, launch, look, false);
+            serverLevel.playSound(null, blockPosition(), SoundEvents.SHULKER_SHOOT,
                     net.minecraft.sounds.SoundSource.NEUTRAL, 0.4f, 1.5f);
         }
 
@@ -503,45 +486,14 @@ public class SwarmConstructEntity extends AbstractConstructEntity {
     }
 
     /**
-     * 判断蜂群是否朝向目标（容差 20°）：
-     * <ul>
-     *   <li>若蜂群已贴近或处于目标膨胀碰撞箱内（贴脸接触），直接视为朝向目标，避免极近距离单点仰俯角剧烈偏折导致漏判；</li>
-     *   <li>否则同时检测视线与目标瞄准点、以及视线沿前向投影到目标 3D 碰撞箱最近点之间的夹角，任一满足 20° 即放行。</li>
-     * </ul>
-     */
-    private boolean isFacingTarget(Vec3 swarmPos, LivingEntity target) {
-        AABB box = target.getBoundingBox();
-        if (box.inflate(0.35).contains(swarmPos)) {
-            return true;
-        }
-
-        Vec3 lookDir = this.getLookAngle().normalize();
-
-        // 1) 标准瞄准点（与 facePositionWithInterpolation 一致）
-        Vec3 targetAimPos = target.position().add(0, target.getEyeHeight() * 0.5, 0);
-        Vec3 toAim = targetAimPos.subtract(swarmPos);
-        if (toAim.lengthSqr() <= 1.0E-6 || lookDir.dot(toAim.normalize()) >= ATTACK_FACING_COS_THRESHOLD) {
-            return true;
-        }
-
-        // 2) 目标 3D 碰撞箱体积容差：将视线在目标距离处的采样点钳制回 AABB，近距离只要指向目标身体任意部位即放行
-        Vec3 toCenter = box.getCenter().subtract(swarmPos);
-        double forwardDist = Math.max(0.0, toCenter.dot(lookDir));
-        Vec3 raySample = swarmPos.add(lookDir.scale(forwardDist));
-        Vec3 nearestOnBox = new Vec3(
-                net.minecraft.util.Mth.clamp(raySample.x, box.minX, box.maxX),
-                net.minecraft.util.Mth.clamp(raySample.y, box.minY, box.maxY),
-                net.minecraft.util.Mth.clamp(raySample.z, box.minZ, box.maxZ)
-        );
-        Vec3 toBox = nearestOnBox.subtract(swarmPos);
-        return toBox.lengthSqr() <= 1.0E-6 || lookDir.dot(toBox.normalize()) >= ATTACK_FACING_COS_THRESHOLD;
-    }
-
-    /**
      * 电弧范围命中过滤：与共享索敌缓存（{@code ConstructGroupCache.getTargetSnapshot}）
      * 的筛选条件保持一致——排除自身、己方构造体、铁傀儡与玩家保护目标，只保留敌对目标。
      */
-    private boolean canArcHit(LivingEntity owner, net.minecraft.world.entity.Entity entity) {
+    private boolean canArcHit(LivingEntity owner, LivingEntity target) {
+        return isArcCandidate(owner, target) && isArcEnemy(owner, target);
+    }
+
+    private static boolean isArcCandidate(LivingEntity owner, Entity entity) {
         if (!(entity instanceof LivingEntity living) || entity == owner) {
             return false;
         }
@@ -557,15 +509,17 @@ public class SwarmConstructEntity extends AbstractConstructEntity {
                 return false;
             }
         }
+        return true;
+    }
+
+    private static boolean isArcEnemy(LivingEntity owner, LivingEntity living) {
         net.minecraft.world.entity.player.Player player =
             owner instanceof net.minecraft.world.entity.player.Player p ? p : null;
         if (player != null
-                && com.gytrinket.gytrinket.core.entity.construct.HostileTargetManager
-                        .isEntityProtectedByPlayer(living, player)) {
+                && HostileTargetManager.isEntityProtectedByPlayer(living, player)) {
             return false;
         }
-        return com.gytrinket.gytrinket.core.entity.construct.HostileTargetManager
-                .shouldAttackPlayer(living, player);
+        return HostileTargetManager.shouldAttackPlayer(living, player);
     }
 
     /**
@@ -576,8 +530,7 @@ public class SwarmConstructEntity extends AbstractConstructEntity {
         if (this.level().isClientSide) return;
         if (this.attackCooldown > 0) return;
 
-        double distance = swarm.distanceTo(owner);
-        if (distance > attackRange) return;
+        if (swarm.distanceToSqr(owner) > attackRange * attackRange) return;
 
         double damage = this.getAttributeValue(Attributes.ATTACK_DAMAGE);
         double restore = damage * Config.getSwarmShieldRepairMultiplier();
@@ -597,18 +550,6 @@ public class SwarmConstructEntity extends AbstractConstructEntity {
         double attackInterval = getBaseAttackInterval();
         int cooldown = (int) (attackInterval * 20.0 / this.getAttackSpeedMultiplier());
         this.attackCooldown = Math.max(1, cooldown);
-    }
-
-    /**
-     * 攻击能量波：从蜂群前端沿发射瞬间的朝向发出并固定在原地，不再跟随蜂群转向或移动。
-     */
-    private void spawnAttackEnergyWave(Entity swarm) {
-        if (!(this.level() instanceof ServerLevel serverLevel)) return;
-        Vec3 lookDir = this.getLookAngle().normalize();
-        Vec3 swarmLaunchPos = swarm.position()
-                .add(0, swarm.getBbHeight() * 0.4, 0)
-                .add(lookDir.scale(0.3));
-        NetworkHandler.sendSwarmEnergyWaveToAll(serverLevel, -1, swarmLaunchPos, lookDir, false);
     }
 
     // ===== 属性和动画 =====

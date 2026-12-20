@@ -1,5 +1,7 @@
 package com.gytrinket.portableturret;
 
+import com.gytrinket.portableturret.client.effects.EmissiveModel;
+import com.gytrinket.portableturret.client.effects.ConstructDetail;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.mojang.math.Axis;
@@ -53,8 +55,9 @@ public class TurretRenderer extends LivingEntityRenderer<PortableTurret, EntityM
 
     /** 4 种炮台模型共享的部件引用缓存，避免每帧字符串查找 */
     private record VariantParts(
-            EntityModel<PortableTurret> model,
+            ConstructDetail<PortableTurret> detail,
             ModelPart bone,
+            EmissiveModel glow,
             ModelPart baseLegs,
             ModelPart turretYaw,
             ModelPart turretHead,
@@ -62,14 +65,17 @@ public class TurretRenderer extends LivingEntityRenderer<PortableTurret, EntityM
             ModelPart barrelRight,
             ModelPart shellCasing
     ) {
-        static VariantParts bind(EntityModel<PortableTurret> model, ModelPart rootBone) {
+        static VariantParts bind(EntityModel<PortableTurret> model, ModelPart rootBone,
+                                 EntityRendererProvider.Context context, ResourceLocation glow) {
             ModelPart baseLegs = rootBone.getChild("base_legs");
             ModelPart turretYaw = rootBone.getChild("turret_yaw");
             ModelPart head = turretYaw.getChild("turret_head");
             ModelPart shell = rootBone.getChild("shell_casing");
+            EmissiveModel emission = EmissiveModel.bake(context.getResourceManager(), glow, rootBone);
             return new VariantParts(
-                    model,
+                    new ConstructDetail<>(model, rootBone, emission),
                     rootBone,
+                    emission,
                     baseLegs,
                     turretYaw,
                     head,
@@ -95,18 +101,19 @@ public class TurretRenderer extends LivingEntityRenderer<PortableTurret, EntityM
         TurretMaxEntityModel maxModel = new TurretMaxEntityModel(
                 context.bakeLayer(TurretMaxEntityModel.LAYER_LOCATION));
 
-        this.baseParts = VariantParts.bind(baseModel, baseModel.getRootPart());
-        this.pointDefenseParts = VariantParts.bind(pdModel, pdModel.getRootPart());
-        this.warMachineParts = VariantParts.bind(wmModel, wmModel.getRootPart());
-        this.maxParts = VariantParts.bind(maxModel, maxModel.getRootPart());
+        this.baseParts = VariantParts.bind(baseModel, baseModel.getRootPart(), context, BASE_GLOW);
+        this.pointDefenseParts = VariantParts.bind(pdModel, pdModel.getRootPart(), context, POINT_DEFENSE_GLOW);
+        this.warMachineParts = VariantParts.bind(wmModel, wmModel.getRootPart(), context, WAR_MACHINE_GLOW);
+        this.maxParts = VariantParts.bind(maxModel, maxModel.getRootPart(), context, MAX_GLOW);
 
         this.addLayer(new RenderLayer<>(this) {
             @Override
             public void render(PoseStack poseStack, MultiBufferSource bufferSource, int packedLight,
                                PortableTurret entity, float limbSwing, float limbSwingAmount,
                                float partialTick, float ageInTicks, float netHeadYaw, float headPitch) {
-                VertexConsumer glowBuffer = bufferSource.getBuffer(RenderType.eyes(getGlowTextureLocation(entity)));
-                getParentModel().renderToBuffer(poseStack, glowBuffer, packedLight, OverlayTexture.NO_OVERLAY, 0xFFFFFFFF);
+                EmissiveModel glow = pickVariantParts(entity).glow();
+                VertexConsumer glowBuffer = bufferSource.getBuffer(RenderType.eyes(glow.texture()));
+                glow.posedRoot().render(poseStack, glowBuffer, packedLight, OverlayTexture.NO_OVERLAY, 0xFFFFFFFF);
             }
         });
     }
@@ -115,8 +122,8 @@ public class TurretRenderer extends LivingEntityRenderer<PortableTurret, EntityM
     public void render(PortableTurret entity, float entityYaw, float partialTicks,
                        PoseStack poseStack, MultiBufferSource bufferSource, int packedLight) {
         VariantParts parts = pickVariantParts(entity);
-        this.model = parts.model();
         applySplitTurretAnimation(parts, entity, partialTicks);
+        this.model = parts.detail().select(entity, entityRenderDispatcher.distanceToSqr(entity));
         super.render(entity, entityYaw, partialTicks, poseStack, bufferSource, packedLight);
         renderEjectedShells(parts, entity, partialTicks, poseStack, bufferSource, packedLight);
     }
@@ -234,20 +241,6 @@ public class TurretRenderer extends LivingEntityRenderer<PortableTurret, EntityM
         return BASE_TEXTURE;
     }
 
-    private ResourceLocation getGlowTextureLocation(PortableTurret entity) {
-        boolean wm = entity.hasWarMachine();
-        boolean pd = entity.hasPointDefense();
-        if (wm && pd) {
-            return MAX_GLOW;
-        }
-        if (wm) {
-            return WAR_MACHINE_GLOW;
-        }
-        if (pd) {
-            return POINT_DEFENSE_GLOW;
-        }
-        return BASE_GLOW;
-    }
 
     @Override
     protected void scale(PortableTurret entity, PoseStack poseStack, float partialTickTime) {

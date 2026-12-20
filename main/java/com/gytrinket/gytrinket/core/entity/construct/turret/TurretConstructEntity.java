@@ -156,6 +156,7 @@ public class TurretConstructEntity extends AbstractConstructEntity {
     /** 射击与导弹发射音效节流时间戳（tick） */
     private int lastShootSoundTick = -100;
     private int lastMissileSoundTick = -100;
+    final TurretLineOfSight.MissileCache missileSight = new TurretLineOfSight.MissileCache(this);
 
     /** 客户端俯仰插值缓存（用于渲染层在 partialTick 间丝滑过渡） */
     private float clientPrevAimPitch = 0.0F;
@@ -688,19 +689,15 @@ public class TurretConstructEntity extends AbstractConstructEntity {
             this.fireAccumulator = 0.0D;
 
             // 等待期间继续保持瞄准追踪（不丢目标）
-            LivingEntity target = acquireTarget(owner, attackRange);
-            this.currentTarget = target;
-            if (target != null) {
-                Vec3 aimPoint = resolveTargetAimPoint(pivot, target);
-                if (aimPoint != null) {
-                    rotateTowardTarget(pivot, aimPoint);
-                }
+            Vec3 aimPoint = acquireTarget(owner, pivot, attackRange);
+            if (aimPoint != null) {
+                rotateTowardTarget(pivot, aimPoint);
             } else {
                 returnPitchTowardIdle();
             }
 
             // 战争机器：装填等待期间均匀齐射本轮全部追踪导弹对
-            tickWarMachineReloadMissiles(pivot, target);
+            tickWarMachineReloadMissiles(pivot, currentTarget);
 
             this.reloadTicksRemaining--;
             if (this.reloadTicksRemaining <= 0) {
@@ -726,21 +723,13 @@ public class TurretConstructEntity extends AbstractConstructEntity {
                     fireAccumulator = Math.min(fireAccumulator, 0.5D);
                 }
             } else {
-                LivingEntity target = acquireTarget(owner, attackRange);
-                this.currentTarget = target;
-
-                if (target != null) {
-                    Vec3 aimPoint = resolveTargetAimPoint(pivot, target);
-                    if (aimPoint == null) {
-                        this.currentTarget = null;
-                        return;
-                    }
-
+                Vec3 aimPoint = acquireTarget(owner, pivot, attackRange);
+                if (aimPoint != null) {
                     // 平滑转向目标（偏航 360° 全向，俯仰严格限制在 ±45°）
                     float aimErrorDeg = rotateTowardTarget(pivot, aimPoint);
 
                     double distToTarget = pivot.distanceTo(aimPoint);
-                    boolean faceHugging = target.getBoundingBox().inflate(getCloseOverlapMargin()).contains(pivot);
+                    boolean faceHugging = currentTarget.getBoundingBox().inflate(getCloseOverlapMargin()).contains(pivot);
                     float allowedAimError = faceHugging
                             ? 180.0F
                             : (distToTarget <= 1.6D * this.getScale()
@@ -908,9 +897,9 @@ public class TurretConstructEntity extends AbstractConstructEntity {
         super.onRemovedFromLevel();
     }
 
+    /** 同时更新锁定目标并返回通过射界检查的瞄准点，供本刻直接使用。 */
     @Nullable
-    private LivingEntity acquireTarget(LivingEntity owner, float searchRange) {
-        Vec3 pivot = getMuzzlePivot();
+    private Vec3 acquireTarget(LivingEntity owner, Vec3 pivot, float searchRange) {
         double maxDistSqr = (double) searchRange * (double) searchRange;
         UUID ownerUuid = this.getOwnerUUID();
         Player ownerPlayer = owner instanceof Player p ? p : null;
@@ -920,7 +909,7 @@ public class TurretConstructEntity extends AbstractConstructEntity {
         if (hadTarget && canTarget.test(this.currentTarget)) {
             Vec3 aim = resolveTargetAimPoint(pivot, this.currentTarget);
             if (aim != null && canEngageTarget(this.currentTarget, ownerUuid, pivot, aim, maxDistSqr)) {
-                return this.currentTarget;
+                return aim;
             }
         }
 
@@ -934,6 +923,7 @@ public class TurretConstructEntity extends AbstractConstructEntity {
         HostileTargetManager.includeMarkedTargets(this.level(), ownerUuid, candidates, canTarget);
 
         LivingEntity best = null;
+        Vec3 bestAim = null;
         double bestDistSqr = Double.POSITIVE_INFINITY;
         for (LivingEntity candidate : candidates) {
             Vec3 aim = resolveTargetAimPoint(pivot, candidate);
@@ -942,9 +932,11 @@ public class TurretConstructEntity extends AbstractConstructEntity {
             if (distSqr <= bestDistSqr && canEngageTarget(candidate, ownerUuid, pivot, aim, maxDistSqr)) {
                 bestDistSqr = distSqr;
                 best = candidate;
+                bestAim = aim;
             }
         }
-        return best;
+        currentTarget = best;
+        return bestAim;
     }
 
     private boolean isBasicValidTurretCandidate(LivingEntity target,

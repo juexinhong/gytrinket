@@ -23,6 +23,7 @@
     "AbstractFurnaceMenuMixin",
     "ComparatorBlockMixin",
     "DispenserBlockMixin",
+    "EntityWaterParticleMixin",
     "VanillaInventoryCodeHooksMixin",
     "FoodDataMixin",
     "HolderReferenceAccessor",

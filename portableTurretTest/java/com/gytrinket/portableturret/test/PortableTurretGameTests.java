@@ -282,6 +282,43 @@ public final class PortableTurretGameTests {
         });
     }
 
+    @GameTest(template = "empty", batch = "missile_lock")
+    @SuppressWarnings("removal")
+    public static void missileVolleyRechecksCoverAndReacquiresNearestEnemy(GameTestHelper test) {
+        ServerPlayer owner = test.makeMockServerPlayerInLevel();
+        owner.setPos(Vec3.atCenterOf(test.absolutePos(new BlockPos(0, 1, 0))));
+        PortableTurret turret = deploy(test, owner, new ItemStack(PortableTurretMod.PORTABLE_TURRET_PACK.get()));
+        Husk target = stationaryHusk(test, new BlockPos(2, 1, 9));
+        Vec3 start = turret.position().add(0, 1, 0);
+        for (int i = 0; i < 2; i++) {
+            TurretMissileEntity missile = new TurretMissileEntity(test.getLevel(), turret, target, 1.0F, 2.2D);
+            missile.setPos(start);
+            missile.tick();
+            test.assertTrue(target.getUUID().equals(missile.saveWithoutId(new CompoundTag()).getUUID("targetUuid")),
+                    "Both missiles retain their visible target");
+        }
+        for (int z = 3; z <= 8; z++) {
+            test.setBlock(new BlockPos(2, 1, z), Blocks.STONE);
+            test.setBlock(new BlockPos(2, 2, z), Blocks.STONE);
+        }
+        test.runAfterDelay(1, () -> {
+            TurretMissileEntity missile = new TurretMissileEntity(test.getLevel(), turret, target, 1.0F, 2.2D);
+            missile.setPos(start);
+            missile.tickCount = 3;
+            missile.tick();
+            test.assertTrue(!missile.saveWithoutId(new CompoundTag()).hasUUID("targetUuid"),
+                    "The previous tick's clear ray must expire behind six blocks");
+            stationaryHusk(test, new BlockPos(8, 1, 2));
+            Husk nearest = stationaryHusk(test, new BlockPos(5, 1, 2));
+            test.spawn(EntityType.COW, new BlockPos(4, 1, 2));
+            missile.tickCount = 4;
+            missile.tick();
+            test.assertTrue(nearest.getUUID().equals(missile.saveWithoutId(new CompoundTag()).getUUID("targetUuid")),
+                    "A lost missile picks the nearest visible hostile on its next search tick");
+            test.succeed();
+        });
+    }
+
     @GameTest(template = "empty", batch = "attribution")
     @SuppressWarnings("removal")
     public static void onlyLethalTurretHitsAreAttributedToThePlayer(GameTestHelper test) {

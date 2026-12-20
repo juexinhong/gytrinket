@@ -39,6 +39,7 @@ public class DroneBulletTrailManager {
     private static final Map<Entity, DroneBulletTrail> trailMap = new IdentityHashMap<>();
     private static final ArrayList<DroneBulletTrail> visibleTrails = new ArrayList<>();
     private static final DroneBulletTrail.MeshScratch scratch = new DroneBulletTrail.MeshScratch();
+    private static final SwarmWaveBatch swarmWaves = new SwarmWaveBatch();
 
     // Iris 光影双阶段缓存
     private static Matrix4f savedProjectionMatrix = null;
@@ -66,9 +67,18 @@ public class DroneBulletTrailManager {
         }
     }
 
+    public static void addSwarmWave(Vec3 origin, Vec3 direction, long gameTime) {
+        swarmWaves.add(origin, direction, gameTime);
+    }
+
+    private static boolean hasVisibleGeometry() {
+        return !visibleTrails.isEmpty() || swarmWaves.hasVisible();
+    }
+
     public static void clear() {
         trailMap.clear();
         visibleTrails.clear();
+        swarmWaves.clear();
         savedProjectionMatrix = null;
         savedModelViewMatrix = null;
         savedCameraPos = null;
@@ -86,7 +96,7 @@ public class DroneBulletTrailManager {
                 && stage != RenderLevelStageEvent.Stage.AFTER_LEVEL) {
             return;
         }
-        if (trailMap.isEmpty() || ShaderModCompat.isRenderingShadows()) return;
+        if ((trailMap.isEmpty() && swarmWaves.isEmpty()) || ShaderModCompat.isRenderingShadows()) return;
 
         Minecraft mc = Minecraft.getInstance();
         if (mc.level == null) return;
@@ -98,7 +108,7 @@ public class DroneBulletTrailManager {
             if (stage == RenderLevelStageEvent.Stage.AFTER_PARTICLES) {
                 float partialTicks = event.getPartialTick().getGameTimeDeltaPartialTick(false);
                 updateTrails(partialTicks, event.getFrustum());
-                if (visibleTrails.isEmpty()) return;
+                if (!hasVisibleGeometry()) return;
 
                 Camera camera = event.getCamera();
                 Vector3f left = camera.getLeftVector();
@@ -109,16 +119,16 @@ public class DroneBulletTrailManager {
                 savedCamRight = new Vec3(-left.x(), -left.y(), -left.z()).normalize();
                 savedCamUp = new Vec3(up.x(), up.y(), up.z()).normalize();
                 savedPartialTicks = partialTicks;
-            } else if (stage == RenderLevelStageEvent.Stage.AFTER_LEVEL && !visibleTrails.isEmpty()) {
+            } else if (stage == RenderLevelStageEvent.Stage.AFTER_LEVEL && hasVisibleGeometry()) {
                 renderBatchedIris(mc);
             }
         } else if (fabulous) {
             if (stage == RenderLevelStageEvent.Stage.AFTER_WEATHER) {
                 updateTrails(event.getPartialTick().getGameTimeDeltaPartialTick(false), event.getFrustum());
-                if (!visibleTrails.isEmpty()) {
+                if (hasVisibleGeometry()) {
                     VolumetricDepthHelper.getSceneDepth(event, mc.getMainRenderTarget());
                 }
-            } else if (stage == RenderLevelStageEvent.Stage.AFTER_LEVEL && !visibleTrails.isEmpty()) {
+            } else if (stage == RenderLevelStageEvent.Stage.AFTER_LEVEL && hasVisibleGeometry()) {
                 float partialTicks = event.getPartialTick().getGameTimeDeltaPartialTick(false);
 
                 Camera camera = event.getCamera();
@@ -132,7 +142,7 @@ public class DroneBulletTrailManager {
         } else if (stage == RenderLevelStageEvent.Stage.AFTER_WEATHER) {
             float partialTicks = event.getPartialTick().getGameTimeDeltaPartialTick(false);
             updateTrails(partialTicks, event.getFrustum());
-            if (visibleTrails.isEmpty()) return;
+            if (!hasVisibleGeometry()) return;
 
             Camera camera = event.getCamera();
             Vector3f left = camera.getLeftVector();
@@ -145,7 +155,9 @@ public class DroneBulletTrailManager {
     }
 
     private static void updateTrails(float partialTicks, Frustum frustum) {
+        swarmWaves.prepare(Minecraft.getInstance().level.getGameTime(), partialTicks, frustum);
         visibleTrails.clear();
+        if (trailMap.isEmpty()) return;
         long now = System.nanoTime() / 1_000_000L;
         Iterator<DroneBulletTrail> it = trailMap.values().iterator();
         while (it.hasNext()) {
@@ -165,6 +177,7 @@ public class DroneBulletTrailManager {
         for (DroneBulletTrail trail : visibleTrails) {
             trail.appendVertices(buffer, cameraPos, camRight, camUp, partialTicks, scratch);
         }
+        swarmWaves.appendVertices(buffer, cameraPos, camRight, camUp, scratch);
         return buffer.build();
     }
 

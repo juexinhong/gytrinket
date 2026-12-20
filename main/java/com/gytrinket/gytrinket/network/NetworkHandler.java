@@ -96,6 +96,7 @@ public class NetworkHandler {
         registrar.playToClient(SyncBurstFiringPayload.TYPE, SyncBurstFiringPayload.STREAM_CODEC, SyncBurstFiringPayload::handle);
         registrar.playToClient(ChargedSweepParticlePacket.TYPE, ChargedSweepParticlePacket.STREAM_CODEC, ChargedSweepParticlePacket::handle);
         registrar.playToClient(SwarmEnergyWavePayload.TYPE, SwarmEnergyWavePayload.STREAM_CODEC, SwarmEnergyWavePayload::handle);
+        registrar.optional().playToClient(SwarmWaveBatchPayload.TYPE, SwarmWaveBatchPayload.STREAM_CODEC, SwarmWaveBatchPayload::handle);
         registrar.playToClient(EnergyWaveExplosionPayload.TYPE, EnergyWaveExplosionPayload.STREAM_CODEC, EnergyWaveExplosionPayload::handle);
         registrar.playToClient(ReflectShieldWavePayload.TYPE, ReflectShieldWavePayload.STREAM_CODEC, ReflectShieldWavePayload::handle);
         registrar.playToClient(DroneBeamPayload.TYPE, DroneBeamPayload.STREAM_CODEC, DroneBeamPayload::handle);
@@ -298,6 +299,10 @@ public class NetworkHandler {
     }
 
     public static void sendSwarmEnergyWaveToAll(net.minecraft.server.level.ServerLevel level, int entityId, Vec3 position, Vec3 direction, boolean isRepair) {
+        if (entityId == -1 && !isRepair) {
+            SwarmWaveSync.queue(level, position, direction);
+            return;
+        }
         PacketDistributor.sendToPlayersNear(level, null, position.x, position.y, position.z, 96, new SwarmEnergyWavePayload(entityId, position.x, position.y, position.z, direction.x, direction.y, direction.z, isRepair));
     }
 

@@ -4,8 +4,10 @@ import com.gytrinket.gytrinket.core.projectile.MultipartHitScan;
 import com.mojang.blaze3d.vertex.BufferBuilder;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.culling.Frustum;
+import net.minecraft.util.FastColor;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.projectile.Projectile;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.AABB;
@@ -67,6 +69,7 @@ public class DroneBulletTrail {
     }
 
     private Vec3 lastLivePos;
+    private Vec3 firstTickEnd;
     private float spawnCooldown = 0.0F;
     private long lastUpdateMs = 0;
 
@@ -92,7 +95,8 @@ public class DroneBulletTrail {
         this.dissipatingScale = dissipatingScale;
         this.trailLength = Math.max(2, trailType.trailLength);
         this.history = new Vec3[this.trailLength];
-        Vec3 initPos = bullet.position();
+        Vec3 initPos = trailType == TrailType.TURRET_BULLET && bullet.tickCount == 1
+                ? new Vec3(bullet.xo, bullet.yo, bullet.zo) : bullet.position();
         this.lastLivePos = initPos;
         resetNodes(initPos);
     }
@@ -108,9 +112,15 @@ public class DroneBulletTrail {
         Vec3 currentPos = bullet.position();
         Vec3 velocity = bullet.getDeltaMovement();
         this.detachedStep = Math.max(velocity.length() * 0.5, 0.3);
-        this.finalPosition = this.dissipatingScale != null
-                ? currentPos : findHitPosition(currentPos, currentPos.add(velocity));
         this.finalForward = velocity.lengthSqr() > 1.0E-6 ? velocity.normalize() : bullet.getForward();
+        if (trailType == TrailType.TURRET_BULLET) {
+            // 读取最后一次网络坐标，即使命中和移除两个包跨客户端刻处理也不会多飞一步。
+            this.finalPosition = bullet.getPositionCodec().decode(0L, 0L, 0L);
+            stopAtImpact(history, finalPosition, finalForward);
+        } else {
+            this.finalPosition = this.dissipatingScale != null
+                    ? currentPos : findHitPosition(currentPos, currentPos.add(velocity));
+        }
     }
 
     /**
@@ -125,7 +135,8 @@ public class DroneBulletTrail {
         Entity bulletOwner = (bullet instanceof Projectile proj) ? proj.getOwner() : null;
         MultipartHitScan.Hit hit = MultipartHitScan.findFirstOnPath(level, currentPos, nextPos,
                 MultipartHitScan.DEFAULT_HITBOX_INFLATE,
-                candidate -> candidate != bulletOwner);
+                candidate -> candidate != bulletOwner && (trailType != TrailType.TURRET_BULLET
+                        || (!(candidate instanceof Player) && candidate.isAlive() && !candidate.isSpectator())));
         return hit != null ? hit.position() : nextPos;
     }
 
@@ -142,7 +153,8 @@ public class DroneBulletTrail {
             deltaTicks = deltaMs / 50.0F;
             if (deltaTicks > MAX_IDLE_TICKS) {
                 spawnCooldown = 0;
-                Vec3 resetPos = liveBulletPos(partialTicks);
+                Vec3 resetPos = detached && trailType == TrailType.TURRET_BULLET
+                        ? finalPosition : liveBulletPos(partialTicks);
                 this.lastLivePos = resetPos;
                 resetNodes(resetPos);
                 deltaTicks = 0.5F;
@@ -154,7 +166,7 @@ public class DroneBulletTrail {
 
         if (detached) {
             detachedTicks += deltaTicks;
-            updateDetachedNodes(deltaTicks);
+            if (trailType != TrailType.TURRET_BULLET) updateDetachedNodes(deltaTicks);
         } else {
             Vec3 livePos = liveBulletPos(partialTicks);
             Vec3 prevLive = (this.lastLivePos != null) ? this.lastLivePos : livePos;
@@ -175,6 +187,31 @@ public class DroneBulletTrail {
     }
 
     private Vec3 liveBulletPos(float partialTicks) {
+        // 首刻删除包可能还在路上。仅预测一次贴脸交点，避免先画完整一刻再回拉。
+        if (trailType == TrailType.TURRET_BULLET && bullet.tickCount == 1) {
+            if (firstTickEnd == null) {
+                firstTickEnd = findHitPosition(new Vec3(bullet.xo, bullet.yo, bullet.zo), bullet.position());
+            }
+            return clampAtImpact(interpolatePosition(partialTicks), firstTickEnd, bullet.getDeltaMovement());
+        }
+        return interpolatePosition(partialTicks);
+    }
+
+    /** 将弹头锁定在命中点，后方采样保留，前方已越界的采样收回到交点。 */
+    public static void stopAtImpact(Vec3[] nodes, Vec3 hit, Vec3 forward) {
+        nodes[0] = hit;
+        for (int i = 1; i < nodes.length; i++) {
+            nodes[i] = clampAtImpact(nodes[i], hit, forward);
+        }
+    }
+
+    private static Vec3 clampAtImpact(Vec3 point, Vec3 hit, Vec3 forward) {
+        double ahead = (point.x - hit.x) * forward.x + (point.y - hit.y) * forward.y
+                + (point.z - hit.z) * forward.z;
+        return ahead > 0.0D ? hit : point;
+    }
+
+    private Vec3 interpolatePosition(float partialTicks) {
         return new Vec3(
                 Mth.lerp(partialTicks, bullet.xo, bullet.getX()),
                 Mth.lerp(partialTicks, bullet.yo, bullet.getY()),
@@ -230,7 +267,7 @@ public class DroneBulletTrail {
      */
     void appendVertices(BufferBuilder buffer, Vec3 cameraPos, Vec3 camRight, Vec3 camUp, float partialTicks, MeshScratch work) {
         float detachedFade = detached
-                ? (float) Math.pow(Math.max(0.0F, 1.0F - detachedTicks / DETACHED_FADE_TICKS), 1.35)
+                ? (float) Math.pow(Math.max(0.0F, 1.0F - detachedTicks / fadeTicks()), 1.35)
                 : 1.0F;
         float effectiveAlpha = trailType.alphaMult * detachedFade;
         if (effectiveAlpha <= 0.004F) {
@@ -255,9 +292,6 @@ public class DroneBulletTrail {
             cumLen[i] = totalLen;
         }
 
-        final float r = trailType.r;
-        final float g = trailType.g;
-        final float b = trailType.b;
         if (!detached && this.dissipatingScale != null) {
             this.lastWidthScale = Mth.clamp(this.dissipatingScale.sample(bullet, partialTicks), 0.06F, 1.85F);
             effectiveAlpha *= Mth.clamp(this.lastWidthScale * 2.2F, 0.25F, 1.0F);
@@ -268,20 +302,32 @@ public class DroneBulletTrail {
         Vector3d headTangent = work.headTangent;
         Vector3d view = work.view;
         if (totalLen > 1.0E-4F) {
+            int color = FastColor.ARGB32.colorFromFloat(effectiveAlpha, trailType.r, trailType.g, trailType.b);
             Vector3d t = work.tangent;
+            double tangentSq = 1.0;
             for (int i = 0; i < len; i++) {
                 Vector3d prev = pts[Math.max(i - 1, 0)];
                 Vector3d next = pts[Math.min(i + 1, len - 1)];
-                if (prev.distanceSquared(next) >= 1.0E-8) {
-                    prev.sub(next, t).normalize();
+                double segmentSq = prev.distanceSquared(next);
+                if (segmentSq >= 1.0E-8) {
+                    prev.sub(next, t);
+                    tangentSq = segmentSq;
                 } else if (i == 0) {
                     fallbackForward(t);
                 } // 重合节点沿用前一段切线
-                if (i == 0) headTangent.set(t);
+                if (i == 0) headTangent.set(t).normalize();
 
-                viewDirection(pts[i], camUp, view);
+                // 只归一化叉积。用两向量的长度平方还原原先的 sin² 退化阈值。
+                double viewSq = pts[i].lengthSquared();
+                if (viewSq > 1.0E-8) {
+                    pts[i].negate(view);
+                } else {
+                    view.set(camUp.x, camUp.y, camUp.z);
+                    viewSq = 1.0;
+                }
                 Vector3d side = t.cross(view, sides[i]);
-                if (side.lengthSquared() < 1.0E-4) {
+                if (side.lengthSquared() < 1.0E-4 * tangentSq * viewSq) {
+                    view.normalize();
                     side.set(camRight.x, camRight.y, camRight.z);
                     side.fma(-side.dot(view), view);
                     if (side.lengthSquared() < 1.0E-6) side.set(camUp.x, camUp.y, camUp.z);
@@ -297,7 +343,7 @@ public class DroneBulletTrail {
                     sides[0], sides[0],
                     outerMaxWidth, outerMaxWidth,
                     -0.14F, 0.0F,
-                    r, g, b, effectiveAlpha);
+                    color);
 
             // 2) 连续全视角飘带主体（由头至尾平滑收细）
             float u0 = 0.0F, w0 = outerMaxWidth;
@@ -311,7 +357,7 @@ public class DroneBulletTrail {
                         sides[i - 1], sides[i],
                         w0, w1,
                         u0, u1,
-                        r, g, b, effectiveAlpha);
+                        color);
                 u0 = u1;
                 w0 = w1;
             }
@@ -329,7 +375,8 @@ public class DroneBulletTrail {
         if (flareWeight > 0.01F) {
             float flareRadius = outerMaxWidth * (0.88F + 0.30F * axialAlignment * axialAlignment);
             float flareAlpha = effectiveAlpha * flareWeight;
-            addHeadFlareQuad(buffer, pts[0], camRight, camUp, flareRadius, r, g, b, flareAlpha);
+            int flareColor = FastColor.ARGB32.colorFromFloat(flareAlpha, trailType.r, trailType.g, trailType.b);
+            addHeadFlareQuad(buffer, pts[0], camRight, camUp, flareRadius, flareColor);
         }
     }
 
@@ -345,43 +392,47 @@ public class DroneBulletTrail {
         else out.set(0, 0, 1);
     }
 
-    private static void addRibbonQuad(BufferBuilder buffer,
+    static void addRibbonQuad(BufferBuilder buffer,
                                       Vector3d p0, Vector3d p1,
                                       Vector3d s0, Vector3d s1,
                                       float w0, float w1,
                                       float u0, float u1,
-                                      float r, float g, float b, float a) {
+                                      int color) {
         buffer.addVertex((float) (p0.x - s0.x * w0), (float) (p0.y - s0.y * w0), (float) (p0.z - s0.z * w0))
                 .setUv(u0, -1.0F)
-                .setColor(r, g, b, a);
+                .setColor(color);
         buffer.addVertex((float) (p0.x + s0.x * w0), (float) (p0.y + s0.y * w0), (float) (p0.z + s0.z * w0))
                 .setUv(u0, 1.0F)
-                .setColor(r, g, b, a);
+                .setColor(color);
         buffer.addVertex((float) (p1.x + s1.x * w1), (float) (p1.y + s1.y * w1), (float) (p1.z + s1.z * w1))
                 .setUv(u1, 1.0F)
-                .setColor(r, g, b, a);
+                .setColor(color);
         buffer.addVertex((float) (p1.x - s1.x * w1), (float) (p1.y - s1.y * w1), (float) (p1.z - s1.z * w1))
                 .setUv(u1, -1.0F)
-                .setColor(r, g, b, a);
+                .setColor(color);
     }
 
-    private static void addHeadFlareQuad(BufferBuilder buffer, Vector3d center,
-                                         Vec3 camRight, Vec3 camUp, float radius,
-                                         float r, float g, float b, float a) {
+    static void addHeadFlareQuad(BufferBuilder buffer, Vector3d center,
+                                         Vec3 camRight, Vec3 camUp, float radius, int color) {
         for (int i = 0; i < 4; i++) {
             float x = i == 1 || i == 2 ? 1.0F : -1.0F;
             float y = i >= 2 ? 1.0F : -1.0F;
             buffer.addVertex((float) (center.x + (camRight.x * x + camUp.x * y) * radius),
                             (float) (center.y + (camRight.y * x + camUp.y * y) * radius),
                             (float) (center.z + (camRight.z * x + camUp.z * y) * radius))
-                    .setUv(x - 2.0F, y).setColor(r, g, b, a);
+                    .setUv(x - 2.0F, y).setColor(color);
         }
+    }
+
+    private float fadeTicks() {
+        // 机炮命中后只留一刻余光，避免贴脸的短光带变成悬停光点。
+        return trailType == TrailType.TURRET_BULLET ? 1.0F : DETACHED_FADE_TICKS;
     }
 
     public boolean shouldBeRemoved() {
         if (Minecraft.getInstance().level == null) return true;
         if (detached) {
-            return detachedTicks >= DETACHED_FADE_TICKS;
+            return detachedTicks >= fadeTicks();
         }
         return bullet.isRemoved();
     }

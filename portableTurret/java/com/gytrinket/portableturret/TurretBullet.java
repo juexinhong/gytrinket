@@ -2,6 +2,8 @@ package com.gytrinket.portableturret;
 
 import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.network.protocol.game.ClientboundTeleportEntityPacket;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.damagesource.DamageType;
 import net.minecraft.world.entity.Entity;
@@ -67,13 +69,21 @@ public final class TurretBullet extends ThrowableItemProjectile {
                 target.invulnerableTime = 0;
             }
         });
-        discard();
+        finishFlight();
         return true;
     }
 
     @Override
     protected Item getDefaultItem() {
         return Items.IRON_NUGGET;
+    }
+
+    /** 删除包没有坐标。已生成的炮台子弹先向跟踪者同步终点，枢轴内瞬时命中无需发包。 */
+    public void finishFlight() {
+        if (isAddedToLevel() && level() instanceof ServerLevel server) {
+            server.getChunkSource().broadcast(this, new ClientboundTeleportEntityPacket(this));
+        }
+        discard();
     }
 
     @Override
@@ -97,7 +107,7 @@ public final class TurretBullet extends ThrowableItemProjectile {
 
         super.tick();
         if (!level().isClientSide && tickCount >= LIFETIME_TICKS) {
-            discard();
+            finishFlight();
         }
     }
 

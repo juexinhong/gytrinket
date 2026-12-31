@@ -99,6 +99,7 @@ public final class PortableTurretManager {
      * 在玩家属性重算完毕后刷新其全部便携炮台的模块增益（优先级 LOW，确保动态属性已写入）。
      */
     public static void onPlayerAttributesCalculated(PlayerAttributesCalculatedEvent event) {
+        if (!event.affectsConstructs()) return;
         refreshAttributesForOwner(event.getPlayerUUID());
     }
 

@@ -7,26 +7,35 @@ import net.minecraft.client.renderer.DimensionSpecialEffects;
 import net.minecraft.client.renderer.LightTexture;
 import net.minecraft.world.phys.Vec3;
 import com.mojang.math.Matrix4f;
+import com.mojang.math.Vector3f;
 
 /**
  * 战场（孤岛）维度的天空与雾。
  * <p>
- * 天空由 {@link IslandSky} 在着色器里逐像素生成：倾斜的星云带、暗尘裂谷、
- * 多层星场与极光，覆盖完整球面并在地平线处与地形雾无缝衔接。
- * 这里只负责维度效果入口与雾色，不再绘制任何圆盘、环或渐变穹顶。
+ * 天空由 {@link IslandSky} 绘制星海、日食和镜海远景。云团全部来自区块内的凝云方块。
  */
 public class IslandDimensionEffects extends DimensionSpecialEffects {
 
     public IslandDimensionEffects() {
         // SkyType.NONE 告诉光影包 / 其它天空渲染器：本维度没有原版样式的天空。
         // 自己的全屏天空由 IslandSky 负责，光影包不得替换它。
-        super(192.0F, true, SkyType.NONE, false, false);
+        super(Float.NaN, true, SkyType.NONE, false, false);
     }
 
     @Override
     public Vec3 getBrightnessDependentFogColor(Vec3 fogColor, float brightness) {
-        // 固定为星云底部的深紫蓝霾；不随日照变色，保证地平线与地形雾一致。
+        // 地形远端使用与暮色衔接的灰蓝紫底色。
         return IslandSky.FOG_COLOR;
+    }
+
+    /** 屋外增加冷色天光，室内及灯火附近仍由方块光主导。光照曲线与星空分开设置。 */
+    @Override
+    public void adjustLightmapColors(ClientLevel level, float partialTicks, float skyDarken,
+                                     float blockLightRedFlicker, float skyLight, int pixelX, int pixelY,
+                                     Vector3f colors) {
+        float exposure = pixelY / 15.0F;
+        float fill = exposure * exposure * (1.0F - pixelX / 15.0F);
+        colors.add(0.05F * fill, 0.072F * fill, 0.118F * fill);
     }
 
     @Override
@@ -50,8 +59,7 @@ public class IslandDimensionEffects extends DimensionSpecialEffects {
     @Override
     public boolean renderSky(ClientLevel level, int ticks, float partialTick, PoseStack poseStack,
                              Camera camera, Matrix4f projectionMatrix, boolean isFoggy, Runnable setupFog) {
-        // 无光影时只记录状态，绘制推迟到 AFTER_CUTOUT_BLOCKS；
-        // 有光影时这里立即绘制，保证光影包不接管孤岛天空。
+        // 无光影延迟至 AFTER_CUTOUT_BLOCKS，Oculus 延迟至 RenderLevelLastEvent。
         IslandSky.prepare(level, partialTick, camera, isFoggy, projectionMatrix);
         return true;
     }

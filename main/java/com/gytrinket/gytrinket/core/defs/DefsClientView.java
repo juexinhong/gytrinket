@@ -404,7 +404,11 @@ public final class DefsClientView {
      * 客户端机制声明读快照（clientSpecialMechanicSets），数值读客户端覆盖层。
      */
     public static double clientResolveMechanicValue(Player player, String mechanicSet, String paramKey, double fallback) {
-        if (player == null) return fallback;
+        return player == null ? fallback : clientMechanicValues(player, mechanicSet).get(paramKey, fallback);
+    }
+
+    /** 同一阵列的多个参数可用一次装备遍历获取，调用方按各自的默认值读取。 */
+    public static DefsQueries.MechanicValues clientMechanicValues(Player player, String mechanicSet) {
         UUID uuid = player.getUUID();
         DefsQueries.MechanicValues result = new DefsQueries.MechanicValues();
         PlayerStoreUtils.forEachEquipped(uuid, player, stack -> {
@@ -414,7 +418,7 @@ public final class DefsClientView {
                 result.add(clientEffectiveMechanicValues(id), mechanicSet);
             }
         });
-        return result.get(paramKey, fallback);
+        return result;
     }
 
     /** 客户端机制数值来源：同步快照/本地定义 + UI 覆写按机制整体覆盖。 */

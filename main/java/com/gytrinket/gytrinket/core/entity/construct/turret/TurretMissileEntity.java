@@ -1,19 +1,24 @@
 package com.gytrinket.gytrinket.core.entity.construct.turret;
 
+import com.gytrinket.gytrinket.core.damage.DamageSourcesCompat;
 import com.gytrinket.gytrinket.core.entity.construct.AbstractConstructEntity;
 import com.gytrinket.gytrinket.core.entity.construct.HostileTargetManager;
 import com.gytrinket.gytrinket.core.entity.construct.drone.ModEntities;
 import com.gytrinket.gytrinket.core.explosion.SimulatedExplosion;
+import com.gytrinket.gytrinket.core.projectile.ConstructFlightBoundary;
+import com.gytrinket.gytrinket.core.projectile.ConstructProjectile;
 import com.gytrinket.gytrinket.core.projectile.MultipartHitScan;
+import com.gytrinket.gytrinket.core.projectile.ConstructShotBatch;
 import com.gytrinket.shared.combat.TurretLineOfSight;
+import com.gytrinket.gytrinket.mixin.ProjectileOwnerAccessor;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
-import net.minecraft.world.entity.projectile.ThrowableItemProjectile;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.Level;
@@ -36,7 +41,7 @@ import java.util.UUID;
  *       不破坏方块、不误伤玩家与己方构造体，并支持多体节实体精准命中与次级伤害合并。</li>
  * </ul>
  */
-public class TurretMissileEntity extends ThrowableItemProjectile {
+public class TurretMissileEntity extends ConstructProjectile {
 
     /** 导弹最大飞行寿命（tick，约 4.5 秒，兼顾低初速起飞与远距追击） */
     private static final int MAX_LIFETIME_TICKS = 90;
@@ -45,6 +50,10 @@ public class TurretMissileEntity extends ThrowableItemProjectile {
 
     private float blastDamage = (float) TurretInstanceParams.DEFAULT_BASE_DAMAGE;
     private double blastRadius = 2.2D;
+    private double volleyScale;
+    @Nullable
+    private TurretMissileEntity sharedTrail;
+
     /** 当前导弹机头朝向（单位向量，与惯性速度解耦以还原新星漂移弧线漂移感） */
     private Vec3 heading = Vec3.ZERO;
     @Nullable
@@ -54,8 +63,7 @@ public class TurretMissileEntity extends ThrowableItemProjectile {
 
     public TurretMissileEntity(EntityType<? extends TurretMissileEntity> type, Level level) {
         super(type, level);
-        this.noPhysics = true;
-        this.setNoGravity(true);
+        configureFlight();
     }
 
     public TurretMissileEntity(Level level,
@@ -64,14 +72,39 @@ public class TurretMissileEntity extends ThrowableItemProjectile {
                                float blastDamage,
                                double blastRadius) {
         super(ModEntities.TURRET_MISSILE.get(), ownerTurret, level);
-        this.noPhysics = true;
-        this.setNoGravity(true);
+        configureFlight();
         this.blastDamage = Math.max(0.0F, blastDamage);
         this.blastRadius = Math.max(0.5D, blastRadius);
         if (target != null && target.isAlive()) {
             this.targetUuid = target.getUUID();
             this.cachedTarget = target;
         }
+    }
+
+    private void configureFlight() {
+        this.noPhysics = true;
+        this.setNoGravity(true);
+        // canHitEntity 固定返回 false，命中和友军排除由本类处理。无需逐枚扫描周围实体
+        // 来判断是否已经离开发射者。保留 vanilla owner、射击事件及正常方块处理。
+        if (getClass() == TurretMissileEntity.class && this instanceof ProjectileOwnerAccessor access) {
+            access.gytrinket$setLeftOwner(true);
+        }
+    }
+
+    void setVolleyScale(double scale) {
+        this.volleyScale = scale;
+    }
+
+    /** 服务端实体、碰撞及爆炸不受共享轨迹影响。未锁定、普通散射和子类沿用原版跟踪。 */
+    void shareLaunchTrail(TurretConstructEntity turret, @Nullable LivingEntity target, int side) {
+        if (getClass() == TurretMissileEntity.class && getLevel() instanceof ServerLevel server) {
+            sharedTrail = ConstructShotBatch.salvo(server).matchingLaunch(this, turret.getOwnerUUID(), target, side);
+        }
+    }
+
+    @Override
+    public boolean broadcastToPlayer(ServerPlayer viewer) {
+        return sharedTrail == null && super.broadcastToPlayer(viewer);
     }
 
     public static double getInitialSpeed() {
@@ -104,28 +137,85 @@ public class TurretMissileEntity extends ThrowableItemProjectile {
         // canHitEntity=false，由 MultipartHitScan 统一判定
     }
 
+    // 与空中完全相同的弹道。跳过原版流体推动、水阻和入水飞溅，保留正常的方块及传送门处理。
+    @Override
+    protected boolean updateInWaterStateAndDoFluidPushing() {
+        wasTouchingWater = false;
+        return false;
+    }
+
+    @Override
+    public boolean isPushedByFluid() {
+        return false;
+    }
+
+    @Override
+    public void onAboveBubbleCol(boolean downwards) {}
+
+    @Override
+    public void onInsideBubbleColumn(boolean downwards) {}
+
+    // 短寿命弹不随区块保存，旧版 NBT 仍能读取。
+    @Override
+    public boolean shouldBeSaved() {
+        return false;
+    }
+
     @Override
     public void tick() {
-        if (!this.getLevel().isClientSide) {
+        if (isRemoved()) return;
+        if (getLevel() instanceof ServerLevel server) {
             Player ownerPlayer = getOwnerPlayer();
             updateHomingVelocity(ownerPlayer);
 
             Vec3 velocity = this.getDeltaMovement();
             Vec3 currentPos = this.position();
-            Vec3 nextPos = currentPos.add(velocity);
+            // 先裁剪本刻扫掠段，保留边界内已命中的目标。越界前直接销毁，不走到期爆炸或原版方块射线。
+            double limit = ConstructFlightBoundary.limit(server, currentPos, velocity);
+            if (limit <= 0.0) {
+                discard();
+                return;
+            }
+            Vec3 nextPos = currentPos.add(limit < 1.0 ? velocity.scale(limit) : velocity);
 
-            MultipartHitScan.Hit hit = findTargetInPath(currentPos, nextPos, ownerPlayer);
+            MultipartHitScan.Hit hit = ownerPlayer == null && hasCommander() ? null
+                    : findTargetInPath(currentPos, nextPos, ownerPlayer);
             if (hit != null) {
                 this.setPos(hit.position().x, hit.position().y, hit.position().z);
                 detonateAndDiscard();
                 return;
             }
+            if (limit < 1.0) {
+                discard();
+                return;
+            }
+            if (sharedTrail != null) checkSharedTrail(server, nextPos);
         }
 
         super.tick();
 
-        if (!this.getLevel().isClientSide && this.tickCount >= MAX_LIFETIME_TICKS) {
+        if (!isRemoved() && !this.getLevel().isClientSide && this.tickCount >= MAX_LIFETIME_TICKS) {
             detonateAndDiscard();
+        }
+    }
+
+    /** 同一区段的静止观察者不会每刻重查可见性。分叉时仅重建本弹的网络跟踪一次。 */
+    private void checkSharedTrail(ServerLevel server, Vec3 nextPos) {
+        TurretMissileEntity leader = sharedTrail;
+        if (leader == null) return;
+        if (leader.isRemoved()) {
+            // 同一爆点先后命中时保留短暂的尾迹淡出，避免临终再发一组生成和移除包。
+            if (tickCount - leader.tickCount < 2) return;
+        } else if (leader.cachedTarget == cachedTarget) {
+            // 先更新的弹已前进一刻，比较同一时点的位置。
+            Vec3 here = leader.tickCount > tickCount ? nextPos : position();
+            if (here.distanceToSqr(leader.position()) <= 2.25) return;
+        }
+        sharedTrail = null;
+        if (server.getEntity(getId()) == this) {
+            var chunks = server.getChunkSource();
+            chunks.removeEntity(this);
+            chunks.addEntity(this);
         }
     }
 
@@ -136,7 +226,7 @@ public class TurretMissileEntity extends ThrowableItemProjectile {
         }
 
         Vec3 toTarget = null;
-        LivingEntity target = resolveTarget(ownerPlayer);
+        LivingEntity target = ownerPlayer == null && hasCommander() ? null : resolveTarget(ownerPlayer);
         if (target != null) {
             Vec3 targetPoint = target.position().add(0.0D, target.getBbHeight() * 0.5D, 0.0D);
             toTarget = targetPoint.subtract(this.position());
@@ -174,18 +264,13 @@ public class TurretMissileEntity extends ThrowableItemProjectile {
         }
 
         AABB box = this.getBoundingBox().inflate(REACQUIRE_RANGE);
-        // 先按距离筛选，仅对可能更近的目标检查敌我关系和视线。
-        List<LivingEntity> candidates = this.getLevel().getEntitiesOfClass(
-                LivingEntity.class, box, LivingEntity::isAlive);
-        if (ownerPlayer != null) {
-            HostileTargetManager.includeMarkedTargets(this.getLevel(), ownerPlayer.getUUID(), candidates,
-                    LivingEntity::isAlive);
-        }
+        List<LivingEntity> candidates = findCandidates(box, ownerPlayer);
         LivingEntity nearest = null;
         double maxDistSqr = REACQUIRE_RANGE * REACQUIRE_RANGE;
         double bestDistSqr = Double.POSITIVE_INFINITY;
         for (LivingEntity c : candidates) {
-            if (c == previous) continue;
+            if (c == previous || c.isRemoved()) continue;
+            if (!box.intersects(c.getBoundingBox()) && !isMarked(c, ownerPlayer)) continue;
             double d2 = this.distanceToSqr(c);
             if (d2 < bestDistSqr && (d2 < maxDistSqr || isMarked(c, ownerPlayer)) && canHomeOn(c, ownerPlayer)) {
                 bestDistSqr = d2;
@@ -199,12 +284,40 @@ public class TurretMissileEntity extends ThrowableItemProjectile {
         return nearest;
     }
 
+    /** 同一炮台、同一刻、相近发射位置只做一次大范围查询。精确距离和视线仍逐弹确认。 */
+    record Search(long time, @Nullable UUID owner, AABB bounds, List<LivingEntity> targets) {}
+
+    private List<LivingEntity> findCandidates(AABB box, @Nullable Player ownerPlayer) {
+        Level level = getLevel();
+        UUID owner = ownerPlayer == null ? null : ownerPlayer.getUUID();
+        TurretConstructEntity turret = getOwner() instanceof TurretConstructEntity t && !t.isRemoved() ? t : null;
+        long now = level.getGameTime();
+        if (turret != null) {
+            for (Search search : turret.missileSearches) {
+                AABB area = search.bounds();
+                if (search.time() == now && java.util.Objects.equals(owner, search.owner())
+                        && area.minX <= box.minX && area.maxX >= box.maxX
+                        && area.minY <= box.minY && area.maxY >= box.maxY
+                        && area.minZ <= box.minZ && area.maxZ >= box.maxZ) {
+                    return search.targets();
+                }
+            }
+        }
+        AABB area = turret == null ? box : box.inflate(4.0);
+        List<LivingEntity> targets = level.getEntitiesOfClass(LivingEntity.class, area, LivingEntity::isAlive);
+        if (owner != null) {
+            HostileTargetManager.includeMarkedTargets(level, owner, targets, this::withinMarkedRange);
+        }
+        if (turret != null) turret.missileSearches.add(new Search(now, owner, area, targets));
+        return targets;
+    }
+
     private boolean canHomeOn(LivingEntity target, @Nullable Player ownerPlayer) {
         if (!isValidMissileTarget(target, ownerPlayer)) {
             return false;
         }
         if (isMarked(target, ownerPlayer)) {
-            return true;
+            return withinMarkedRange(target);
         }
         if (getOwner() instanceof TurretConstructEntity turret && !turret.isRemoved()) {
             Vec3 pivot = turret.getMuzzlePivot();
@@ -213,6 +326,11 @@ public class TurretMissileEntity extends ThrowableItemProjectile {
         }
         Vec3 aim = target.position().add(0.0D, target.getBbHeight() * 0.5D, 0.0D);
         return TurretLineOfSight.canSee(this, this.position(), aim);
+    }
+
+    private boolean withinMarkedRange(LivingEntity target) {
+        Entity origin = getOwner() instanceof TurretConstructEntity turret ? turret : this;
+        return HostileTargetManager.withinMarkedTurretRange(origin, target);
     }
 
     private boolean isMarked(LivingEntity target, @Nullable Player ownerPlayer) {
@@ -233,28 +351,16 @@ public class TurretMissileEntity extends ThrowableItemProjectile {
             }
             return HostileTargetManager.shouldAttackPlayer(target, ownerPlayer);
         }
-        return true;
+        return !hasCommander();
     }
 
     @Nullable
     private MultipartHitScan.Hit findTargetInPath(Vec3 currentPos, Vec3 nextPos, @Nullable Player ownerPlayer) {
         return MultipartHitScan.findFirstOnPath(this.getLevel(), currentPos, nextPos,
                 MultipartHitScan.DEFAULT_HITBOX_INFLATE,
-                target -> isValidMissileTarget(target, ownerPlayer));
-    }
-
-    @Nullable
-    private Player getOwnerPlayer() {
-        Entity owner = this.getOwner();
-        if (owner instanceof TurretConstructEntity turret) {
-            LivingEntity turretOwner = turret.getOwner();
-            if (turretOwner instanceof Player player) {
-                return player;
-            }
-        } else if (owner instanceof Player player) {
-            return player;
-        }
-        return null;
+                target -> isValidMissileTarget(target, ownerPlayer),
+                this.getLevel() instanceof ServerLevel server ? ConstructShotBatch.salvo(server)
+                        .missilePaths(ownerPlayer == null ? null : ownerPlayer.getUUID()) : null);
     }
 
     private void detonateAndDiscard() {
@@ -262,7 +368,7 @@ public class TurretMissileEntity extends ThrowableItemProjectile {
             Vec3 center = this.position();
             Player ownerPlayer = getOwnerPlayer();
             Entity owner = this.getOwner();
-            DamageSource damageSource = DamageSource.explosion(owner instanceof LivingEntity livingOwner ? livingOwner : null);
+            DamageSource damageSource = DamageSourcesCompat.explosion(this, owner);
 
             SimulatedExplosion.execute(
                     this.getLevel(),
@@ -274,7 +380,9 @@ public class TurretMissileEntity extends ThrowableItemProjectile {
                     true,
                     ownerPlayer,
                     0.15D,
-                    "turret_missile_blast"
+                    "turret_missile_blast", java.util.Set.of(),
+                    this.getLevel() instanceof ServerLevel server ? ConstructShotBatch.salvo(server)
+                            .missileBlasts(ownerPlayer == null ? null : ownerPlayer.getUUID()) : null, volleyScale
             );
         }
         this.discard();
@@ -310,10 +418,8 @@ public class TurretMissileEntity extends ThrowableItemProjectile {
         if (tag.contains("headingX") && tag.contains("headingY") && tag.contains("headingZ")) {
             this.heading = new Vec3(tag.getDouble("headingX"), tag.getDouble("headingY"), tag.getDouble("headingZ"));
         }
-        if (tag.hasUUID("targetUuid")) {
-            this.targetUuid = tag.getUUID("targetUuid");
-        }
-        this.noPhysics = true;
-        this.setNoGravity(true);
+        this.cachedTarget = null;
+        this.targetUuid = tag.hasUUID("targetUuid") ? tag.getUUID("targetUuid") : null;
+        configureFlight();
     }
 }

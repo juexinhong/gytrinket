@@ -99,6 +99,7 @@ public class ShieldNaturalRecoveryHandler {
      * 属性重算时刷新“是否装备再生护盾机制物品”的缓存（由 bootstrap.EventWiring 注册到自定义事件总线）
      */
     public static void onAttributesCalculated(PlayerAttributesCalculatedEvent event) {
+        if (!event.isFullRecalculation()) return;
         UUID playerUUID = event.getPlayerUUID();
 
         boolean hasRecoveryItem = false;

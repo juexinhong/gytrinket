@@ -82,9 +82,9 @@ public class DamageManager {
         }
 
         GyDamageType damageType = ModDamageTypes.typeOf(source);
-        // FINAL_DAMAGE：本就绕过护盾链；EXECUTE_DAMAGE：斩杀重施加，
-        // 不经护盾链削减，也防止护盾反射与斩杀之间互相往返递归
-        if (damageType == ModDamageTypes.FINAL_DAMAGE || damageType == ModDamageTypes.EXECUTE_DAMAGE) {
+        // 最终伤害、斩杀归属源、构造体寿命消耗和主动自毁不参与护盾链。
+        if (damageType == ModDamageTypes.FINAL_DAMAGE || damageType == ModDamageTypes.EXECUTE_DAMAGE
+                || damageType == ModDamageTypes.CONSTRUCT_SELF_DAMAGE) {
             return;
         }
 
@@ -117,7 +117,12 @@ public class DamageManager {
             ShieldTypeManager.recordProjectileForReflect(shieldOwner, projectile);
         }
 
-        float originalDamage = event.getAmount();
+        // 仅在护盾链内部预览增伤。未拦截时原事件继续结算，转发的 FINAL_DAMAGE 不再增伤。
+        float originalDamage = OutgoingDamage.resolve(attackedEntity, source, event.getAmount());
+        if (originalDamage <= 0) {
+            event.setCanceled(true);
+            return;
+        }
         DamageContext context = new DamageContext(source, attacker, attackedEntity, shieldOwner, originalDamage);
         DamageHandlerChain.getInstance().process(context);
 

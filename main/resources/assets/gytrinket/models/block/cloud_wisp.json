@@ -1,0 +1,7 @@
+{
+  "parent": "gytrinket:block/cloud",
+  "render_type": "minecraft:translucent",
+  "textures": {
+    "cloud": "gytrinket:block/cloud_wisp"
+  }
+}

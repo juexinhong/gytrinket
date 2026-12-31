@@ -408,6 +408,7 @@ public class ConfigDefsSyncMessage {
                 }
             }
             com.gytrinket.gytrinket.client.ClientItemAttributes.replace(attributes);
+            com.gytrinket.gytrinket.client.ClientRecipeDisplayHandler.refreshAll();
         }
         context.setPacketHandled(true);
     }

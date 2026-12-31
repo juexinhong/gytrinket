@@ -85,6 +85,7 @@ public class ShieldTransferData {
     }
 
     public static ShieldTransferData load(CompoundTag tag) {
+        if (!tag.hasUUID("ownerUUID") || !tag.hasUUID("protectedEntityUUID")) return null;
         UUID ownerUUID = tag.getUUID("ownerUUID");
         UUID protectedEntityUUID = tag.getUUID("protectedEntityUUID");
         long transferTime = tag.getLong("transferTime");

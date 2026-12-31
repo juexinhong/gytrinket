@@ -120,9 +120,11 @@ public class ModShaders {
         return lightningCompositeShader;
     }
 
-    // ===== IslandSky 着色器（孤岛维度全程序化星云天空） =====
+    // 孤岛的星场和古城补光分别绘制。后者只作用于已有的场景表面。
 
     private static ShaderInstance islandSkyShader;
+    private static ShaderInstance islandLightShader;
+    private static ShaderInstance islandThreadShader;
     private static ShaderInstance shieldFieldShader;
     /** 同一套 shield_field vsh/fsh 的 Screen 混合版本（one, 1-srccolor），避免 1.19.2 BlendMode 覆写混合 */
     private static ShaderInstance shieldFieldScreenShader;
@@ -161,6 +163,24 @@ public class ModShaders {
     @Nullable
     public static ShaderInstance getIslandSkyShader() {
         return islandSkyShader;
+    }
+
+    public static void setIslandLightShader(ShaderInstance shader) {
+        islandLightShader = shader;
+    }
+
+    @Nullable
+    public static ShaderInstance getIslandLightShader() {
+        return islandLightShader;
+    }
+
+    public static void setIslandThreadShader(ShaderInstance shader) {
+        islandThreadShader = shader;
+    }
+
+    @Nullable
+    public static ShaderInstance getIslandThreadShader() {
+        return islandThreadShader;
     }
     private static ShaderInstance reflectShieldVolShader;
     private static ShaderInstance bulletTrailShader;

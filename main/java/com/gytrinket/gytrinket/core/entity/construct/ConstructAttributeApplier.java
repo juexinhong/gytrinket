@@ -1,5 +1,6 @@
 package com.gytrinket.gytrinket.core.entity.construct;
 
+import com.gytrinket.gytrinket.core.entity.construct.drone.DroneArrayParams;
 import com.gytrinket.gytrinket.config.Config;
 import com.gytrinket.gytrinket.core.attribute.AttributeManager;
 import com.gytrinket.gytrinket.core.entity.construct.drone.DroneConstructEntity;
@@ -28,7 +29,6 @@ import net.minecraft.world.entity.ai.attributes.AttributeModifier;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraftforge.event.entity.living.LivingEvent;
 import net.minecraftforge.event.entity.player.PlayerEvent;
-import net.minecraftforge.eventbus.api.EventPriority;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 import net.minecraftforge.server.ServerLifecycleHooks;
@@ -102,6 +102,7 @@ public class ConstructAttributeApplier {
     // ===== 事件监听（LOW 优先级：确保动态属性提供者先执行） =====
 
     public static void onAttributesCalculated(PlayerAttributesCalculatedEvent event) {
+        if (!event.affectsConstructs()) return;
         ServerPlayer player = event.getPlayer();
         if (player == null) return;
 
@@ -117,6 +118,7 @@ public class ConstructAttributeApplier {
     }
 
     public static void refreshForPlayer(UUID playerUUID, ServerPlayer player) {
+        DroneArrayParams.invalidate(playerUUID);
         // 先更新蜂群溢出倍率（基于数量上限，非当前数量），确保随后应用属性时蜂群立即使用最新倍率
         updateSwarmOverflowMultiplier(playerUUID);
 
@@ -157,23 +159,15 @@ public class ConstructAttributeApplier {
      * 局部刷新：根据脏属性集合，仅刷新受影响的构造体类型。
      * <p>
      * 解析脏属性的目标标签，只对这些类型的构造体重新应用属性。
-     * 如果脏属性含非构造体属性或无法确定类型，刷新所有构造体。
+     * 非构造体属性由各自的监听器处理，混合批次只解析构造体属性。
      */
     private static void partialRefreshForPlayer(UUID playerUUID, ServerPlayer player, Set<String> dirtyAttributes) {
         // 更新缓存
         Map<String, Double> constructAttrs = refreshCache(playerUUID);
-
-        // 如果脏属性中含非构造体属性，先更新蜂群溢出倍率再刷新所有构造体
-        if (!dirtyAttributes.stream().allMatch(ConstructAttributeNameParser::isConstructAttribute)) {
-            updateSwarmOverflowMultiplier(playerUUID);
-            applyAttributesToConstructs(playerUUID, player, constructAttrs);
-            return;
-        }
-
-        // 从脏属性中解析受影响的构造体类型
         Set<String> affectedTypeIds = new HashSet<>();
         boolean affectsAll = false;
         for (String attrName : dirtyAttributes) {
+            if (!ConstructAttributeNameParser.isConstructAttribute(attrName)) continue;
             ConstructAttributeNameParser.ParsedAttribute parsed = ConstructAttributeNameParser.parse(attrName);
             if (parsed == null) continue;
 

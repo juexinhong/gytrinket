@@ -8,6 +8,7 @@ uniform mat4 InvProjMat;
 uniform sampler2D SceneDepth;
 uniform vec2 ViewportSize;
 uniform float UseSceneDepth;
+uniform vec2 DepthScale;
 
 uniform vec3 ExplosionCenter;
 uniform float MaxExtent;
@@ -84,7 +85,7 @@ void main() {
     float tScene = 1e9;
     if (UseSceneDepth > 0.5) {
         vec2 depthUv = clamp(gl_FragCoord.xy / max(ViewportSize, vec2(1.0)), vec2(0.0), vec2(1.0));
-        float sceneZ = texture(SceneDepth, depthUv).r;
+        float sceneZ = texture(SceneDepth, depthUv * DepthScale).r;
         if (sceneZ < 0.99999) {
             vec4 clipP = vec4(depthUv * 2.0 - 1.0, sceneZ * 2.0 - 1.0, 1.0);
             vec4 viewP = InvProjMat * clipP;

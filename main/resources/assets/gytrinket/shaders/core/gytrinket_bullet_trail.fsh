@@ -1,11 +1,13 @@
 #version 150
 
 in vec2 vUv;
+flat in float vCapRatio;
 in vec4 vColor;
 
 uniform sampler2D SceneDepth;
 uniform vec2 ViewportSize;
 uniform float UseSceneDepth;
+uniform vec2 DepthScale;
 
 out vec4 fragColor;
 
@@ -35,7 +37,7 @@ vec4 swarmWave(vec2 uv, float brightness, float fade) {
 void main() {
     if (UseSceneDepth > 0.5) {
         vec2 depthUv = clamp(gl_FragCoord.xy / max(ViewportSize, vec2(1.0)), vec2(0.0), vec2(1.0));
-        float sceneZ = texture(SceneDepth, depthUv).r;
+        float sceneZ = texture(SceneDepth, depthUv * DepthScale).r;
         if (gl_FragCoord.z > sceneZ + 0.00004) discard;
     }
 
@@ -71,14 +73,14 @@ void main() {
             ? vec3(0.68, 0.82, 1.00)
             : (isCool ? vec3(0.62, 0.98, 0.96) : vec3(1.00, 0.98, 0.56));
 
-    // 哨兵分支：u < -1.2 => 仅在正面/背面沿弹道直视时平滑淡入的弹头补全辉光珠
-    if (vUv.x < -1.2) {
+    // 哨兵分支：u < -0.5 => 仅在正面/背面沿弹道直视时平滑淡入的弹头补全辉光珠
+    if (vCapRatio == 0.0 && vUv.x < -0.5) {
         vec2 p = vec2(vUv.x + 2.0, vUv.y);
         float r = length(p);
         if (r >= 1.0) discard;
 
-        float bodyMask = smoothstep(0.56, 0.48, r);
-        float coreMask = smoothstep(0.32, 0.16, r);
+        float bodyMask = (1.0 - smoothstep(0.48, 0.56, r));
+        float coreMask = (1.0 - smoothstep(0.16, 0.32, r));
         float dOut = clamp((r - 0.52) / 0.48, 0.0, 1.0);
         float halo = pow(1.0 - dOut, 2.75) * (1.0 - bodyMask);
 
@@ -99,11 +101,12 @@ void main() {
     float radial;
     float uNorm;
     if (u < 0.0) {
-        float capU = u / 0.14;
+        float capU = u / (vCapRatio > 0.0 ? vCapRatio : 0.14);
         radial = length(vec2(capU, av));
         uNorm = 0.0;
     } else {
-        radial = av;
+        // 与原光带头、中、尾的半宽 1、0.66、0.14 一致，消除梯形三角剖分的斜缝。
+        radial = vCapRatio > 0.0 ? av / min(1.0 - 0.68 * u, 1.18 - 1.04 * u) : av;
         uNorm = clamp(u, 0.0, 1.0);
     }
 
@@ -114,11 +117,11 @@ void main() {
 
     // 清晰锐利的主体边界（极窄抗锯齿过渡，杜绝泛光模糊边缘）
     float bodyEdge = mix(0.45, 0.55, pow(along, 0.35));
-    float bodyMask = smoothstep(bodyEdge + 0.032, bodyEdge - 0.032, radial);
+    float bodyMask = (1.0 - smoothstep(bodyEdge - 0.032, bodyEdge + 0.032, radial));
 
     // 精致的白炽内芯，集中在主光带轴心
     float coreEdge = mix(0.14, 0.28, pow(along, 0.58));
-    float coreMask = smoothstep(coreEdge + 0.055, coreEdge - 0.045, radial) * pow(along, 0.42);
+    float coreMask = (1.0 - smoothstep(coreEdge - 0.045, coreEdge + 0.055, radial)) * pow(along, 0.42);
 
     // 严格位于主体外侧的偏暖炽橙外泛光（零向内浸染，边界清晰锐利 + 色相区分明确）
     float dOut = clamp((radial - bodyEdge) / max(1.0 - bodyEdge, 0.01), 0.0, 1.0);

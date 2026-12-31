@@ -176,6 +176,11 @@ public final class DefsQueries {
         private Map<String, ParamValue> first;
         private List<Map<String, ParamValue>> extra;
 
+        /** 未装备任何有效提供者。只声明机制、没有覆写参数的物品仍然生效。 */
+        public boolean isEmpty() {
+            return first == null;
+        }
+
         void add(Map<String, Map<String, ParamValue>> values, String mechanicSet) {
             Map<String, ParamValue> params = values == null ? null : values.get(mechanicSet);
             if (params == null) params = Map.of();

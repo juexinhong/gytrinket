@@ -57,6 +57,7 @@ public class JourneyManager {
     // ===== 模块检测 =====
 
     public static void onAttributesCalculated(PlayerAttributesCalculatedEvent event) {
+        if (!event.isFullRecalculation()) return;
         UUID uuid = event.getPlayerUUID();
         Player player = event.getPlayer();
         boolean hasModule = player != null && PlayerStoreUtils.hasActiveItem(player, Config::isJourneyModuleItem);

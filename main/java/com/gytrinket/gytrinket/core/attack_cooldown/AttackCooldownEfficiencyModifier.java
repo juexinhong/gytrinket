@@ -6,6 +6,7 @@ import com.gytrinket.gytrinket.core.shield.DisableSystem;
 import com.gytrinket.gytrinket.event.PlayerAttributesCalculatedEvent;
 import com.gytrinket.gytrinket.storage.PlayerStoreUtils;
 import net.minecraft.world.entity.player.Player;
+import net.minecraftforge.event.entity.player.PlayerEvent;
 import net.minecraft.world.item.ItemStack;
 
 import net.minecraftforge.event.TickEvent;
@@ -36,6 +37,7 @@ public class AttackCooldownEfficiencyModifier {
     private static final Map<UUID, Boolean> PLAYER_ATTACK_COOLDOWN_STATE = new HashMap<>();
 
     public static void onAttributesCalculated(PlayerAttributesCalculatedEvent event) {
+        if (!event.isFullRecalculation()) return;
         UUID playerUUID = event.getPlayerUUID();
 
         boolean hasEfficiencyItem = false;
@@ -86,5 +88,12 @@ public class AttackCooldownEfficiencyModifier {
             AttributeManager.removeDynamicAttribute(playerUUID, NAMESPACE, SHIELD_COOLDOWN_ATTR);
             AttributeManager.removeDynamicAttribute(playerUUID, NAMESPACE, RECOVERY_EFFICIENCY_ATTR);
         }
+    }
+
+    @SubscribeEvent
+    public static void onPlayerLoggedOut(PlayerEvent.PlayerLoggedOutEvent event) {
+        if (!(event.getEntity() instanceof net.minecraft.server.level.ServerPlayer player)) return;
+        PLAYER_HAS_EFFICIENCY_ITEM.remove(player.getUUID());
+        PLAYER_ATTACK_COOLDOWN_STATE.remove(player.getUUID());
     }
 }

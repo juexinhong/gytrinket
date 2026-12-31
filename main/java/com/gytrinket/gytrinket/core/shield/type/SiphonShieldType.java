@@ -1,5 +1,6 @@
 package com.gytrinket.gytrinket.core.shield.type;
 
+import com.gytrinket.gytrinket.core.entity.construct.turret.TurretVariantManager;
 import com.gytrinket.gytrinket.core.attribute.AttributeManager;
 import com.gytrinket.gytrinket.core.damage.DamageAttributionWindow;
 import com.gytrinket.gytrinket.core.defs.DefsQueries;
@@ -43,7 +44,8 @@ public class SiphonShieldType implements IShieldType {
     /** 虹吸伤害归属引用：玩家 UUID + 提供虹吸的物品 id（数值按该物品实例取） */
     public record SiphonTargetRef(UUID playerUUID, String itemId) {}
 
-    private record SiphonHit(LivingEntity target, LivingEntity center, AABB bounds) {}
+    private record SiphonHit(LivingEntity target, LivingEntity center, AABB bounds,
+                             double powerMult, double centerRadius) {}
 
     private static class SiphonData {
         int stacks;
@@ -151,15 +153,18 @@ public class SiphonShieldType implements IShieldType {
         for (LivingEntity center : effectCenters) {
             if (center == null || !center.isAlive()) continue;
 
-            AABB broadBox = ShieldRangeUtil.cylinderBroadBox(center, radius);
+            var defense = TurretVariantManager.pointDefenseShield(center);
+            double centerRadius = radius * defense.radius();
+            double centerPower = defense.power();
+            AABB broadBox = ShieldRangeUtil.cylinderBroadBox(center, centerRadius);
             // 多体节：采用精确圆柱范围判定（半径 = radius，高度 = 身高 × 1.5，以脚底为中心正负各一半）
             for (MultipartHitScan.Hit hit : MultipartHitScan.collectShieldHits(
                     player.getLevel(), broadBox, center.position(),
                     entity -> isValidTarget((LivingEntity) entity, center),
-                    box -> ShieldRangeUtil.intersectsCylinder(center, radius, box))) {
+                    box -> ShieldRangeUtil.intersectsCylinder(center, centerRadius, box))) {
                 LivingEntity target = hit.target();
                 if (target.isAlive() && target.getHealth() > 0) {
-                    targets.add(new SiphonHit(target, center, hit.hitbox().getBoundingBox()));
+                    targets.add(new SiphonHit(target, center, hit.hitbox().getBoundingBox(), centerPower, centerRadius));
                 }
             }
         }
@@ -173,8 +178,7 @@ public class SiphonShieldType implements IShieldType {
                 target.invulnerableTime = 0;
 
                 // 伤害源恒不带玩家（避免非致死时对玩家触发仇恨）：
-                // 预估致死时由 ExecuteDamageHandler 取消原伤害并改用归属玩家的
-                // 斩杀伤害源（execute_damage）完成最后一击
+                // 仅在死亡结算时由 ExecuteDamageHandler 将击杀归属玩家。
                 DamageSource siphonSource = ModDamageTypes.getSiphonDamageSource(player.getLevel(), null);
                 DamageAttributionWindow.mark(target, player, siphonSource);
 
@@ -182,7 +186,7 @@ public class SiphonShieldType implements IShieldType {
                 SIPHON_TARGET_TO_PLAYER.put(target.getUUID(), new SiphonTargetRef(player.getUUID(), itemId));
 
                 try {
-                    KnockbackManager.withoutKnockback(target.getUUID(), () -> target.hurt(siphonSource, damagePerTarget));
+                    KnockbackManager.withoutKnockback(target.getUUID(), () -> target.hurt(siphonSource, (float) (damagePerTarget * hit.powerMult())));
                 } finally {
                     DamageAttributionWindow.unmark(target);
                 }
@@ -191,7 +195,7 @@ public class SiphonShieldType implements IShieldType {
                 // hurt()同步执行，监听器已处理完毕，移除追踪
                 SIPHON_TARGET_TO_PLAYER.remove(target.getUUID());
 
-                sendSiphonParticles(player, hit, radius);
+                sendSiphonParticles(player, hit, hit.centerRadius());
             }
 
             data.stacks++;

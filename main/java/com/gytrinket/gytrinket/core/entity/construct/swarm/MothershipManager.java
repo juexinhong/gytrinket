@@ -44,6 +44,7 @@ public class MothershipManager {
     private static final Map<UUID, Double> OVERFLOW_MULTIPLIERS = new ConcurrentHashMap<>();
 
     public static void onAttributesCalculated(PlayerAttributesCalculatedEvent event) {
+        if (!event.isFullRecalculation()) return;
         ServerPlayer player = event.getPlayer();
         if (player != null) {
             applyMothershipBonus(player);

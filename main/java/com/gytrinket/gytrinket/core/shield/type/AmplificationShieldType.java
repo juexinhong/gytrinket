@@ -1,4 +1,5 @@
 package com.gytrinket.gytrinket.core.shield.type;
+import com.gytrinket.gytrinket.core.entity.construct.turret.TurretVariantManager;
 import com.gytrinket.gytrinket.core.defs.DefsQueries;
 
 import com.gytrinket.gytrinket.config.Config;
@@ -267,10 +268,11 @@ public class AmplificationShieldType implements IShieldType {
                 continue;
             }
 
-            AABB broadBox = ShieldRangeUtil.cylinderBroadBox(targetEntity, radius);
+            double entityRadius = radius * TurretVariantManager.getPointDefenseShieldRadiusMultiplier(targetEntity);
+            AABB broadBox = ShieldRangeUtil.cylinderBroadBox(targetEntity, entityRadius);
 
             List<Entity> entities = level.getEntities(targetEntity, broadBox,
-                entity -> ShieldRangeUtil.intersectsCylinder(targetEntity, radius, entity.getBoundingBox())
+                entity -> ShieldRangeUtil.intersectsCylinder(targetEntity, entityRadius, entity.getBoundingBox())
                     && HostileTargetManager.shouldAttackPlayer(entity, player)
             );
 
@@ -403,8 +405,9 @@ public class AmplificationShieldType implements IShieldType {
                 removeMovementSpeedModifier(targetPlayer);
                 AttributeManager.setDynamicAttribute(targetPlayer.getUUID(), NAMESPACE, ATTR_MOVEMENT_SPEED_INDEPENDENT, movementSpeedBonus);
             } else {
-                addAttackDamageModifier(targetEntity, totalBonus);
-                addMovementSpeedModifier(targetEntity, movementSpeedBonus);
+                double powerMult = TurretVariantManager.getPointDefenseShieldPowerMultiplier(targetEntity);
+                addAttackDamageModifier(targetEntity, totalBonus * powerMult);
+                addMovementSpeedModifier(targetEntity, movementSpeedBonus * powerMult);
             }
         }
     }

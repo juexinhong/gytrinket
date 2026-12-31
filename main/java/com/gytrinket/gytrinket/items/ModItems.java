@@ -1,6 +1,7 @@
 package com.gytrinket.gytrinket.items;
 
 import net.minecraft.world.item.BlockItem;
+import net.minecraft.world.level.block.Block;
 import net.minecraftforge.common.ForgeSpawnEggItem;
 import com.gytrinket.gytrinket.core.entity.construct.drone.ModEntities;
 import com.gytrinket.gytrinket.blocks.ModBlocks;
@@ -11,6 +12,22 @@ import net.minecraftforge.registries.RegistryObject;
 
 public class ModItems {
     public static final DeferredRegister<Item> ITEMS = DeferredRegister.create(ForgeRegistries.ITEMS, com.gytrinket.gytrinket.gytrinket.MODID);
+
+    // 建材也可在创造模式中选取和摆放。
+    public static final RegistryObject<Item> CLOUD_SILVER = buildingBlock(ModBlocks.CLOUD_SILVER);
+    public static final RegistryObject<Item> CLOUD_LILAC = buildingBlock(ModBlocks.CLOUD_LILAC);
+    public static final RegistryObject<Item> CLOUD_SHADOW = buildingBlock(ModBlocks.CLOUD_SHADOW);
+    public static final RegistryObject<Item> CLOUD_PEARL = buildingBlock(ModBlocks.CLOUD_PEARL);
+    public static final RegistryObject<Item> CLOUD_WISP = buildingBlock(ModBlocks.CLOUD_WISP);
+    public static final RegistryObject<Item> AMBER_GLASS = buildingBlock(ModBlocks.AMBER_GLASS);
+    public static final RegistryObject<Item> AMBER_GLASS_PANE = buildingBlock(ModBlocks.AMBER_GLASS_PANE);
+    public static final RegistryObject<Item> STAR_GLASS = buildingBlock(ModBlocks.STAR_GLASS);
+    public static final RegistryObject<Item> STAR_GLASS_PANE = buildingBlock(ModBlocks.STAR_GLASS_PANE);
+    public static final RegistryObject<Item> GILDED_LAMP = buildingBlock(ModBlocks.GILDED_LAMP);
+
+    private static RegistryObject<Item> buildingBlock(RegistryObject<Block> block) {
+        return ITEMS.register(block.getId().getPath(), () -> new BlockItem(block.get(), new Item.Properties().tab(ModCreativeModeTabs.GY_TRINKET_TAB)));
+    }
 
     // 基础方块（使用 GeoItem 渲染3D模型）
     public static final RegistryObject<Item> LIGHT_POINT_CORE = ITEMS.register("light_point_core", () -> new LightPointCoreBlockItem(ModBlocks.LIGHT_POINT_CORE.get(), new Item.Properties().tab(ModCreativeModeTabs.GY_TRINKET_TAB))); // 光点核心方块

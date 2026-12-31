@@ -27,6 +27,7 @@ public class KnockbackResistanceManager {
     private static final Map<UUID, Double> PLAYER_KNOCKBACK_RESISTANCE_MAP = new ConcurrentHashMap<>();
 
     public static void onAttributesCalculated(PlayerAttributesCalculatedEvent event) {
+        if (!event.affects("knockback_resistance")) return;
         UUID playerUUID = event.getPlayerUUID();
 
         double knockbackResistance = AttributeManager.getPlayerAttribute(playerUUID, "knockback_resistance");
@@ -77,14 +78,6 @@ public class KnockbackResistanceManager {
     public static void onPlayerClone(PlayerEvent.Clone event) {
         AttributeInstance attribute = event.getEntity().getAttribute(Attributes.KNOCKBACK_RESISTANCE);
         ModifierHelper.removeAllModModifiers(attribute);
-    }
-
-    @SubscribeEvent
-    public static void onPlayerRespawn(PlayerEvent.PlayerRespawnEvent event) {
-        if (!(event.getEntity() instanceof ServerPlayer player)) {
-            return;
-        }
-        AttributeManager.recalculateAndCachePlayerAttributes(player);
     }
 
     @SubscribeEvent

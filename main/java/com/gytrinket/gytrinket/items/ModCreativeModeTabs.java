@@ -1,9 +1,14 @@
 package com.gytrinket.gytrinket.items;
 
 import com.gytrinket.gytrinket.gytrinket;
+import com.gytrinket.shared.display.DisplayOrder;
+import net.minecraft.core.NonNullList;
 import net.minecraft.world.item.CreativeModeTab;
 import net.minecraft.world.item.ItemStack;
 import net.minecraftforge.eventbus.api.IEventBus;
+import net.minecraftforge.registries.ForgeRegistries;
+
+import java.util.Comparator;
 
 /**
  * 本模组的创造模式标签页。
@@ -13,9 +18,7 @@ import net.minecraftforge.eventbus.api.IEventBus;
  * Forge 把 {@code CreativeModeTab} 的构造放开，构造即登记到静态 {@code TABS} 数组，
  * 物品归属则通过 {@code Item.Properties#tab(CreativeModeTab)} 声明。
  * <p>
- * 与原 1.20.1 实现的差异：原版 {@code fillItemList} 是按注册表顺序遍历、
- * 由 {@code Item#fillItemCategory} 过滤，因此本标签页内的物品顺序等于
- * {@code ModItems} 的注册顺序，而不是原先手工编排的分组顺序。
+ * 原版填充后仅排序新加入的条目，保留其他模组添加的物品及同一物品的多个变体。
  * 标签页标题键为 {@code itemGroup.gytrinket}（1.19.2 由构造器生成）。
  */
 public class ModCreativeModeTabs {
@@ -25,6 +28,14 @@ public class ModCreativeModeTabs {
         @Override
         public ItemStack makeIcon() {
             return new ItemStack(ModItems.LIGHT_POINT_CORE.get());
+        }
+
+        @Override
+        public void fillItemList(NonNullList<ItemStack> items) {
+            int start = items.size();
+            super.fillItemList(items);
+            items.subList(start, items.size()).sort(Comparator.comparing(
+                    stack -> String.valueOf(ForgeRegistries.ITEMS.getKey(stack.getItem())), DisplayOrder.ITEMS));
         }
     };
 

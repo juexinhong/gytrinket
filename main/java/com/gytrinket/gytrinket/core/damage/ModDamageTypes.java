@@ -81,7 +81,7 @@ public final class ModDamageTypes {
     public static final GyDamageType SWARM_DAMAGE = new GyDamageType("swarm_damage")
             .exhaustion(0.0f);
 
-    /** 斩杀伤害（致命一击预估，最终由归属玩家完成击杀；穿甲穿魔咒穿抗性） */
+    /** 斩杀归属（仅用于死亡结算，不额外造成伤害） */
     public static final GyDamageType EXECUTE_DAMAGE = new GyDamageType("execute_damage")
             .exhaustion(0.1f).withBypassArmor().withBypassEnchantments().withBypassResistance();
 

@@ -209,8 +209,7 @@ public class LightningRenderManager {
 
                 fieldShader.MODEL_VIEW_MATRIX.set(frame.view());
                 fieldShader.PROJECTION_MATRIX.set(frame.projection());
-                fieldShader.setSampler("SceneDepth", Math.max(0, sceneDepth));
-                setUniformSafe(fieldShader, "UseSceneDepth", sceneDepth > 0 ? 1.0f : 0.0f);
+                ShaderModCompat.bindSceneDepth(fieldShader, sceneDepth);
                 setUniformSafe(fieldShader, "ViewportSize", (float) width, (float) height);
                 setUniformSafe(fieldShader, "Time", (float) (frame.time() % 48000.0));
 

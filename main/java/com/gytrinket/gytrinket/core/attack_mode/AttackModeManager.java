@@ -7,6 +7,7 @@ import com.gytrinket.gytrinket.core.attack_mode.burst_fire.ProjectileBurstManage
 import com.gytrinket.gytrinket.core.attack_mode.charged_attack.ChargedAttackManager;
 import com.gytrinket.gytrinket.core.attack_mode.charged_attack.ChargedAttackSweepHandler;
 import com.gytrinket.gytrinket.core.attack_mode.electric_discharge.ElectricDischargeManager;
+import com.gytrinket.gytrinket.event.ConstructPenetrationHandler;
 import com.gytrinket.gytrinket.gytrinket;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.player.Player;
@@ -113,10 +114,13 @@ public final class AttackModeManager {
 
     @SubscribeEvent(priority = EventPriority.HIGHEST)
     public static void onAttackLock(AttackEntityEvent event) {
-        if (event.getEntity() instanceof ServerPlayer player && PlayerAttackLockManager.isLocked(player)
-                && ChargedAttackSweepHandler.livingTarget(event.getTarget()) != null) {
-            event.setCanceled(true);
+        if (!(event.getEntity() instanceof ServerPlayer player)) return;
+        var target = ChargedAttackSweepHandler.livingTarget(event.getTarget());
+        if (target == null) return;
+        if (!BurstFireManager.isAutoAttacking(player.getUUID())) {
+            ConstructPenetrationHandler.markMeleeAttempt(player, target);
         }
+        if (PlayerAttackLockManager.isLocked(player)) event.setCanceled(true);
     }
 
     @SubscribeEvent(priority = EventPriority.LOWEST)

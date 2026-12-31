@@ -109,6 +109,7 @@ public final class TurretVariantManager {
     }
 
     public static void onAttributesCalculated(PlayerAttributesCalculatedEvent event) {
+        if (!event.isFullRecalculation()) return;
         UUID playerUUID = event.getPlayerUUID();
         ServerPlayer player = event.getPlayer();
         MinecraftServer server = player != null ? player.getServer() : ServerLifecycleHooks.getCurrentServer();
@@ -303,48 +304,34 @@ public final class TurretVariantManager {
 
     // ===== 据点防守：受护盾移植保护的炮台护盾效果强度 & 半径 +30% =====
 
-    /**
-     * 查询某护盾锚点实体的「护盾效果强度」乘算倍率：
-     * 当锚点为携带据点防守且受护盾移植保护的炮台时，返回 {@code 1 + shield_power_bonus}（默认 1.30）；否则返回 1.0。
-     */
-    public static double getPointDefenseShieldPowerMultiplier(@Nullable LivingEntity anchor) {
-        if (!(anchor instanceof TurretConstructEntity turret) || !turret.isAlive() || !turret.hasPointDefense()) {
-            return 1.0D;
-        }
-        UUID ownerUUID = turret.getOwnerUUID();
-        if (ownerUUID == null) {
-            return 1.0D;
-        }
-        boolean protectedByShield = ShieldTransferManager.isEntityProtected(ownerUUID, turret.getUUID());
-        if (!protectedByShield) {
-            return 1.0D;
-        }
-        MinecraftServer server = ServerLifecycleHooks.getCurrentServer();
-        double bonus = resolveValue(server, ownerUUID, SET_POINT_DEFENSE,
-                KEY_PD_SHIELD_POWER_BONUS, DEFAULT_PD_SHIELD_POWER_BONUS);
-        return TurretAimMath.computePointDefenseShieldMultiplier(true, true, bonus);
+    public record ShieldBonus(double power, double radius) {
+        private static final ShieldBonus NONE = new ShieldBonus(1, 1);
     }
 
-    /**
-     * 查询某护盾锚点实体的「护盾效果半径」乘算倍率：
-     * 当锚点为携带据点防守且受护盾移植保护的炮台时，返回 {@code 1 + shield_radius_bonus}（默认 1.30）；否则返回 1.0。
-     */
-    public static double getPointDefenseShieldRadiusMultiplier(@Nullable LivingEntity anchor) {
+    /** 每个效果中心只查一次保护关系与装备，未移植的炮台和普通生物共用中性倍率。 */
+    public static ShieldBonus pointDefenseShield(@Nullable LivingEntity anchor) {
         if (!(anchor instanceof TurretConstructEntity turret) || !turret.isAlive() || !turret.hasPointDefense()) {
-            return 1.0D;
+            return ShieldBonus.NONE;
         }
-        UUID ownerUUID = turret.getOwnerUUID();
-        if (ownerUUID == null) {
-            return 1.0D;
+        UUID owner = turret.getOwnerUUID();
+        if (owner == null || !ShieldTransferManager.isEntityProtected(owner, turret.getUUID())) {
+            return ShieldBonus.NONE;
         }
-        boolean protectedByShield = ShieldTransferManager.isEntityProtected(ownerUUID, turret.getUUID());
-        if (!protectedByShield) {
-            return 1.0D;
-        }
-        MinecraftServer server = ServerLifecycleHooks.getCurrentServer();
-        double bonus = resolveValue(server, ownerUUID, SET_POINT_DEFENSE,
-                KEY_PD_SHIELD_RADIUS_BONUS, DEFAULT_PD_SHIELD_RADIUS_BONUS);
-        return TurretAimMath.computePointDefenseShieldMultiplier(true, true, bonus);
+        var params = DefsQueries.mechanicValues(ServerLifecycleHooks.getCurrentServer(), owner, SET_POINT_DEFENSE);
+        double power = params.get(KEY_PD_SHIELD_POWER_BONUS, MechanicValueDefs.defaultValueOf(
+                SET_POINT_DEFENSE, KEY_PD_SHIELD_POWER_BONUS, DEFAULT_PD_SHIELD_POWER_BONUS));
+        double radius = params.get(KEY_PD_SHIELD_RADIUS_BONUS, MechanicValueDefs.defaultValueOf(
+                SET_POINT_DEFENSE, KEY_PD_SHIELD_RADIUS_BONUS, DEFAULT_PD_SHIELD_RADIUS_BONUS));
+        return new ShieldBonus(TurretAimMath.computePointDefenseShieldMultiplier(true, true, power),
+                TurretAimMath.computePointDefenseShieldMultiplier(true, true, radius));
+    }
+
+    public static double getPointDefenseShieldPowerMultiplier(@Nullable LivingEntity anchor) {
+        return pointDefenseShield(anchor).power();
+    }
+
+    public static double getPointDefenseShieldRadiusMultiplier(@Nullable LivingEntity anchor) {
+        return pointDefenseShield(anchor).radius();
     }
 
     // ===== 战争机器导弹参数解析 =====

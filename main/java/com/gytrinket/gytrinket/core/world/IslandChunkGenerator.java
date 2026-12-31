@@ -4,11 +4,10 @@ import com.gytrinket.gytrinket.core.world.terrain.BattlefieldTerrain;
 import com.mojang.serialization.Codec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
 import net.minecraft.core.BlockPos;
-import com.mojang.serialization.Lifecycle;
-import net.minecraft.core.MappedRegistry;
+import net.minecraft.core.Holder;
 import net.minecraft.core.Registry;
 import net.minecraft.core.SectionPos;
-import net.minecraft.core.Registry;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.WorldGenRegion;
 import net.minecraft.util.RandomSource;
@@ -41,26 +40,28 @@ import java.util.EnumSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 /**
- * 战场维度区块生成器。
+ * 孤岛维度区块生成器。
  * <p>
  * 地形由 {@link BattlefieldTerrain} 计算：一片被反复轰炸的焦土，遍布多尺度弹坑、
- * 翻起的坑缘与罕见的巨型弹坑；原点附近保留一块相对平整的落脚地。
+ * 翻起的坑缘与罕见的巨型弹坑。古城区域改用与建筑同源的峡谷高程。
  * <p>
  * 本类只负责把地形数学「翻译」成方块：
  * <ul>
  *   <li>整列石头填充 + 基岩托底；</li>
  *   <li>按弹坑程度分层铺地表（坑底黑石/凝灰岩、坑坡生土、坑缘碎石、远处焦土）；</li>
- *   <li>只放置城镇 1（原版 {@code applyBiomeDecoration} 会顺带铺植被/矿物，这里只要城镇）。</li>
+ *   <li>放置古城和蓝龙巢穴，跳过原版植被与矿物。</li>
  * </ul>
  */
 public class IslandChunkGenerator extends ChunkGenerator {
 
-    public static final Codec<IslandChunkGenerator> CODEC = RecordCodecBuilder.create(instance -> instance.group(
+    public static final Codec<IslandChunkGenerator> CODEC = RecordCodecBuilder.create(instance -> commonCodec(instance).and(
             BiomeSource.CODEC.fieldOf("biome_source").forGetter(generator -> generator.biomeSource)
     ).apply(instance, IslandChunkGenerator::new));
 
@@ -77,16 +78,18 @@ public class IslandChunkGenerator extends ChunkGenerator {
                 }
             });
 
-    public IslandChunkGenerator(BiomeSource biomeSource) {
-        // 1.19.2 的 ChunkGenerator 构造器要求 structure_set 注册表与覆盖集：
-        // 本维度不用 structure_set（残塔/城镇由 StructureType 直接生成），给一个空注册表即可。
-        super(emptyStructureSets(), java.util.Optional.empty(), biomeSource);
+    private static final ResourceKey<StructureSet> LAIR_SET = ResourceKey.create(
+            Registry.STRUCTURE_SET_REGISTRY, new ResourceLocation("gytrinket", "glaucus_lair"));
+
+    public IslandChunkGenerator(Registry<StructureSet> structureSets, BiomeSource biomeSource) {
+        super(structureSets, Optional.empty(), biomeSource);
     }
 
-    private static Registry<StructureSet> emptyStructureSets() {
-        MappedRegistry<StructureSet> registry = new MappedRegistry<StructureSet>(Registry.STRUCTURE_SET_REGISTRY, Lifecycle.stable(), null);
-        registry.freeze();
-        return registry;
+    // 1.19.2 的 createStructures 和定位命令都会读取此流。只接受孤岛的蓝龙巢穴，
+    // 间距和盐值沿用数据包中的结构集。古城单独从模板铺设。
+    @Override
+    public Stream<Holder<StructureSet>> possibleStructureSets() {
+        return structureSets.getHolder(LAIR_SET).stream();
     }
 
     @Override
@@ -104,7 +107,8 @@ public class IslandChunkGenerator extends ChunkGenerator {
     }
 
     private int surfaceHeight(int x, int z, RandomState random) {
-        return (int) Math.floor(terrain(random).height(x, z));
+        int city = TownTemplatePlacer.ground(x, z);
+        return city == TownTemplatePlacer.OUTSIDE ? (int) Math.floor(terrain(random).height(x, z)) : city;
     }
 
     @Override
@@ -123,7 +127,8 @@ public class IslandChunkGenerator extends ChunkGenerator {
             for (int z = 0; z < 16; z++) {
                 BattlefieldTerrain.Sample sample = terrain.sample(minX + x, minZ + z);
                 samples[x * 16 + z] = sample;
-                int top = (int) Math.floor(sample.height());
+                int city = TownTemplatePlacer.ground(minX + x, minZ + z);
+                int top = city == TownTemplatePlacer.OUTSIDE ? (int) Math.floor(sample.height()) : city;
                 for (int y = getMinY(); y <= top; y++) {
                     pos.set(minX + x, y, minZ + z);
                     chunk.setBlockState(pos, y == getMinY() ? bedrock : stone, false);
@@ -151,7 +156,8 @@ public class IslandChunkGenerator extends ChunkGenerator {
                 int wx = minX + x;
                 int wz = minZ + z;
                 BattlefieldTerrain.Sample sample = samples == null ? terrain.sample(wx, wz) : samples[x * 16 + z];
-                int top = (int) Math.floor(sample.height());
+                int city = TownTemplatePlacer.ground(wx, wz);
+                int top = city == TownTemplatePlacer.OUTSIDE ? (int) Math.floor(sample.height()) : city;
                 if (top <= getMinY() + 1 || top >= getGenDepth() + getMinY() - 1) {
                     continue;
                 }
@@ -171,7 +177,7 @@ public class IslandChunkGenerator extends ChunkGenerator {
                 }
 
                 // 散落的碎石块，让地表更"战场"
-                if (colRandom.nextDouble() < 0.06) {
+                if (city == TownTemplatePlacer.OUTSIDE && colRandom.nextDouble() < 0.06) {
                     pos.set(wx, top + 1, wz);
                     if (chunk.getBlockState(pos).isAir()) {
                         chunk.setBlockState(pos, colRandom.nextBoolean()
@@ -319,8 +325,8 @@ public class IslandChunkGenerator extends ChunkGenerator {
         for (int step = 0; step < steps; step++) {
             int index = 0;
             for (Structure structure : byStep.getOrDefault(step, Collections.emptyList())) {
-                // 孤岛维度只允许城镇 1；残塔/高塔等程序化建筑不生成。
-                if (!(structure instanceof Town1Structure) && !(structure instanceof GlaucusLairStructure)) {
+                // 古城由下方的模板独立放置，避免叠加旧城。
+                if (!(structure instanceof GlaucusLairStructure)) {
                     index++;
                     continue;
                 }
@@ -338,7 +344,7 @@ public class IslandChunkGenerator extends ChunkGenerator {
                 index++;
             }
         }
-        // 城镇 1 最后放置：空气/实体方块覆盖同区块内的地形与其它结构，防止被覆盖
+        // 只写入当前区块内的建筑，峡谷已在填充地形时形成。
         TownTemplatePlacer.placeChunk(level, chunkPos);
     }
 

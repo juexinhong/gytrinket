@@ -1,6 +1,7 @@
 package com.gytrinket.gytrinket.core.damage;
 
 import com.gytrinket.gytrinket.gytrinket;
+import com.gytrinket.gytrinket.core.damage.ModDamageTypes;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.event.entity.living.LivingAttackEvent;
@@ -38,7 +39,7 @@ public class InvincibilityMarkerManager {
         if (event.getEntity().getLevel().isClientSide) {
             return;
         }
-        if (hasMarker(event.getEntity())) {
+        if (hasMarker(event.getEntity()) && !ModDamageTypes.is(event.getSource(), ModDamageTypes.CONSTRUCT_SELF_DAMAGE)) {
             event.setCanceled(true);
         }
     }

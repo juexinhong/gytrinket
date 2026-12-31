@@ -1,0 +1,14 @@
+gradle.projectsEvaluated {
+    def proj = gradle.rootProject
+    // Only include the fixtures for the isolated GameTest launch.
+    if (!gradle.startParameter.taskNames.contains('runGameTestServer')) return
+    proj.tasks.named('jar') {
+        exclude '**/gametest/**', 'data/gytrinket/structures/verify_empty.nbt'
+    }
+    proj.sourceSets.main.java.srcDir(proj.file('src/gameTest/java'))
+    proj.sourceSets.main.resources.srcDir(proj.file('src/gameTest/resources'))
+    // ForgeGradle 5 adds System.exit(0) to the Gradle process after a successful game run.
+    proj.minecraft.runs.getByName('gameTestServer').forceExit(false)
+    proj.minecraft.runs.getByName('gameTestServer').workingDirectory(proj.file('build/projectile-game-test'))
+    proj.tasks.withType(JavaExec).configureEach { if (name == 'runGameTestServer') workingDir(proj.file('build/projectile-game-test')) }
+}

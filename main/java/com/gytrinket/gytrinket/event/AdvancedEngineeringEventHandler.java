@@ -21,6 +21,7 @@ public class AdvancedEngineeringEventHandler {
     private static final String NAMESPACE = "advanced_engineering";
 
     public static void onAttributesCalculated(PlayerAttributesCalculatedEvent event) {
+        if (!event.isFullRecalculation()) return;
         ServerPlayer player = event.getPlayer();
         if (player != null) {
             applyEngineeringBonus(player);

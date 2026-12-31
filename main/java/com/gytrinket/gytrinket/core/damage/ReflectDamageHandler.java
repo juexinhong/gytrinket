@@ -1,4 +1,5 @@
 package com.gytrinket.gytrinket.core.damage;
+import com.gytrinket.gytrinket.core.entity.construct.turret.TurretVariantManager;
 import com.gytrinket.gytrinket.core.defs.DefsQueries;
 
 import com.gytrinket.gytrinket.core.attribute.AttributeManager;
@@ -134,8 +135,11 @@ public class ReflectDamageHandler implements DamageHandler {
         float originalDamage = context.getOriginalDamage();
 
         // 护盾效果属性增强爆炸伤害 / 护盾效果半径属性增强溅射长度（玩家级属性，全实例共用）
-        double shieldEffect = AttributeManager.getGroupAttribute(shieldOwnerUUID, "shield_effect");
-        double shieldEffectRadius = AttributeManager.getGroupAttribute(shieldOwnerUUID, "shield_effect_radius");
+        var defense = TurretVariantManager.pointDefenseShield(attackedEntity);
+        double shieldEffect = AttributeManager.getGroupAttribute(shieldOwnerUUID, "shield_effect")
+                * defense.power();
+        double shieldEffectRadius = AttributeManager.getGroupAttribute(shieldOwnerUUID, "shield_effect_radius")
+                * defense.radius();
 
         // 基础位置：与护盾受击粒子环（ShieldParticleHandler）保持完全一致的球心高度 bbHeight / 1.5
         Vec3 baseCenter = new Vec3(

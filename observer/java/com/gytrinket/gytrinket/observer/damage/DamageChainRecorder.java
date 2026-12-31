@@ -38,9 +38,8 @@ public final class DamageChainRecorder {
         NONE
     }
 
-    private static final Map<UUID, Deque<DamageChain>> RECENT = new ConcurrentHashMap<>();
+    private static final Map<UUID, Deque<DamageChain>> RECENT = new java.util.LinkedHashMap<>();
     private static final Map<UUID, DamageChain> ACTIVE = new ConcurrentHashMap<>();
-    private static final Map<UUID, Long> LAST_TICK = new ConcurrentHashMap<>();
 
     private static long nextId = 1L;
     private static volatile Target target = Target.PLAYERS;
@@ -99,7 +98,6 @@ public final class DamageChainRecorder {
                 entity.level.dimension().location().toString(), origin,
                 describeSource(source, entity), amount);
         ACTIVE.put(entity.getUUID(), chain);
-        LAST_TICK.put(entity.getUUID(), tick);
         return chain;
     }
 
@@ -109,11 +107,14 @@ public final class DamageChainRecorder {
             ACTIVE.remove(chain.entityId, chain);
         }
         synchronized (RECENT) {
-            Deque<DamageChain> deque = RECENT.computeIfAbsent(chain.entityId, key -> new ArrayDeque<>());
+            Deque<DamageChain> deque = RECENT.remove(chain.entityId);
+            if (deque == null) deque = new ArrayDeque<>();
+            RECENT.put(chain.entityId, deque);
             deque.addLast(chain);
             while (deque.size() > CAPACITY) {
                 deque.removeFirst();
             }
+            trimBuckets();
         }
         if (autoLog) {
             try {
@@ -123,34 +124,14 @@ public final class DamageChainRecorder {
                 ObserverMod.LOGGER.warn("[damage] failed to write chain log", throwable);
             }
         }
-        trimBuckets();
     }
 
-    /** 实体太多时按“最近一次受击时间”淘汰最旧的一批。 */
+    /** 按最近一次完成的链排序。调用方持有 RECENT 的锁，读取日志不会刷新淘汰顺序。 */
     private static void trimBuckets() {
-        if (RECENT.size() <= MAX_ENTITIES) {
-            return;
-        }
-        synchronized (RECENT) {
-            while (RECENT.size() > MAX_ENTITIES) {
-                UUID oldest = null;
-                long oldestTick = Long.MAX_VALUE;
-                for (UUID id : RECENT.keySet()) {
-                    if (ACTIVE.containsKey(id)) {
-                        continue;
-                    }
-                    long tick = LAST_TICK.getOrDefault(id, 0L);
-                    if (tick < oldestTick) {
-                        oldestTick = tick;
-                        oldest = id;
-                    }
-                }
-                if (oldest == null) {
-                    return;
-                }
-                RECENT.remove(oldest);
-                LAST_TICK.remove(oldest);
-            }
+        if (RECENT.size() <= MAX_ENTITIES) return;
+        var it = RECENT.keySet().iterator();
+        while (it.hasNext() && RECENT.size() > MAX_ENTITIES) {
+            if (!ACTIVE.containsKey(it.next())) it.remove();
         }
     }
 
@@ -179,23 +160,11 @@ public final class DamageChainRecorder {
     }
 
     /** 最近 {@code ticks} 游戏刻内该实体的最后一条链（回血旁证会挂到它身上）。 */
-    static DamageChain latestWithin(UUID entityId, int ticks) {
-        long now = LAST_TICK.getOrDefault(entityId, -1L);
-        if (now < 0L) {
-            return null;
-        }
+    static DamageChain latestWithin(UUID entityId, long now, int ticks) {
         synchronized (RECENT) {
             Deque<DamageChain> deque = RECENT.get(entityId);
-            if (deque == null || deque.isEmpty()) {
-                return null;
-            }
-            DamageChain last = deque.peekLast();
-            if (last == null) {
-                return null;
-            }
-            if (last.tick > 0L && Math.abs(now - last.tick) > ticks) {
-                return null;
-            }
+            DamageChain last = deque == null ? null : deque.peekLast();
+            if (last == null || now < last.tick || now - last.tick > ticks) return null;
             return last;
         }
     }
@@ -263,7 +232,6 @@ public final class DamageChainRecorder {
             RECENT.clear();
         }
         ACTIVE.clear();
-        LAST_TICK.clear();
     }
 
     // ------------------------------------------------------------------ 输出

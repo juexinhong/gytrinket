@@ -1,5 +1,7 @@
 package com.gytrinket.gytrinket.core.entity.meteor;
 
+import com.gytrinket.gytrinket.core.damage.OutgoingDamage;
+
 import net.minecraft.network.protocol.game.ClientboundAddEntityPacket;
 
 import net.minecraft.network.protocol.game.ClientGamePacketListener;
@@ -608,6 +610,9 @@ public class MeteorEntity extends Entity {
             return false;
         }
 
+        // 陨石不是 LivingEntity，不会经过生物伤害事件。
+        amount = OutgoingDamage.resolve(this, source, amount);
+        if (!(amount > 0)) return false;
         this.hurtCooldown = HURT_COOLDOWN_TICKS;
         this.setHealth(this.getHealth() - amount);
 

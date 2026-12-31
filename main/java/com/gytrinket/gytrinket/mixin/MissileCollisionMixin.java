@@ -1,6 +1,6 @@
 package com.gytrinket.gytrinket.mixin;
 
-import com.gytrinket.gytrinket.core.entity.construct.drone.DroneBullet;
+import com.gytrinket.gytrinket.core.entity.construct.turret.TurretMissileEntity;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.projectile.ProjectileUtil;
 import net.minecraft.world.level.ClipContext;
@@ -14,13 +14,13 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 import java.util.function.Predicate;
 
 @Mixin(ProjectileUtil.class)
-public abstract class DroneBulletCollisionMixin {
-    // DroneBullet 已在移动前做精确实体扫掠。保留方块射线供传送门和 Forge 撞击事件使用。
+public abstract class MissileCollisionMixin {
+    // TurretMissileEntity 已在移动前做精确实体扫掠。保留方块射线供传送门和 Forge 撞击事件使用。
     @Inject(method = "getHitResult(Lnet/minecraft/world/entity/Entity;Ljava/util/function/Predicate;)Lnet/minecraft/world/phys/HitResult;",
             at = @At("HEAD"), cancellable = true)
-    private static void gytrinket$skipDuplicateBulletScan(Entity projectile, Predicate<Entity> filter,
+    private static void gytrinket$skipDuplicateMissileScan(Entity projectile, Predicate<Entity> filter,
                                                          CallbackInfoReturnable<HitResult> callback) {
-        if (projectile.getClass() != DroneBullet.class) return;
+        if (projectile.getClass() != TurretMissileEntity.class) return;
         Vec3 start = projectile.position();
         callback.setReturnValue(projectile.getLevel().clip(new ClipContext(start, start.add(projectile.getDeltaMovement()),
                 ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, projectile)));

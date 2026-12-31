@@ -402,13 +402,15 @@ public final class DamageProbe {
         }
         try {
             hookSetHealth = true;
+            if (!(newHealth > oldHealth + 0.01F) || !DamageChainRecorder.shouldRecord(entity)) return;
+            newHealth = Math.min(newHealth, entity.getMaxHealth());
             float delta = newHealth - oldHealth;
             if (delta <= 0.01F) {
                 return;
             }
-            String caller = ModNames.caller("net.minecraft.world.entity.LivingEntity.setHealth");
             Frame frame = frameFor(entity);
             if (frame != null) {
+                String caller = ModNames.caller("net.minecraft.world.entity.LivingEntity.setHealth");
                 frame.chain.healthRestored = true;
                 frame.chain.add(DamageChain.Kind.SIDE, "链内回血", caller,
                         "hp " + DamageChain.delta(oldHealth, newHealth));
@@ -417,8 +419,9 @@ public final class DamageProbe {
             if (delta < 2.0F) {
                 return;
             }
-            DamageChain chain = DamageChainRecorder.latestWithin(entity.getUUID(), 120);
+            DamageChain chain = DamageChainRecorder.latestWithin(entity.getUUID(), entity.level.getGameTime(), 120);
             if (chain != null) {
+                String caller = ModNames.caller("net.minecraft.world.entity.LivingEntity.setHealth");
                 chain.healthRestored = true;
                 String detail = "hp " + DamageChain.delta(oldHealth, newHealth) + "（受击后 6 秒内）";
                 chain.add(DamageChain.Kind.SIDE, "事后回血", caller, detail);

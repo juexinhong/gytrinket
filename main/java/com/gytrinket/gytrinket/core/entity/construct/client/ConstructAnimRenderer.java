@@ -633,6 +633,14 @@ public final class ConstructAnimRenderer {
             lights = lit.toArray(Piece[]::new);
         }
 
+        public ConstructMesh bakeDistant(net.minecraft.server.packs.resources.ResourceManager resources,
+                                         ResourceLocation texture, ModelPart root) {
+            var included = new java.util.IdentityHashMap<ModelPart.Cube, Boolean>();
+            for (Piece part : distantBody) included.put(part.cube, part.moving);
+            return ConstructMesh.bake(resources, texture, root, included::containsKey,
+                    cube -> Boolean.TRUE.equals(included.get(cube)), glow::includes);
+        }
+
         public void render(AbstractConstructEntity entity, boolean distant, ResourceLocation base, float recoil, float opacity,
                            PoseStack stack, MultiBufferSource buffers, int light) {
             for (Part part : parts) part.update(stack.last(), recoil);

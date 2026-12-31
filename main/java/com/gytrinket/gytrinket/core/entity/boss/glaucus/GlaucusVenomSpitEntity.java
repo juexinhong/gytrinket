@@ -51,6 +51,7 @@ public class GlaucusVenomSpitEntity extends GlaucusEffectEntity {
     private double waveAmplitudeDegPerFrame = 0.0D;
     private double waveFrequencyPerFrame = 0.0333D;
     private double wavePhase = 0.0D;
+    private final double[] waveStep = new double[2];
     private Vec3 waveAxis = new Vec3(0.0D, 1.0D, 0.0D);
 
     public GlaucusVenomSpitEntity(EntityType<? extends GlaucusVenomSpitEntity> type, Level level) {
@@ -116,10 +117,10 @@ public class GlaucusVenomSpitEntity extends GlaucusEffectEntity {
         float scale = getVisualScale();
 
         // 1. 蛇形正弦游动 + 无重力阻力减速
-        double[] serp = GlaucusKinematics.stepSpitSerpentineOneTick(
-                this.wavePhase, this.waveFrequencyPerFrame, this.waveAmplitudeDegPerFrame);
-        this.wavePhase = serp[0];
-        double deltaRad = Math.toRadians(serp[1]);
+        GlaucusKinematics.stepSpitSerpentineOneTick(
+                this.wavePhase, this.waveFrequencyPerFrame, this.waveAmplitudeDegPerFrame, waveStep);
+        this.wavePhase = waveStep[0];
+        double deltaRad = Math.toRadians(waveStep[1]);
         double curSpeed = vel.length();
         if (curSpeed > 1.0E-5D) {
             Vec3 rotatedDir = GlaucusKinematics.rotateAroundAxis(vel.scale(1.0D / curSpeed), this.waveAxis, deltaRad).normalize();

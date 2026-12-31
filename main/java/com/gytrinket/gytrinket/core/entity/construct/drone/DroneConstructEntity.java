@@ -1,11 +1,11 @@
 package com.gytrinket.gytrinket.core.entity.construct.drone;
 
+import com.gytrinket.shared.construct.FormationRelay;
 import com.gytrinket.gytrinket.core.damage.DamageSourcesCompat;
 
 import com.gytrinket.gytrinket.config.Config;
 import com.gytrinket.gytrinket.core.defs.MechanicValueDefs;
 import com.gytrinket.gytrinket.core.entity.construct.AbstractConstructEntity;
-import com.gytrinket.gytrinket.core.entity.construct.ConstructAttributeApplier;
 import com.gytrinket.gytrinket.core.entity.construct.ConstructData;
 import com.gytrinket.gytrinket.core.entity.construct.drone.behavior.IDroneBehavior;
 import com.gytrinket.gytrinket.core.entity.construct.drone.behavior.IDroneSpecialBehavior;
@@ -15,12 +15,10 @@ import com.gytrinket.gytrinket.core.entity.construct.drone.behavior.FormationBeh
 import com.gytrinket.gytrinket.core.entity.construct.drone.behavior.SelfDestructBehavior;
 import com.gytrinket.gytrinket.core.explosion.SimulatedExplosion;
 import com.gytrinket.gytrinket.core.entity.construct.HostileTargetManager;
-import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.syncher.EntityDataAccessor;
 import net.minecraft.network.syncher.EntityDataSerializers;
 import net.minecraft.network.syncher.SynchedEntityData;
-import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.Entity;
@@ -38,7 +36,6 @@ import javax.annotation.Nullable;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
@@ -75,6 +72,12 @@ public class DroneConstructEntity extends AbstractConstructEntity {
     private static final EntityDataAccessor<Integer> DATA_SLOT =
             SynchedEntityData.defineId(DroneConstructEntity.class, EntityDataSerializers.INT);
     private long slotTick = Long.MIN_VALUE;
+    private final FormationRelay relay = new FormationRelay();
+    private FormationRelay downstream;
+
+    void linkFormation(DroneConstructEntity next) {
+        downstream = next == null ? null : next.relay;
+    }
 
     private final Set<DroneEffectTag> effectTags = new HashSet<>();
 
@@ -162,27 +165,28 @@ public class DroneConstructEntity extends AbstractConstructEntity {
         return iv > 0 ? iv : (float) MechanicValueDefs.defaultValueOf("drone_module_items", "attack_interval", 0.5);
     }
 
-    /** 阵列攻速修正冷却：基础间隔 × 20 ÷ (玩家攻速属性 × 阵列攻速倍率)，写入攻击冷却 */
-    public void applyArrayAttackCooldown(String arraySet) {
-        float baseInterval = getBaseAttackInterval();
-        double arrayMult = DroneArrayParams.getAttackSpeedMultiplier(getServer(), getOwnerUUID(), arraySet);
-        int cooldown = (int) (baseInterval * 20.0 / (this.getAttackSpeedMultiplier() * arrayMult));
-        this.setAttackCooldown(Math.max(1, cooldown));
+    /** 翼根和常规无人机写入冷却，列队其他成员由上游令牌调度，伤害仍按自己的攻速计算。 */
+    public float arrayAttackDamage(String arraySet, boolean startCooldown) {
+        var server = getServer();
+        UUID owner = getOwnerUUID();
+        double speed = DroneArrayParams.getAttackSpeedMultiplier(server, owner, arraySet);
+        var rate = attackRate(getBaseAttackInterval(), speed, 1.0D);
+        if (startCooldown) setAttackCooldown(rate.cooldownTicks());
+        double damage = getAttributeValue(Attributes.ATTACK_DAMAGE)
+                * DroneArrayParams.getDamageMultiplier(server, owner, arraySet);
+        return rate.scaleDamage(damage);
     }
 
     /** 环绕、守卫和追击共用弹道，由 shoot 统一归一化瞄准方向。 */
     public void fireArrayBullet(LivingEntity owner, LivingEntity target, String arraySet) {
         if (getLevel().isClientSide) return;
 
-        float damage = (float) getAttributeValue(Attributes.ATTACK_DAMAGE);
-        damage *= (float) DroneArrayParams.getDamageMultiplier(owner.getServer(), owner.getUUID(), arraySet);
-        applyArrayAttackCooldown(arraySet);
-
+        float damage = arrayAttackDamage(arraySet, true);
         DroneBullet bullet = new DroneBullet(getLevel(), this, damage);
         bullet.setPos(getX(), getY() + 0.4, getZ());
         bullet.shoot(target.getX() - getX(), target.getY() + target.getEyeHeight() * 0.5 - getY(),
                 target.getZ() - getZ(), 1.3F, 0.0F);
-        getLevel().addFreshEntity(bullet);
+        bullet.launch();
         triggerAttackAnimation();
     }
 
@@ -269,7 +273,11 @@ public class DroneConstructEntity extends AbstractConstructEntity {
             int slot = entityData.get(DATA_SLOT);
             applySlot(slot & 0xFFFF, slot >>> 16);
         }
-        if (DATA_ARRAY_TYPE.equals(key)) slotTick = Long.MIN_VALUE;
+        if (DATA_ARRAY_TYPE.equals(key)) {
+            slotTick = Long.MIN_VALUE;
+            downstream = null;
+            relay.clear();
+        }
         if (DATA_EFFECT_TAGS.equals(key)) {
             int data = entityData.get(DATA_EFFECT_TAGS);
             effectTags.clear();
@@ -278,11 +286,13 @@ public class DroneConstructEntity extends AbstractConstructEntity {
                     effectTags.add(effectTag);
                 }
             }
+            this.noPhysics = !isDefenseDrone();
             this.refreshDimensions();
         }
     }
 
     void assignSlot(long tick, int index, int count) {
+        if ((slotTick != tick && slotTick != tick - 1) || index != droneIndex || count != totalDrones) relay.clear();
         slotTick = tick;
         int packed = ((count & 0xFFFF) << 16) | (index & 0xFFFF);
         if (entityData.get(DATA_SLOT) != packed) entityData.set(DATA_SLOT, packed);
@@ -300,6 +310,12 @@ public class DroneConstructEntity extends AbstractConstructEntity {
     }
 
     // ===== 阵列类型判定 =====
+
+    @Override
+    protected void pushEntities() {
+        // 穿透移动的普通无人机不会产生推力。防御机保留原版碰撞和推挤。
+        if (!noPhysics) super.pushEntities();
+    }
 
     public boolean isOrbitArray() {
         int index = this.entityData.get(DATA_ARRAY_TYPE);
@@ -610,6 +626,8 @@ public class DroneConstructEntity extends AbstractConstructEntity {
                 }
             }
         }
+        // 读档时同步值可能与上一次相同，此时不会触发 onSyncedDataUpdated。
+        this.noPhysics = !isDefenseDrone();
         if (tag.contains("drone_index")) {
             this.droneIndex = tag.getInt("drone_index");
         }
@@ -742,7 +760,6 @@ public class DroneConstructEntity extends AbstractConstructEntity {
             if (!this.level.isClientSide && (isOrbitArray() || isGuardArray() || isFormationArray())) {
                 long tick = this.level.getGameTime();
                 if (slotTick != tick) DroneLayout.assign(owner, this, tick);
-                if (isFormationArray()) FormationBehavior.tickAttackPass(owner.getUUID());
             }
 
             IDroneBehavior behavior = getBehavior();
@@ -775,6 +792,27 @@ public class DroneConstructEntity extends AbstractConstructEntity {
         tickIdleFade(idleOrbit);
     }
 
+    @Override
+    protected LivingEntity followTarget() {
+        if (getBehavior() instanceof PursuitBehavior pursuit) {
+            var memory = pursuit.getTrackedTarget(this);
+            if (memory != null && memory.attackable()) return memory.target();
+        }
+        return null;
+    }
+
+    @Override
+    protected void recallToOwner(LivingEntity owner) {
+        if (isExploding()) return;
+        syncFacingTarget(null);
+        if (getBehavior() instanceof PursuitBehavior pursuit) {
+            pursuit.recallToOwner(this, owner);
+            return;
+        }
+        teleportTo(owner.getX(), owner.getY() + 2.0D, owner.getZ());
+        setDeltaMovement(Vec3.ZERO);
+    }
+
     private void syncFacingTarget(@Nullable LivingEntity target) {
         int id = target == null ? NO_FACING_TARGET : target.getId();
         if (entityData.get(DATA_FACING_TARGET) != id) entityData.set(DATA_FACING_TARGET, id);
@@ -796,20 +834,17 @@ public class DroneConstructEntity extends AbstractConstructEntity {
         faceFormationDirection(owner, null);
         boolean root = wingIndex == 0;
         LivingEntity target = null;
-        if (root ? attackCooldown <= 0 : FormationBehavior.canNonWingRootAttack(this)) {
+        long now = getLevel().getGameTime();
+        if (root ? attackCooldown <= 0 : relay.ready(now)) {
             target = behavior.nearestTarget(this, owner, getEffectiveTargetRange(DroneArrayParams.SET_FORMATION));
             if (target == null) {
-                if (!root) FormationBehavior.terminateAttackPass(this);
+                if (!root) relay.consume();
             } else if (HostileTargetManager.isMarkedBy(owner.getUUID(), target)
                     || distanceTo(target) <= getEffectiveAttackRange(DroneArrayParams.SET_FORMATION)) {
                 faceFormationDirection(owner, target);
                 FormationBehavior.performBeamAttack(this, target);
-                if (root) {
-                    applyArrayAttackCooldown(DroneArrayParams.SET_FORMATION);
-                    FormationBehavior.onWingRootAttack(this, target);
-                } else {
-                    FormationBehavior.onNonWingRootAttack(this);
-                }
+                if (!root) relay.consume();
+                if (downstream != null) downstream.send(now, Config.FORMATION_ATTACK_PASS_DELAY.get());
             } else {
                 // 有目标但尚未进入射程时，保留传递令牌。
                 target = null;

@@ -9,6 +9,7 @@ uniform sampler2D SceneDepth;
 uniform sampler2D SceneColor;
 uniform vec2 ViewportSize;
 uniform float UseSceneDepth;
+uniform vec2 DepthScale;
 uniform float UseSceneColor;
 uniform float DetailScale;
 
@@ -87,7 +88,7 @@ void main() {
     float tScene = 1e9;
     float tFar = tBoxFar;
     if (UseSceneDepth > 0.5) {
-        float sceneZ = texture(SceneDepth, screenUv).r;
+        float sceneZ = texture(SceneDepth, screenUv * DepthScale).r;
         if (sceneZ < 0.99999) {
             vec4 clipP = vec4(screenUv * 2.0 - 1.0, sceneZ * 2.0 - 1.0, 1.0);
             vec4 viewP = InvProjMat * clipP;

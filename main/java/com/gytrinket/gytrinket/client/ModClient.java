@@ -42,6 +42,9 @@ import com.gytrinket.gytrinket.key.KeyInputHandler;
 import com.gytrinket.gytrinket.core.entity.construct.drone.DroneInputHandler;
 import com.mojang.blaze3d.vertex.DefaultVertexFormat;
 import com.gytrinket.gytrinket.core.entity.construct.turret.*;
+import com.gytrinket.gytrinket.core.entity.construct.client.ConstructBuffers;
+import com.gytrinket.shared.client.ConstructDetail;
+import net.minecraftforge.event.TickEvent;
 import net.minecraft.client.renderer.BlockEntityWithoutLevelRenderer;
 import net.minecraft.client.renderer.ShaderInstance;
 import net.minecraft.resources.ResourceLocation;
@@ -66,6 +69,9 @@ public class ModClient {
      */
     @SubscribeEvent
     public static void onClientSetup(FMLClientSetupEvent event) {
+        MinecraftForge.EVENT_BUS.addListener((TickEvent.RenderTickEvent frame) -> {
+            if (frame.phase == TickEvent.Phase.START) ConstructDetail.beginFrame();
+        });
         event.enqueueWork(() -> {
             net.minecraft.client.gui.screens.MenuScreens.register(
                     InterceptorConfigContainer.TYPE, InterceptorConfigContainerScreen::new);
@@ -77,6 +83,7 @@ public class ModClient {
         MinecraftForge.EVENT_BUS.addListener(GlaucusBossBarHudEvent::onEntityLeave);
         MinecraftForge.EVENT_BUS.addListener(GlaucusBossBarHudEvent::onCustomizeBossBar);
         MinecraftForge.EVENT_BUS.addListener(GlaucusBossBarHudEvent::onRenderGuiPost);
+        MinecraftForge.EVENT_BUS.addListener(ConstructBuffers::onRenderStage);
         MinecraftForge.EVENT_BUS.addListener(GlaucusBeaconRenderer::onRenderLevelStage);
         MinecraftForge.EVENT_BUS.addListener(GlaucusBeaconRenderer::onRenderLevelLast);
         MinecraftForge.EVENT_BUS.addListener(GlaucusBeaconRenderer::onLevelUnload);
@@ -272,6 +279,22 @@ public class ModClient {
                 DefaultVertexFormat.POSITION
             ),
             ModShaders::setIslandSkyShader
+        );
+        event.registerShader(
+            new ShaderInstance(
+                event.getResourceManager(),
+                new ResourceLocation(com.gytrinket.gytrinket.gytrinket.MODID, "island_light"),
+                DefaultVertexFormat.POSITION
+            ),
+            ModShaders::setIslandLightShader
+        );
+        event.registerShader(
+            new ShaderInstance(
+                event.getResourceManager(),
+                new ResourceLocation(com.gytrinket.gytrinket.gytrinket.MODID, "island_thread"),
+                DefaultVertexFormat.POSITION_TEX_COLOR
+            ),
+            ModShaders::setIslandThreadShader
         );
     }
 

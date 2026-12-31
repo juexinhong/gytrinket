@@ -2,6 +2,9 @@ package com.gytrinket.gytrinket.core.entity.construct.swarm;
 
 import com.gytrinket.gytrinket.core.entity.construct.ConstructAnimationMath;
 import com.gytrinket.gytrinket.core.entity.construct.client.ConstructAnimRenderer;
+import com.gytrinket.gytrinket.core.entity.construct.client.ConstructMesh;
+import com.mojang.blaze3d.vertex.VertexConsumer;
+import com.gytrinket.gytrinket.client.compat.ShaderModCompat;
 import com.gytrinket.shared.client.ConstructDetail;
 import net.minecraft.client.model.EntityModel;
 import net.minecraft.client.model.geom.ModelPart;
@@ -28,7 +31,27 @@ public class SwarmRenderer extends LivingEntityRenderer<SwarmConstructEntity, En
         super(context, new SwarmEntityModel(context.bakeLayer(SwarmEntityModel.LAYER_LOCATION)), 0.0F);
         this.shadowRadius = 0.0F;
         root = ((SwarmEntityModel) model).getRootPart();
-        detail = new ConstructDetail<>(model, root, null);
+        detail = new SwarmDetail(model, root, context);
+    }
+
+    private static final class SwarmDetail extends ConstructDetail<SwarmConstructEntity> {
+        private final ConstructMesh rigid;
+
+        SwarmDetail(EntityModel<SwarmConstructEntity> full, ModelPart root, EntityRendererProvider.Context context) {
+            super(full, root, null);
+            rigid = ShaderModCompat.isShaderModLoaded() ? null : ConstructMesh.bake(
+                    context.getResourceManager(), TEXTURE, root, this::includes, cube -> false, cube -> false);
+        }
+
+        @Override
+        public void renderToBuffer(PoseStack pose, VertexConsumer buffer, int light, int overlay,
+                                   float red, float green, float blue, float alpha) {
+            if (rigid != null && alpha == 1.0F && buffer instanceof com.mojang.blaze3d.vertex.BufferBuilder) {
+                rigid.render(pose.last(), buffer, 0, false, light, overlay, red, green, blue, alpha);
+            } else {
+                super.renderToBuffer(pose, buffer, light, overlay, red, green, blue, alpha);
+            }
+        }
     }
 
     @Override
@@ -36,7 +59,7 @@ public class SwarmRenderer extends LivingEntityRenderer<SwarmConstructEntity, En
                        PoseStack poseStack, MultiBufferSource bufferSource, int packedLight) {
         float opacity = entity.getIdleOpacity(partialTicks);
         if (opacity <= 0.0F && !entity.isDeathAnimating()) return;
-        this.model = detail.select(entity, entityRenderDispatcher.distanceToSqr(entity), 0.6F);
+        this.model = detail.selectFormation(entity, entityRenderDispatcher.distanceToSqr(entity), 0.6F);
         if (entity.isDeathAnimating() || entity.isSpawnAnimating() || opacity < 1.0F) {
             poseStack.pushPose();
             float bodyYaw = Mth.rotLerp(partialTicks, entity.yBodyRotO, entity.yBodyRot);

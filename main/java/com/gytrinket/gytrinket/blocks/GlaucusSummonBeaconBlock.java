@@ -43,7 +43,7 @@ public class GlaucusSummonBeaconBlock extends BaseEntityBlock {
 
     @Override
     public RenderShape getRenderShape(BlockState state) {
-        return RenderShape.ENTITYBLOCK_ANIMATED;
+        return ShaderLightMaterials.beaconShape();
     }
 
     @Override

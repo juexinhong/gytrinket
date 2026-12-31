@@ -10,6 +10,7 @@ uniform sampler2D SceneDepth;
 uniform sampler2D SceneColor;
 uniform vec2 ViewportSize;
 uniform float UseSceneDepth;
+uniform vec2 DepthScale;
 uniform float UseSceneColor;
 uniform float DetailScale;
 
@@ -47,8 +48,7 @@ float shellChord(float b, float d2, float rIn, float rOut, float tStart, float t
 
 // Smooth broad overlapping Nova Drift logarithmic spiral blade profile:
 // Sleek sharp leading crescent arc + broad silky translucent sweep + soft trailing feather.
-vec2 evalSpiralBlade(float rNorm, float theta, float arms, float twist, float spin, float edgeSharpness) {
-    float logR = log(max(rNorm, 0.06));
+vec2 evalSpiralBlade(float logR, float theta, float arms, float twist, float spin, float edgeSharpness) {
     float ph = fract((theta * arms) / TAU + twist * logR - spin);
     float lead = smoothstep(0.0, edgeSharpness, ph);
     float body = smoothstep(1.0, edgeSharpness * 1.10, ph);
@@ -59,8 +59,8 @@ vec2 evalSpiralBlade(float rNorm, float theta, float arms, float twist, float sp
 
 // Asymmetric swept gear-tooth / sawtooth vortex silhouette profile matching sGlaucusMaelstrom's
 // overlapping tangential outer spiral petals (returns [0..1] tooth extension + [0..1] crisp tip ridge).
-vec2 evalGearEdge(float rNorm, float theta, float teeth, float twist, float spin) {
-    float ph = fract((theta * teeth) / TAU + twist * log(max(rNorm, 0.14)) - spin);
+vec2 evalGearEdge(float logR, float theta, float teeth, float twist, float spin) {
+    float ph = fract((theta * teeth) / TAU + twist * logR - spin);
     float rise = smoothstep(0.0, 0.13, ph);
     float tail = smoothstep(1.0, 0.16, ph);
     float tooth = rise * tail;
@@ -85,6 +85,8 @@ void main() {
     float d2 = max(roLen2 - b * b, 0.0);
     float lensOuterR = R * 1.48;
     if (d2 >= lensOuterR * lensOuterR) discard;
+    // The split volume target is cleared to zero. Only the full pass needs the lens annulus.
+    if (VolumePass == 1.0 && d2 >= (R * 1.18) * (R * 1.18)) discard;
     float hLens = sqrt(lensOuterR * lensOuterR - d2);
     float tStart = max(b - hLens, 0.0);
     float tFar = b + hLens;
@@ -96,7 +98,7 @@ void main() {
     float tScene = 1e9;
     float sceneZ = 1.0;
     if (UseSceneDepth > 0.5) {
-        sceneZ = texture(SceneDepth, screenUv).r;
+        sceneZ = texture(SceneDepth, screenUv * DepthScale).r;
         if (sceneZ < 0.99999) {
             vec4 clipP = vec4(screenUv * 2.0 - 1.0, sceneZ * 2.0 - 1.0, 1.0);
             vec4 viewP = InvProjMat * clipP;
@@ -207,7 +209,7 @@ void main() {
         float t = sStart + (float(i) + jitter) * dt;
         vec3 p = ro + rd * t;
         float r3d = length(p) / R;
-        if (r3d >= 1.18) continue;
+        if (r3d >= (releaseBurstEnv > 0.005 ? 1.16 : 1.12)) continue;
 
         float vz = dot(p, viewZ) / R;
         // Front-hemisphere (+vz) catches bright cobalt rim lighting; far-hemisphere (-vz) cools into deep indigo
@@ -217,20 +219,21 @@ void main() {
         float wy = dot(p, wAxis) / R;
         float wx = dot(p, wRight) / R;
         float wz = dot(p, wFwd) / R;
-        float wRadXZ = sqrt(wx * wx + wz * wz);
+        float wRadSq = wx * wx + wz * wz;
 
         float wy2 = dot(p, wAxis2) / R;
         float wx2 = dot(p, wRight2) / R;
         float wz2 = dot(p, wFwd2) / R;
-        float wRadXZ2 = sqrt(wx2 * wx2 + wz2 * wz2);
 
         // --- A. True 3D Multi-Axis Swirling Vortex Structure with Serrated Gear-Tooth Outer Edge ---
         if (r3d > 0.28 && r3d < 1.12) {
+            // All nine spiral/gear samples are outside their minimum log radius here.
+            float logR = log(r3d);
             float innerLip = smoothstep(0.30, 0.43, r3d);
 
             // A1. Primary 3D flared world-space accretion funnel (serrated gear-tooth outer edge!)
             float wTheta1 = atan(wz, wx) + wy * 2.1;
-            vec2 gearW1 = evalGearEdge(r3d, wTheta1, 6.0, 1.15, spinWorld1);
+            vec2 gearW1 = evalGearEdge(logR, wTheta1, 6.0, 1.15, spinWorld1);
             float outerLimW1 = 0.83 + petalBreath * gearW1.x;
             float outerFadeW1 = smoothstep(outerLimW1, outerLimW1 - 0.17, r3d);
             float funnelHalfH = 0.13 + 0.23 * smoothstep(0.32, 0.96, r3d);
@@ -239,7 +242,7 @@ void main() {
             float swirlWeight = 0.0;
             float crestWeight = 0.0;
             if (wDisk1 > 0.008) {
-                vec2 bw1 = evalSpiralBlade(r3d, wTheta1, 2.0, 1.72, spinWorld1, 0.10);
+                vec2 bw1 = evalSpiralBlade(logR, wTheta1, 2.0, 1.72, spinWorld1, 0.10);
                 float outerTeethBand = smoothstep(0.64, 0.84, r3d) * gearW1.x;
                 swirlWeight += (bw1.x * 0.88 + outerTeethBand * 0.48) * wDisk1;
                 crestWeight += (bw1.y * 0.90 + gearW1.y * outerTeethBand * 0.72) * wDisk1;
@@ -247,13 +250,13 @@ void main() {
 
             // A2. Secondary cross-tilted 3D world-space orbital swirl (serrated edge for edge-on views!)
             float wTheta2 = atan(wz2, wx2) - wy2 * 1.8;
-            vec2 gearW2 = evalGearEdge(r3d * 1.02, wTheta2, 6.0, 1.25, spinWorld2);
+            vec2 gearW2 = evalGearEdge(logR + log(1.02), wTheta2, 6.0, 1.25, spinWorld2);
             float outerLimW2 = 0.82 + (petalBreath - 0.01) * gearW2.x;
             float outerFadeW2 = smoothstep(outerLimW2, outerLimW2 - 0.17, r3d);
             float funnelHalfH2 = 0.11 + 0.19 * smoothstep(0.34, 0.94, r3d);
             float wDisk2 = exp(-(wy2 * wy2) / (funnelHalfH2 * funnelHalfH2)) * innerLip * outerFadeW2;
             if (wDisk2 > 0.008) {
-                vec2 bw2 = evalSpiralBlade(r3d * 1.03, wTheta2, 2.0, 1.95, spinWorld2, 0.12);
+                vec2 bw2 = evalSpiralBlade(logR + log(1.03), wTheta2, 2.0, 1.95, spinWorld2, 0.12);
                 float outerTeethBand2 = smoothstep(0.66, 0.84, r3d) * gearW2.x;
                 swirlWeight += (bw2.x * 0.64 + outerTeethBand2 * 0.36) * wDisk2;
                 crestWeight += (bw2.y * 0.68 + gearW2.y * outerTeethBand2 * 0.55) * wDisk2;
@@ -263,17 +266,17 @@ void main() {
             //     (Directly mirrors sGlaucusMaelstrom's overlapping swept crescent petals at the outer rim!)
             float depthProfile = exp(-vz * vz * 2.5);
             float helicalPhase = vz * 0.72;
-            vec2 gearV = evalGearEdge(r3d, theta + helicalPhase * 0.65, 6.0, 1.18, spinGear);
-            vec2 gearV2 = evalGearEdge(r3d * 1.04, theta - helicalPhase * 0.45 + 0.52, 6.0, 1.45, spinGear * 1.18 + 0.35);
+            vec2 gearV = evalGearEdge(logR, theta + helicalPhase * 0.65, 6.0, 1.18, spinGear);
+            vec2 gearV2 = evalGearEdge(logR + log(1.04), theta - helicalPhase * 0.45 + 0.52, 6.0, 1.45, spinGear * 1.18 + 0.35);
             float gearProfile = max(gearV.x, gearV2.x * 0.78);
             float outerLimV = 0.82 + (petalBreath + 0.02) * gearProfile;
             float outerFadeV = smoothstep(outerLimV, outerLimV - 0.16, r3d);
             float radEnvV = innerLip * outerFadeV;
 
-            vec2 b1 = evalSpiralBlade(r3d, theta + helicalPhase, 2.0, 1.55, spinPrimary, 0.095);
-            vec2 b2 = evalSpiralBlade(r3d * 1.04, theta - helicalPhase * 0.65, 2.0, 2.05, spinSecondary, 0.115);
+            vec2 b1 = evalSpiralBlade(logR, theta + helicalPhase, 2.0, 1.55, spinPrimary, 0.095);
+            vec2 b2 = evalSpiralBlade(logR + log(1.04), theta - helicalPhase * 0.65, 2.0, 2.05, spinSecondary, 0.115);
             float innerRingEnv = smoothstep(0.32, 0.42, r3d) * smoothstep(0.68, 0.45, r3d);
-            vec2 b3 = evalSpiralBlade(r3d, theta + helicalPhase * 0.40, 3.0, 2.65, spinInner, 0.13);
+            vec2 b3 = evalSpiralBlade(logR, theta + helicalPhase * 0.40, 3.0, 2.65, spinInner, 0.13);
             // Swept serrated outer petal blades with gentle living shimmer variation
             float outerPetalEnv = smoothstep(0.62, 0.80, r3d) * outerFadeV * rimShimmer;
             float petalBody = gearProfile * outerPetalEnv;
@@ -283,7 +286,7 @@ void main() {
             crestWeight += ((b1.y * 0.48 + b2.y * 0.30 + b3.y * 0.40 * innerRingEnv) * radEnvV + petalCrest * 0.68) * depthProfile;
 
             // A4. Subtle 3D polar energy wisps along ±wAxis (anchors 3D spin axis)
-            float polarCone = exp(-(wRadXZ * wRadXZ) / max(0.012, (0.06 + 0.16 * abs(wy)) * (0.06 + 0.16 * abs(wy))));
+            float polarCone = exp(-wRadSq / max(0.012, (0.06 + 0.16 * abs(wy)) * (0.06 + 0.16 * abs(wy))));
             float polarEnv = polarCone * smoothstep(0.24, 0.38, abs(wy)) * smoothstep(0.84, 0.42, abs(wy));
             if (polarEnv > 0.01) {
                 float pWave = 0.55 + 0.45 * sin(abs(wy) * 14.0 - Time * 6.5 + Seed * TAU);
@@ -314,13 +317,18 @@ void main() {
         }
 
         // --- B. True 3D World-Space Inner Containment Ring (passes in front of & behind core!) ---
-        {
-            float dTorus1 = length(vec2(wRadXZ - 0.265, wy));
-            float ring1 = smoothstep(0.034, 0.006, dTorus1);
-            // Very subtle broken outer orbital wisps (avoids uniform geometric circle look)
-            float dTorus2 = length(vec2(wRadXZ2 - 0.68, wy2));
-            float arcMask = smoothstep(0.15, 0.85, sin(atan(wz2, wx2) * 3.0 + Time * 4.2));
-            float ring2 = smoothstep(0.036, 0.008, dTorus2) * arcMask * 0.26;
+        // Distance to a torus is at least the radial distance to its major radius.
+        // Their disjoint bands avoid computing both torus SDFs and an atan on every step.
+        if (abs(r3d - 0.265) < 0.035 || abs(r3d - 0.68) < 0.037) {
+            float ring1 = 0.0, ring2 = 0.0;
+            if (r3d < 0.5) {
+                float dTorus1 = length(vec2(sqrt(wRadSq) - 0.265, wy));
+                ring1 = smoothstep(0.034, 0.006, dTorus1);
+            } else {
+                float dTorus2 = length(vec2(length(vec2(wx2, wz2)) - 0.68, wy2));
+                float arcMask = smoothstep(0.15, 0.85, sin(atan(wz2, wx2) * 3.0 + Time * 4.2));
+                ring2 = smoothstep(0.036, 0.008, dTorus2) * arcMask * 0.26;
+            }
             float gyro = ring1 * 1.05 + ring2;
             if (gyro > 0.01) {
                 vec3 gCol = mix(colCoreRing, colCoreRingHi, clamp(ring1 * 0.65 + frontShade * 0.35, 0.0, 1.0));
@@ -357,7 +365,7 @@ void main() {
         }
 
         // --- E. Restrained, Smoothly Fading Charging Ripples & Faint Suction Wisps ---
-        if (chargeEffectFade > 0.005) {
+        if (chargeEffectFade > 0.005 && r3d > 0.19 && r3d < 1.09) {
             float rip1 = smoothstep(0.028, 0.0, abs(r3d - chargeRippleR1))
                     * smoothstep(1.06, 0.80, chargeRippleR1) * smoothstep(0.22, 0.34, chargeRippleR1);
             float rip2 = smoothstep(0.028, 0.0, abs(r3d - chargeRippleR2))
@@ -381,7 +389,7 @@ void main() {
         }
 
         // --- F. Subtle Release Expansion Pulse (smoothly bridges charging -> free flight) ---
-        if (releaseBurstEnv > 0.005) {
+        if (releaseBurstEnv > 0.005 && abs(r3d - releaseWaveR) < 0.075) {
             float dWave = abs(r3d - releaseWaveR);
             float wave = smoothstep(0.075, 0.0, dWave) * releaseBurstEnv;
             if (wave > 0.004) {
@@ -493,7 +501,7 @@ void main() {
 
                 // Prevent bleeding foreground terrain/entities that sit in front of the vortex center
                 if (UseSceneDepth > 0.5) {
-                    float zG = texture(SceneDepth, uvG).r;
+                    float zG = texture(SceneDepth, uvG * DepthScale).r;
                     vec4 cpG = vec4(uvG * 2.0 - 1.0, zG * 2.0 - 1.0, 1.0);
                     vec4 vpG = InvProjMat * cpG;
                     float tBent = zG < 0.99999 ? length(vpG.xyz / max(abs(vpG.w), 1e-6)) : 1e9;

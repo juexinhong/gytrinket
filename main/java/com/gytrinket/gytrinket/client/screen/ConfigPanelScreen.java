@@ -1,11 +1,12 @@
 package com.gytrinket.gytrinket.client.screen;
 import com.gytrinket.gytrinket.core.defs.DefsClientView;
 
+import com.gytrinket.shared.display.DisplayOrder;
+import com.gytrinket.shared.display.DisplayOrder.Category;
 import com.gytrinket.gytrinket.core.defs.DefsTypes;
 
 import com.mojang.blaze3d.vertex.PoseStack;
 
-import com.gytrinket.gytrinket.core.defs.DefsManager;
 import com.gytrinket.gytrinket.core.defs.MechanicValueDefs;
 import com.gytrinket.gytrinket.core.defs.ShieldValueDefs;
 import com.gytrinket.gytrinket.network.NetworkHandler;
@@ -42,8 +43,16 @@ public class ConfigPanelScreen extends AbstractPanelScreen {
     /** 保存按钮距 overlay 底边的距离 */
     private static final int MECHANIC_VALUES_SAVE_FROM_BOTTOM = 26;
 
-    private final ListTag itemConfigData;
-    private final List<String> allAttributeNames;
+    private static final int ATTR_PICKER_W = 216;
+    private static final int ATTR_PICKER_H = 152;
+    private static final int ATTR_PICKER_TOP = 30;
+    private static final int ATTR_PICKER_ROWS = (ATTR_PICKER_H - ATTR_PICKER_TOP - 10) / 10;
+
+    private final ListTag itemConfigData = new ListTag();
+    private final List<String> allAttributeNames = new ArrayList<>();
+    private final List<Category> attributeTabs = new ArrayList<>();
+    private final Map<Category, Integer> firstAttribute = new EnumMap<>(Category.class);
+    private final Set<String> existingAttrs = new HashSet<>();
 
     private final ScrollBarComponent scrollBar = new ScrollBarComponent();
 
@@ -148,8 +157,7 @@ public class ConfigPanelScreen extends AbstractPanelScreen {
 
     public ConfigPanelScreen(Screen parentScreen, ListTag itemConfigData, List<String> allAttributeNames) {
         super(Component.translatable("screen.gytrinket.config_panel"), resolveParent(parentScreen), SolidUIRenderer.CONFIG);
-        this.itemConfigData = itemConfigData != null ? itemConfigData : new ListTag();
-        this.allAttributeNames = allAttributeNames != null ? allAttributeNames : new ArrayList<>();
+        updateData(itemConfigData, allAttributeNames);
     }
 
     private static Screen resolveParent(Screen parentScreen) {
@@ -665,7 +673,14 @@ public class ConfigPanelScreen extends AbstractPanelScreen {
                 CompoundTag newItem = new CompoundTag();
                 newItem.putString("itemId", addingItemId);
                 newItem.put("attributes", new ListTag());
-                itemConfigData.add(newItem);
+                // 新物品插入默认位置，保留本次界面拖拽过的其他物品的相对顺序。
+                int index = 0;
+                while (index < itemConfigData.size()
+                        && DisplayOrder.ITEMS.compare(itemConfigData.getCompound(index).getString("itemId"), addingItemId) < 0) {
+                    index++;
+                }
+                itemConfigData.add(index, newItem);
+                if (selectedItemIndex >= index) selectedItemIndex++;
 
                 NetworkHandler.INSTANCE.sendToServer(
                     new ConfigAddItemMessage(addingItemId));
@@ -785,23 +800,33 @@ public class ConfigPanelScreen extends AbstractPanelScreen {
             mechanicScrollBar.setScrollOffset(mechanicScrollOffset * MECHANIC_ROW_HEIGHT);
         } else if (isSelectingAttr) {
             int step = (int) (delta * 8);
-            // 可视完整行数 = (140 - 18 - 10) / 10 = 11，滚动上限按 11 行计算，保证末尾属性能完整显示
-            selectAttrScrollOffset = Math.max(0, Math.min(selectAttrScrollOffset - step, Math.max(0, allAttributeNames.size() - 11)));
+            scrollAttributesTo(selectAttrScrollOffset - step);
         } else {
             scrollBar.mouseScrolled(delta);
         }
         return true;
     }
 
-    private Set<String> getExistingAttrs(int itemIndex) {
-        Set<String> existing = new HashSet<>();
-        if (itemIndex >= 0 && itemIndex < itemConfigData.size()) {
-            ListTag attrs = itemConfigData.getCompound(itemIndex).getList("attributes", 10);
-            for (int j = 0; j < attrs.size(); j++) {
-                existing.add(attrs.getCompound(j).getString("name"));
-            }
+    private void scrollAttributesTo(int offset) {
+        // 最后一组即使不满一页，也能通过标签定位到其首行。
+        int lastGroup = attributeTabs.isEmpty() ? 0 : firstAttribute.get(attributeTabs.get(attributeTabs.size() - 1));
+        int limit = Math.max(lastGroup, allAttributeNames.size() - ATTR_PICKER_ROWS);
+        selectAttrScrollOffset = Math.max(0, Math.min(offset, limit));
+    }
+
+    private void refreshExistingAttrs() {
+        existingAttrs.clear();
+        if (selectedItemIndex < 0 || selectedItemIndex >= itemConfigData.size()) return;
+        ListTag attrs = itemConfigData.getCompound(selectedItemIndex).getList("attributes", 10);
+        for (int j = 0; j < attrs.size(); j++) {
+            existingAttrs.add(attrs.getCompound(j).getString("name"));
         }
-        return existing;
+    }
+
+    private String attributeName(String name) {
+        String key = "tooltip.gytrinket.attr." + name;
+        String label = translated(key);
+        return key.equals(label) ? name : label;
     }
 
     /** 状态行特殊机制文本（多个机制名排列；未声明时返回"未声明"文案） */
@@ -841,7 +866,7 @@ public class ConfigPanelScreen extends AbstractPanelScreen {
     private String attributeCellText(CompoundTag attr) {
         String name = attr.getString("name");
         String value = isEditing && name.equals(editingAttrName) ? editingValue + "_" : formatValue(attr.getDouble("value"));
-        return translated("tooltip.gytrinket.attr." + name) + "=" + value;
+        return attributeName(name) + "=" + value;
     }
 
     // 每次布局只测量一次展开行，滚动范围、拖拽和绘制共用。下次布局仍读取最新的编辑值和翻译。
@@ -1241,8 +1266,8 @@ public class ConfigPanelScreen extends AbstractPanelScreen {
     }
 
     private void renderSelectAttrOverlay(GuiCanvas guiGraphics, int mouseX, int mouseY) {
-        int overlayW = 180;
-        int overlayH = 140;
+        int overlayW = ATTR_PICKER_W;
+        int overlayH = ATTR_PICKER_H;
         int overlayX = panelX + panelWidth / 2 - overlayW / 2;
         int overlayY = panelY + panelHeight / 2 - overlayH / 2;
 
@@ -1252,16 +1277,18 @@ public class ConfigPanelScreen extends AbstractPanelScreen {
         drawFittedText(guiGraphics, Component.translatable("screen.gytrinket.select_attribute").getString(),
                 overlayX + 5, overlayY + 5, overlayW - 10, renderer.getAccentColor());
 
-        Set<String> existingAttrs = getExistingAttrs(selectedItemIndex);
+        Category active = allAttributeNames.isEmpty() ? null : DisplayOrder.category(allAttributeNames.get(selectAttrScrollOffset));
+        hoveredText = drawAttributeTabs(guiGraphics, attributeTabs, active, overlayX + 5, overlayY + 17,
+                overlayW - 10, mouseX, mouseY);
 
-        int listY = overlayY + 18;
+        int listY = overlayY + ATTR_PICKER_TOP;
         int listBottom = overlayY + overlayH - 10;
 
         // 只绘制完整行：与点击判定（y+10 <= listBottom）保持一致，
         // 否则底部被裁剪的半行画得出但点不到（点击会直接关闭 overlay 且不添加属性）
         for (int i = selectAttrScrollOffset; i < allAttributeNames.size() && listY + 10 <= listBottom; i++) {
             String attrName = allAttributeNames.get(i);
-            String displayName = Component.translatable("tooltip.gytrinket.attr." + attrName).getString();
+            String displayName = attributeName(attrName);
             boolean alreadyHas = existingAttrs.contains(attrName);
             boolean hovered = mouseX >= overlayX + 5 && mouseX < overlayX + overlayW - 5
                     && mouseY >= listY && mouseY < listY + 10;
@@ -1764,16 +1791,20 @@ public class ConfigPanelScreen extends AbstractPanelScreen {
         }
 
         if (isSelectingAttr) {
-            int overlayW = 180;
-            int overlayH = 140;
+            int overlayW = ATTR_PICKER_W;
+            int overlayH = ATTR_PICKER_H;
             int overlayX = panelX + panelWidth / 2 - overlayW / 2;
             int overlayY = panelY + panelHeight / 2 - overlayH / 2;
-            int listY = overlayY + 18;
+            Category tab = attributeTabAt(attributeTabs, overlayX + 5, overlayY + 17, overlayW - 10, mouseX, mouseY);
+            if (tab != null) {
+                scrollAttributesTo(firstAttribute.get(tab));
+                return true;
+            }
+            int listY = overlayY + ATTR_PICKER_TOP;
             int listBottom = overlayY + overlayH - 10;
 
             if (mouseX >= overlayX + 5 && mouseX < overlayX + overlayW - 5
                     && mouseY >= listY && mouseY < listBottom) {
-                Set<String> existingAttrs = getExistingAttrs(selectedItemIndex);
                 int idx = selectAttrScrollOffset;
                 int y = listY;
                 while (y + 10 <= listBottom && idx < allAttributeNames.size()) {
@@ -2068,6 +2099,7 @@ public class ConfigPanelScreen extends AbstractPanelScreen {
         if (hoveredAddBtn && hoveredItemIndex >= 0) {
             selectedItemIndex = hoveredItemIndex;
             isSelectingAttr = true;
+            refreshExistingAttrs();
             selectAttrScrollOffset = 0;
             return true;
         }
@@ -2175,6 +2207,7 @@ public class ConfigPanelScreen extends AbstractPanelScreen {
             newAttr.putString("name", attrName);
             newAttr.putDouble("value", value);
             attrs.add(newAttr);
+            sortAttributes(attrs);
             itemTag.put("attributes", attrs);
 
             String itemId = itemTag.getString("itemId");
@@ -2200,11 +2233,38 @@ public class ConfigPanelScreen extends AbstractPanelScreen {
         return -1;
     }
 
+    private static void sortAttributes(ListTag attributes) {
+        if (attributes.size() > 1) {
+            attributes.sort(Comparator.comparing(tag -> ((CompoundTag) tag).getString("name"), DisplayOrder.ATTRIBUTES));
+        }
+    }
+
     public void updateData(ListTag newItemConfigData, List<String> newAllAttributeNames) {
+        // 数据同步可能新增、删除或重排物品，始终用物品 ID 恢复编辑目标。
+        String selectedId = selectedItemIndex >= 0 && selectedItemIndex < itemConfigData.size()
+                ? itemConfigData.getCompound(selectedItemIndex).getString("itemId") : null;
+        selectedItemIndex = hoveredItemIndex = hoveredAttrIndex = -1;
+        isDraggingItem = false;
         itemConfigData.clear();
-        itemConfigData.addAll(newItemConfigData);
+        if (newItemConfigData != null) itemConfigData.addAll(newItemConfigData);
+        itemConfigData.sort(Comparator.comparing(tag -> ((CompoundTag) tag).getString("itemId"), DisplayOrder.ITEMS));
+        for (int i = 0; i < itemConfigData.size(); i++) {
+            CompoundTag item = itemConfigData.getCompound(i);
+            sortAttributes(item.getList("attributes", 10));
+            if (item.getString("itemId").equals(selectedId)) selectedItemIndex = i;
+        }
         allAttributeNames.clear();
-        allAttributeNames.addAll(newAllAttributeNames);
+        if (newAllAttributeNames != null) allAttributeNames.addAll(newAllAttributeNames);
+        allAttributeNames.sort(DisplayOrder.ATTRIBUTES);
+        firstAttribute.clear();
+        for (int i = 0; i < allAttributeNames.size(); i++) {
+            Category category = DisplayOrder.category(allAttributeNames.get(i));
+            firstAttribute.putIfAbsent(category, i);
+        }
+        attributeTabs.clear();
+        attributeTabs.addAll(firstAttribute.keySet());
+        scrollAttributesTo(selectAttrScrollOffset);
+        if (isSelectingAttr) refreshExistingAttrs();
         if (selectedItemIndex < 0 || selectedItemIndex >= itemConfigData.size()) {
             selectedItemIndex = -1;
             isEditing = false;

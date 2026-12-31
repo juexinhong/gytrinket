@@ -1,0 +1,59 @@
+{
+  "parent": "minecraft:block/block",
+  "render_type": "minecraft:translucent",
+  "ambientocclusion": false,
+  "textures": {
+    "cloud": "gytrinket:block/cloud",
+    "particle": "#cloud"
+  },
+  "elements": [
+    {
+      "from": [
+        0,
+        0,
+        0
+      ],
+      "to": [
+        16,
+        16,
+        16
+      ],
+      "shade": false,
+      "faces": {
+        "up": {
+          "texture": "#cloud",
+          "cullface": "up",
+          "tintindex": 0
+        },
+        "down": {
+          "texture": "#cloud",
+          "cullface": "down",
+          "tintindex": 2
+        },
+        "east": {
+          "texture": "#cloud",
+          "cullface": "east",
+          "tintindex": 1,
+          "rotation": 270
+        },
+        "west": {
+          "texture": "#cloud",
+          "cullface": "west",
+          "tintindex": 1
+        },
+        "north": {
+          "texture": "#cloud",
+          "cullface": "north",
+          "tintindex": 1,
+          "rotation": 180
+        },
+        "south": {
+          "texture": "#cloud",
+          "cullface": "south",
+          "tintindex": 1,
+          "rotation": 90
+        }
+      }
+    }
+  ]
+}

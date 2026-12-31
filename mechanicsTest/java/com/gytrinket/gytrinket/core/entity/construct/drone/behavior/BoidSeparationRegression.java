@@ -9,7 +9,7 @@ import java.util.Random;
 public final class BoidSeparationRegression {
     public static void run() {
         Random random = new Random(83);
-        for (int count : new int[]{0, 1, 31, 32, 35, 63, 64, 65, 100, 128, 129, 256}) {
+        for (int count : new int[]{0, 1, 31, 32, 35, 63, 64, 65, 100, 128, 129, 255, 256, 257, 513, 1024}) {
             List<Vec3> positions = new ArrayList<>();
             Vec3[] slots = new Vec3[count];
             for (int i = 0; i < count; i++) {

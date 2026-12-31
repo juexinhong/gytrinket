@@ -65,8 +65,6 @@ public final class EventWiring {
 
         // 动态属性变化
         bus.on(AttributeDynamicChangeEvent.class, GyBus.NORMAL,
-                com.gytrinket.gytrinket.core.attribute.AttributeManager::onAttributeDynamicChange);
-        bus.on(AttributeDynamicChangeEvent.class, GyBus.NORMAL,
                 com.gytrinket.gytrinket.core.shield.ShieldManager::onAttributeDynamicChange);
         bus.on(AttributeDynamicChangeEvent.class, GyBus.NORMAL,
                 com.gytrinket.gytrinket.core.attack_mode.assault.AssaultManager::onAttackSpeedChanged);
@@ -113,8 +111,6 @@ public final class EventWiring {
                 com.gytrinket.gytrinket.core.ghost_fuselage.GhostFuselageItemChecker::onAttributesCalculated);
         bus.on(PlayerAttributesCalculatedEvent.class, GyBus.NORMAL,
                 com.gytrinket.gytrinket.core.shield.ChargedShieldItemChecker::onAttributesCalculated);
-        bus.on(PlayerAttributesCalculatedEvent.class, GyBus.NORMAL,
-                com.gytrinket.gytrinket.core.shield.NaturalRecoveryManager::onAttributesCalculated);
         bus.on(PlayerAttributesCalculatedEvent.class, GyBus.NORMAL,
                 com.gytrinket.gytrinket.core.shield.ShieldManager::onAttributesCalculated);
         bus.on(PlayerAttributesCalculatedEvent.class, GyBus.NORMAL,

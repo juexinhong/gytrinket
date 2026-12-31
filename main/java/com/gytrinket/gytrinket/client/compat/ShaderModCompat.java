@@ -1,9 +1,38 @@
 package com.gytrinket.gytrinket.client.compat;
 
+import com.gytrinket.gytrinket.gytrinket;
 import com.gytrinket.shared.client.ShaderBackend;
+import net.minecraft.client.renderer.ShaderInstance;
 import net.minecraftforge.fml.ModList;
+import java.util.regex.Pattern;
 
 public final class ShaderModCompat {
+    // 部分光影在顶点阶段缩放几何，实际深度视口小于底层纹理。
+    // 从已展开选项的坐标变换中读取比例，不猜测包名、版本或固定缩放。
+    private static final Pattern DOWNSCALE = Pattern.compile(
+            "\\bViewProjectionDownscaling\\s*\\([^)]*\\)\\s*\\{\\s*return\\s+\\w+\\s*\\*\\s*(0?\\.\\d+|1(?:\\.0+)?)\\s*[fF]?\\s*-");
+    private static float depthViewportScale = 1.0F;
+
+    public static void updateDepthViewport(String vertex) {
+        var match = DOWNSCALE.matcher(vertex);
+        depthViewportScale = match.find() ? Float.parseFloat(match.group(1)) : 1.0F;
+        if (depthViewportScale < 0.1F || depthViewportScale > 1.0F) depthViewportScale = 1.0F;
+    }
+
+    public static float depthViewportScale() {
+        return depthViewportScale;
+    }
+
+    /** 只缩放深度纹理的采样坐标。体积特效反投影和场景颜色仍使用完整屏幕坐标。 */
+    public static void bindSceneDepth(ShaderInstance shader, int texture) {
+        shader.setSampler("SceneDepth", Math.max(0, texture));
+        shader.safeGetUniform("UseSceneDepth").set(texture > 0 ? 1.0F : 0.0F);
+        if (texture > 0) {
+            float scale = isShaderPackInUse() ? depthViewportScale() : 1.0F;
+            shader.safeGetUniform("DepthScale").set(scale, scale);
+        }
+    }
+
     private ShaderModCompat() {}
 
     private static final class Backend {
@@ -58,6 +87,12 @@ public final class ShaderModCompat {
 
     public static int[] getIrisCachedSize() {
         return Backend.VALUE.cachedTargetSize();
+    }
+
+    public static void reloadIrisPipeline() {
+        if (Backend.VALUE.destroyPipeline()) {
+            gytrinket.LOGGER.info("[shader] Iris pipeline destroyed for resize recovery");
+        }
     }
 
     public static int getMaxDrawBuffers() {

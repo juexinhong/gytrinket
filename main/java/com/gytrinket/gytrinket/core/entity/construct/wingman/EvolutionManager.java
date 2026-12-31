@@ -38,6 +38,7 @@ public class EvolutionManager {
     private static final String ATTR_ATTACK_SPEED_PERCENT = "construct_wingman_evolution_attack_speed_percent";
 
     public static void onAttributesCalculated(PlayerAttributesCalculatedEvent event) {
+        if (!event.isFullRecalculation()) return;
         ServerPlayer player = event.getPlayer();
         if (player != null) {
             applyEvolutionBonus(player);

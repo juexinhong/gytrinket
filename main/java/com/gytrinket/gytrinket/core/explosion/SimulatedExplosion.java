@@ -127,6 +127,31 @@ public class SimulatedExplosion {
                                DamageSource damageSource, Predicate<LivingEntity> entityFilter,
                                boolean resetInvulnerable, Player owner, double knockbackMultiplierOverride,
                                String mergeType, Set<ExplosionMarker> markers) {
+        execute(level, center, radius, damage, damageSource, entityFilter, resetInvulnerable, owner,
+                knockbackMultiplierOverride, mergeType, markers, null);
+    }
+
+    /** 让连发武器提供同维度的粗筛查询，独立便携炮台和普通爆炸仍使用原查询。 */
+    @FunctionalInterface
+    public interface BlastQuery {
+        /** 只控制画面广播。每枚导弹仍独立执行范围查询、伤害和击退。 */
+        default boolean showEffect(Vec3 center, double radius) { return true; }
+
+        List<MultipartHitScan.Hit> find(AABB area, Vec3 center, Predicate<Entity> eligible, Predicate<AABB> intersects);
+    }
+
+    public static void execute(Level level, Vec3 center, double radius, float damage,
+                               DamageSource damageSource, Predicate<LivingEntity> entityFilter,
+                               boolean resetInvulnerable, Player owner, double knockbackMultiplierOverride,
+                               String mergeType, Set<ExplosionMarker> markers, BlastQuery query) {
+        execute(level, center, radius, damage, damageSource, entityFilter, resetInvulnerable, owner,
+                knockbackMultiplierOverride, mergeType, markers, query, 0);
+    }
+
+    public static void execute(Level level, Vec3 center, double radius, float damage,
+                               DamageSource damageSource, Predicate<LivingEntity> entityFilter,
+                               boolean resetInvulnerable, Player owner, double knockbackMultiplierOverride,
+                               String mergeType, Set<ExplosionMarker> markers, BlastQuery query, double burstScale) {
         if (level.isClientSide) return;
 
         // 应用玩家爆炸属性增幅；带预处理标记的爆炸由调用方自行处理乘区
@@ -138,7 +163,8 @@ public class SimulatedExplosion {
         }
 
         // 统一广播模拟爆炸贴图特效（替代原版爆炸粒子）
-        if (level instanceof net.minecraft.server.level.ServerLevel serverLevel) {
+        if (level instanceof net.minecraft.server.level.ServerLevel serverLevel
+                && (query == null || query.showEffect(center, radius))) {
             com.gytrinket.gytrinket.network.NetworkHandler.sendSimulatedExplosionFX(serverLevel, center, radius);
         }
 
@@ -151,11 +177,12 @@ public class SimulatedExplosion {
         // （娜迦父实体只有头部 2×2，身体节段拖出 20+ 格）；每个父实体只结算一次，
         // 命中箱取离爆心最近的那个（父实体 AABB 与原版爆炸一致恒参与）
         final double queryRadius = radius;
-        List<MultipartHitScan.Hit> hits = MultipartHitScan.collectInRegion(level, aabb, center,
-                e -> entityFilter.test((LivingEntity) e),
-                box -> box.getCenter().distanceToSqr(center) <= queryRadius * queryRadius
-                        || intersectsExplosionCircle(box, center, queryRadius),
-                false);
+        Predicate<Entity> eligible = e -> entityFilter.test((LivingEntity) e);
+        Predicate<AABB> intersects = box -> box.getCenter().distanceToSqr(center) <= queryRadius * queryRadius
+                || intersectsExplosionCircle(box, center, queryRadius);
+        List<MultipartHitScan.Hit> hits = query != null
+                ? query.find(aabb, center, eligible, intersects)
+                : MultipartHitScan.collectInRegion(level, aabb, center, eligible, intersects, false);
 
         // radius 可能被属性增幅重赋值，lambda 中使用 final 副本
         final double effectiveRadius = radius;
@@ -181,7 +208,8 @@ public class SimulatedExplosion {
                         owner, resetInvulnerable, knockbackMultiplierOverride);
             } else {
                 // 爆炸伤害：归属玩家时第一次立即结算，随后进入 0.5 秒收集期
-                SecondaryDamageMerger.accumulateExplosion(entity, shellMergeType, damage, owner != null, (target, mergedDamage) ->
+                SecondaryDamageMerger.accumulateExplosion(entity, shellMergeType, damage, owner != null, owner != null ? owner : damageSource.getEntity(),
+                        burstScale, (target, mergedDamage) ->
                         applyExplosionHit(hitbox, target, center, effectiveRadius, effectiveDistance, mergedDamage, damageSource,
                                 owner, resetInvulnerable, knockbackMultiplierOverride));
             }
@@ -223,17 +251,17 @@ public class SimulatedExplosion {
         }
 
         // 伤害源恒不带玩家（避免非致死时对玩家触发仇恨）：
-        // 预估致死时由 ExecuteDamageHandler 取消原伤害并改用归属玩家的
-        // 斩杀伤害源（execute_damage）完成最后一击
-        boolean windowed = owner != null && damageSource.getEntity() != null;
-        DamageSource actualSource = windowed ? DamageSourcesCompat.explosion(null, null) : damageSource;
+        // 仅在死亡结算时由 ExecuteDamageHandler 将击杀归属玩家。
+        boolean windowed = owner != null;
+        DamageSource actualSource = windowed && damageSource.getEntity() != null
+                ? DamageSourcesCompat.explosion(null, null) : damageSource;
         if (windowed) {
-            DamageAttributionWindow.mark(entity, owner, actualSource);
+            DamageAttributionWindow.mark(entity, owner, actualSource, damageSource);
         }
         int depth = APPLYING_EXPLOSION_DEPTH.get();
         APPLYING_EXPLOSION_DEPTH.set(depth + 1);
         try {
-            hitbox.hurt(actualSource, damage);
+            SecondaryDamageMerger.hurt(hitbox, actualSource, damage);
         } finally {
             if (depth == 0) {
                 APPLYING_EXPLOSION_DEPTH.remove();

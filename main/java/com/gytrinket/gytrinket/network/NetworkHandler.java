@@ -132,6 +132,7 @@ public class NetworkHandler {
         specs.add(spec(Direction.S2C, "drone_beam", DroneBeamMessage.class, DroneBeamMessage::toBytes, DroneBeamMessage::new, DroneBeamMessage::handle));
         specs.add(spec(Direction.C2S, "architect_self_destruct", ArchitectSelfDestructMessage.class, ArchitectSelfDestructMessage::toBytes, ArchitectSelfDestructMessage::new, ArchitectSelfDestructMessage::handle));
         specs.add(spec(Direction.S2C, "swarm_wave_batch", SwarmWaveBatchMessage.class, SwarmWaveBatchMessage::toBytes, SwarmWaveBatchMessage::new, SwarmWaveBatchMessage::handle));
+        specs.add(spec(Direction.S2C, "construct_shots", ConstructShotMessage.class, ConstructShotMessage::encode, ConstructShotMessage::decode, ConstructShotMessage::handle));
         NetChannel.registerAll(specs);
     }
 
@@ -261,9 +262,10 @@ public class NetworkHandler {
         INSTANCE.send(PacketDistributor.TRACKING_ENTITY_AND_SELF.with(() -> player), new AuraParticlePacket(x, y, z, radius));
     }
 
-    /** 向该维度所有玩家广播模拟爆炸贴图特效 */
+    /** 只向爆炸可见范围附近的玩家广播模拟爆炸特效 */
     public static void sendSimulatedExplosionFX(net.minecraft.server.level.ServerLevel level, net.minecraft.world.phys.Vec3 center, double radius) {
-        INSTANCE.send(PacketDistributor.DIMENSION.with(() -> level.dimension()),
+        INSTANCE.send(PacketDistributor.NEAR.with(() -> new PacketDistributor.TargetPoint(
+                        center.x, center.y, center.z, 96 + Math.abs(radius), level.dimension())),
             new SimulatedExplosionFXPacket(center.x, center.y, center.z, radius));
     }
 

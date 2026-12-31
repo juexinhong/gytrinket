@@ -1,7 +1,9 @@
 package com.gytrinket.gytrinket.core.entity.construct.drone.client.renderer;
 
+import com.gytrinket.gytrinket.core.projectile.MultipartHitScan;
 import com.gytrinket.gytrinket.client.effect.WorldEffectRender;
 import com.gytrinket.gytrinket.client.shader.ModShaders;
+import com.gytrinket.gytrinket.network.packet.ConstructShotMessage;
 import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.mojang.blaze3d.vertex.BufferBuilder;
 import com.mojang.blaze3d.vertex.DefaultVertexFormat;
@@ -27,6 +29,7 @@ public class DroneBulletTrailManager {
     private static final Map<Entity, DroneBulletTrail> trailMap = new IdentityHashMap<>();
     private static final ArrayList<DroneBulletTrail> visibleTrails = new ArrayList<>();
     private static final DroneBulletTrail.MeshScratch scratch = new DroneBulletTrail.MeshScratch();
+    private static final ConstructShotTrails shots = new ConstructShotTrails();
     private static final SwarmWaveBatch swarmWaves = new SwarmWaveBatch();
 
     private static final BufferBuilder BUFFER = new BufferBuilder(8192);
@@ -53,7 +56,15 @@ public class DroneBulletTrailManager {
         swarmWaves.add(origin, direction, gameTime);
     }
 
+    public static void receive(ConstructShotMessage packet) {
+        var level = Minecraft.getInstance().level;
+        if (level == null || !level.dimension().location().equals(packet.dimension())) return;
+        long tick = level.getGameTime();
+        for (var update : packet.updates()) shots.accept(update, tick);
+    }
+
     public static void clear() {
+        shots.clear();
         trailMap.clear();
         visibleTrails.clear();
         swarmWaves.clear();
@@ -61,14 +72,23 @@ public class DroneBulletTrailManager {
 
     public static boolean advance(float partialTicks, Frustum frustum, long nowNanos) {
         Minecraft mc = Minecraft.getInstance();
-        swarmWaves.prepare(mc.level != null ? mc.level.getGameTime() : 0, partialTicks, frustum);
+        if (mc.level == null) return false;
+        long time = mc.level.getGameTime();
+        swarmWaves.prepare(time, partialTicks, frustum);
+        boolean hasShots = shots.prepare(time, partialTicks, frustum, mc.gameRenderer.getMainCamera().getPosition());
         visibleTrails.clear();
-        if (trailMap.isEmpty()) return swarmWaves.hasVisible();
+        if (trailMap.isEmpty()) return hasShots || swarmWaves.hasVisible();
         long now = nowNanos / 1_000_000L;
+        // 只在本帧确有集中移除时构建。候选共享，实际射线、体节及归属逐条判断。
+        MultipartHitScan.PathCandidates impacts = null;
+        boolean dense = trailMap.size() >= 96;
         Iterator<DroneBulletTrail> it = trailMap.values().iterator();
         while (it.hasNext()) {
             DroneBulletTrail trail = it.next();
-            trail.updateFrame(partialTicks, now);
+            if (dense && impacts == null && trail.needsImpactScan()) {
+                impacts = new MultipartHitScan.PathCandidates(mc.level);
+            }
+            trail.updateFrame(partialTicks, now, impacts);
 
             if (trail.shouldBeRemoved()) {
                 it.remove();
@@ -76,7 +96,7 @@ public class DroneBulletTrailManager {
                 visibleTrails.add(trail);
             }
         }
-        return !visibleTrails.isEmpty() || swarmWaves.hasVisible();
+        return hasShots || !visibleTrails.isEmpty() || swarmWaves.hasVisible();
     }
 
     public static void render(WorldEffectRender.Frame frame, RenderTarget target, int sceneDepth) {
@@ -85,8 +105,9 @@ public class DroneBulletTrailManager {
 
         BUFFER.begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_TEX_COLOR);
         for (DroneBulletTrail trail : visibleTrails) {
-            trail.appendVertices(BUFFER, frame.camera(), frame.right(), frame.up(), frame.partialTick(), scratch);
+            trail.appendVertices(BUFFER, frame.camera(), frame.right(), frame.up(), frame.partialTick(), scratch, visibleTrails.size() >= 96);
         }
+        shots.appendVertices(BUFFER, frame.camera(), frame.right(), frame.up(), scratch);
         swarmWaves.appendVertices(BUFFER, frame.camera(), frame.right(), frame.up(), scratch);
         BufferBuilder.RenderedBuffer mesh = BUFFER.endOrDiscardIfEmpty();
         if (mesh == null) return;

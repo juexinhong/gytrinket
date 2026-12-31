@@ -12,7 +12,8 @@ import java.util.function.Supplier;
 
 /**
  * 客户端 -> 服务端：玩家在首次运行选择界面选择游玩模式。
- * 服务端应用对应配置、关闭首次运行标记并立即重载配方表，使合成禁用/昂贵配方即时生效。
+ * 服务端应用对应配置、关闭首次运行标记并立即应用合成禁用/昂贵配方规则。
+ * 配方规则通过服务端动态过滤即时生效，不会重载数据包或重发整张配方表。
  */
 public class SelectPlayModeMessage {
     public int mode;

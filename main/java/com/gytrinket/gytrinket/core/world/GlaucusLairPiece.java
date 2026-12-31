@@ -131,7 +131,16 @@ public class GlaucusLairPiece extends StructurePiece {
                 int paletteSize = magic == MAGIC_GLA1 ? in.readUnsignedByte() : in.readUnsignedShort();
                 BlockState[] palette = new BlockState[paletteSize];
                 for (int i = 0; i < palette.length; i++) {
-                    palette[i] = BlockStateParser.parseForBlock(Registry.BLOCK, in.readUTF(), false).blockState();
+                    // The imported arena uses three 1.21 copper decorations. Match only
+                    // those exact states so other invalid template entries still fail.
+                    String original = in.readUTF();
+                    String state = switch (original) {
+                        case "minecraft:oxidized_copper_grate[waterlogged=false]" -> "minecraft:cyan_stained_glass";
+                        case "minecraft:oxidized_chiseled_copper" -> "minecraft:oxidized_cut_copper";
+                        case "minecraft:oxidized_copper_bulb[lit=false,powered=false]" -> "minecraft:oxidized_copper";
+                        default -> original;
+                    };
+                    palette[i] = BlockStateParser.parseForBlock(Registry.BLOCK, state, false).blockState();
                 }
                 int cellCount = WIDTH * WIDTH * HEIGHT;
                 char[] data = new char[cellCount];

@@ -89,10 +89,7 @@ public class InterceptorAttackModeManager {
      */
     public static InterceptorWeaponMode getCurrentWeaponMode(WingmanConstructEntity wingman) {
         String modeName = wingman.getInterceptorAttackMode().getSerializedName();
-        InterceptorWeaponMode mode = WEAPON_MODES.get(modeName);
-        if (mode == null) {
-        }
-        return mode;
+        return WEAPON_MODES.get(modeName);
     }
 
     // ===== 模块模式查询 =====
@@ -113,11 +110,12 @@ public class InterceptorAttackModeManager {
      */
     public static void executeWeaponAttack(WingmanConstructEntity wingman, LivingEntity target,
                                             ItemStack weapon, Player owner) {
-        InterceptorWeaponMode weaponMode = getCurrentWeaponMode(wingman);
-        if (weaponMode != null) {
-            weaponMode.executeAttack(wingman, target, weapon, owner);
-        } else {
-        }
+        attackWithCooldown(wingman, target, weapon, owner);
+    }
+
+    public static int attackWithCooldown(WingmanConstructEntity wingman, LivingEntity target, ItemStack weapon, Player owner) {
+        InterceptorWeaponMode mode = getCurrentWeaponMode(wingman);
+        return mode == null ? 20 : mode.attackWithCooldown(wingman, target, weapon, owner);
     }
 
     /**
@@ -215,6 +213,8 @@ public class InterceptorAttackModeManager {
         for (String moduleName : getActiveModules(wingman)) {
             InterceptorAttackModeHandler handler = MODULE_HANDLERS.get(moduleName);
             if (handler != null) {
+                if (handler instanceof InterceptorAssaultHandler
+                        && getCurrentWeaponMode(wingman) instanceof InterceptorWeaponMode.RateLimited) continue;
                 cooldown = handler.modifyCooldown(cooldown, wingman, owner);
             }
         }

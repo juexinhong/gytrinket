@@ -15,7 +15,7 @@ import java.util.Optional;
  * 蓝龙巢穴（孤岛维度专属科幻风格大面积战场结构，战斗平台半径 100 格）。
  * <p>
  * 生成于孤岛维度的环带/外围战场（距离原点至少 {@link GlaucusLairLayout#MIN_DISTANCE_FROM_ORIGIN} 格，
- * 确保绝不与中心孤岛的城镇 1 重叠）。中央祭坛放置 {@code gytrinket:glaucus_summon_beacon}，
+ * 确保绝不与中心孤岛的古城重叠）。中央祭坛放置 {@code gytrinket:glaucus_summon_beacon}，
  * 玩家进入战场后右键激活即可从视野外召唤蓝龙入场。
  */
 public class GlaucusLairStructure extends Structure {

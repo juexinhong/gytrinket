@@ -607,6 +607,7 @@ public class ShieldManager {
     // ==================== 事件 ====================
 
     public static void onAttributesCalculated(PlayerAttributesCalculatedEvent event) {
+        if (!event.isFullRecalculation()) return;
         UUID playerUUID = event.getPlayerUUID();
         rebuildInstances(playerUUID);
         saveAggregateToSlot(playerUUID);

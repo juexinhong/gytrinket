@@ -1,5 +1,6 @@
 {
-  "parent": "block/block",
+  "parent": "gytrinket:block/voxel_emitter",
+  "render_type": "minecraft:cutout",
   "textures": {
     "particle": "gytrinket:item/light_point_core_block_gy"
   }

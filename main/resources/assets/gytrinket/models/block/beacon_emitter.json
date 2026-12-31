@@ -1,0 +1,5 @@
+{
+  "parent": "gytrinket:block/voxel_emitter",
+  "render_type": "minecraft:cutout",
+  "textures": { "particle": "gytrinket:block/glaucus_relay" }
+}

@@ -1,4 +1,6 @@
 package com.gytrinket.gytrinket.core.entity.construct.drone;
+import java.util.Map;
+import java.util.HashMap;
 import com.gytrinket.gytrinket.core.defs.DefsClientView;
 import com.gytrinket.gytrinket.core.defs.DefsQueries;
 
@@ -44,7 +46,27 @@ public final class DroneArrayParams {
     /** 阵列索敌范围倍率（独立乘区） */
     public static final String KEY_TARGET_RANGE = "target_range_multiplier";
 
+    // 客户端按玩家和游戏刻共享参数。值不引用玩家或世界，换世界后不会阻止旧实体回收。
+    private static final Map<net.minecraft.world.entity.player.Player, ClientValues> clientValues =
+            new java.util.WeakHashMap<>();
+
+    private static final class ClientValues {
+        long tick = Long.MIN_VALUE;
+        final Map<String, DefsQueries.MechanicValues> sets = new HashMap<>();
+    }
+
     private DroneArrayParams() {}
+
+    // 逻辑服务端同主人的阵列共享装备解析。只留当前刻，装备重算时立即失效。
+    private static final Map<UUID, Map<String, DefsQueries.MechanicValues>> byOwner = new HashMap<>();
+
+    public static void invalidate(UUID owner) {
+        byOwner.remove(owner);
+    }
+
+    public static void endTick() {
+        byOwner.clear();
+    }
 
     /**
      * 阵列攻速倍率（独立乘区）。
@@ -128,7 +150,14 @@ public final class DroneArrayParams {
     private static double resolve(@Nullable MinecraftServer server, @Nullable UUID playerUUID,
                                   String arraySet, String paramKey, double fallback) {
         if (server == null || playerUUID == null) return fallback;
-        return DefsQueries.resolveMechanicValue(server, playerUUID, arraySet, paramKey, fallback);
+        if (!server.isSameThread()) return DefsQueries.resolveMechanicValue(server, playerUUID, arraySet, paramKey, fallback);
+        var sets = byOwner.computeIfAbsent(playerUUID, ignored -> new HashMap<>());
+        var values = sets.get(arraySet);
+        if (values == null) {
+            values = DefsQueries.mechanicValues(server, playerUUID, arraySet);
+            sets.put(arraySet, values);
+        }
+        return values.get(paramKey, fallback);
     }
 
     /**
@@ -144,7 +173,18 @@ public final class DroneArrayParams {
             return resolve(server, owner.getUUID(), arraySet, paramKey, fallback);
         }
         if (owner.getLevel().isClientSide && owner instanceof net.minecraft.world.entity.player.Player p) {
-            return DefsClientView.clientResolveMechanicValue(p, arraySet, paramKey, fallback);
+            var snapshot = clientValues.computeIfAbsent(p, ignored -> new ClientValues());
+            long tick = p.getLevel().getGameTime();
+            if (snapshot.tick != tick) {
+                snapshot.sets.clear();
+                snapshot.tick = tick;
+            }
+            var values = snapshot.sets.get(arraySet);
+            if (values == null) {
+                values = DefsClientView.clientMechanicValues(p, arraySet);
+                snapshot.sets.put(arraySet, values);
+            }
+            return values.get(paramKey, fallback);
         }
         return fallback;
     }

@@ -29,9 +29,19 @@ final class DroneLayout {
             }
         }
         members.sort(formation ? BY_ROLE : BY_ID);
+        DroneConstructEntity[] slots = formation ? new DroneConstructEntity[members.size()] : null;
         for (int i = 0; i < members.size(); i++) {
             int index = formation ? formationIndex(i, members.size(), commanders) : i;
-            members.get(i).assignSlot(tick, index, members.size());
+            DroneConstructEntity drone = members.get(i);
+            drone.assignSlot(tick, index, members.size());
+            if (formation) slots[index] = drone;
+        }
+        if (formation) {
+            int left = (slots.length + 1) / 2;
+            for (int i = 0; i < slots.length; i++) {
+                boolean end = i + 1 == left || i + 1 == slots.length;
+                slots[i].linkFormation(end ? null : slots[i + 1]);
+            }
         }
     }
 

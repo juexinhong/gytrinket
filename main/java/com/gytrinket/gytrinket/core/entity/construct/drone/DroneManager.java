@@ -183,6 +183,7 @@ public class DroneManager {
      * @param event 属性计算完毕事件
      */
     public static void onAttributesCalculated(PlayerAttributesCalculatedEvent event) {
+        if (!event.isFullRecalculation()) return;
         UUID playerUUID = event.getPlayerUUID();
         net.minecraft.server.MinecraftServer server = ServerLifecycleHooks.getCurrentServer();
 

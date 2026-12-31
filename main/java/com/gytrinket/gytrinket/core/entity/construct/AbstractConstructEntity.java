@@ -1,8 +1,12 @@
 package com.gytrinket.gytrinket.core.entity.construct;
 
+import com.gytrinket.shared.combat.ConstructFireRate;
 import com.gytrinket.gytrinket.core.entity.construct.drone.ModDamageSources;
 import com.gytrinket.gytrinket.core.entity.construct.drone.behavior.SelfDestructBehavior;
+import com.gytrinket.gytrinket.core.entity.construct.drone.behavior.PursuitBehavior;
 import com.gytrinket.gytrinket.core.entity.construct.drone.behavior.TargetMemory;
+import net.minecraftforge.fluids.FluidType;
+import net.minecraftforge.common.ForgeMod;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.syncher.EntityDataAccessor;
@@ -25,8 +29,6 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
 import javax.annotation.Nullable;
-import java.util.Comparator;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -44,7 +46,6 @@ import java.util.function.Predicate;
  *   <li>基础属性字段（maxHealth / attackDamage / attackSpeedMultiplier）</li>
  *   <li>朝向插值控制（facePositionWithInterpolation 等）</li>
  *   <li>友方构造体判定（isOwnConstruct）</li>
- *   <li>飞行粒子（addFlightParticles）</li>
  *   <li>归属者攻击穿透（hurt）</li>
  *   <li>死亡清理（die + removeFromConstructManager 模板方法）</li>
  *   <li>管理器注册检查（checkManagerRegistration 模板方法）</li>
@@ -186,7 +187,42 @@ public abstract class AbstractConstructEntity extends PathfinderMob implements I
         return player != null ? (LivingEntity) player : null;
     }
 
+    @Nullable
+    protected LivingEntity followTarget() {
+        return targetMemory == null ? null : targetMemory.target;
+    }
+
+    /** 玩家侧兜底与实体自身使用同一套距离限制，只有正在追击有效标记时延长。 */
+    public final boolean shouldRecall(LivingEntity owner) {
+        double distance = distanceToSqr(owner);
+        if (!PursuitBehavior.shouldForceRecall(distance)) return false;
+        LivingEntity target = followTarget();
+        boolean marked = target != null && HostileTargetManager.withinMarkedFollowRange(owner, target)
+                && HostileTargetManager.isMarkedBy(owner.getUUID(), target);
+        return PursuitBehavior.shouldForceRecall(distance, marked);
+    }
+
+    protected void clearTargetMemory(LivingEntity owner) {
+        targetMemory = null;
+        ConstructGroupCache.getInstance().invalidateTargetCache(owner.getUUID());
+    }
+
+    /** 管理器在随行实体无法自行更新时调用。固定部署的构造体留在原位。 */
+    protected void recallToOwner(LivingEntity owner) {}
+
     // ===== 攻击冷却 =====
+
+    /** 普通武器每刻一次，双管炮台和拦截机独立武器按各自的实际发射上限结算。 */
+    public final ConstructFireRate attackRate(double intervalSeconds, double modeSpeed, double capPerTick) {
+        return ConstructFireRate.compute(intervalSeconds, getAttackSpeedMultiplier() * modeSpeed, capPerTick);
+    }
+
+    /** 一次取样同时确定本轮冷却和伤害，避免命中、换装或低血量变化后再次计算。 */
+    protected final ConstructFireRate beginAttack(double intervalSeconds, double modeSpeed) {
+        ConstructFireRate rate = attackRate(intervalSeconds, modeSpeed, 1.0D);
+        attackCooldown = rate.cooldownTicks();
+        return rate;
+    }
 
     public int getAttackCooldown() {
         return this.attackCooldown;
@@ -591,23 +627,10 @@ public abstract class AbstractConstructEntity extends PathfinderMob implements I
         return null;
     }
 
-    // ===== 飞行粒子 =====
-
-    protected void addFlightParticles() {
-        Vec3 pos = this.position();
-        Vec3 lookAngle = new Vec3(
-            Mth.cos((this.getYRot() + 90.0f) * Mth.DEG_TO_RAD),
-            0.0,
-            Mth.sin((this.getYRot() + 90.0f) * Mth.DEG_TO_RAD)
-        );
-
-        Vec3 leftOffset = pos.add(-lookAngle.x * 0.3, -0.2, -lookAngle.z * 0.3);
-        Vec3 rightOffset = pos.add(lookAngle.x * 0.3, -0.2, lookAngle.z * 0.3);
-
-        this.getLevel().addParticle(ParticleTypes.SMOKE, leftOffset.x, leftOffset.y, leftOffset.z,
-             0.0, 0.0, 0.0);
-        this.getLevel().addParticle(ParticleTypes.SMOKE, rightOffset.x, rightOffset.y, rightOffset.z,
-             0.0, 0.0, 0.0);
+    /** 机械体在水中不进入扣氧、同步气量和生成溺水气泡的循环。其他流体遵从各自规则。 */
+    @Override
+    public boolean canDrownInFluidType(FluidType type) {
+        return type != ForgeMod.WATER_TYPE.get() && super.canDrownInFluidType(type);
     }
 
     // ===== 伤害和死亡 =====
@@ -617,8 +640,13 @@ public abstract class AbstractConstructEntity extends PathfinderMob implements I
      */
     @Override
     public boolean doHurtTarget(net.minecraft.world.entity.Entity target) {
+        return doHurtTarget(target, 1.0D);
+    }
+
+    /** 倍率仅作用于这次近战，不改写实体属性或同时飞行的弹药。 */
+    public final boolean doHurtTarget(net.minecraft.world.entity.Entity target, double damageMultiplier) {
         if (target instanceof LivingEntity livingTarget) {
-            float damage = (float) this.getAttributeValue(Attributes.ATTACK_DAMAGE);
+            float damage = (float) Math.min(Float.MAX_VALUE, getAttributeValue(Attributes.ATTACK_DAMAGE) * damageMultiplier);
             net.minecraft.world.damagesource.DamageSource damageSource =
                     ModDamageSources.mobAttackWithGuardAggro(this, livingTarget);
             boolean hit = livingTarget.hurt(damageSource, damage);

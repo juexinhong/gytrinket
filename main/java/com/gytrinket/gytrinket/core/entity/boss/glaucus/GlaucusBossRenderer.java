@@ -4,6 +4,7 @@ import com.gytrinket.gytrinket.client.compat.ShaderModCompat;
 import com.gytrinket.gytrinket.client.shader.ModShaders;
 import com.gytrinket.gytrinket.core.entity.construct.ConstructAnimationMath;
 import com.gytrinket.gytrinket.core.entity.construct.client.ConstructAnimRenderer;
+import com.gytrinket.gytrinket.core.entity.construct.client.ConstructMesh;
 import com.gytrinket.shared.client.EmissiveModel;
 import com.gytrinket.gytrinket.gytrinket;
 import com.mojang.blaze3d.vertex.DefaultVertexFormat;
@@ -60,7 +61,7 @@ public class GlaucusBossRenderer extends EntityRenderer<GlaucusBossEntity> {
 
     // 光影包的自发光管线会跳过环境光。用半透明冰蓝叠色保留鳍刺根部的明暗和蓄力余量。
     private enum Layer {
-        HULL(0xFFFFFFFF), VANILLA_GLOW(0xFFFFFFFF), PACK_GLOW(0x8654A3ED), FALLBACK_GLOW(0xFFFFFFFF);
+        HULL(0xFFFFFFFF), SHADOW(0xFFFFFFFF), VANILLA_GLOW(0xFFFFFFFF), PACK_GLOW(0x8654A3ED), FALLBACK_GLOW(0xFFFFFFFF);
 
         final int tint;
 
@@ -73,7 +74,7 @@ public class GlaucusBossRenderer extends EntityRenderer<GlaucusBossEntity> {
                 case PACK_GLOW -> RenderType.entityTranslucentEmissive(texture, false);
                 case VANILLA_GLOW -> (dying ? GlaucusRenderTypes.EMISSIVE_FADE : GlaucusRenderTypes.EMISSIVE).apply(texture);
                 case FALLBACK_GLOW -> RenderType.entityTranslucent(texture, false);
-                case HULL -> throw new IllegalStateException("Hull has no emissive render type");
+                case HULL, SHADOW -> throw new IllegalStateException("Hull has no emissive render type");
             };
         }
     }
@@ -100,9 +101,12 @@ public class GlaucusBossRenderer extends EntityRenderer<GlaucusBossEntity> {
 
     private final ModelPart headPart;
     private final ModelPart segmentPart;
-    private final ModelPart segmentGlowPart;
     private final ModelPart finPart;
     private final ModelPart fingerPart;
+    private final RigidPart headMesh;
+    private final RigidPart segmentMesh;
+    private final RigidPart finMesh;
+    private final RigidPart fingerMesh;
 
     public GlaucusBossRenderer(EntityRendererProvider.Context context) {
         super(context);
@@ -119,9 +123,33 @@ public class GlaucusBossRenderer extends EntityRenderer<GlaucusBossEntity> {
 
         this.headPart = headModel.getRootPart().getChild("head");
         this.segmentPart = segModel.getRootPart().getChild("segment");
-        this.segmentGlowPart = EmissiveModel.bakeStatic(context.getResourceManager(), SEG_EMIS, segmentPart);
         this.finPart = finModel.getRootPart().getChild("fin_palm");
         this.fingerPart = fingerModel.getRootPart().getChild("finger");
+
+        headMesh = bake(context, HEAD_TEX, HEAD_EMIS, headPart);
+        segmentMesh = bake(context, SEG_TEX, SEG_EMIS, segmentPart);
+        finMesh = bake(context, FIN_TEX, FIN_EMIS, finPart);
+        fingerMesh = bake(context, FINGER_TEX, FINGER_EMIS, fingerPart);
+    }
+
+    // 仅烘焙刚性子树，体链、鳍盘和每根鳍刺仍逐帧独立驱动。资源重载会重建渲染器。
+    private static RigidPart bake(EntityRendererProvider.Context context, ResourceLocation texture,
+                                  ResourceLocation glowTexture, ModelPart part) {
+        var resources = context.getResourceManager();
+        var mask = EmissiveModel.bakeStaticMask(resources, glowTexture, part);
+        var mesh = ConstructMesh.bakeFaces(resources, texture, part, c -> true, c -> false, mask::faceMask);
+        return new RigidPart(part, mask.posedRoot(), mesh);
+    }
+
+    private record RigidPart(ModelPart hull, ModelPart glow, ConstructMesh mesh) {
+        void draw(Layer layer, PoseStack poseStack, VertexConsumer consumer, int light, int overlay, int color) {
+            // 阴影相机可能为正交投影，不能按观察空间原点剔除背面。
+            boolean emissive = layer != Layer.HULL && layer != Layer.SHADOW;
+            if (mesh != null && layer != Layer.SHADOW
+                    && mesh.renderRigid(poseStack.last(), consumer, emissive, light, overlay, color)) return;
+            ModelPart part = emissive ? glow : hull;
+            renderPart(part, poseStack, consumer, light, overlay, color);
+        }
     }
 
     @Override
@@ -156,14 +184,15 @@ public class GlaucusBossRenderer extends EntityRenderer<GlaucusBossEntity> {
         }
 
         // 先写入完整外壳的深度，遮住后方的发光面。阴影贴图只需要这套几何。
+        Layer hull = shadowPass ? Layer.SHADOW : Layer.HULL;
         renderHeadPass(entity, partialTick, refX, refY, refZ,
-                bufferSource.getBuffer(hullCutoutType(HEAD_TEX, vanillaMetallic)), packedLight, overlay, Layer.HULL, poseStack);
+                bufferSource.getBuffer(hullCutoutType(HEAD_TEX, vanillaMetallic)), packedLight, overlay, hull, poseStack);
         renderSegmentsPass(entity, segments, partialTick, refX, refY, refZ, chargeGlow,
-                bufferSource.getBuffer(hullCutoutType(SEG_TEX, vanillaMetallic)), packedLight, overlay, Layer.HULL, poseStack);
+                bufferSource.getBuffer(hullCutoutType(SEG_TEX, vanillaMetallic)), packedLight, overlay, hull, poseStack);
         renderFinsPass(segments, partialTick, refX, refY, refZ, forePosture, hindPosture, discSpin, false,
-                bufferSource.getBuffer(hullCutoutType(FIN_TEX, vanillaMetallic)), packedLight, overlay, Layer.HULL, poseStack);
+                bufferSource.getBuffer(hullCutoutType(FIN_TEX, vanillaMetallic)), packedLight, overlay, hull, poseStack);
         renderFinsPass(segments, partialTick, refX, refY, refZ, forePosture, hindPosture, discSpin, true,
-                bufferSource.getBuffer(hullCutoutType(FINGER_TEX, vanillaMetallic)), packedLight, overlay, Layer.HULL, poseStack);
+                bufferSource.getBuffer(hullCutoutType(FINGER_TEX, vanillaMetallic)), packedLight, overlay, hull, poseStack);
         if (shadowPass) {
             return;
         }
@@ -191,7 +220,7 @@ public class GlaucusBossRenderer extends EntityRenderer<GlaucusBossEntity> {
         poseStack.mulPose(Vector3f.XP.rotationDegrees(-head.lerpPitch(partialTick)));
         poseStack.mulPose(Vector3f.ZP.rotationDegrees(head.lerpRoll(partialTick)));
         poseStack.scale(-headScale, -headScale, headScale);
-        renderPart(this.headPart, poseStack, consumer, light, overlay, layer.tint);
+        headMesh.draw(layer, poseStack, consumer, light, overlay, layer.tint);
         poseStack.popPose();
     }
 
@@ -213,7 +242,7 @@ public class GlaucusBossRenderer extends EntityRenderer<GlaucusBossEntity> {
             poseStack.mulPose(Vector3f.XP.rotationDegrees(-seg.lerpPitch(partialTick)));
             poseStack.mulPose(Vector3f.ZP.rotationDegrees(seg.lerpRoll(partialTick)));
             poseStack.scale(-totalScale, -totalScale, totalScale);
-            renderPart(layer == Layer.HULL ? segmentPart : segmentGlowPart, poseStack, consumer, light, overlay, color);
+            segmentMesh.draw(layer, poseStack, consumer, light, overlay, color);
             poseStack.popPose();
         }
     }
@@ -255,7 +284,7 @@ public class GlaucusBossRenderer extends EntityRenderer<GlaucusBossEntity> {
                 float scale = fin.scale() * GlaucusKinematics.WORLD_SCALE;
                 poseStack.mulPose(Vector3f.YP.rotationDegrees(side * spin));
                 poseStack.scale(-scale, -scale, scale);
-                renderPart(this.finPart, poseStack, consumer, light, overlay, layer.tint);
+                finMesh.draw(layer, poseStack, consumer, light, overlay, layer.tint);
             }
             poseStack.popPose();
         }
@@ -278,13 +307,13 @@ public class GlaucusBossRenderer extends EntityRenderer<GlaucusBossEntity> {
             poseStack.mulPose(Vector3f.ZP.rotationDegrees(-fin.fingerCamber(i)));
             poseStack.translate(0.0F, -0.5F * scale / 16.0F, -0.5F * scale / 16.0F);
             poseStack.scale(-scale, -scale, scale);
-            renderPart(this.fingerPart, poseStack, consumer, light, overlay, layer.tint);
+            fingerMesh.draw(layer, poseStack, consumer, light, overlay, layer.tint);
             poseStack.popPose();
         }
     }
 
     private static int computeSegmentColor(Layer layer, float segCharge, float chargeGlow) {
-        if (layer == Layer.HULL) return layer.tint;
+        if (layer == Layer.HULL || layer == Layer.SHADOW) return layer.tint;
         float boost = Math.max(segCharge, chargeGlow * 0.35F);
         if (layer == Layer.PACK_GLOW) {
             return lerpArgb(Mth.clamp(boost, 0.0F, 1.0F), layer.tint, 0xD4A0E4FF);
@@ -480,7 +509,7 @@ public class GlaucusBossRenderer extends EntityRenderer<GlaucusBossEntity> {
                         ? OverlayTexture.NO_OVERLAY
                         : OverlayTexture.pack(OverlayTexture.u(preCrack * 0.65F), OverlayTexture.v(false));
                 int color = computeSegmentColor(layer, preCrack, preCrack);
-                renderPart(layer == Layer.HULL ? segmentPart : segmentGlowPart, poseStack, consumer, light, overlay, color);
+                renderPart(layer == Layer.HULL ? segmentPart : segmentMesh.glow(), poseStack, consumer, light, overlay, color);
             } else {
                 poseStack.mulPose(Vector3f.YP.rotationDegrees(180.0F - seg.lerpYaw(partialTick)));
                 poseStack.mulPose(Vector3f.XP.rotationDegrees(-seg.lerpPitch(partialTick)));

@@ -58,6 +58,7 @@ public class ModLevelEventHandler {
         if (event.getEntity() instanceof ServerPlayer player) {
             NetworkHandler.sendModLevelSyncToPlayer(player);
             NetworkHandler.sendDefsSyncToPlayer(player);
+            NetworkHandler.sendConfigValuesToPlayer(player, false);
             com.gytrinket.gytrinket.core.random_build.RandomBuildManager.clearPlayerData(player.getUUID());
         }
     }
@@ -74,6 +75,7 @@ public class ModLevelEventHandler {
         }
         for (ServerPlayer player : event.getPlayerList().getPlayers()) {
             NetworkHandler.sendDefsSyncToPlayer(player);
+            NetworkHandler.sendConfigValuesToPlayer(player, false);
         }
     }
 

@@ -1,5 +1,7 @@
 package com.gytrinket.gytrinket.core.entity.construct.wingman.attack_mode;
 
+import com.gytrinket.gytrinket.core.projectile.ConstructShotBatch;
+import com.gytrinket.shared.combat.ConstructFireRate;
 import com.gytrinket.gytrinket.core.entity.construct.wingman.InterceptorWeaponManager;
 import com.gytrinket.gytrinket.core.entity.construct.wingman.WingmanConstructEntity;
 import com.gytrinket.gytrinket.core.modifier.player.attack.AttackSpeedManager;
@@ -15,8 +17,6 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.enchantment.Enchantments;
 import net.minecraft.world.item.enchantment.EnchantmentHelper;
-import net.minecraft.core.Registry;
-import net.minecraft.resources.ResourceKey;
 
 /**
  * 弓箭武器模式
@@ -25,10 +25,10 @@ import net.minecraft.resources.ResourceKey;
  * 附魔（力量/火矢/无限等）由 vanilla 的 ProjectileUtil.getMobArrow 自动处理。
  * executeAttack 不设置 weaponAttackCooldown，由模块模式管理器负责冷却。
  */
-public class BowWeaponMode implements InterceptorWeaponMode {
+public class BowWeaponMode implements InterceptorWeaponMode.RateLimited {
 
     @Override
-    public void executeAttack(WingmanConstructEntity attacker, LivingEntity target, ItemStack weapon, Player owner) {
+    public void fire(WingmanConstructEntity attacker, LivingEntity target, ItemStack weapon, Player owner, double multiplier) {
         if (!isWeapon(weapon)) {
             return;
         }
@@ -51,6 +51,7 @@ public class BowWeaponMode implements InterceptorWeaponMode {
         }
 
         arrow.setOwner(attacker);
+        if (multiplier != 1.0D) arrow.setBaseDamage(arrow.getBaseDamage() * multiplier);
         arrow.pickup = AbstractArrow.Pickup.DISALLOWED;
 
         // 计算弹道方向
@@ -72,7 +73,7 @@ public class BowWeaponMode implements InterceptorWeaponMode {
         // 拦截机不消耗武器耐久和弹药
 
         attacker.playSound(net.minecraft.sounds.SoundEvents.ARROW_SHOOT, 1.0F, 1.0F);
-        serverLevel.addFreshEntity(arrow);
+        ConstructShotBatch.launchInterceptorArrow(serverLevel, arrow);
     }
 
     /**
@@ -84,15 +85,11 @@ public class BowWeaponMode implements InterceptorWeaponMode {
     }
 
     @Override
-    public int calculateCooldown(WingmanConstructEntity attacker, ItemStack weapon, Player owner) {
+    public ConstructFireRate rate(WingmanConstructEntity attacker, ItemStack weapon, Player owner) {
         int quickChargeLevel = getEnchantmentLevel(attacker, weapon, Enchantments.QUICK_CHARGE);
         int drawTicks = Math.max(1, 20 - quickChargeLevel * 5);
-        int cooldownTicks = drawTicks * 4;
-        double modMultiplier = AttackSpeedManager.getInterceptorAttackSpeedMultiplier(owner.getUUID());
-        cooldownTicks = (int) (cooldownTicks / modMultiplier);
-        cooldownTicks = (int) (cooldownTicks / attacker.getAttackSpeedMultiplier());
-        cooldownTicks = (int) (cooldownTicks / attacker.getWeaponAttackSpeedMultiplier());
-        return Math.max(2, cooldownTicks);
+        double speed = AttackSpeedManager.getInterceptorAttackSpeedMultiplier(owner.getUUID());
+        return weaponRate(attacker, drawTicks * 4.0D / 20.0D, speed);
     }
 
     @Override

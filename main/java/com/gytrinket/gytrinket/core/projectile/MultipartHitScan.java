@@ -1,5 +1,8 @@
 package com.gytrinket.gytrinket.core.projectile;
 
+import com.gytrinket.gytrinket.core.entity.construct.IConstructEntity;
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
+import net.minecraft.core.BlockPos;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
@@ -12,10 +15,10 @@ import org.jetbrains.annotations.Nullable;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.IdentityHashMap;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import java.util.function.Predicate;
 
 /**
@@ -94,14 +97,68 @@ public final class MultipartHitScan {
     @Nullable
     public static Hit findFirstOnPath(Level level, Vec3 from, Vec3 to, double hitboxInflate,
                                       Predicate<Entity> canHit) {
+        return findFirstOnPath(level, from, to, hitboxInflate, canHit, null);
+    }
+
+    /** 只在同一维度的一次弹幕更新中复用粗筛。长弹道退回精确查询，命中仍用实时碰撞箱。 */
+    public static final class PathCandidates {
+        private final Level level;
+        private final Long2ObjectOpenHashMap<List<LivingEntity>> cells = new Long2ObjectOpenHashMap<>();
+
+        private final Predicate<LivingEntity> eligible;
+
+        public PathCandidates(Level level) {
+            this(level, null);
+        }
+
+        PathCandidates(Level level, @Nullable UUID commander) {
+            this.level = level;
+            // 只排除确定不会被同主弹命中的实体。队伍、无敌、部件等仍按每次命中实时判断。
+            eligible = commander == null ? e -> true : e -> !commander.equals(e.getUUID())
+                    && !(e instanceof IConstructEntity c && commander.equals(c.getOwnerUUID()));
+        }
+
+        public List<Hit> collectWave(AABB area, Vec3 center, Predicate<Entity> canHit, Predicate<AABB> shape) {
+            return collectCandidates(level, area, center, canHit, shape, false,
+                    query(area.minX, area.minY, area.minZ, area.maxX, area.maxY, area.maxZ), area);
+        }
+
+        private List<LivingEntity> query(double x0, double y0, double z0, double x1, double y1, double z1) {
+            if (x1 - x0 > 4 || y1 - y0 > 4 || z1 - z0 > 4) {
+                return level.getEntitiesOfClass(LivingEntity.class, new AABB(x0, y0, z0, x1, y1, z1), eligible);
+            }
+            // 中点所在 4³ 网格向外扩 2 格，完整覆盖本段的检测盒。
+            int x = Mth.floor((x0 + x1) / 8);
+            int y = Mth.floor((y0 + y1) / 8);
+            int z = Mth.floor((z0 + z1) / 8);
+            long key = BlockPos.asLong(x, y, z);
+            List<LivingEntity> result = cells.get(key);
+            if (result == null) {
+                AABB bounds = new AABB(x * 4 - 2, y * 4 - 2, z * 4 - 2, x * 4 + 6, y * 4 + 6, z * 4 + 6);
+                result = level.getEntitiesOfClass(LivingEntity.class, bounds, eligible);
+                cells.put(key, result);
+            }
+            return result;
+        }
+    }
+
+    @Nullable
+    public static Hit findFirstOnPath(Level level, Vec3 from, Vec3 to, double hitboxInflate,
+                                      Predicate<Entity> canHit, @Nullable PathCandidates cache) {
         // AABB.intersects 不包含贴边，留出与原版 clip 相同的浮点余量。
-        AABB segmentBox = new AABB(from, to).inflate(hitboxInflate + 1.0E-7D);
-        List<LivingEntity> candidates = level.getEntitiesOfClass(LivingEntity.class, segmentBox, e -> true);
+        double margin = hitboxInflate + 1.0E-7D;
+        double x0 = Math.min(from.x, to.x) - margin, x1 = Math.max(from.x, to.x) + margin;
+        double y0 = Math.min(from.y, to.y) - margin, y1 = Math.max(from.y, to.y) + margin;
+        double z0 = Math.min(from.z, to.z) - margin, z1 = Math.max(from.z, to.z) + margin;
+        List<LivingEntity> candidates = cache != null && cache.level == level
+                ? cache.query(x0, y0, z0, x1, y1, z1)
+                : level.getEntitiesOfClass(LivingEntity.class, new AABB(x0, y0, z0, x1, y1, z1), e -> true);
         var registeredParts = level.getPartEntities();
         if (candidates.isEmpty() && registeredParts.isEmpty()) return null;
 
         Best best = new Best(from, canHit);
         for (LivingEntity target : candidates) {
+            if (cache != null && (target.isRemoved() || !target.getBoundingBox().intersects(x0, y0, z0, x1, y1, z1))) continue;
             Entity[] parts = target.getParts();
             boolean hasParts = parts != null && parts.length > 0;
             if (!hasParts || target.isPickable()) {
@@ -110,7 +167,7 @@ public final class MultipartHitScan {
             // 父实体在弹道内时沿用自身的体节顺序，兼容动态体节。
             if (hasParts) {
                 for (Entity part : parts) {
-                    if (part != null && segmentBox.intersects(part.getBoundingBox())
+                    if (part != null && part.getBoundingBox().intersects(x0, y0, z0, x1, y1, z1)
                             && part.isAlive() && part.isPickable()) {
                         best.offer(part, target, part.getBoundingBox(), to, hitboxInflate);
                     }
@@ -120,7 +177,7 @@ public final class MultipartHitScan {
 
         // 父实体可以远离弹道（如龙翼、娜迦尾部），命中时仍由体节结算倍率。
         for (PartEntity<?> part : registeredParts) {
-            if (part == null || !segmentBox.intersects(part.getBoundingBox())
+            if (part == null || !part.getBoundingBox().intersects(x0, y0, z0, x1, y1, z1)
                     || !part.isAlive() || !part.isPickable()) continue;
             if (part.getParent() instanceof LivingEntity target) {
                 best.offer(part, target, part.getBoundingBox(), to, hitboxInflate);
@@ -187,53 +244,63 @@ public final class MultipartHitScan {
                                              boolean parentBoxRequiresPickable, double searchMargin,
                                              Predicate<LivingEntity> candidateFilter) {
         AABB queryBox = region.inflate(searchMargin);
-        Map<LivingEntity, RegionBest> bestByTarget = new LinkedHashMap<>();
+        return collectCandidates(level, region, reference, canHit, hitboxTest, parentBoxRequiresPickable,
+                level.getEntitiesOfClass(LivingEntity.class, queryBox, candidateFilter), null);
+    }
 
-        for (LivingEntity target : level.getEntitiesOfClass(LivingEntity.class, queryBox, candidateFilter)) {
-            if (!canHit.test(target)) {
-                continue;
-            }
+    /** candidates 可以是覆盖查询框的同刻快照，窄相仍按各次攻击的实时碰撞箱判定。 */
+    public static List<Hit> collectCandidates(Level level, AABB region, Vec3 reference,
+                                              Predicate<Entity> canHit, Predicate<AABB> hitboxTest,
+                                              boolean parentBoxRequiresPickable, List<LivingEntity> candidates,
+                                              @Nullable AABB queryBox) {
+        var registeredParts = level.getPartEntities();
+        List<Hit> hits = new ArrayList<>();
+        // 世界查询对每个生物只返回一次。仅有额外注册体节时才需要跨父实体去重。
+        // 蓝龙在场时 registeredParts 总是非空，蛇形火焰大多打空。首次命中才建立索引。
+        Map<LivingEntity, Integer> indices = null;
+        for (LivingEntity target : candidates) {
+            AABB parentBox = target.getBoundingBox();
+            if ((queryBox != null && (target.isRemoved() || !queryBox.intersects(parentBox))) || !canHit.test(target)) continue;
             Entity[] parts = target.getParts();
             boolean hasParts = parts != null && parts.length > 0;
-            RegionBest best = bestByTarget.get(target);
-            if (shouldIncludeParentBox(parentBoxRequiresPickable, hasParts, target.isPickable())) {
-                AABB parentBox = target.getBoundingBox();
-                if (hitboxTest.test(parentBox)) {
-                    best = offerRegionBest(bestByTarget, target, best, target, parentBox, reference);
-                }
-            }
+            Entity best = shouldIncludeParentBox(parentBoxRequiresPickable, hasParts, target.isPickable())
+                    && hitboxTest.test(parentBox) ? target : null;
             if (hasParts) {
+                double nearest = best == null ? Double.POSITIVE_INFINITY : distanceSquared(parentBox, reference);
                 for (Entity part : parts) {
-                    if (part == null || !part.isAlive() || !part.isPickable()) {
-                        continue;
-                    }
-                    AABB partBox = part.getBoundingBox();
-                    if (hitboxTest.test(partBox)) {
-                        best = offerRegionBest(bestByTarget, target, best, part, partBox, reference);
+                    if (part == null || !part.isAlive() || !part.isPickable()) continue;
+                    AABB box = part.getBoundingBox();
+                    if (!hitboxTest.test(box)) continue;
+                    double distance = distanceSquared(box, reference);
+                    if (distance < nearest) {
+                        nearest = distance;
+                        best = part;
                     }
                 }
             }
+            if (best != null) {
+                hits.add(new Hit(best, target, best.getBoundingBox().getCenter()));
+            }
         }
 
-        // 兜底扫全图已注册 PartEntity，覆盖父实体超出 searchMargin 但额外体节落在 region 内的情况
-        for (PartEntity<?> part : level.getPartEntities()) {
-            if (part == null || !part.isAlive() || !part.isPickable()) {
-                continue;
+        if (registeredParts.isEmpty()) return hits;
+        // 父实体即便在查询框外，注册体节仍可能命中。维持原顺序，等距优先保留先命中的碰撞箱。
+        for (PartEntity<?> part : registeredParts) {
+            if (part == null || !part.isAlive() || !part.isPickable()) continue;
+            AABB box = part.getBoundingBox();
+            if (!region.intersects(box) || !hitboxTest.test(box)
+                    || !(part.getParent() instanceof LivingEntity target) || !canHit.test(target)) continue;
+            if (indices == null) {
+                indices = new IdentityHashMap<>(hits.size() + 1);
+                for (int i = 0; i < hits.size(); i++) indices.put(hits.get(i).target(), i);
             }
-            AABB partBox = part.getBoundingBox();
-            if (!region.intersects(partBox) || !hitboxTest.test(partBox)) {
-                continue;
+            Integer index = indices.get(target);
+            if (index == null) {
+                indices.put(target, hits.size());
+                hits.add(new Hit(part, target, box.getCenter()));
+            } else if (distanceSquared(box, reference) < hits.get(index).position().distanceToSqr(reference)) {
+                hits.set(index, new Hit(part, target, box.getCenter()));
             }
-            if (!(part.getParent() instanceof LivingEntity target) || !canHit.test(target)) {
-                continue;
-            }
-            offerRegionBest(bestByTarget, target, bestByTarget.get(target), part, partBox, reference);
-        }
-
-        List<Hit> hits = new ArrayList<>(bestByTarget.size());
-        for (Map.Entry<LivingEntity, RegionBest> entry : bestByTarget.entrySet()) {
-            RegionBest best = entry.getValue();
-            hits.add(new Hit(best.hitbox, entry.getKey(), best.hitbox.getBoundingBox().getCenter()));
         }
         return hits;
     }
@@ -361,29 +428,9 @@ public final class MultipartHitScan {
         return expanded.clip(from, to).orElse(null);
     }
 
-    private static RegionBest offerRegionBest(Map<LivingEntity, RegionBest> bestByTarget, LivingEntity target,
-                                              @Nullable RegionBest current, Entity hitbox, AABB box, Vec3 reference) {
-        double distSqr = box.getCenter().distanceToSqr(reference);
-        if (current == null) {
-            RegionBest created = new RegionBest(hitbox, distSqr);
-            bestByTarget.put(target, created);
-            return created;
-        }
-        if (distSqr < current.distSqr) {
-            current.hitbox = hitbox;
-            current.distSqr = distSqr;
-        }
-        return current;
-    }
-
-    private static final class RegionBest {
-        private Entity hitbox;
-        private double distSqr;
-
-        private RegionBest(Entity hitbox, double distSqr) {
-            this.hitbox = hitbox;
-            this.distSqr = distSqr;
-        }
+    private static double distanceSquared(AABB box, Vec3 reference) {
+        return reference.distanceToSqr((box.minX + box.maxX) * 0.5D, (box.minY + box.maxY) * 0.5D,
+                (box.minZ + box.maxZ) * 0.5D);
     }
 
     /** 最近命中累加器：同一线段上多个碰撞箱取离起点最近的一个 */

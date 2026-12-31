@@ -1,9 +1,11 @@
 package com.gytrinket.gytrinket.client;
 
+import com.gytrinket.shared.display.DisplayOrder;
 import com.gytrinket.gytrinket.core.attribute.ItemAttributeConfig;
 import com.gytrinket.gytrinket.core.defs.DefsClientView;
 
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -18,17 +20,19 @@ import java.util.Map;
  */
 public final class ClientItemAttributes {
 
+    private record ItemView(ItemAttributeConfig config, List<Map.Entry<String, Double>> tooltip) {}
+
     /** null until this connection has received a complete snapshot. */
-    private static volatile Map<String, ItemAttributeConfig> snapshot;
+    private static volatile Map<String, ItemView> snapshot;
 
     private ClientItemAttributes() {}
 
     public static void replace(Map<String, Map<String, Double>> definitions) {
-        Map<String, ItemAttributeConfig> next = new HashMap<>();
+        Map<String, ItemView> next = new HashMap<>();
         definitions.forEach((id, attrs) -> {
             var config = new ItemAttributeConfig(id);
             attrs.forEach(config::addAttribute);
-            next.put(id, config);
+            next.put(id, new ItemView(config, sortedEntries(attrs)));
         });
         snapshot = next;
     }
@@ -38,10 +42,33 @@ public final class ClientItemAttributes {
         DefsClientView.clearClientSync();
     }
 
+    /** 同步时生成只读提示列表。悬停时复用，避免逐帧复制属性表并排序。 */
+    public static List<Map.Entry<String, Double>> tooltipAttributes(String itemId) {
+        var current = snapshot;
+        if (current == null) return sortedEntries(defaultAttributes(itemId));
+        ItemView view = current.get(itemId);
+        return view == null ? List.of() : view.tooltip();
+    }
+
+    private static List<Map.Entry<String, Double>> sortedEntries(Map<String, Double> attrs) {
+        if (attrs.isEmpty()) return List.of();
+        return attrs.entrySet().stream()
+                .sorted(Map.Entry.comparingByKey(DisplayOrder.ATTRIBUTES))
+                .map(Map.Entry::copyOf)
+                .toList();
+    }
+
+    private static Map<String, Double> defaultAttributes(String itemId) {
+        return DefsClientView.clientEffectiveItemAttributes(itemId);
+    }
+
     public static ItemAttributeConfig getItemAttributes(String itemId) {
         var current = snapshot;
-        if (current != null) return current.get(itemId);
-        Map<String, Double> attrs = DefsClientView.clientEffectiveItemAttributes(itemId);
+        if (current != null) {
+            ItemView view = current.get(itemId);
+            return view == null ? null : view.config();
+        }
+        Map<String, Double> attrs = defaultAttributes(itemId);
         if (attrs.isEmpty()) {
             return null;
         }

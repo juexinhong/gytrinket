@@ -19,6 +19,7 @@ import net.minecraft.core.particles.ParticleTypes;
 import net.minecraftforge.registries.ForgeRegistries;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
+import com.gytrinket.gytrinket.core.projectile.ConstructShotBatch;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.entity.Entity;
@@ -135,6 +136,7 @@ public final class TurretCounterArtilleryManager {
     // ===== 装备状态检测 =====
 
     public static void onAttributesCalculated(PlayerAttributesCalculatedEvent event) {
+        if (!event.isFullRecalculation()) return;
         UUID playerUUID = event.getPlayerUUID();
         MinecraftServer server = event.getPlayer() != null
                 ? event.getPlayer().getServer()
@@ -257,9 +259,8 @@ public final class TurretCounterArtilleryManager {
         double inflate = params.hitboxInflate();
 
         AABB sweepBox = new AABB(currentPos, nextPos).inflate(inflate + 0.35D);
-        List<Projectile> candidates = bullet.getLevel().getEntitiesOfClass(
-                Projectile.class, sweepBox,
-                proj -> isInterceptableEnemyProjectile(proj, turret, ownerPlayer));
+        if (!(bullet.getLevel() instanceof ServerLevel level)) return false;
+        List<Projectile> candidates = ConstructShotBatch.interceptionCandidates(level, bullet, sweepBox);
         if (candidates.isEmpty()) {
             return false;
         }
@@ -268,11 +269,12 @@ public final class TurretCounterArtilleryManager {
         Vec3 closestHitPos = null;
         double closestDistSqr = Double.MAX_VALUE;
         for (Projectile proj : candidates) {
+            if (proj.isRemoved() || !sweepBox.intersects(proj.getBoundingBox())) continue;
             AABB box = proj.getBoundingBox().inflate(inflate);
             Optional<Vec3> clip = box.contains(currentPos) ? Optional.of(currentPos) : box.clip(currentPos, nextPos);
             if (clip.isPresent()) {
                 double d2 = currentPos.distanceToSqr(clip.get());
-                if (d2 < closestDistSqr) {
+                if (d2 < closestDistSqr && isInterceptableEnemyProjectile(proj, turret, ownerPlayer)) {
                     closestDistSqr = d2;
                     closest = proj;
                     closestHitPos = clip.get();
@@ -317,14 +319,13 @@ public final class TurretCounterArtilleryManager {
         if (pivot.distanceToSqr(pos) > priorityRange * priorityRange) {
             return false;
         }
-        if (!TurretAimMath.isWithinPitchLimit(pivot, pos) || !TurretLineOfSight.canSee(turret, pivot, pos)) {
-            return false;
-        }
+        if (!TurretAimMath.isWithinPitchLimit(pivot, pos)) return false;
         Vec3 ownerCenter = owner.position().add(0.0D, owner.getBbHeight() * 0.5D, 0.0D);
         Vec3 vel = proj.getDeltaMovement();
         boolean approachingOwner = vel.dot(ownerCenter.subtract(pos)) > 0.0D;
         boolean approachingTurret = vel.dot(pivot.subtract(pos)) > 0.0D;
-        return approachingOwner || approachingTurret || ownerCenter.distanceToSqr(pos) <= 36.0D;
+        return (approachingOwner || approachingTurret || ownerCenter.distanceToSqr(pos) <= 36.0D)
+                && TurretLineOfSight.canSee(turret, pivot, pos);
     }
 
     @Nullable
@@ -346,7 +347,7 @@ public final class TurretCounterArtilleryManager {
 
         List<Projectile> candidates = turret.getLevel().getEntitiesOfClass(
                 Projectile.class, searchBox,
-                proj -> isInterceptableEnemyProjectile(proj, turret, ownerPlayer));
+                proj -> !(proj instanceof DroneBullet || proj instanceof TurretMissileEntity) && !proj.isRemoved());
         if (candidates.isEmpty()) {
             return null;
         }
@@ -361,9 +362,6 @@ public final class TurretCounterArtilleryManager {
             if (distToTurretSqr > priorityRange * priorityRange) {
                 continue;
             }
-            if (!TurretAimMath.isWithinPitchLimit(pivot, pos) || !TurretLineOfSight.canSee(turret, pivot, pos)) {
-                continue;
-            }
             // 判断该弹射物是否正在逼近玩家或炮台（优先拦截来袭威胁，而非已经飞远的流弹）
             Vec3 vel = proj.getDeltaMovement();
             boolean approachingOwner = vel.dot(ownerCenter.subtract(pos)) > 0.0D;
@@ -376,7 +374,10 @@ public final class TurretCounterArtilleryManager {
             if (approachingOwner) {
                 score *= 0.65D;
             }
-            if (score < bestScore) {
+            // 严格小于保留原有同分顺序，前方有遮挡时仍继续寻找下一个有效目标。
+            if (score < bestScore && TurretAimMath.isWithinPitchLimit(pivot, pos)
+                    && isInterceptableEnemyProjectile(proj, turret, ownerPlayer)
+                    && TurretLineOfSight.canSee(turret, pivot, pos)) {
                 bestScore = score;
                 best = proj;
             }
@@ -413,6 +414,10 @@ public final class TurretCounterArtilleryManager {
             INTERCEPTED_PROJECTILES.remove(targetProj.getId());
             targetProj.discard();
             if (level instanceof ServerLevel serverLevel) {
+                if (!ConstructShotBatch.fullInterceptionEffect(serverLevel, hitPos)) {
+                    serverLevel.sendParticles(ParticleTypes.CRIT, hitPos.x, hitPos.y, hitPos.z, 2, 0.1, 0.1, 0.1, 0.1);
+                    return;
+                }
                 serverLevel.sendParticles(ParticleTypes.CRIT, hitPos.x, hitPos.y, hitPos.z, 8, 0.15, 0.15, 0.15, 0.12);
                 serverLevel.sendParticles(ParticleTypes.POOF, hitPos.x, hitPos.y, hitPos.z, 3, 0.08, 0.08, 0.08, 0.03);
                 serverLevel.playSound(null, hitPos.x, hitPos.y, hitPos.z,

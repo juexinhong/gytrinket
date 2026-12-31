@@ -59,6 +59,11 @@ public final class PanelStatSummary {
 
     // ===== 其他（武器 / 爆炸 / 全局） =====
     public static final String ATTACK_DAMAGE = "__stat_attack_damage";
+    public static final String MELEE_DAMAGE_BASE = "__stat_melee_damage_base";
+    public static final String MELEE_DAMAGE_BONUS = "__stat_melee_damage_bonus";
+    public static final String RANGED_DAMAGE_BASE = "__stat_ranged_damage_base";
+    public static final String RANGED_DAMAGE_BONUS = "__stat_ranged_damage_bonus";
+    public static final String GLOBAL_DAMAGE_BONUS = "__stat_global_damage_bonus";
     public static final String ATTACK_SPEED = "__stat_attack_speed";
     public static final String WEAPON_PROJECTILE_COUNT = "__stat_weapon_projectile_count";
     public static final String WEAPON_PROJECTILE_SPEED = "__stat_weapon_projectile_speed";
@@ -155,6 +160,12 @@ public final class PanelStatSummary {
 
         // ===== 其他（武器 / 爆炸 / 全局） =====
         stats.put(ATTACK_DAMAGE, player.getAttributeValue(Attributes.ATTACK_DAMAGE));
+        var modifiers = AttributeManager.getDamageModifiers(uuid);
+        stats.put(MELEE_DAMAGE_BASE, modifiers.meleeBase());
+        stats.put(MELEE_DAMAGE_BONUS, percentModifier(modifiers.meleeMultiplier()));
+        stats.put(RANGED_DAMAGE_BASE, modifiers.rangedBase());
+        stats.put(RANGED_DAMAGE_BONUS, percentModifier(modifiers.rangedMultiplier()));
+        stats.put(GLOBAL_DAMAGE_BONUS, percentModifier(modifiers.globalMultiplier()));
         stats.put(ATTACK_SPEED, player.getAttributeValue(Attributes.ATTACK_SPEED));
         stats.put(WEAPON_PROJECTILE_COUNT,
                 AttributeManager.getPlayerAttribute(uuid, "weapon_projectile_count_base"));

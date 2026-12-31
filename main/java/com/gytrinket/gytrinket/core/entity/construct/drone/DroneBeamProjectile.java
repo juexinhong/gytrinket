@@ -160,8 +160,7 @@ public class DroneBeamProjectile extends Entity {
             float fireDamage = totalDamage * 0.5F;
 
             // 施加时攻击者恒为无人机本体（避免非致死时对玩家触发仇恨）：
-            // 预估致死时由 ExecuteDamageHandler 取消原伤害并改用归属玩家的
-            // 斩杀伤害源（execute_damage）完成最后一击
+            // 仅在死亡结算时由 ExecuteDamageHandler 将击杀归属玩家。
             DamageSource projectileDamageSource;
             DamageSource fireDamageSource;
 

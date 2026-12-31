@@ -1,5 +1,6 @@
 package com.gytrinket.gytrinket.client.screen;
 
+import com.gytrinket.shared.display.DisplayOrder.Category;
 import com.gytrinket.gytrinket.key.KeyInputHandler;
 import com.mojang.blaze3d.platform.InputConstants;
 import net.minecraft.client.Minecraft;
@@ -61,6 +62,37 @@ public abstract class AbstractPanelScreen extends Screen {
     protected String translated(String key) {
         checkLanguage();
         return labels.computeIfAbsent(key, k -> Component.translatable(k).getString());
+    }
+
+    /** 标签统一等宽，窄窗口也始终保留每一类的点击区域。 */
+    protected static Category attributeTabAt(List<Category> tabs, int x, int y, int width, double mouseX, double mouseY) {
+        if (tabs.isEmpty() || mouseX < x || mouseX >= x + width || mouseY < y - 1 || mouseY >= y + 10) return null;
+        for (int i = 0; i < tabs.size(); i++) {
+            if (mouseX < x + (i + 1) * width / tabs.size()) return tabs.get(i);
+        }
+        return null;
+    }
+
+    /** 返回被截断的悬停标签，由当前面板绘制完整提示。 */
+    protected String drawAttributeTabs(GuiCanvas g, List<Category> tabs, Category active,
+                                       int x, int y, int width, int mouseX, int mouseY) {
+        Category hovered = attributeTabAt(tabs, x, y, width, mouseX, mouseY);
+        String hint = null;
+        for (int i = 0; i < tabs.size(); i++) {
+            Category category = tabs.get(i);
+            int left = x + i * width / tabs.size();
+            int w = x + (i + 1) * width / tabs.size() - left;
+            if (category == active || category == hovered) {
+                renderer.drawSlot(g, left, y - 1, w - 1, 10, true);
+            }
+            String label = translated(category.labelKey);
+            String shown = ScreenUtils.fitText(font, label, w - 3);
+            if (category == hovered && !shown.equals(label)) hint = label;
+            int color = category == active ? 0xFFFFFFFF
+                    : category == hovered ? renderer.getValueColor() : renderer.getHintColor();
+            drawText(g, shown, left + (w - font.width(shown)) / 2, y, color);
+        }
+        return hint;
     }
 
     protected List<FormattedCharSequence> wrappedLabel(String key, int width) {

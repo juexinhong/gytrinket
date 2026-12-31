@@ -1,0 +1,36 @@
+{
+  "parent": "minecraft:block/block",
+  "ambientocclusion": false,
+  "render_type": "minecraft:cutout_mipped",
+  "textures": {
+    "particle": "minecraft:block/oak_leaves",
+    "leaves": "minecraft:block/oak_leaves",
+    "light": "minecraft:block/white_concrete_powder"
+  },
+  "elements": [
+    {
+      "from": [1,1,1], "to": [15,15,15], "shade": false,
+      "forge_data": { "block_light": 15, "sky_light": 15, "ambient_occlusion": false },
+      "faces": {
+        "up": { "texture": "#light", "tintindex": 0 },
+        "down": { "texture": "#light", "tintindex": 0 },
+        "east": { "texture": "#light", "tintindex": 0 },
+        "west": { "texture": "#light", "tintindex": 0 },
+        "north": { "texture": "#light", "tintindex": 0 },
+        "south": { "texture": "#light", "tintindex": 0 }
+      }
+    },
+    {
+      "from": [0,0,0], "to": [16,16,16], "shade": false,
+      "forge_data": { "block_light": 15, "sky_light": 15, "ambient_occlusion": false },
+      "faces": {
+        "up": { "texture": "#leaves", "tintindex": 0 },
+        "down": { "texture": "#leaves", "tintindex": 0 },
+        "east": { "texture": "#leaves", "tintindex": 0 },
+        "west": { "texture": "#leaves", "tintindex": 0 },
+        "north": { "texture": "#leaves", "tintindex": 0 },
+        "south": { "texture": "#leaves", "tintindex": 0 }
+      }
+    }
+  ]
+}

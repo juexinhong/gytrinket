@@ -21,6 +21,7 @@ public class ChargedShieldItemChecker {
     private ChargedShieldItemChecker() {}
 
     public static void onAttributesCalculated(PlayerAttributesCalculatedEvent event) {
+        if (!event.isFullRecalculation()) return;
         UUID playerUUID = event.getPlayerUUID();
         Player player = event.getPlayer();
         if (player == null) {

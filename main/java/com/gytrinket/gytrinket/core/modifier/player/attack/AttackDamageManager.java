@@ -30,11 +30,8 @@ public class AttackDamageManager {
     private static final Map<UUID, Double> PLAYER_ATTACK_DAMAGE_MAP = new ConcurrentHashMap<>();
 
     public static void onAttributesCalculated(PlayerAttributesCalculatedEvent event) {
+        if (!event.isFullRecalculation()) return;
         UUID playerUUID = event.getPlayerUUID();
-
-        double attackDamageBase = AttributeManager.getPlayerAttribute(playerUUID, "attack_damage");
-        double attackDamagePercent = AttributeManager.getPlayerAttribute(playerUUID, "attack_damage_percent");
-        double attackDamageIndependent = AttributeManager.getPlayerAttribute(playerUUID, "attack_damage_independent");
 
         ServerPlayer player = event.getPlayer();
         if (player == null) {
@@ -47,33 +44,14 @@ public class AttackDamageManager {
             return;
         }
 
-        double totalMultiplier = attackDamagePercent * attackDamageIndependent;
-
-        AttributeInstance attribute = player.getAttribute(Attributes.ATTACK_DAMAGE);
-        if (attribute == null) {
-            return;
-        }
-
-        ModifierHelper.removeAllModModifiers(attribute);
-
-        if (attackDamageBase != 0) {
-            AttributeModifier baseModifier = new AttributeModifier(BASE_MODIFIER_UUID, BASE_MODIFIER_NAME, attackDamageBase, AttributeModifier.Operation.ADDITION);
-            attribute.addTransientModifier(baseModifier);
-        }
-
-        if (totalMultiplier != 1.0) {
-            AttributeModifier percentModifier = new AttributeModifier(PERCENT_MODIFIER_UUID, PERCENT_MODIFIER_NAME, totalMultiplier - 1, AttributeModifier.Operation.MULTIPLY_TOTAL);
-            attribute.addTransientModifier(percentModifier);
-        }
-
-        PLAYER_ATTACK_DAMAGE_MAP.put(playerUUID, player.getAttributeValue(Attributes.ATTACK_DAMAGE));
+        applyAttackDamage(player, playerUUID);
     }
 
     public static void onAttributeDynamicChange(AttributeDynamicChangeEvent event) {
         UUID playerUUID = event.getPlayerUUID();
         String attrName = event.getAttributeName();
 
-        if (!attrName.equals("attack_damage_percent") && !attrName.equals("attack_damage_independent")) {
+        if (!attrName.equals("attack_damage") && !attrName.equals("attack_damage_percent") && !attrName.equals("attack_damage_independent")) {
             return;
         }
 
@@ -87,6 +65,10 @@ public class AttackDamageManager {
             return;
         }
 
+        applyAttackDamage(player, playerUUID);
+    }
+
+    private static void applyAttackDamage(ServerPlayer player, UUID playerUUID) {
         double attackDamageBase = AttributeManager.getPlayerAttribute(playerUUID, "attack_damage");
         double attackDamagePercent = AttributeManager.getPlayerAttribute(playerUUID, "attack_damage_percent");
         double attackDamageIndependent = AttributeManager.getPlayerAttribute(playerUUID, "attack_damage_independent");
@@ -117,14 +99,6 @@ public class AttackDamageManager {
     public static void onPlayerClone(PlayerEvent.Clone event) {
         AttributeInstance attribute = event.getEntity().getAttribute(Attributes.ATTACK_DAMAGE);
         ModifierHelper.removeAllModModifiers(attribute);
-    }
-
-    @SubscribeEvent
-    public static void onPlayerRespawn(PlayerEvent.PlayerRespawnEvent event) {
-        if (!(event.getEntity() instanceof ServerPlayer player)) {
-            return;
-        }
-        AttributeManager.recalculateAndCachePlayerAttributes(player);
     }
 
     @SubscribeEvent

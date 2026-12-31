@@ -337,6 +337,7 @@ public class AdaptiveArmorManager {
      * 监听属性计算完毕事件，检测玩家是否有适应性装甲与联结物品
      */
     public static void onAttributesCalculated(PlayerAttributesCalculatedEvent event) {
+        if (!event.isFullRecalculation()) return;
         UUID playerUUID = event.getPlayerUUID();
 
         boolean hasAdaptiveArmor = false;

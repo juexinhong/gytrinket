@@ -40,6 +40,21 @@ public class PursuitBehavior implements IDroneBehavior {
         return distanceSquared > FORCE_RECALL_DISTANCE_SQUARED;
     }
 
+    public static boolean shouldForceRecall(double distanceSquared, boolean marked) {
+        double range = HostileTargetManager.MARKED_FOLLOW_RANGE;
+        return marked ? distanceSquared > range * range : shouldForceRecall(distanceSquared);
+    }
+
+    public void recallToOwner(Entity drone, LivingEntity owner) {
+        var flight = ConstructGroupCache.getInstance().getPursuitFlight(owner, drone);
+        Vec3 destination = owner.position().add(flight.slot().followOffset(flight.heading()));
+        targets.remove(drone);
+        standbyScans.remove(owner);
+        ConstructGroupCache.getInstance().invalidateTargetCache(owner.getUUID());
+        drone.teleportTo(destination.x, destination.y, destination.z);
+        drone.setDeltaMovement(Vec3.ZERO);
+    }
+
     @Nullable
     public TargetMemory getTrackedTarget(Entity drone) {
         TargetMemory memory = targets.get(drone);
@@ -66,19 +81,19 @@ public class PursuitBehavior implements IDroneBehavior {
             return drone.position();
         }
 
-        ConstructGroupCache cache = ConstructGroupCache.getInstance();
-        PursuitFlight.Member flight = cache.getPursuitFlight(owner, drone);
-        Vec3 followDestination = owner.position().add(flight.slot().followOffset(flight.heading()));
-
-        // 强制召唤距离（45 格）：无论处于待机还是追击状态，超出 45 格即清除目标并强制召回至玩家待机位
-        if (shouldForceRecall(drone.distanceToSqr(owner.position()))) {
-            targets.remove(drone);
-            drone.teleportTo(followDestination.x, followDestination.y, followDestination.z);
-            drone.setDeltaMovement(Vec3.ZERO);
+        if (drone instanceof DroneConstructEntity member ? member.shouldRecall(owner)
+                : shouldForceRecall(drone.distanceToSqr(owner))) {
+            recallToOwner(drone, owner);
             return drone.position();
         }
 
+        ConstructGroupCache cache = ConstructGroupCache.getInstance();
+        PursuitFlight.Member flight = cache.getPursuitFlight(owner, drone);
         TargetMemory memory = getTrackedTarget(drone);
+        if (memory != null && !HostileTargetManager.withinMarkedFollowRange(owner, memory.target())) {
+            targets.remove(drone);
+            memory = null;
+        }
         if (memory == null) {
             // 待机行为中的追击无人机：统一以玩家为中心检查一遍，并将结果传递给所有待机追击无人机
             memory = refreshStandbyTargetShared(drone, owner, cache);
@@ -94,7 +109,7 @@ public class PursuitBehavior implements IDroneBehavior {
         }
 
         if (memory == null) {
-            destination = followDestination;
+            destination = owner.position().add(flight.slot().followOffset(flight.heading()));
             anchorMotion = flight.ownerMotion();
             if (shouldForceRecall(drone.distanceToSqr(destination))) {
                 drone.teleportTo(destination.x, destination.y, destination.z);
@@ -138,7 +153,8 @@ public class PursuitBehavior implements IDroneBehavior {
                 && cached.range() >= range
                 && (currentTick - cached.scanTick()) >= 0L
                 && (currentTick - cached.scanTick()) < TARGET_REFRESH_INTERVAL
-                && (cached.target() == null || (cached.target().isAlive() && cached.target().getLevel() == level));
+                && (cached.target() == null || (cached.target().isAlive()
+                    && HostileTargetManager.withinMarkedFollowRange(owner, cached.target())));
 
         LivingEntity found;
         if (cacheValid) {
@@ -227,7 +243,7 @@ public class PursuitBehavior implements IDroneBehavior {
         // 二次防御判定：有效攻击范围（基础攻击范围 × 追击阵列攻击范围倍率）
         float attackRange = drone instanceof DroneConstructEntity droneEntity
                 ? droneEntity.getEffectiveAttackRange(DroneArrayParams.SET_PURSUIT) : 20.0f;
-        if (distance > attackRange && !HostileTargetManager.isMarkedBy(owner.getUUID(), target)) {
+        if (distance > attackRange) {
             return;
         }
 

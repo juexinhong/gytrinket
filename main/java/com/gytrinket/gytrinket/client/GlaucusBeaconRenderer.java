@@ -489,7 +489,11 @@ public final class GlaucusBeaconRenderer implements BlockEntityRenderer<GlaucusS
         shader.setSampler("Sampler0", mc.getTextureManager().getTexture(AURA).getId());
         if (shader.MODEL_VIEW_MATRIX != null) shader.MODEL_VIEW_MATRIX.set(viewMat);
         if (shader.PROJECTION_MATRIX != null) shader.PROJECTION_MATRIX.set(projMat);
-        setUniformSafe(shader, "ViewportSize", (float) Math.max(main.width, 1), (float) Math.max(main.height, 1));
+        // 光束在合成后的全屏坐标绘制，光影的场景深度却可能只占纹理左下角。
+        // 将屏幕坐标映射到实际的深度视口，避免屋顶上方露出悬空光束。
+        float depthScale = sceneDepthTex > 0 ? ShaderModCompat.depthViewportScale() : 1.0F;
+        setUniformSafe(shader, "ViewportSize", Math.max(main.width, 1) / depthScale,
+                Math.max(main.height, 1) / depthScale);
         if (sceneDepthTex > 0) {
             shader.setSampler("SceneDepth", sceneDepthTex);
             setUniformSafe(shader, "UseSceneDepth", 1.0F);

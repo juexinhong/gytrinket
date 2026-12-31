@@ -5,15 +5,10 @@ import com.gytrinket.gytrinket.config.Config;
 import com.gytrinket.gytrinket.core.attribute.AttributeDefinition;
 import com.gytrinket.gytrinket.core.attribute.AttributeManager;
 import com.gytrinket.gytrinket.core.attribute.AttributeType;
-import com.gytrinket.gytrinket.core.attribute.ItemAttributeConfig;
 import com.gytrinket.gytrinket.core.defs.DefsManager;
 import com.gytrinket.gytrinket.core.defs.MechanicValueDefs;
 import com.gytrinket.gytrinket.core.defs.ShieldValueDefs;
-import com.gytrinket.gytrinket.core.entity.construct.ConstructManager;
 import com.gytrinket.gytrinket.gytrinket;
-import com.gytrinket.gytrinket.core.entity.construct.ConstructType;
-import com.gytrinket.gytrinket.core.entity.construct.swarm.SwarmConstructTypes;
-import com.gytrinket.gytrinket.core.entity.construct.wingman.WingmanConstructTypes;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
@@ -24,7 +19,7 @@ import net.neoforged.neoforge.event.entity.player.ItemTooltipEvent;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 
-import java.util.ArrayList;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.List;
 
 /**
@@ -35,17 +30,39 @@ public class TooltipHandler {
 
     private static final String TOOLTIP_PREFIX = "tooltip.gytrinket.";
 
-    // 数据驱动的工具提示规则列表（从 datapack tooltip_rules registry 惰性加载）
-    private static List<TooltipConfig> tooltipRules = null;
+    // 配方搜索索引会在多个工作线程上读取 tooltip，发布完整的不可变规则列表。
+    private record Matches(DefsManager.SpecialMechanicOverride override, List<TooltipConfig> rules) {}
 
-    private static void ensureTooltipRules() {
-        if (tooltipRules != null) {
-            return;
+    private static final class TooltipRules {
+        final List<DefsManager.TooltipRuleDef> definitions;
+        final List<TooltipConfig> rules;
+        final ConcurrentHashMap<String, Matches> byItem = new ConcurrentHashMap<>();
+
+        TooltipRules(List<DefsManager.TooltipRuleDef> definitions) {
+            this.definitions = definitions;
+            this.rules = definitions.stream().map(TooltipConfig::new).toList();
         }
-        tooltipRules = new ArrayList<>();
-        for (DefsManager.TooltipRuleDef def : DefsManager.clientTooltipRules(getClientRegistryAccess())) {
-            tooltipRules.add(new TooltipConfig(def));
+    }
+
+    private static volatile TooltipRules tooltipRules;
+
+    private static List<TooltipConfig> matchedRules(String itemId) {
+        var access = getClientRegistryAccess();
+        var definitions = DefsManager.clientTooltipRules(access);
+        if (definitions.isEmpty()) return List.of();
+        TooltipRules snapshot = tooltipRules;
+        if (snapshot == null || snapshot.definitions != definitions) {
+            snapshot = new TooltipRules(definitions);
+            tooltipRules = snapshot;
         }
+        var override = DefsManager.getClientSpecialMechanicOverride(itemId);
+        Matches cached = snapshot.byItem.get(itemId);
+        if (cached != null && cached.override() == override) return cached.rules();
+        var matches = snapshot.rules.stream()
+                .filter(rule -> DefsManager.itemSetContains(access, rule.getItemSetName(), itemId))
+                .toList();
+        snapshot.byItem.put(itemId, new Matches(override, matches));
+        return matches;
     }
 
     @SubscribeEvent
@@ -64,13 +81,7 @@ public class TooltipHandler {
         addAdaptiveArmorTooltip(event, itemId);
 
         // 机制折叠决策：统计 tooltip_rules 匹配项 + 模块硬编码机制命中数，超过 1 个机制时折叠只剩标题
-        ensureTooltipRules();
-        List<TooltipConfig> matchedRules = new ArrayList<>();
-        for (TooltipConfig config : tooltipRules) {
-            if (config.matchesItem(itemId)) {
-                matchedRules.add(config);
-            }
-        }
+        List<TooltipConfig> matchedRules = matchedRules(itemId);
         boolean collapse = (matchedRules.size() + countModuleMechanicHits(itemId)) > 1
                 && !net.minecraft.client.gui.screens.Screen.hasShiftDown();
 
@@ -179,10 +190,6 @@ public class TooltipHandler {
      * @param collapse 多个特殊机制时折叠：只显示标题行（详细描述在按住 Shift 时展开）
      */
     private static void addConfiguredTooltip(ItemTooltipEvent event, String itemId, TooltipConfig config, boolean collapse) {
-        if (!config.matchesItem(itemId)) {
-            return;
-        }
-
         if (collapse) {
             if (config.hasTitle()) {
                 addTooltip(event, config.getTitleKey(), config.getTitleColor());
@@ -206,15 +213,15 @@ public class TooltipHandler {
 
     private static void addItemAttributesTooltip(ItemTooltipEvent event, String itemId) {
         // 数据源 = 客户端同步的物品属性（运行时覆盖层），未同步时回退数据包 item_definitions 属性段
-        ItemAttributeConfig config = ClientItemAttributes.getItemAttributes(itemId);
-        if (config == null || config.getAttributes().isEmpty()) {
+        var attributes = ClientItemAttributes.tooltipAttributes(itemId);
+        if (attributes.isEmpty()) {
             return;
         }
 
         event.getToolTip().add(Component.literal("").withStyle(ChatFormatting.GRAY));
         event.getToolTip().add(Component.literal("属性:").withStyle(ChatFormatting.GOLD));
 
-        for (var entry : config.getAttributes().entrySet()) {
+        for (var entry : attributes) {
             String attrName = entry.getKey();
             double attrValue = entry.getValue();
 
@@ -234,7 +241,7 @@ public class TooltipHandler {
             event.getToolTip().add(Component.literal("  +").withStyle(ChatFormatting.GREEN)
                 .append(attrTooltip)
                 .append(Component.literal(" ").withStyle(ChatFormatting.GRAY))
-                .append(Component.literal(formatAttributeValue(attrName, entry.getValue())).withStyle(ChatFormatting.YELLOW)));
+                .append(Component.literal(formatAttributeValue(attrName, attrValue)).withStyle(ChatFormatting.YELLOW)));
         }
     }
 
@@ -355,7 +362,8 @@ public class TooltipHandler {
      */
     private static net.minecraft.core.RegistryAccess getClientRegistryAccess() {
         net.minecraft.client.Minecraft mc = net.minecraft.client.Minecraft.getInstance();
-        return mc.level != null ? mc.level.registryAccess() : null;
+        var level = mc.level;
+        return level != null ? level.registryAccess() : null;
     }
 
     private static void addShieldTypeDescriptionTooltip(ItemTooltipEvent event, String type, String itemId) {

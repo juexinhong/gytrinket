@@ -24,6 +24,7 @@ public final class SwarmWaveRegression {
         arc();
         packet();
         mesh();
+        ConstructShotRegression.run();
     }
 
     private static void arc() {

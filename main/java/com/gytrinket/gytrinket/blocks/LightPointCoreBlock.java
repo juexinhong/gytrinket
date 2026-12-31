@@ -58,15 +58,9 @@ public class LightPointCoreBlock extends BaseEntityBlock {
         return SHAPE;
     }
 
-    /**
-     * 获取渲染形状
-     * 为了支持 GeckoLib 动画，使用 ENTITYBLOCK_ANIMATED
-     * @param state 方块状态
-     * @return 渲染形状
-     */
     @Override
     public RenderShape getRenderShape(BlockState state) {
-        return RenderShape.ENTITYBLOCK_ANIMATED;
+        return ShaderLightMaterials.coreShape();
     }
 
     /**

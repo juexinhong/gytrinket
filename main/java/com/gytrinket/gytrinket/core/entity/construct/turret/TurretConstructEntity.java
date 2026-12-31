@@ -1,12 +1,10 @@
 package com.gytrinket.gytrinket.core.entity.construct.turret;
 
+import com.gytrinket.gytrinket.core.damage.ConstructDamageTiming;
 import com.gytrinket.gytrinket.core.damage.ModDamageTypes;
 import com.gytrinket.gytrinket.core.defs.MechanicValueDefs;
 import com.gytrinket.gytrinket.core.entity.construct.AbstractConstructEntity;
-import com.gytrinket.gytrinket.core.entity.construct.ConstructAttributeApplier;
 import com.gytrinket.gytrinket.core.entity.construct.ConstructData;
-import com.gytrinket.gytrinket.core.entity.construct.ConstructManager;
-import com.gytrinket.gytrinket.core.entity.construct.ConstructType;
 import com.gytrinket.gytrinket.core.entity.construct.HostileTargetManager;
 import com.gytrinket.gytrinket.core.entity.construct.drone.DroneBullet;
 import com.gytrinket.gytrinket.core.entity.construct.drone.ModEntities;
@@ -43,7 +41,6 @@ import javax.annotation.Nullable;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
@@ -134,6 +131,7 @@ public class TurretConstructEntity extends AbstractConstructEntity {
     /** 物品级实例参数缓存（每 20 刻或属性/实例键变更时刷新，避免每刻重复查询 DefsManager） */
     private boolean instanceParamsCached = false;
     private float cachedAttackInterval = (float) TurretInstanceParams.DEFAULT_ATTACK_INTERVAL;
+    private static final int MAX_SHOTS_PER_TICK = 2; // 左右双管各一发
     private static final int DEPLOYMENT_FALL_TICKS = 60;
     private static final double DEPLOYMENT_FALL_SPEED = -1.0D;
     private int deploymentFallTicks;
@@ -157,6 +155,7 @@ public class TurretConstructEntity extends AbstractConstructEntity {
     private int lastShootSoundTick = -100;
     private int lastMissileSoundTick = -100;
     final TurretLineOfSight.MissileCache missileSight = new TurretLineOfSight.MissileCache(this);
+    final List<TurretMissileEntity.Search> missileSearches = new ArrayList<>();
 
     /** 客户端俯仰插值缓存（用于渲染层在 partialTick 间丝滑过渡） */
     private float clientPrevAimPitch = 0.0F;
@@ -177,6 +176,11 @@ public class TurretConstructEntity extends AbstractConstructEntity {
     /** 本次装填停火总刻数（用于战争机器在装填期内均匀分布导弹齐射） */
     private int reloadTotalTicks = 0;
     /** 本次装填期内已发射与总计划发射的战争机器导弹对数 */
+    // 用最近两次开始装填之间的实际刻数覆盖完整的机炮+导弹周期。
+    private int lastReloadTick = -1;
+    private int burstPeriod;
+    private double volleyScale = 1;
+    private boolean checkingContacts;
     private int volleyFiredPairs = 0;
     private int volleyTotalPairs = 0;
     /** 当前齐射每枚导弹的爆炸伤害与爆炸半径 */
@@ -611,6 +615,7 @@ public class TurretConstructEntity extends AbstractConstructEntity {
         if (this.isPortable()) {
             this.setDeltaMovement(Vec3.ZERO);
         }
+        missileSearches.clear();
         super.tick();
         this.fallDistance = 0.0F;
         if (this.isPortable()) {
@@ -756,6 +761,8 @@ public class TurretConstructEntity extends AbstractConstructEntity {
     }
 
     private void clearCombatState() {
+        lastReloadTick = -1;
+        burstPeriod = 0;
         this.currentTarget = null;
         this.currentInterceptProj = null;
         this.fireAccumulator = 0.0D;
@@ -803,14 +810,19 @@ public class TurretConstructEntity extends AbstractConstructEntity {
      * 一旦打满 {@link #getShotsPerBurst()} 发，立即停止本轮剩余机炮开火并进入装填等待期。
      */
     private void fireBurstBullets(Vec3 pivot, Vec3 aimPoint) {
-        TurretAimMath.FireRateComputation fireRate = TurretAimMath.computeFireRateAndOverflowDamage(
-                getBaseAttackInterval(), getAttackSpeedMultiplier());
-        double shotsThisTick = fireRate.effectiveShotsPerTick();
-        fireAccumulator = Math.min(TurretAimMath.MAX_SHOTS_PER_TICK, fireAccumulator + shotsThisTick);
+        var fireRate = attackRate(getBaseAttackInterval(), 1.0D, MAX_SHOTS_PER_TICK);
+        // 封顶本刻新增的发射量，保留上一刻尚不足一发的小数进度。
+        fireAccumulator += fireRate.effectiveShotsPerTick();
         int burstLimit = getShotsPerBurst();
+        if (burstPeriod == 0) {
+            // 首轮尚无装填历史，按封顶后的发射速率估算，避免把溢出转伤再算成额外发数。
+            int reload = TurretAimMath.computeReloadDurationTicks(getBaseReloadDurationSeconds(), getAttackSpeedMultiplier());
+            burstPeriod = (int) Math.min(Integer.MAX_VALUE, reload + Math.ceil(burstLimit / fireRate.effectiveShotsPerTick()));
+        }
+        double burstScale = ConstructDamageTiming.burstMultiplier(burstPeriod);
         int fired = 0;
-        while (fireAccumulator >= 1.0D && fired < (int) TurretAimMath.MAX_SHOTS_PER_TICK) {
-            fireTurretBullet(pivot, aimPoint, fireRate.overflowDamageMultiplier());
+        while (fireAccumulator >= 1.0D && fired < MAX_SHOTS_PER_TICK) {
+            fireTurretBullet(pivot, aimPoint, fireRate.overflowDamageMultiplier(), burstScale);
             fireAccumulator -= 1.0D;
             fired++;
             this.shotsFiredInBurst++;
@@ -841,6 +853,8 @@ public class TurretConstructEntity extends AbstractConstructEntity {
             return;
         }
 
+        if (lastReloadTick >= 0 && tickCount > lastReloadTick) burstPeriod = tickCount - lastReloadTick;
+        lastReloadTick = tickCount;
         this.reloadTotalTicks = reloadTicks;
         this.reloadTicksRemaining = reloadTicks;
         this.volleyTotalPairs = 0;
@@ -920,7 +934,8 @@ public class TurretConstructEntity extends AbstractConstructEntity {
 
         List<LivingEntity> candidates = this.level().getEntitiesOfClass(
                 LivingEntity.class, new AABB(pivot, pivot).inflate(searchRange), canTarget);
-        HostileTargetManager.includeMarkedTargets(this.level(), ownerUuid, candidates, canTarget);
+        HostileTargetManager.includeMarkedTargets(this.level(), ownerUuid, candidates,
+                t -> HostileTargetManager.withinMarkedTurretRange(this, t) && canTarget.test(t));
 
         LivingEntity best = null;
         Vec3 bestAim = null;
@@ -943,7 +958,7 @@ public class TurretConstructEntity extends AbstractConstructEntity {
                                                 LivingEntity owner,
                                                 @Nullable Player ownerPlayer,
                                                 @Nullable UUID ownerUuid) {
-        if (target == this || target == owner || !target.isAlive() || target.isRemoved()) {
+        if (target == this || target == owner || target.level() != level() || !target.isAlive() || target.isRemoved()) {
             return false;
         }
         if (target instanceof Player) {
@@ -957,8 +972,10 @@ public class TurretConstructEntity extends AbstractConstructEntity {
 
     private boolean canEngageTarget(LivingEntity target, @Nullable UUID ownerUuid,
                                     Vec3 pivot, Vec3 aim, double maxDistSqr) {
-        return HostileTargetManager.isMarkedBy(ownerUuid, target)
-                || (pivot.distanceToSqr(aim) <= maxDistSqr && TurretLineOfSight.canSee(this, pivot, aim));
+        if (HostileTargetManager.isMarkedBy(ownerUuid, target)) {
+            return HostileTargetManager.withinMarkedTurretRange(this, target);
+        }
+        return pivot.distanceToSqr(aim) <= maxDistSqr && TurretLineOfSight.canSee(this, pivot, aim);
     }
 
     /**
@@ -1000,7 +1017,7 @@ public class TurretConstructEntity extends AbstractConstructEntity {
         return Math.max(remainingYawErr, remainingPitchErr);
     }
 
-    private void fireTurretBullet(Vec3 pivot, Vec3 aimPoint, double overflowDamageMultiplier) {
+    private void fireTurretBullet(Vec3 pivot, Vec3 aimPoint, double overflowDamageMultiplier, double burstScale) {
         if (this.level().isClientSide || !this.isAlive() || this.isDeadOrDying()) {
             return;
         }
@@ -1024,11 +1041,12 @@ public class TurretConstructEntity extends AbstractConstructEntity {
         Vec3 muzzlePos = TurretAimMath.computeCalibratedMuzzlePosition(
                 this.position(), aimPoint, this.getYRot(), getAimPitch(), sideSign, scale);
 
-        float damage = (float) (this.getAttributeValue(Attributes.ATTACK_DAMAGE) * overflowDamageMultiplier);
+        float damage = (float) Math.min(Float.MAX_VALUE, getAttributeValue(Attributes.ATTACK_DAMAGE) * overflowDamageMultiplier);
         DroneBullet bullet = new DroneBullet(this.level(), this, damage);
         bullet.setPos(muzzlePos.x, muzzlePos.y, muzzlePos.z);
         bullet.shoot(direction.x, direction.y, direction.z, BULLET_SPEED, BULLET_SPREAD);
         bullet.setSpawnOrigin(pivot);
+        bullet.setBurstScale(burstScale);
 
         // 播放新星漂移原版炮台射击音效（高射速时按 ≥2 tick 节流避免音轨爆音）
         if (this.tickCount - this.lastShootSoundTick >= 2) {
@@ -1046,7 +1064,7 @@ public class TurretConstructEntity extends AbstractConstructEntity {
             return;
         }
 
-        this.level().addFreshEntity(bullet);
+        bullet.launch();
     }
 
     /**
@@ -1082,6 +1100,7 @@ public class TurretConstructEntity extends AbstractConstructEntity {
         this.volleyMissileDamage = (float) (this.getAttributeValue(Attributes.ATTACK_DAMAGE)
                 * damageRatio * volley.overflowDamageMultiplier());
         this.volleyMissileBlastRadius = blastRadius;
+        this.volleyScale = ConstructDamageTiming.burstMultiplier(burstPeriod);
         this.volleyTotalPairs = volley.actualPairs();
         this.volleyFiredPairs = 0;
 
@@ -1132,7 +1151,7 @@ public class TurretConstructEntity extends AbstractConstructEntity {
                     0.42F, 0.92F + this.random.nextFloat() * 0.16F);
         }
 
-        for (double side : new double[]{-1.0D, 1.0D}) {
+        for (int side = -1; side <= 1; side += 2) {
             Vec3 spawnPos = TurretAimMath.computeWarMachineMissileSpawnPosition(
                     this.position(), yawDeg, pitchDeg, pairIndex, side, scale);
 
@@ -1143,8 +1162,10 @@ public class TurretConstructEntity extends AbstractConstructEntity {
 
             TurretMissileEntity missile = new TurretMissileEntity(
                     this.level(), this, target, this.volleyMissileDamage, this.volleyMissileBlastRadius);
+            missile.setVolleyScale(volleyScale);
             missile.setPos(spawnPos.x, spawnPos.y, spawnPos.z);
             missile.initLaunchDirection(launchDir);
+            missile.shareLaunchTrail(this, target, side);
             this.level().addFreshEntity(missile);
         }
     }
@@ -1181,6 +1202,13 @@ public class TurretConstructEntity extends AbstractConstructEntity {
         tag.putInt("shotsFiredInBurst", this.shotsFiredInBurst);
         tag.putInt("reloadTicksRemaining", this.reloadTicksRemaining);
         tag.putInt("reloadTotalTicks", this.reloadTotalTicks);
+        if (reloadTicksRemaining > 0 && volleyFiredPairs < volleyTotalPairs) {
+            tag.putInt("volleyPairs", volleyTotalPairs);
+            tag.putInt("volleyFired", volleyFiredPairs);
+            tag.putFloat("volleyDamage", volleyMissileDamage);
+            tag.putDouble("volleyRadius", volleyMissileBlastRadius);
+            tag.putDouble("volleyScale", volleyScale);
+        }
         if (this.baseYawInitialized) {
             tag.putFloat("baseYaw", this.getBaseYaw());
         }
@@ -1188,6 +1216,27 @@ public class TurretConstructEntity extends AbstractConstructEntity {
             tag.putBoolean("portable", true);
             tag.putDouble("redstoneEnergy", this.redstoneEnergy);
         }
+    }
+
+    private void restoreVolley(CompoundTag tag) {
+        lastReloadTick = -1;
+        burstPeriod = volleyTotalPairs = volleyFiredPairs = 0;
+        // 老存档无法判断已发多少对，不从头补发。异常数据也不能触发无界的发射循环。
+        if (reloadTicksRemaining <= 0 || !hasWarMachine() || !tag.contains("volleyFired")
+                || !tag.contains("volleyDamage") || getOwnerUUID() == null) return;
+        int pairs = tag.getInt("volleyPairs");
+        int fired = tag.getInt("volleyFired");
+        float damage = tag.getFloat("volleyDamage");
+        double radius = tag.getDouble("volleyRadius");
+        double scale = tag.getDouble("volleyScale");
+        if (fired < 0 || fired >= pairs || !Float.isFinite(damage) || damage < 0
+                || !Double.isFinite(radius) || radius < 0.5 || !Double.isFinite(scale) || scale <= 0 || scale > 4
+                || pairs > TurretVariantManager.getMissileMaxPairs(ServerLifecycleHooks.getCurrentServer(), getOwnerUUID())) return;
+        volleyTotalPairs = pairs;
+        volleyFiredPairs = fired;
+        volleyMissileDamage = damage;
+        volleyMissileBlastRadius = radius;
+        volleyScale = scale;
     }
 
     @Override
@@ -1207,6 +1256,7 @@ public class TurretConstructEntity extends AbstractConstructEntity {
         if (tag.contains("reloadTotalTicks")) {
             this.reloadTotalTicks = Math.max(this.reloadTicksRemaining, tag.getInt("reloadTotalTicks"));
         }
+        restoreVolley(tag);
         if (tag.contains("baseYaw")) {
             setBaseYaw(tag.getFloat("baseYaw"));
         }
@@ -1277,10 +1327,20 @@ public class TurretConstructEntity extends AbstractConstructEntity {
         super.push(x * COLLISION_PUSH_MULTIPLIER, y, z * COLLISION_PUSH_MULTIPLIER);
     }
 
+    /** 仅在原版运动或推挤查询期间复用附近实体。索敌、拦截等调用仍可查询弹射物。 */
+    public boolean isCheckingContacts() {
+        return checkingContacts;
+    }
+
     @Override
     protected void pushEntities() {
         if (!this.isPortable()) {
-            super.pushEntities();
+            checkingContacts = true;
+            try {
+                super.pushEntities();
+            } finally {
+                checkingContacts = false;
+            }
         } else if (this.isAlive()) {
             UUID ownerId = this.getOwnerUUID();
             var pushable = EntitySelector.pushableBy(this);
@@ -1303,7 +1363,12 @@ public class TurretConstructEntity extends AbstractConstructEntity {
         if (this.isPortable()) {
             return;
         }
-        super.move(type, pos);
+        checkingContacts = true;
+        try {
+            super.move(type, pos);
+        } finally {
+            checkingContacts = false;
+        }
     }
 
     @Override

@@ -1,7 +1,6 @@
 package com.gytrinket.gytrinket.core.entity.construct.drone.behavior;
 
 import com.gytrinket.gytrinket.core.entity.construct.ConstructGroupCache;
-import com.gytrinket.gytrinket.core.entity.construct.ConstructManager;
 import com.gytrinket.gytrinket.core.entity.construct.drone.DroneArrayType;
 import com.gytrinket.gytrinket.core.entity.construct.drone.DroneArrayParams;
 import com.gytrinket.gytrinket.core.entity.construct.drone.DroneConstructEntity;
@@ -13,7 +12,6 @@ import net.minecraft.world.phys.Vec3;
 
 import java.util.List;
 import java.util.Set;
-import java.util.UUID;
 
 /**
  * 环绕行为
@@ -67,18 +65,6 @@ public class OrbitBehavior implements IDroneBehavior {
             owner.getY() + verticalOffset,
             owner.getZ() + ORBIT_RADIUS * Math.sin(finalAngle)
         );
-
-        // 检查与玩家的距离，超出40格视为丢失，移除无人机
-        if (!drone.level().isClientSide && drone.distanceToSqr(owner) > 40.0 * 40.0) {
-            UUID ownerUUID = owner.getUUID();
-            String constructId = member.getConstructTypeId();
-            UUID entityUUID = member.getUUID();
-            member.remove(Entity.RemovalReason.DISCARDED);
-            ConstructManager manager = ConstructManager.getInstance();
-            manager.unregisterConstructEntity(ownerUUID, constructId, entityUUID);
-            manager.removeConstruct(ownerUUID, entityUUID);
-            return Vec3.ZERO;
-        }
 
         // 所有无人机直接定位到目标位置，确保阵列刚性与连贯性
         drone.setPos(targetPos.x, targetPos.y, targetPos.z);

@@ -1,6 +1,7 @@
 package com.gytrinket.gytrinket.event;
 
 import com.gytrinket.gytrinket.core.attack_mode.AttackModeManager;
+import com.gytrinket.gytrinket.core.attack_mode.PlayerAttackLockManager;
 import com.gytrinket.gytrinket.core.shield.ShieldData;
 import com.gytrinket.gytrinket.core.shield.type.IShieldType;
 import com.gytrinket.gytrinket.core.shield.type.ShieldTypeManager;
@@ -38,8 +39,10 @@ public class LightPointStoreSyncHandler {
     private static CompoundTag attackInputModes(ServerPlayer player) {
         var modes = AttackModeManager.getPlayerModes(player.getUUID());
         CompoundTag tag = new CompoundTag();
-        tag.putBoolean("chargedAttackEnabled", modes.hasChargedAttack());
-        tag.putBoolean("assaultEnabled", modes.hasAssault());
+        // 督战者锁定期间，客户端仍要把普通左键交给原版攻击包，供服务端标记。
+        boolean unlocked = !PlayerAttackLockManager.isLocked(player);
+        tag.putBoolean("chargedAttackEnabled", unlocked && modes.hasChargedAttack());
+        tag.putBoolean("assaultEnabled", unlocked && modes.hasAssault());
         return tag;
     }
 

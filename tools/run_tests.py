@@ -13,6 +13,7 @@ Examples (run from the 1.21.1 project root):
 from __future__ import annotations
 
 import argparse
+import locale
 import os
 import subprocess
 import sys
@@ -56,7 +57,11 @@ class Runner:
                 command, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                 timeout=timeout, check=False,
             )
-            output = completed.stdout.decode("utf-8", errors="replace")
+            try:
+                output = completed.stdout.decode("utf-8")
+            except UnicodeDecodeError:
+                # Windows Gradle/Javac may mix localized diagnostics with UTF-8 output.
+                output = completed.stdout.decode(locale.getpreferredencoding(False), errors="replace")
             passed = completed.returncode == 0
         except subprocess.TimeoutExpired as error:
             output = (error.stdout or b"").decode("utf-8", errors="replace")
@@ -245,4 +250,7 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="backslashreplace")
     sys.exit(main())

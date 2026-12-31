@@ -647,7 +647,7 @@ public final class PortableTurret extends PathfinderMob implements OwnableEntity
         TurretAimMath.FireRateComputation fireRate = TurretAimMath.computeFireRateAndOverflowDamage(
                 BASE_ATTACK_INTERVAL, getSpeedMultiplier());
         double shotsThisTick = fireRate.effectiveShotsPerTick();
-        fireAccumulator = Math.min(TurretAimMath.MAX_SHOTS_PER_TICK, fireAccumulator + shotsThisTick);
+        fireAccumulator += shotsThisTick;
         int burstLimit = TurretAimMath.DEFAULT_SHOTS_PER_BURST;
         int fired = 0;
         while (fireAccumulator >= 1.0D && fired < (int) TurretAimMath.MAX_SHOTS_PER_TICK) {

@@ -12,6 +12,7 @@ uniform sampler2D SceneDepth;
 uniform vec2 ViewportSize;
 uniform float Time;
 uniform float UseSceneDepth;
+uniform vec2 DepthScale;
 
 out vec4 fragColor;
 
@@ -69,7 +70,7 @@ void main() {
         if (clipPos.w <= 0.0) discard;
         float boltDepth = (clipPos.z / clipPos.w) * 0.5 + 0.5;
         vec2 depthUv = clamp(gl_FragCoord.xy / max(ViewportSize, vec2(1.0)), vec2(0.0), vec2(1.0));
-        float sceneZ = texture(SceneDepth, depthUv).r;
+        float sceneZ = texture(SceneDepth, depthUv * DepthScale).r;
         if (boltDepth > sceneZ + 0.000045) discard;
     }
 

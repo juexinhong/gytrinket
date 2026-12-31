@@ -1,0 +1,15 @@
+{
+  "blend": {"func":"add","srcrgb":"srcalpha","dstrgb":"1-srcalpha","srcalpha":"zero","dstalpha":"one"},
+  "vertex": "gytrinket:island_sky",
+  "fragment": "gytrinket:island_light",
+  "samplers": [{"name":"TerrainDepth"}],
+  "uniforms": [
+    {"name":"Eye","type":"float","count":3,"values":[0,0,0]},
+    {"name":"RightDir","type":"float","count":3,"values":[-1,0,0]},
+    {"name":"UpDir","type":"float","count":3,"values":[0,1,0]},
+    {"name":"ForwardDir","type":"float","count":3,"values":[0,0,1]},
+    {"name":"Frustum","type":"float","count":3,"values":[1.25,0.7,0]},
+    {"name":"DepthParams","type":"float","count":3,"values":[-1.0,-0.1,1.0]},
+    {"name":"Viewport","type":"float","count":3,"values":[0.001,0.001,192.0]}
+  ]
+}

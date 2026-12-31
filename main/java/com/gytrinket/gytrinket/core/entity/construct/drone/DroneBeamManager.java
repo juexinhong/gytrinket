@@ -2,6 +2,7 @@ package com.gytrinket.gytrinket.core.entity.construct.drone;
 
 import com.gytrinket.gytrinket.config.Config;
 import com.gytrinket.gytrinket.core.projectile.MultipartHitScan;
+import com.gytrinket.gytrinket.core.projectile.ConstructShotBatch;
 import com.gytrinket.gytrinket.core.vulnerability.VulnerabilityApplyEvent;
 import com.gytrinket.gytrinket.gytrinket;
 import com.gytrinket.gytrinket.network.NetworkHandler;
@@ -22,7 +23,6 @@ import net.neoforged.neoforge.event.server.ServerStoppingEvent;
 
 import java.util.ArrayList;
 import java.util.HashSet;
-import java.util.Iterator;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
@@ -35,8 +35,7 @@ import java.util.UUID;
  * <ul>
  *   <li>伤害构成不变：总伤害拆分为两段各 50% 的伤害施加（保留体节倍率与无敌帧清除、清零击退及指挥官易伤）；</li>
  *   <li>伤害归属不变：施加时攻击者恒为无人机本体（{@code mobAttack(drone)}），未斩杀时归属无人机；
- *       致死时由 {@link com.gytrinket.gytrinket.core.damage.ExecuteDamageHandler} 拦截并转以归属玩家的
- *       {@code execute_damage} 完成斩杀。</li>
+ *       致死时由 {@link com.gytrinket.gytrinket.core.damage.ExecuteDamageHandler} 将死亡归属玩家。</li>
  * </ul>
  */
 @EventBusSubscriber(modid = gytrinket.MODID)
@@ -80,19 +79,16 @@ public final class DroneBeamManager {
         if (ACTIVE_BEAMS.isEmpty()) {
             return;
         }
-        Iterator<ActiveBeam> it = ACTIVE_BEAMS.iterator();
-        while (it.hasNext()) {
-            ActiveBeam beam = it.next();
-            if (beam.remainingTicks <= 0 || beam.level.getServer() == null) {
-                it.remove();
-                continue;
-            }
+        // 顺序压实，避免同一刻到期的光束逐条删除时反复搬动整个数组。
+        int size = ACTIVE_BEAMS.size();
+        int kept = 0;
+        for (int i = 0; i < size; i++) {
+            ActiveBeam beam = ACTIVE_BEAMS.get(i);
+            if (beam.remainingTicks <= 0 || beam.level.getServer() == null) continue;
             beam.checkCollision();
-            beam.remainingTicks--;
-            if (beam.remainingTicks <= 0) {
-                it.remove();
-            }
+            if (--beam.remainingTicks > 0) ACTIVE_BEAMS.set(kept++, beam);
         }
+        if (kept < size) ACTIVE_BEAMS.subList(kept, size).clear();
     }
 
     public static void clear() {
@@ -130,12 +126,9 @@ public final class DroneBeamManager {
 
         void checkCollision() {
             // 多体节：逐个测体节碰撞箱（光束瞄准命中，父实体包络需可选中）
-            List<MultipartHitScan.Hit> hits = MultipartHitScan.collectInRegion(
-                    level, searchBounds, start,
-                    e -> e instanceof LivingEntity living && canHitEntity(living),
-                    geometry::intersects,
-                    true);
-
+            List<MultipartHitScan.Hit> hits = ConstructShotBatch.salvo(level).beamHits(
+                    searchBounds, start, e -> e instanceof LivingEntity living && canHitEntity(living),
+                    geometry::intersects);
             for (MultipartHitScan.Hit hit : hits) {
                 LivingEntity target = hit.target();
 
@@ -147,8 +140,7 @@ public final class DroneBeamManager {
                 float fireDamage = totalDamage * 0.5F;
 
                 // 施加时攻击者恒为无人机本体（避免非致死时对玩家触发仇恨）：
-                // 致死时由 ExecuteDamageHandler 取消原死亡并改用归属玩家的
-                // 斩杀伤害源（execute_damage）完成最后一击
+                // 仅在死亡结算时由 ExecuteDamageHandler 将击杀归属玩家。
                 DamageSource projectileDamageSource;
                 DamageSource fireDamageSource;
                 if (realAttacker instanceof LivingEntity livingAttacker) {
@@ -181,6 +173,9 @@ public final class DroneBeamManager {
         }
 
         private boolean canHitEntity(LivingEntity entity) {
+            // 普通实体先按光束外包盒排除，体节可能远离父盒，仍走完整判定。
+            Entity[] parts = entity.getParts();
+            if ((parts == null || parts.length == 0) && !geometry.overlaps(entity.getBoundingBox())) return false;
             if (entity == this.shooter || hitTargets.contains(entity.getUUID())) {
                 return false;
             }
@@ -239,23 +234,23 @@ public final class DroneBeamManager {
             }
         }
 
+        boolean overlaps(AABB box) {
+            return box.maxX >= bounds.minX && box.minX <= bounds.maxX
+                    && box.maxY >= bounds.minY && box.minY <= bounds.maxY
+                    && box.maxZ >= bounds.minZ && box.minZ <= bounds.maxZ;
+        }
+
         boolean intersects(AABB box) {
-            Vec3 offset = box.getCenter().subtract(start);
-            double along = offset.dot(forward);
+            if (!overlaps(box)) return false;
+            double x = (box.minX + box.maxX) * 0.5D - start.x;
+            double y = (box.minY + box.maxY) * 0.5D - start.y;
+            double z = (box.minZ + box.maxZ) * 0.5D - start.z;
+            double along = x * forward.x + y * forward.y + z * forward.z;
             if (along >= 0.0D && along <= length
-                    && Math.abs(offset.dot(right)) <= BEAM_WIDTH / 2.0D
-                    && Math.abs(offset.dot(up)) <= BEAM_HEIGHT / 2.0D) {
+                    && Math.abs(x * right.x + y * right.y + z * right.z) <= BEAM_WIDTH / 2.0D
+                    && Math.abs(x * up.x + y * up.y + z * up.z) <= BEAM_HEIGHT / 2.0D) {
                 return true;
             }
-
-            // Include touching faces when testing the beam's edges.
-            if (box.maxX < bounds.minX || box.minX > bounds.maxX
-                    || box.maxY < bounds.minY || box.minY > bounds.maxY
-                    || box.maxZ < bounds.minZ || box.minZ > bounds.maxZ) {
-                return false;
-            }
-
-            // Each bit joins one pair of corners along an axis and visits each edge once.
             for (int axis = 1; axis <= 4; axis <<= 1) {
                 for (int i = 0; i < corners.length; i++) {
                     if ((i & axis) == 0 && intersectsLineAABB(corners[i], corners[i | axis], box)) {

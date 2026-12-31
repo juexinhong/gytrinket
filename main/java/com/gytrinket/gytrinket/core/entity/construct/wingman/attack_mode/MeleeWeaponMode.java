@@ -1,5 +1,6 @@
 package com.gytrinket.gytrinket.core.entity.construct.wingman.attack_mode;
 
+import com.gytrinket.shared.combat.ConstructFireRate;
 import com.gytrinket.gytrinket.core.entity.construct.drone.ModDamageSources;
 import com.gytrinket.gytrinket.core.entity.construct.wingman.WingmanConstructEntity;
 import com.gytrinket.gytrinket.core.modifier.player.attack.AttackSpeedManager;
@@ -23,10 +24,10 @@ import java.util.List;
  * 使用武器近身攻击目标，支持横扫之刃。
  * executeAttack 不设置 weaponAttackCooldown，由模块模式管理器负责冷却。
  */
-public class MeleeWeaponMode implements InterceptorWeaponMode {
+public class MeleeWeaponMode implements InterceptorWeaponMode.RateLimited {
 
     @Override
-    public void executeAttack(WingmanConstructEntity attacker, LivingEntity target, ItemStack weapon, Player owner) {
+    public void fire(WingmanConstructEntity attacker, LivingEntity target, ItemStack weapon, Player owner, double multiplier) {
         double reachDistance = getReachDistance(attacker);
         double distance = attacker.distanceTo(target);
         if (distance > reachDistance) {
@@ -38,22 +39,18 @@ public class MeleeWeaponMode implements InterceptorWeaponMode {
         net.minecraft.world.entity.EquipmentSlot mainHand = net.minecraft.world.entity.EquipmentSlot.MAINHAND;
         ItemStack prevMainHand = attacker.getItemBySlot(mainHand);
         attacker.setItemSlot(mainHand, weaponCopy);
-
-        // 双保险：命中前清除目标无敌帧（LivingIncomingDamageEvent 的清零兜底之外，直接在此保证高频近战不被吞伤）
-        target.invulnerableTime = 0;
-
-        boolean hit = attacker.doHurtTarget(target);
-
-        if (hit) {
-            // 拦截机不消耗武器耐久
-            doSweepHurt(attacker, target, weaponCopy);
+        try {
+            target.invulnerableTime = 0;
+            if (attacker.doHurtTarget(target, multiplier)) {
+                doSweepHurt(attacker, target, weaponCopy, multiplier);
+            }
+        } finally {
+            attacker.setItemSlot(mainHand, prevMainHand);
         }
-
-        attacker.setItemSlot(mainHand, prevMainHand);
     }
 
     @Override
-    public int calculateCooldown(WingmanConstructEntity attacker, ItemStack weapon, Player owner) {
+    public ConstructFireRate rate(WingmanConstructEntity attacker, ItemStack weapon, Player owner) {
         // 从武器属性修饰符中提取攻击速度加成（不依赖实体属性，避免未注册属性崩溃）
         double weaponAttackSpeedAdd = 0;
         for (var entry : weapon.getAttributeModifiers().modifiers()) {
@@ -66,10 +63,7 @@ public class MeleeWeaponMode implements InterceptorWeaponMode {
         baseAttackSpeed *= modMultiplier;
         double interceptorAttackSpeed = baseAttackSpeed * 0.2;
         if (interceptorAttackSpeed <= 0) interceptorAttackSpeed = 0.1;
-        interceptorAttackSpeed *= attacker.getAttackSpeedMultiplier();
-        interceptorAttackSpeed *= attacker.getWeaponAttackSpeedMultiplier();
-        int cooldownTicks = (int) (20.0 / interceptorAttackSpeed);
-        return Math.max(2, cooldownTicks);
+        return weaponRate(attacker, 1.0D, interceptorAttackSpeed);
     }
 
     @Override
@@ -88,7 +82,7 @@ public class MeleeWeaponMode implements InterceptorWeaponMode {
         return "melee";
     }
 
-    private void doSweepHurt(WingmanConstructEntity attacker, LivingEntity target, ItemStack weapon) {
+    private void doSweepHurt(WingmanConstructEntity attacker, LivingEntity target, ItemStack weapon, double multiplier) {
         // 与女仆模组一致：用 ItemAbilities.SWORD_SWEEP 判定能否横扫
         if (!weapon.canPerformAction(ItemAbilities.SWORD_SWEEP)) return;
 
@@ -97,7 +91,7 @@ public class MeleeWeaponMode implements InterceptorWeaponMode {
         if (sweepingDamageRatio <= 0) return;
 
         float baseDamage = (float) attacker.getAttributeValue(Attributes.ATTACK_DAMAGE);
-        float sweepDamage = 1.0f + sweepingDamageRatio * baseDamage;
+        float sweepDamage = (float) Math.min(Float.MAX_VALUE, (1.0f + sweepingDamageRatio * baseDamage) * multiplier);
 
         AABB sweepRange = target.getBoundingBox().inflate(1.0, 0.25, 1.0);
         // 多体节：体节不注册进 level 实体列表，只查父实体会漏掉伸出的头/颈/翅/尾/节段；

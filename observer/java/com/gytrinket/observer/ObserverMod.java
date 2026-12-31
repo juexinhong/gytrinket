@@ -52,5 +52,6 @@ public final class ObserverMod {
 
     private static void onServerStopping(ServerStoppingEvent event) {
         ObserverHttpServer.stop();
+        com.gytrinket.observer.damage.DamageChainRecorder.clearAll();
     }
 }

@@ -1,40 +1,18 @@
 #version 150
 
-in vec2 texCoord;
-in vec3 viewPos;
+in vec3 localPos;
+flat in vec3 localEye;
+flat in vec4 boundsKind;
+flat in vec4 shapeTime;
+flat in vec4 appearance;
 
-uniform mat4 InvModelViewMat;
 uniform mat4 InvProjMat;
 uniform sampler2D SceneDepth;
 uniform vec2 ViewportSize;
 uniform float UseSceneDepth;
-uniform float DetailScale;
-
-uniform vec3 RightAxis;
-uniform vec3 UpAxis;
-uniform vec3 ForwardAxis;
-uniform vec3 EffectCenter;
-
-uniform float MaxSpan;
-uniform float MaxBack;
-uniform float MaxForward;
-
-// Kind: 0 = Barrage Dart (sGlaucusProjectile), 1 = Venom Spit (sVenomStrikeBlue), 2 = Charge Orb (sGlaucusCharge)
-uniform float Kind;
-uniform float Radius;
-uniform float FrontLen;
-uniform float BackLen;
-uniform float Time;
-uniform float Alpha;
-uniform float HuePhase;
-uniform float Seed;
+uniform vec2 DepthScale;
 
 out vec4 fragColor;
-
-vec3 toLocal(vec3 worldPos) {
-    vec3 offset = worldPos - EffectCenter;
-    return vec3(dot(offset, RightAxis), dot(offset, UpAxis), dot(offset, ForwardAxis));
-}
 
 // Rodrigues RGB hue rotation around (1,1,1)/sqrt(3) for authentic Nova Drift hueCycle
 vec3 rotateHue(vec3 col, float angleRad) {
@@ -55,45 +33,32 @@ float solidSphereChord(float b, float d2, float r, float tStart, float tFar) {
     return max(0.0, t1 - t0);
 }
 
-float shellChord(float b, float d2, float rIn, float rOut, float tStart, float tFar) {
-    return max(0.0, solidSphereChord(b, d2, rOut, tStart, tFar) - solidSphereChord(b, d2, rIn, tStart, tFar));
-}
-
 // ===== Mode 0 SDF: Nova Drift sGlaucusProjectile (Sleek Rounded Comet-Teardrop -> Razor Needle Tail) =====
 // Positive inside, negative outside. +Z = forward nose, -Z = tapered tail.
-float barrageDartSDF(vec3 p, float hw, float fLen, float bLen) {
-    if (hw <= 1e-4) return -100.0;
+// The aura uses radial distance, while the march also compensates for tail slope.
+float dartDistance(vec3 p, float hw, float fLen, float bLen, out float outside) {
     float r = length(p.xy);
     float z = p.z;
-    if (z >= 0.0) {
-        if (z >= fLen) return -length(vec2(r, z - fLen));
-        float u = z / max(fLen, 1e-4);
-        float rBound = hw * sqrt(max(1.0 - pow(u, 2.05), 0.0));
-        return (r <= rBound) ? min(rBound - r, fLen - z) : -(r - rBound);
-    } else {
-        float bz = -z;
-        if (bz >= bLen) return -length(vec2(r, bz - bLen));
-        float u = bz / max(bLen, 1e-4);
-        float rBound = hw * max(1.0 - 0.34 * u - 0.66 * pow(u, 1.50), 0.0);
-        float drdz = (-0.34 - 0.99 * pow(max(u, 1e-4), 0.50)) * hw / max(bLen, 1e-4);
-        return (rBound - r) / sqrt(1.0 + drdz * drdz);
+    if (z >= fLen || -z >= bLen) {
+        outside = length(vec2(r, max(z - fLen, -z - bLen)));
+        return -outside;
     }
+    if (z >= 0.0) {
+        float u = z / fLen;
+        float delta = hw * sqrt(max(1.0 - pow(u, 2.05), 0.0)) - r;
+        outside = max(-delta, 0.0);
+        return min(delta, fLen - z);
+    }
+    float u = -z / bLen;
+    float delta = hw * max(1.0 - 0.34 * u - 0.66 * u * sqrt(u), 0.0) - r;
+    float slope = (-0.34 - 0.99 * sqrt(max(u, 1e-4))) * hw / bLen;
+    outside = max(-delta, 0.0);
+    return delta * inversesqrt(1.0 + slope * slope);
 }
 
-float barrageOuterDist(vec3 p, float hw, float fLen, float bLen) {
-    float r = length(p.xy);
-    float z = p.z;
-    if (z >= fLen) return length(vec2(r, z - fLen));
-    if (z >= 0.0) {
-        float u = z / max(fLen, 1e-4);
-        float rBound = hw * sqrt(max(1.0 - pow(u, 2.05), 0.0));
-        return max(r - rBound, 0.0);
-    }
-    float bz = -z;
-    if (bz >= bLen) return length(vec2(r, bz - bLen));
-    float u = bz / max(bLen, 1e-4);
-    float rBound = hw * max(1.0 - 0.34 * u - 0.66 * pow(u, 1.50), 0.0);
-    return max(r - rBound, 0.0);
+float barrageDartSDF(vec3 p, float hw, float fLen, float bLen) {
+    float unused;
+    return dartDistance(p, hw, fLen, bLen, unused);
 }
 
 // ===== Mode 1 SDF: Nova Drift sVenomStrikeBlue (View-Stabilized 3D Deep Concave Crescent Flame Wave) =====
@@ -132,14 +97,14 @@ float venomHeartSDF(vec3 p, float rad, float fLen, vec2 sideXY, float sideWeight
 }
 
 void main() {
+    float MaxSpan = boundsKind.x, MaxBack = boundsKind.y, MaxForward = boundsKind.z;
+    float Kind = boundsKind.w; // 0 dart, 1 venom, 2 charge
+    float Radius = shapeTime.x, FrontLen = shapeTime.y, BackLen = shapeTime.z, Time = shapeTime.w;
+    float Alpha = appearance.x, HuePhase = appearance.y, Seed = appearance.z, DetailScale = appearance.w;
     if (Alpha <= 0.002 || Radius <= 0.004) discard;
 
-    vec3 worldPos = (InvModelViewMat * vec4(viewPos, 1.0)).xyz;
-    vec3 camWorld = (InvModelViewMat * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
-
-    vec3 localOrigin = toLocal(worldPos);
-    vec3 ro = toLocal(camWorld);
-    vec3 rd = normalize(localOrigin - ro);
+    vec3 ro = localEye;
+    vec3 rd = normalize(localPos - ro);
 
     // Exact ray-AABB intersection in local space
     vec3 boxMin = vec3(-MaxSpan, -MaxSpan, -MaxBack);
@@ -159,10 +124,19 @@ void main() {
     float tStart = max(tNear, 0.0);
     if (tFar <= tStart) discard;
 
+    // Even the outer bloom fits in these cylinders. Reject empty box corners
+    // before reading depth or running the adaptive integration.
+    if (Kind < 1.5) {
+        float closest = clamp(-dot(ro.xy, rd.xy) / max(dot(rd.xy, rd.xy), 1e-16), tStart, tFar);
+        vec2 offset = ro.xy + rd.xy * closest;
+        float reach = Radius * (Kind < 0.5 ? 2.0 : 1.47);
+        if (dot(offset, offset) > reach * reach) discard;
+    }
+
     // Exact pixel-level terrain & entity occlusion (Vanilla & Iris)
     if (UseSceneDepth > 0.5) {
         vec2 depthUv = clamp(gl_FragCoord.xy / max(ViewportSize, vec2(1.0)), vec2(0.0), vec2(1.0));
-        float sceneZ = texture(SceneDepth, depthUv).r;
+        float sceneZ = texture(SceneDepth, depthUv * DepthScale).r;
         if (sceneZ < 0.99999) {
             vec4 clipP = vec4(depthUv * 2.0 - 1.0, sceneZ * 2.0 - 1.0, 1.0);
             vec4 viewP = InvProjMat * clipP;
@@ -200,7 +174,7 @@ void main() {
 
         float cCore = solidSphereChord(b, d2, R * 0.36 * pulse, tStart, tFar);
         float cBody = solidSphereChord(b, d2, R * 0.78 * pulse, tStart, tFar);
-        float cRing = shellChord(b, d2, R * 0.66 * pulse, R * 0.78 * pulse, tStart, tFar);
+        float cRing = max(0.0, cBody - solidSphereChord(b, d2, R * 0.66 * pulse, tStart, tFar));
 
         vec3 rgb = vec3(0.0);
         float outA = 0.0;
@@ -280,7 +254,8 @@ void main() {
             if (dt <= 1e-5) break;
 
             vec3 p = ro + rd * (t + dt * 0.5);
-            float m4 = barrageDartSDF(p, hw4, f4, b4);
+            float dOut;
+            float m4 = dartDistance(p, hw4, f4, b4, dOut);
             float tailU = clamp(-p.z / max(b4, 1e-4), 0.0, 1.0);
 
             if (m4 > 0.0) {
@@ -301,7 +276,6 @@ void main() {
                     }
                 }
             } else {
-                float dOut = barrageOuterDist(p, hw4, f4, b4);
                 float localAura = Radius * mix(0.98, 0.42, tailU);
                 if (dOut < localAura) {
                     float w = 1.0 - dOut / localAura;

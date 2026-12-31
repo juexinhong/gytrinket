@@ -1,0 +1,17 @@
+{
+  "parent": "minecraft:block/block",
+  "ambientocclusion": false,
+  "render_type": "minecraft:cutout",
+  "textures": { "light": "minecraft:block/sea_lantern" },
+  "elements": [{
+    "from": [7, 6, 7], "to": [9, 8, 9], "shade": false,
+    "faces": {
+      "north": { "texture": "#light" },
+      "south": { "texture": "#light" },
+      "east":  { "texture": "#light" },
+      "west":  { "texture": "#light" },
+      "up":    { "texture": "#light" },
+      "down":  { "texture": "#light" }
+    }
+  }]
+}

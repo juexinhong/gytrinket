@@ -1,5 +1,6 @@
 package com.gytrinket.gytrinket.core.entity.construct.drone.client.renderer;
 
+import com.gytrinket.gytrinket.core.projectile.MultipartHitScan;
 import com.gytrinket.gytrinket.client.compat.ShaderModCompat;
 import com.gytrinket.gytrinket.client.effect.VolumetricDepthHelper;
 import com.gytrinket.gytrinket.client.shader.ModShaders;
@@ -39,6 +40,7 @@ public class DroneBulletTrailManager {
     private static final Map<Entity, DroneBulletTrail> trailMap = new IdentityHashMap<>();
     private static final ArrayList<DroneBulletTrail> visibleTrails = new ArrayList<>();
     private static final DroneBulletTrail.MeshScratch scratch = new DroneBulletTrail.MeshScratch();
+    static final ConstructShotTrails shots = new ConstructShotTrails();
     private static final SwarmWaveBatch swarmWaves = new SwarmWaveBatch();
 
     // Iris 光影双阶段缓存
@@ -72,10 +74,11 @@ public class DroneBulletTrailManager {
     }
 
     private static boolean hasVisibleGeometry() {
-        return !visibleTrails.isEmpty() || swarmWaves.hasVisible();
+        return shots.hasVisible() || !visibleTrails.isEmpty() || swarmWaves.hasVisible();
     }
 
     public static void clear() {
+        shots.clear();
         trailMap.clear();
         visibleTrails.clear();
         swarmWaves.clear();
@@ -96,7 +99,7 @@ public class DroneBulletTrailManager {
                 && stage != RenderLevelStageEvent.Stage.AFTER_LEVEL) {
             return;
         }
-        if ((trailMap.isEmpty() && swarmWaves.isEmpty()) || ShaderModCompat.isRenderingShadows()) return;
+        if ((trailMap.isEmpty() && shots.isEmpty() && swarmWaves.isEmpty()) || ShaderModCompat.isRenderingShadows()) return;
 
         Minecraft mc = Minecraft.getInstance();
         if (mc.level == null) return;
@@ -155,14 +158,23 @@ public class DroneBulletTrailManager {
     }
 
     private static void updateTrails(float partialTicks, Frustum frustum) {
-        swarmWaves.prepare(Minecraft.getInstance().level.getGameTime(), partialTicks, frustum);
+        Minecraft mc = Minecraft.getInstance();
+        long time = mc.level.getGameTime();
+        swarmWaves.prepare(time, partialTicks, frustum);
+        shots.prepare(time, partialTicks, frustum, mc.gameRenderer.getMainCamera().getPosition());
         visibleTrails.clear();
         if (trailMap.isEmpty()) return;
         long now = System.nanoTime() / 1_000_000L;
+        // 只在本帧确有集中移除时构建。候选共享，实际射线、体节及归属逐条判断。
+        MultipartHitScan.PathCandidates impacts = null;
+        boolean dense = trailMap.size() >= 96;
         Iterator<DroneBulletTrail> it = trailMap.values().iterator();
         while (it.hasNext()) {
             DroneBulletTrail trail = it.next();
-            trail.updateFrame(partialTicks, now);
+            if (dense && impacts == null && trail.needsImpactScan()) {
+                impacts = new MultipartHitScan.PathCandidates(mc.level);
+            }
+            trail.updateFrame(partialTicks, now, impacts);
 
             if (trail.shouldBeRemoved()) {
                 it.remove();
@@ -175,8 +187,9 @@ public class DroneBulletTrailManager {
     private static MeshData buildMesh(Vec3 cameraPos, Vec3 camRight, Vec3 camUp, float partialTicks) {
         BufferBuilder buffer = Tesselator.getInstance().begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_TEX_COLOR);
         for (DroneBulletTrail trail : visibleTrails) {
-            trail.appendVertices(buffer, cameraPos, camRight, camUp, partialTicks, scratch);
+            trail.appendVertices(buffer, cameraPos, camRight, camUp, partialTicks, scratch, visibleTrails.size() >= 96);
         }
+        shots.appendVertices(buffer, cameraPos, camRight, camUp, scratch);
         swarmWaves.appendVertices(buffer, cameraPos, camRight, camUp, scratch);
         return buffer.build();
     }
@@ -190,7 +203,7 @@ public class DroneBulletTrailManager {
 
         RenderTarget main = mc.getMainRenderTarget();
         setUniformSafe(shader, "ViewportSize", (float) main.width, (float) main.height);
-        setUniformSafe(shader, "UseSceneDepth", 0.0F);
+        ShaderModCompat.bindSceneDepth(shader, -1);
 
         RenderSystem.enableBlend();
         RenderSystem.blendFuncSeparate(
@@ -232,14 +245,9 @@ public class DroneBulletTrailManager {
             RenderSystem.applyModelViewMatrix();
 
             setUniformSafe(shader, "ViewportSize", (float) main.width, (float) main.height);
-            if (sceneDepth > 0) {
-                shader.setSampler("SceneDepth", sceneDepth);
-                setUniformSafe(shader, "UseSceneDepth", 1.0F);
-                RenderSystem.disableDepthTest();
-            } else {
-                setUniformSafe(shader, "UseSceneDepth", 0.0F);
-                RenderSystem.enableDepthTest();
-            }
+            ShaderModCompat.bindSceneDepth(shader, sceneDepth);
+            if (sceneDepth > 0) RenderSystem.disableDepthTest();
+            else RenderSystem.enableDepthTest();
 
             RenderSystem.enableBlend();
             RenderSystem.blendFuncSeparate(
@@ -288,14 +296,9 @@ public class DroneBulletTrailManager {
             RenderSystem.applyModelViewMatrix();
 
             setUniformSafe(shader, "ViewportSize", (float) main.width, (float) main.height);
-            if (irisDepth > 0) {
-                shader.setSampler("SceneDepth", irisDepth);
-                setUniformSafe(shader, "UseSceneDepth", 1.0F);
-                RenderSystem.disableDepthTest();
-            } else {
-                setUniformSafe(shader, "UseSceneDepth", 0.0F);
-                RenderSystem.enableDepthTest();
-            }
+            ShaderModCompat.bindSceneDepth(shader, irisDepth);
+            if (irisDepth > 0) RenderSystem.disableDepthTest();
+            else RenderSystem.enableDepthTest();
 
             RenderSystem.enableBlend();
             RenderSystem.blendFuncSeparate(
@@ -315,12 +318,6 @@ public class DroneBulletTrailManager {
             mvStack.popMatrix();
             RenderSystem.applyModelViewMatrix();
             RenderSystem.setProjectionMatrix(prevProj, VertexSorting.DISTANCE_TO_ORIGIN);
-        }
-    }
-
-    private static void setUniformSafe(ShaderInstance shader, String name, float value) {
-        if (shader.getUniform(name) != null) {
-            shader.getUniform(name).set(value);
         }
     }
 

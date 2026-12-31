@@ -146,12 +146,7 @@ public class EnergyWaveVolumetricRenderer {
             shader.getUniform("InvProjMat").set(invProj);
         }
         setUniformSafe(shader, "ViewportSize", (float) Math.max(width, 1), (float) Math.max(height, 1));
-        if (depthTexId > 0) {
-            shader.setSampler("SceneDepth", depthTexId);
-            setUniformSafe(shader, "UseSceneDepth", 1.0f);
-        } else {
-            setUniformSafe(shader, "UseSceneDepth", 0.0f);
-        }
+        ShaderModCompat.bindSceneDepth(shader, depthTexId);
     }
 
     private static void restoreState() {

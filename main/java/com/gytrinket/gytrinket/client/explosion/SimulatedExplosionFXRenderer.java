@@ -54,6 +54,9 @@ public class SimulatedExplosionFXRenderer {
     private static final Vec3 AXIS_Z = new Vec3(0.0, 0.0, 1.0);
 
     private static final List<ExplosionEffect> EFFECTS = new ArrayList<>();
+    private static final List<ExplosionEffect> VISIBLE = new ArrayList<>();
+    private static final Comparator<ExplosionEffect> FAR_FIRST =
+            Comparator.comparingDouble((ExplosionEffect effect) -> effect.distanceSq).reversed();
 
     private static Matrix4f savedProjectionMatrix = null;
     private static Matrix4f savedModelViewMatrix = null;
@@ -64,6 +67,7 @@ public class SimulatedExplosionFXRenderer {
     /** 清空所有活跃爆炸特效与缓存矩阵（切世界/退出时调用） */
     public static void clear() {
         EFFECTS.clear();
+        VISIBLE.clear();
         savedProjectionMatrix = null;
         savedModelViewMatrix = null;
         savedPoseStackMatrix = null;
@@ -90,11 +94,17 @@ public class SimulatedExplosionFXRenderer {
         if (mc.level == null) return;
         if (ShaderModCompat.isRenderingShadows()) return;
 
+        if (EFFECTS.isEmpty()) return;
+        boolean shaderActive = ShaderModCompat.isShaderPackInUse();
+        if (shaderActive ? stage == RenderLevelStageEvent.Stage.AFTER_WEATHER
+                : stage != RenderLevelStageEvent.Stage.AFTER_WEATHER) return;
         long nowNanos = System.nanoTime();
         EFFECTS.removeIf(effect -> nowNanos - effect.startNanos >= effect.durationNanos);
-        if (EFFECTS.isEmpty()) return;
+        if (EFFECTS.isEmpty()) {
+            VISIBLE.clear();
+            return;
+        }
 
-        boolean shaderActive = ShaderModCompat.isShaderPackInUse();
         if (shaderActive) {
             if (stage == RenderLevelStageEvent.Stage.AFTER_PARTICLES) {
                 savedProjectionMatrix = new Matrix4f(RenderSystem.getProjectionMatrix());
@@ -175,10 +185,14 @@ public class SimulatedExplosionFXRenderer {
     private static List<ExplosionEffect> visibleExplosions(RenderLevelStageEvent event) {
         var frustum = event.getFrustum();
         Vec3 camera = event.getCamera().getPosition();
-        return EFFECTS.stream()
-                .filter(effect -> VolumetricRenderGeometry.isVisible(frustum, effect.bounds))
-                .sorted(Comparator.comparingDouble((ExplosionEffect effect) -> effect.center.distanceToSqr(camera)).reversed())
-                .toList();
+        VISIBLE.clear();
+        for (ExplosionEffect effect : EFFECTS) {
+            if (!VolumetricRenderGeometry.isVisible(frustum, effect.bounds)) continue;
+            effect.distanceSq = effect.center.distanceToSqr(camera);
+            VISIBLE.add(effect);
+        }
+        if (VISIBLE.size() > 1) VISIBLE.sort(FAR_FIRST);
+        return VISIBLE;
     }
 
     private static void drawExplosions(ShaderInstance shader, Matrix4f vertexMatrix, Vec3 camPos, long nowNanos,
@@ -226,12 +240,7 @@ public class SimulatedExplosionFXRenderer {
             shader.getUniform("InvProjMat").set(invProj);
         }
         setUniformSafe(shader, "ViewportSize", (float) Math.max(width, 1), (float) Math.max(height, 1));
-        if (depthTexId > 0) {
-            shader.setSampler("SceneDepth", depthTexId);
-            setUniformSafe(shader, "UseSceneDepth", 1.0f);
-        } else {
-            setUniformSafe(shader, "UseSceneDepth", 0.0f);
-        }
+        ShaderModCompat.bindSceneDepth(shader, depthTexId);
     }
 
     private static void restoreVolumetricState() {
@@ -257,6 +266,7 @@ public class SimulatedExplosionFXRenderer {
 
     private static final class ExplosionEffect {
         private final Vec3 center;
+        private double distanceSq;
         private final AABB bounds;
         private final float radius;
         private final float extent;

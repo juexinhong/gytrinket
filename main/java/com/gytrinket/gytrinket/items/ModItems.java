@@ -11,6 +11,18 @@ import net.neoforged.neoforge.registries.DeferredRegister;
 public class ModItems {
     public static final DeferredRegister.Items ITEMS = DeferredRegister.createItems(com.gytrinket.gytrinket.gytrinket.MODID);
 
+    // 建材也可在创造模式中选取和摆放。
+    public static final DeferredItem<BlockItem> CLOUD_SILVER = ITEMS.registerSimpleBlockItem(ModBlocks.CLOUD_SILVER);
+    public static final DeferredItem<BlockItem> CLOUD_LILAC = ITEMS.registerSimpleBlockItem(ModBlocks.CLOUD_LILAC);
+    public static final DeferredItem<BlockItem> CLOUD_SHADOW = ITEMS.registerSimpleBlockItem(ModBlocks.CLOUD_SHADOW);
+    public static final DeferredItem<BlockItem> CLOUD_PEARL = ITEMS.registerSimpleBlockItem(ModBlocks.CLOUD_PEARL);
+    public static final DeferredItem<BlockItem> CLOUD_WISP = ITEMS.registerSimpleBlockItem(ModBlocks.CLOUD_WISP);
+    public static final DeferredItem<BlockItem> AMBER_GLASS = ITEMS.registerSimpleBlockItem(ModBlocks.AMBER_GLASS);
+    public static final DeferredItem<BlockItem> AMBER_GLASS_PANE = ITEMS.registerSimpleBlockItem(ModBlocks.AMBER_GLASS_PANE);
+    public static final DeferredItem<BlockItem> STAR_GLASS = ITEMS.registerSimpleBlockItem(ModBlocks.STAR_GLASS);
+    public static final DeferredItem<BlockItem> STAR_GLASS_PANE = ITEMS.registerSimpleBlockItem(ModBlocks.STAR_GLASS_PANE);
+    public static final DeferredItem<BlockItem> GILDED_LAMP = ITEMS.registerSimpleBlockItem(ModBlocks.GILDED_LAMP);
+
     // 基础方块（物品形态用 BEWLR 渲染原生 3D 模型）
     public static final DeferredItem<BlockItem> LIGHT_POINT_CORE = ITEMS.register("light_point_core",
             () -> new LightPointCoreBlockItem(ModBlocks.LIGHT_POINT_CORE.get(), new Item.Properties()));

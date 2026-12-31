@@ -101,6 +101,7 @@ public final class PortableTurretManager {
      */
     @SubscribeEvent(priority = EventPriority.LOW)
     public static void onPlayerAttributesCalculated(PlayerAttributesCalculatedEvent event) {
+        if (!event.affectsConstructs()) return;
         refreshAttributesForOwner(event.getPlayerUUID());
     }
 

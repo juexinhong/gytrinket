@@ -14,7 +14,8 @@ import net.neoforged.neoforge.network.handling.IPayloadContext;
 
 /**
  * 客户端 -> 服务端：玩家在首次运行选择界面选择游玩模式。
- * 服务端应用对应配置、关闭首次运行标记并立即重载配方表，使合成禁用/昂贵配方即时生效。
+ * 服务端应用对应配置、关闭首次运行标记并立即应用合成禁用/昂贵配方规则。
+ * 配方规则通过服务端动态过滤即时生效，不会重载数据包或重发整张配方表。
  */
 public record SelectPlayModePayload(int mode) implements CustomPacketPayload {
     public static final Type<SelectPlayModePayload> TYPE = new Type<>(
@@ -37,7 +38,7 @@ public record SelectPlayModePayload(int mode) implements CustomPacketPayload {
             }
             MinecraftServer server = player.getServer();
             if (server != null) {
-                // 立即收紧当前配方并重新加载数据包配方，应用合成禁用/昂贵配方（与 /reload 等效）
+                // 刷新服务端动态配方过滤，应用合成禁用/昂贵配方（不重载数据包）
                 CraftingDisableHandler.applyRecipeConfigChange(server);
             }
             NetworkHandler.sendConfigValuesToAllPlayers(player, false);

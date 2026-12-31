@@ -6,13 +6,12 @@ import net.minecraft.client.renderer.DimensionSpecialEffects;
 import net.minecraft.client.renderer.LightTexture;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Matrix4f;
+import org.joml.Vector3f;
 
 /**
  * 战场（孤岛）维度的天空与雾。
  * <p>
- * 天空由 {@link IslandSky} 在着色器里逐像素生成：倾斜的星云带、暗尘裂谷、
- * 多层星场与极光，覆盖完整球面并在地平线处与地形雾无缝衔接。
- * 这里只负责维度效果入口与雾色，不再绘制任何圆盘、环或渐变穹顶。
+ * 天空由 {@link IslandSky} 绘制星海、日食和镜海远景。云团全部来自区块内的凝云方块。
  */
 public class IslandDimensionEffects extends DimensionSpecialEffects {
 
@@ -21,12 +20,12 @@ public class IslandDimensionEffects extends DimensionSpecialEffects {
         // dimension has no vanilla-style sky to draw.  Our own fullscreen sky
         // is still rendered from DimensionSpecialEffects.renderSky and the
         // deferred pass in IslandSky, so shader packs must not replace it.
-        super(192.0F, true, SkyType.NONE, false, false);
+        super(Float.NaN, true, SkyType.NONE, false, false);
     }
 
     @Override
     public Vec3 getBrightnessDependentFogColor(Vec3 fogColor, float brightness) {
-        // 固定为星云底部的深紫蓝霾；不随日照变色，保证天空地平线与地形雾永远一致。
+        // 地形远端使用与暮色衔接的灰蓝紫底色。
         return IslandSky.FOG_COLOR;
     }
 
@@ -39,6 +38,16 @@ public class IslandDimensionEffects extends DimensionSpecialEffects {
     public float[] getSunriseColor(float timeOfDay, float partialTicks) {
         // 自绘天空没有原版日月，也不需要原版的橙红日出染色。
         return null;
+    }
+
+    /** 屋外增加冷色天光，室内及灯火附近仍由方块光主导。光照曲线与星空分开设置。 */
+    @Override
+    public void adjustLightmapColors(ClientLevel level, float partialTicks, float skyDarken,
+                                     float blockLightRedFlicker, float skyLight, int pixelX, int pixelY,
+                                     Vector3f colors) {
+        float exposure = pixelY / 15.0F;
+        float fill = exposure * exposure * (1.0F - pixelX / 15.0F);
+        colors.add(0.05F * fill, 0.072F * fill, 0.118F * fill);
     }
 
     /** 这个维度不用原版云层，天空完全交给自绘天球。 */

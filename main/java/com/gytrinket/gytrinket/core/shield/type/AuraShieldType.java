@@ -150,16 +150,16 @@ public class AuraShieldType implements IShieldType {
                 continue;
             }
 
-            double centerRadius = radius * TurretVariantManager.getPointDefenseShieldRadiusMultiplier(center);
-            double centerPower = TurretVariantManager.getPointDefenseShieldPowerMultiplier(center);
+            var defense = TurretVariantManager.pointDefenseShield(center);
+            double centerRadius = radius * defense.radius();
+            double centerPower = defense.power();
             AABB broadBox = ShieldRangeUtil.cylinderBroadBox(center, centerRadius);
             // 多体节：体节不注册进 level 实体列表，只查父实体会漏掉伸出的身体节段；
             // 采用精确圆柱体与碰撞箱相交判定（半径 = centerRadius，高度 = 身高 × 1.5，以脚底为中心正负各一半）
-            List<MultipartHitScan.Hit> hits = MultipartHitScan.collectInRegion(
+            List<MultipartHitScan.Hit> hits = MultipartHitScan.collectShieldHits(
                 player.level(), broadBox, center.position(),
                 entity -> isValidTarget((LivingEntity) entity, center),
-                box -> ShieldRangeUtil.intersectsCylinder(center, centerRadius, box),
-                false);
+                box -> ShieldRangeUtil.intersectsCylinder(center, centerRadius, box));
 
             for (MultipartHitScan.Hit hit : hits) {
                 chargeWeightPerTarget.merge(hit.target(), centerPower, Double::sum);

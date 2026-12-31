@@ -94,15 +94,52 @@ public class TurretMissileEntity extends ThrowableItemProjectile {
         // canHitEntity=false，由 MultipartHitScan 统一判定
     }
 
+    // 与空中完全相同的弹道。跳过原版流体推动、水阻和入水飞溅，保留正常的方块及传送门处理。
+    @Override
+    protected boolean updateInWaterStateAndDoFluidPushing() {
+        wasTouchingWater = false;
+        return false;
+    }
+
+    @Override
+    public boolean isPushedByFluid() {
+        return false;
+    }
+
+    @Override
+    public void onAboveBubbleCol(boolean downwards) {}
+
+    @Override
+    public void onInsideBubbleColumn(boolean downwards) {}
+
+    // 短寿命弹不随区块保存，旧版 NBT 仍能读取。
+    @Override
+    public boolean shouldBeSaved() {
+        return false;
+    }
+
+    @Override
+    public void onAddedToLevel() {
+        super.onAddedToLevel();
+        if (level() instanceof ServerLevel server) ProjectileLifecycle.track(server, this);
+    }
+
     @Override
     public void tick() {
-        if (!this.level().isClientSide) {
+        if (isRemoved()) return;
+        if (level() instanceof ServerLevel server) {
             Player ownerPlayer = getOwnerPlayer();
             updateHomingVelocity(ownerPlayer);
 
             Vec3 velocity = this.getDeltaMovement();
             Vec3 currentPos = this.position();
-            Vec3 nextPos = currentPos.add(velocity);
+            // 先裁剪本刻扫掠段，保留边界内已命中的目标。越界前直接销毁，不走到期爆炸或原版方块射线。
+            double limit = ConstructFlightBoundary.limit(server, currentPos, velocity);
+            if (limit <= 0.0) {
+                discard();
+                return;
+            }
+            Vec3 nextPos = currentPos.add(limit < 1.0 ? velocity.scale(limit) : velocity);
 
             MultipartHitScan.Hit hit = findTargetInPath(currentPos, nextPos, ownerPlayer);
             if (hit != null) {
@@ -110,11 +147,15 @@ public class TurretMissileEntity extends ThrowableItemProjectile {
                 detonateAndDiscard();
                 return;
             }
+            if (limit < 1.0) {
+                discard();
+                return;
+            }
         }
 
         super.tick();
 
-        if (!level().isClientSide && tickCount >= MAX_LIFETIME_TICKS) {
+        if (!isRemoved() && !level().isClientSide && tickCount >= MAX_LIFETIME_TICKS) {
             detonateAndDiscard();
         }
     }

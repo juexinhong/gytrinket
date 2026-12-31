@@ -3,7 +3,6 @@ package com.gytrinket.gytrinket.client.shield.type;
 import com.gytrinket.gytrinket.client.compat.ShaderModCompat;
 import com.gytrinket.gytrinket.client.shader.ModShaders;
 import com.gytrinket.gytrinket.client.shield.ShieldHudRenderer;
-import com.gytrinket.gytrinket.client.world.IslandSky;
 import com.gytrinket.gytrinket.gytrinket;
 import com.gytrinket.gytrinket.network.packet.ShieldDecalsPayload;
 import com.mojang.blaze3d.pipeline.RenderTarget;
@@ -135,7 +134,8 @@ public final class ShieldGroundRenderer {
         }
     }
 
-    @SubscribeEvent(priority = EventPriority.HIGHEST)
+    // 孤岛天空使用 HIGHEST，地面护盾先于普通粒子和弹道绘制。
+    @SubscribeEvent(priority = EventPriority.HIGH)
     public static void onShaderStage(RenderLevelStageEvent event) {
         if (!ShaderModCompat.isShaderPackInUse() || ShaderModCompat.isRenderingShadows()) return;
         if (event.getStage() == RenderLevelStageEvent.Stage.AFTER_PARTICLES) {
@@ -149,16 +149,9 @@ public final class ShieldGroundRenderer {
             savedPartial = event.getPartialTick().getGameTimeDeltaPartialTick(false);
             savedFrameValid = true;
         } else if (event.getStage() == RenderLevelStageEvent.Stage.AFTER_LEVEL) {
-            if (!savedFrameValid || IslandSky.willPaintAfterLevel()) return;
+            if (!savedFrameValid) return;
             renderAllDeferred(Minecraft.getInstance());
         }
-    }
-
-    /** 孤岛维度 + 光影：在 IslandSky 补画天空之后补画三类护盾地面特效。 */
-    public static void renderAfterSky() {
-        if (!ShaderModCompat.isShaderPackInUse() || ShaderModCompat.isRenderingShadows()) return;
-        if (!IslandSky.willPaintAfterLevel() || !savedFrameValid) return;
-        renderAllDeferred(Minecraft.getInstance());
     }
 
     private static void renderAllDeferred(Minecraft mc) {
@@ -291,19 +284,10 @@ public final class ShieldGroundRenderer {
         shader.safeGetUniform("Time").set(time);
         shader.safeGetUniform("Mode").set(mode);
         shader.setSampler("NoiseTex", ShieldFieldNoiseTexture.getTextureId());
-        applySceneDepth(shader);
+        ShaderModCompat.bindSceneDepth(shader, activeSceneDepth);
         RenderSystem.setShader(() -> shader);
         blend(glow);
         upload(buffer);
-    }
-
-    private static void applySceneDepth(ShaderInstance shader) {
-        if (activeSceneDepth > 0) {
-            shader.setSampler("SceneDepth", activeSceneDepth);
-            shader.safeGetUniform("UseSceneDepth").set(1.0f);
-        } else {
-            shader.safeGetUniform("UseSceneDepth").set(0.0f);
-        }
     }
 
     private static void blend(boolean glow) {
@@ -334,7 +318,7 @@ public final class ShieldGroundRenderer {
         GL11.glCopyTexSubImage2D(GL11.GL_TEXTURE_2D, 0, 0, 0, 0, 0, scene.width, scene.height);
         shader.setSampler("SceneColor", heatScene.getColorTextureId());
         shader.safeGetUniform("Time").set(time);
-        applySceneDepth(shader);
+        ShaderModCompat.bindSceneDepth(shader, activeSceneDepth);
         RenderSystem.setShader(() -> shader);
         blend(false);
         RenderSystem.colorMask(true, true, true, false);

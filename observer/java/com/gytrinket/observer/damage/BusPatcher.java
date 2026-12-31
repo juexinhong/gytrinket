@@ -126,6 +126,18 @@ public final class BusPatcher {
         }
     }
 
+    /** 检查每个检查点指向的实际监听器及末尾哨兵，避免未变更时重建事件总线缓存。 */
+    private static boolean isInstrumented(List<EventListener> listeners) {
+        int last = listeners.size() - 1;
+        if (last < 2 || (last & 1) != 0) return false;
+        for (int i = 0; i < last; i += 2) {
+            EventListener listener = listeners.get(i + 1);
+            if (listener instanceof ProbeCheckpoint || !(listeners.get(i) instanceof ProbeCheckpoint probe)
+                    || !probe.precedes(listener)) return false;
+        }
+        return listeners.get(last) instanceof ProbeCheckpoint end && end.precedes(null);
+    }
+
     /** 沿父链插桩（父链上的监听器会在子类事件派发时一起跑）。 */
     private static int instrument(Object listenerList) throws Exception {
         int count = 0;
@@ -154,7 +166,11 @@ public final class BusPatcher {
                     if (original == null || original.isEmpty()) {
                         continue;
                     }
-                    // 先剥掉上一次插的桩，再重新包一遍
+                    if (isInstrumented(original)) {
+                        count += original.size() / 2;
+                        continue;
+                    }
+                    // 监听器发生增删或重排后再重新包装
                     ArrayList<EventListener> real = new ArrayList<>(original.size());
                     for (EventListener listener : original) {
                         if (!(listener instanceof ProbeCheckpoint)) {
@@ -162,6 +178,8 @@ public final class BusPatcher {
                         }
                     }
                     if (real.isEmpty()) {
+                        priorities.set(ordinal, real);
+                        changed = true;
                         continue;
                     }
                     ArrayList<EventListener> patched = new ArrayList<>(real.size() * 2 + 1);
@@ -170,10 +188,8 @@ public final class BusPatcher {
                         patched.add(listener);
                     }
                     patched.add(new ProbeCheckpoint(null));
-                    if (!patched.equals(original)) {
-                        priorities.set(ordinal, patched);
-                        changed = true;
-                    }
+                    priorities.set(ordinal, patched);
+                    changed = true;
                     count += real.size();
                 }
             } finally {

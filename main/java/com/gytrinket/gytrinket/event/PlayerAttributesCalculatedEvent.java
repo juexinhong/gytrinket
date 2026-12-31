@@ -3,6 +3,7 @@ package com.gytrinket.gytrinket.event;
 import net.minecraft.server.level.ServerPlayer;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 
+import com.gytrinket.shared.construct.ConstructAttributeTokens;
 import java.util.Collections;
 import java.util.Map;
 import java.util.Set;
@@ -82,5 +83,26 @@ public class PlayerAttributesCalculatedEvent extends PlayerEvent {
      */
     public Set<String> getDirtyAttributes() {
         return dirtyAttributes != null ? dirtyAttributes : Collections.emptySet();
+    }
+
+    /** 装备、禁用状态与定义重载走全量事件。局部事件只通知声明了相应依赖的逻辑。 */
+    public boolean affects(String name) {
+        return fullRecalculation || getDirtyAttributes().contains(name);
+    }
+
+    public boolean affectsConstructs() {
+        if (fullRecalculation) return true;
+        for (String name : getDirtyAttributes()) {
+            if (ConstructAttributeTokens.isConstructAttribute(name)) return true;
+        }
+        return false;
+    }
+
+    public boolean affectsConstructCount() {
+        if (fullRecalculation) return true;
+        for (String name : getDirtyAttributes()) {
+            if (ConstructAttributeTokens.isConstructAttribute(name) && name.contains("_count")) return true;
+        }
+        return false;
     }
 }

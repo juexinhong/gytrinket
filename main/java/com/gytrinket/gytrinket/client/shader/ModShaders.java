@@ -23,6 +23,8 @@ public class ModShaders {
     private static ShaderInstance lightningVolShader;
     private static ShaderInstance lightningCompositeShader;
     private static ShaderInstance islandSkyShader;
+    private static ShaderInstance islandLightShader;
+    private static ShaderInstance islandThreadShader;
     private static ShaderInstance shieldFieldShader;
     private static ShaderInstance shieldHeatShader;
     private static ShaderInstance glaucusMaelstromVolShader;
@@ -166,7 +168,7 @@ public class ModShaders {
         return lightningCompositeShader;
     }
 
-    // ===== IslandSky 着色器（孤岛维度全程序化星云天空） =====
+    // ===== IslandSky 着色器（孤岛星场、晨光和悬街光丝） =====
 
     public static void setIslandSkyShader(ShaderInstance shader) {
         islandSkyShader = shader;
@@ -175,6 +177,24 @@ public class ModShaders {
     @Nullable
     public static ShaderInstance getIslandSkyShader() {
         return islandSkyShader;
+    }
+
+    public static void setIslandLightShader(ShaderInstance shader) {
+        islandLightShader = shader;
+    }
+
+    @Nullable
+    public static ShaderInstance getIslandLightShader() {
+        return islandLightShader;
+    }
+
+    public static void setIslandThreadShader(ShaderInstance shader) {
+        islandThreadShader = shader;
+    }
+
+    @Nullable
+    public static ShaderInstance getIslandThreadShader() {
+        return islandThreadShader;
     }
 
     // ===== Glaucus 蓝龙体积着色器（追踪漩涡 + 弹射物与蓄力球） =====

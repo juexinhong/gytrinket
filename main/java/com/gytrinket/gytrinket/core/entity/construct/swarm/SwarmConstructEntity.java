@@ -253,6 +253,12 @@ public class SwarmConstructEntity extends AbstractConstructEntity {
     }
 
     @Override
+    protected void pushEntities() {
+        // 无碰撞飞行时推力无效，且基类已免疫挤压。保留恢复物理碰撞后的原版处理。
+        if (!this.noPhysics) super.pushEntities();
+    }
+
+    @Override
     public void tick() {
         if (level().isClientSide) {
             if (entityData.get(DATA_REPAIR_MODE) || entityData.get(DATA_ATTACK_TARGET_ID) != NO_ATTACK_TARGET) {
@@ -282,6 +288,10 @@ public class SwarmConstructEntity extends AbstractConstructEntity {
             return;
         }
 
+        if (shouldRecall(owner)) {
+            recallToOwner(owner);
+            return;
+        }
         UUID ownerId = owner.getUUID();
         ConstructGroupCache cache = ConstructGroupCache.getInstance();
         ConstructGroupCache.CachedShieldState shield = cache.getShieldState(ownerId, this.level());
@@ -299,7 +309,7 @@ public class SwarmConstructEntity extends AbstractConstructEntity {
             float range = getBaseAttackRange();
             double radius = Math.min(2.2D, range * 0.62D);
             double height = Math.min(owner.getBbHeight() * 0.5D, range * 0.40D);
-            flyAround(member, owner, height, radius, Math.min(0.7D, range * 0.14D), speed, false);
+            flyAround(member, owner, height, radius, Math.min(0.7D, range * 0.14D), speed, false, 0.0D);
             faceRepairOwner(owner);
             executeShieldRepair(this, owner, range);
         } else if (target != null) {
@@ -308,11 +318,11 @@ public class SwarmConstructEntity extends AbstractConstructEntity {
             double radius = Math.min(effectiveRange * 0.76D, target.getBbWidth() * 0.5D + 2.6D);
             double heightSpacing = Math.min(0.85D, effectiveRange * 0.16D);
             double height = Math.max(target.getBbHeight() * 0.7D, 0.1D + heightSpacing);
-            flyAround(member, target, height, radius, heightSpacing, speed, false);
+            flyAround(member, target, height, radius, heightSpacing, speed, false, effectiveRange);
             faceFlightTarget(target);
             executeArcAttack(owner, target, range, shield.broken ? SHIELD_BROKEN_ATTACK_SPEED_MULT : 1.0D);
         } else {
-            flyAround(member, owner, STANDBY_HEIGHT, STANDBY_RADIUS, 0.80D, speed, true);
+            flyAround(member, owner, STANDBY_HEIGHT, STANDBY_RADIUS, 0.80D, speed, true, 0.0D);
             faceFlightDirection(this.getDeltaMovement());
         }
     }
@@ -320,7 +330,8 @@ public class SwarmConstructEntity extends AbstractConstructEntity {
     @Nullable
     private LivingEntity findFlightTarget(LivingEntity owner, ConstructGroupCache cache) {
         LivingEntity current = this.attackTarget;
-        boolean lostTarget = current != null && (!current.isAlive() || current.level() != this.level());
+        boolean lostTarget = current != null && (!current.isAlive()
+                || !HostileTargetManager.withinMarkedFollowRange(owner, current));
         if (!lostTarget && (this.tickCount + this.getId()) % TARGET_REFRESH_INTERVAL != 0) {
             return current;
         }
@@ -340,18 +351,41 @@ public class SwarmConstructEntity extends AbstractConstructEntity {
         return nearest;
     }
 
+    @Override
+    protected LivingEntity followTarget() {
+        return attackTarget;
+    }
+
+    @Override
+    protected void recallToOwner(LivingEntity owner) {
+        clearTargetMemory(owner);
+        attackTarget = null;
+        entityData.set(DATA_ATTACK_TARGET_ID, NO_ATTACK_TARGET);
+        var member = ConstructGroupCache.getInstance().getSwarmFlight(owner.getUUID(), this, level());
+        Vec3 offset = member.slot().offset(level().getGameTime(), STANDBY_RADIUS, 0.80D);
+        returnToSlot(owner.position().add(0, STANDBY_HEIGHT, 0).add(offset));
+    }
+
+    private void returnToSlot(Vec3 point) {
+        teleportTo(point.x, point.y, point.z);
+        setDeltaMovement(Vec3.ZERO);
+    }
+
     private void flyAround(SwarmFlight.Member member, LivingEntity anchor, double height,
-                           double radius, double heightSpacing, double speed, boolean canReturnToOwner) {
+                           double radius, double heightSpacing, double speed, boolean canReturnToOwner, double attackRange) {
         Vec3 center = anchor.position().add(0.0D, height, 0.0D);
         Vec3 offset = member.slot().offset(this.level().getGameTime(), radius, heightSpacing);
         if (canReturnToOwner && this.position().distanceToSqr(center) > RETURN_DISTANCE_SQUARED) {
-            Vec3 returnPoint = center.add(offset);
-            this.teleportTo(returnPoint.x, returnPoint.y, returnPoint.z);
-            this.setDeltaMovement(Vec3.ZERO);
+            returnToSlot(center.add(offset));
             return;
         }
-        this.setDeltaMovement(SwarmFlight.steer(this.position(), this.getDeltaMovement(),
-                center, anchor.getDeltaMovement(), offset, member.separation(), speed));
+        Vec3 velocity = SwarmFlight.steer(this.position(), this.getDeltaMovement(),
+                center, anchor.getDeltaMovement(), offset, member.separation(), speed);
+        if (attackRange > 0.0D) {
+            velocity = SwarmFlight.limitAttackOrbit(position(), velocity, anchor.position(),
+                    anchor.getBbHeight(), attackRange, speed);
+        }
+        this.setDeltaMovement(velocity);
     }
 
     private void tickClientFacing(@Nullable LivingEntity owner) {
@@ -416,8 +450,7 @@ public class SwarmConstructEntity extends AbstractConstructEntity {
         Vec3 origin = position();
         double effectiveAttackRange = baseAttackRange + (int) target.getBbWidth();
         double distanceSq = origin.distanceToSqr(target.getX(), target.getY() + target.getBbHeight() * 0.7, target.getZ());
-        boolean marked = HostileTargetManager.isMarkedBy(owner.getUUID(), target);
-        if (distanceSq > effectiveAttackRange * effectiveAttackRange && !marked) return;
+        if (distanceSq > effectiveAttackRange * effectiveAttackRange) return;
 
         Vec3 look = getLookAngle().normalize();
         if (!SwarmArc.isFacing(origin, look, target.getBoundingBox(),
@@ -428,18 +461,17 @@ public class SwarmConstructEntity extends AbstractConstructEntity {
         // 命中箱取离蜂群最近的那个
         float arcSearchRange = (float) (baseAttackRange + 4.0);
         AABB arcBox = new AABB(origin, origin).inflate(arcSearchRange);
-        List<MultipartHitScan.Hit> hits = MultipartHitScan.collectInRegion(
-                level(), arcBox, origin,
-                entity -> isArcCandidate(owner, entity),
-                box -> SwarmArc.inRange(origin, box, baseAttackRange), false);
-
-        if (marked && isArcCandidate(owner, target) && hits.stream().noneMatch(hit -> hit.target() == target)) {
-            hits.add(new MultipartHitScan.Hit(target, target, target.getBoundingBox().getCenter()));
-        }
+        var frame = ConstructGroupCache.getInstance().swarmAttacks(owner.getUUID(), this.level());
+        AABB query = arcBox.inflate(MultipartHitScan.PART_SEARCH_MARGIN);
+        List<MultipartHitScan.Hit> hits = MultipartHitScan.collectCandidates(
+                this.level(), arcBox, origin, entity -> isArcCandidate(owner, entity),
+                box -> SwarmArc.inRange(origin, box, baseAttackRange), false, frame.candidates(query), query);
 
         // 只有几何命中且按父实体去重后才查移植保护与敌对关系。伤害前一次性完成过滤。
         hits.removeIf(hit -> !isArcEnemy(owner, hit.target()));
-        float damage = (float) getAttributeValue(Attributes.ATTACK_DAMAGE);
+        var rate = beginAttack(getBaseAttackInterval(), attackSpeedMult);
+        if (hits.isEmpty()) return;
+        float damage = rate.scaleDamage(getAttributeValue(Attributes.ATTACK_DAMAGE));
         float vulnValue = (float) (Config.getSwarmVulnerabilityValue() * MothershipManager.getOverflowMultiplier(owner.getUUID()));
         for (MultipartHitScan.Hit hit : hits) {
             LivingEntity hitTarget = hit.target();
@@ -449,16 +481,15 @@ public class SwarmConstructEntity extends AbstractConstructEntity {
             String arcMergeType = hitbox == hitTarget
                 ? "swarm_arc"
                 : "swarm_arc:part:" + hitbox.getId();
-            SecondaryDamageMerger.accumulate(hitTarget, arcMergeType, damage, (t, mergedDamage) -> {
+            SecondaryDamageMerger.accumulate(hitTarget, arcMergeType, damage, owner, (t, mergedDamage) -> {
                 // 攻击前：取消无敌时间（合并延迟施加时重置）
                 t.invulnerableTime = 0;
 
                 // 蜂群电弧伤害（自定义伤害类型，归属蜂群构造体）；
-                // 预估致死时由 ExecuteDamageHandler 取消原伤害并改用归属玩家的
-                // 斩杀伤害源（execute_damage）完成最后一击。
+                // 仅在死亡结算时由 ExecuteDamageHandler 将击杀归属玩家。
                 // 命中体节时由体节自身结算，保留各模组的体节倍率
                 DamageSource source = ModDamageTypes.getSwarmDamageSource(t.level(), this);
-                KnockbackManager.withoutKnockback(t.getUUID(), () -> hitbox.hurt(source, mergedDamage));
+                KnockbackManager.withoutKnockback(t.getUUID(), () -> SecondaryDamageMerger.hurt(hitbox, source, mergedDamage));
 
                 // 攻击后：取消无敌时间
                 t.invulnerableTime = 0;
@@ -473,16 +504,14 @@ public class SwarmConstructEntity extends AbstractConstructEntity {
         }
 
         // 只生成一次能量波（不因多目标重复）
-        if (!hits.isEmpty() && level() instanceof ServerLevel serverLevel) {
+        if (level() instanceof ServerLevel serverLevel) {
             Vec3 launch = origin.add(look.x * 0.3, getBbHeight() * 0.4 + look.y * 0.3, look.z * 0.3);
             NetworkHandler.sendSwarmEnergyWaveToAll(serverLevel, -1, launch, look, false);
-            serverLevel.playSound(null, blockPosition(), SoundEvents.SHULKER_SHOOT,
-                    net.minecraft.sounds.SoundSource.NEUTRAL, 0.4f, 1.5f);
+            if (frame.playArcSound(origin)) {
+                serverLevel.playSound(null, blockPosition(), SoundEvents.SHULKER_SHOOT,
+                        net.minecraft.sounds.SoundSource.NEUTRAL, 0.4f, 1.5f);
+            }
         }
-
-        double attackInterval = getBaseAttackInterval();
-        int cooldown = (int) (attackInterval * 20.0 / (attackSpeedMult * this.getAttackSpeedMultiplier()));
-        this.attackCooldown = Math.max(1, cooldown);
     }
 
     /**
@@ -515,10 +544,7 @@ public class SwarmConstructEntity extends AbstractConstructEntity {
     private static boolean isArcEnemy(LivingEntity owner, LivingEntity living) {
         net.minecraft.world.entity.player.Player player =
             owner instanceof net.minecraft.world.entity.player.Player p ? p : null;
-        if (player != null
-                && HostileTargetManager.isEntityProtectedByPlayer(living, player)) {
-            return false;
-        }
+        // shouldAttackPlayer 已统一检查移植保护、队伍与友方构造体。
         return HostileTargetManager.shouldAttackPlayer(living, player);
     }
 
@@ -532,7 +558,8 @@ public class SwarmConstructEntity extends AbstractConstructEntity {
 
         if (swarm.distanceToSqr(owner) > attackRange * attackRange) return;
 
-        double damage = this.getAttributeValue(Attributes.ATTACK_DAMAGE);
+        var rate = beginAttack(getBaseAttackInterval(), 1.0D);
+        double damage = getAttributeValue(Attributes.ATTACK_DAMAGE) * rate.overflowDamageMultiplier();
         double restore = damage * Config.getSwarmShieldRepairMultiplier();
 
         ShieldManager.addShield(owner.getUUID(), restore);
@@ -544,12 +571,10 @@ public class SwarmConstructEntity extends AbstractConstructEntity {
             ElectricDischargeManager.generateAndSendSwarmRepairLightning(serverLevel, swarmLaunchPos, ownerMidPos);
         }
 
-        this.level().playSound(null, owner.blockPosition(), SoundEvents.AMETHYST_BLOCK_CHIME,
-                net.minecraft.sounds.SoundSource.NEUTRAL, 0.5f, 1.5f);
-
-        double attackInterval = getBaseAttackInterval();
-        int cooldown = (int) (attackInterval * 20.0 / this.getAttackSpeedMultiplier());
-        this.attackCooldown = Math.max(1, cooldown);
+        if (ConstructGroupCache.getInstance().swarmAttacks(owner.getUUID(), this.level()).playRepairSound()) {
+            this.level().playSound(null, owner.blockPosition(), SoundEvents.AMETHYST_BLOCK_CHIME,
+                    net.minecraft.sounds.SoundSource.NEUTRAL, 0.5f, 1.5f);
+        }
     }
 
     // ===== 属性和动画 =====

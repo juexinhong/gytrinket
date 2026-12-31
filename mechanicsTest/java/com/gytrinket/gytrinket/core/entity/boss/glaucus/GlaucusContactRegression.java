@@ -13,6 +13,51 @@ public final class GlaucusContactRegression {
         playerFlight();
         bodyAndTail();
         finMotion();
+        finBroadPhase();
+        reusedChain();
+    }
+
+    private static void finBroadPhase() {
+        // 对照未粗筛的逐刺 clip，覆盖鳍刺两端、平行掠过和几乎贴边。
+        Vec3 base = new Vec3(12, 60, -3);
+        for (Vec3 axis : List.of(new Vec3(-4, 0, 0), new Vec3(0, 2, -3), new Vec3(4, -1, 3))) {
+            var finger = new GlaucusFinLayout.FingerContact(base, base.add(axis), 0.5F);
+            var fin = new GlaucusFinLayout.FinContact(Vec3.ZERO, box(Vec3.ZERO), List.of(finger));
+            for (double scale : new double[]{FIN_CONTACT_RANGE_SCALE, 1, 1.25}) {
+                Vec3 tip = base.lerp(finger.tip(), scale);
+                for (int j = -2; j <= 12; j++) {
+                    for (double dy : new double[]{-2, -0.425, -0.42499999, 0, 0.425, 0.42500001, 2}) {
+                        AABB target = box(base.lerp(tip, j / 10.0).add(0, dy, 0));
+                        AABB padded = target.inflate(finger.radius() * scale);
+                        boolean expected = padded.contains(base) || padded.clip(base, tip).isPresent();
+                        if ((fin.hit(target, scale, null, Vec3.ZERO) != null) != expected) {
+                            throw new AssertionError("Fin contact changed at " + target);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private static void reusedChain() {
+        TrailHistory reused = new TrailHistory();
+        for (int count : new int[]{SEGMENT_COUNT, SEGMENT_COUNT, 5, SEGMENT_COUNT}) {
+            TrailHistory fresh = new TrailHistory();
+            NodePose[] a = new NodePose[count], b = new NodePose[count];
+            fresh.resetLinear(2, 60, 0, 30);
+            reused.resetLinear(2, 60, 0, 30);
+            initChain(a, 2, 60, 0, 30);
+            initChain(b, 2, 60, 0, 30);
+            for (int j = 0; j < 300; j++) {
+                double x = 2 + 7 * Math.sin(j * 0.1), z = 7 * Math.cos(j * 0.1);
+                stepChainAlongTrail(reused, a, x, 60, z, j * 5, 0, 6, j, 0.65F);
+                stepChainAlongTrail(fresh, b, x, 60, z, j * 5, 0, 6, j, 0.65F);
+                for (int n = 0; n < count; n++) {
+                    near(0, a[n].pos().distanceTo(b[n].pos()));
+                    near(a[n].yaw, b[n].yaw);
+                }
+            }
+        }
     }
 
     private static void playerFlight() {

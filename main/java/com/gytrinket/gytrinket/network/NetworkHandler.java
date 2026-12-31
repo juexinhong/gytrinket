@@ -96,6 +96,7 @@ public class NetworkHandler {
         registrar.playToClient(SyncBurstFiringPayload.TYPE, SyncBurstFiringPayload.STREAM_CODEC, SyncBurstFiringPayload::handle);
         registrar.playToClient(ChargedSweepParticlePacket.TYPE, ChargedSweepParticlePacket.STREAM_CODEC, ChargedSweepParticlePacket::handle);
         registrar.playToClient(SwarmEnergyWavePayload.TYPE, SwarmEnergyWavePayload.STREAM_CODEC, SwarmEnergyWavePayload::handle);
+        registrar.playToClient(ConstructShotPayload.TYPE, ConstructShotPayload.STREAM_CODEC, ConstructShotPayload::handle);
         registrar.optional().playToClient(SwarmWaveBatchPayload.TYPE, SwarmWaveBatchPayload.STREAM_CODEC, SwarmWaveBatchPayload::handle);
         registrar.playToClient(EnergyWaveExplosionPayload.TYPE, EnergyWaveExplosionPayload.STREAM_CODEC, EnergyWaveExplosionPayload::handle);
         registrar.playToClient(ReflectShieldWavePayload.TYPE, ReflectShieldWavePayload.STREAM_CODEC, ReflectShieldWavePayload::handle);

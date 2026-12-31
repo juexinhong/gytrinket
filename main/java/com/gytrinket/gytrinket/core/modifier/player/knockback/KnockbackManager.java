@@ -37,7 +37,7 @@ public class KnockbackManager {
     private static final Map<UUID, Double> KNOCKBACK_REDUCTION_TARGETS = new ConcurrentHashMap<>();
 
     /**
-     * 仅在同步施加伤害期间取消该目标的击退，覆盖体节转发和斩杀重入。
+     * 仅在同步施加伤害期间取消该目标的击退，覆盖体节转发。
      * 合并伤害必须在结算回调中调用，避免等待期间影响其他攻击。
      */
     public static void withoutKnockback(UUID targetUUID, Runnable hurt) {
@@ -119,6 +119,7 @@ public class KnockbackManager {
      */
     @SubscribeEvent
     public static void onAttributesCalculated(PlayerAttributesCalculatedEvent event) {
+        if (!event.affects("player_knockback_percent")) return;
         UUID playerUUID = event.getPlayerUUID();
 
         double knockbackPercent = AttributeManager.getPlayerAttribute(playerUUID, "player_knockback_percent");

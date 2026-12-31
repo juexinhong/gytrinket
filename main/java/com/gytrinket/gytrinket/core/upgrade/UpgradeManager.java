@@ -5,6 +5,7 @@ import com.gytrinket.gytrinket.compat.ShieldEquipmentPolicy;
 import com.gytrinket.gytrinket.core.defs.DefsManager;
 import com.gytrinket.gytrinket.gytrinket;
 import com.gytrinket.gytrinket.storage.datacenter.PlayerDataCenter;
+import com.gytrinket.shared.crafting.RecipeVariantRules;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
@@ -129,7 +130,7 @@ public class UpgradeManager {
             return cached;
         }
 
-        // 优先从合成禁用前快照的升级配方读取（配方表被过滤后升级系统仍可用）
+        // 兼容旧快照：配置变更时清空，正常流程直接按当前昂贵配方开关读取完整配方表
         Recipe<?> snapshotRecipe = UPGRADE_RECIPE_SNAPSHOT.get(upgradedItem);
         if (snapshotRecipe != null) {
             RECIPE_CACHE.put(upgradedItem, snapshotRecipe);
@@ -140,19 +141,37 @@ public class UpgradeManager {
             return null; // 已缓存为null（此前确认无配方）
         }
 
+        Set<ResourceLocation> allRecipeIds = new HashSet<>();
+        for (RecipeHolder<?> holder : recipeManager.getRecipes()) {
+            allRecipeIds.add(holder.id());
+        }
+        boolean expensive = Config.areExpensiveRecipesEnabled();
+
         ResourceLocation itemKey = BuiltInRegistries.ITEM.getKey(upgradedItem);
         if (itemKey != null) {
-            Optional<RecipeHolder<?>> byKey = recipeManager.byKey(itemKey);
-            if (byKey.isPresent()) {
-                Recipe<?> recipe = byKey.get().value();
-                if (recipe.getResultItem(registryAccess).is(upgradedItem)) {
-                    RECIPE_CACHE.put(upgradedItem, recipe);
-                    return recipe;
+            // 配方表保留全部变体（服务端动态过滤只影响合成查询），升级配方需按当前昂贵配方开关挑选变体
+            if (expensive) {
+                ResourceLocation expensiveId = RecipeVariantRules.expensiveRecipeId(itemKey);
+                Optional<RecipeHolder<?>> expensiveRecipe = recipeManager.byKey(expensiveId);
+                if (expensiveRecipe.isPresent()
+                        && expensiveRecipe.get().value().getResultItem(registryAccess).is(upgradedItem)) {
+                    RECIPE_CACHE.put(upgradedItem, expensiveRecipe.get().value());
+                    return expensiveRecipe.get().value();
+                }
+            }
+            if (RecipeVariantRules.isVariantAllowed(itemKey, allRecipeIds, expensive)) {
+                Optional<RecipeHolder<?>> byKey = recipeManager.byKey(itemKey);
+                if (byKey.isPresent() && byKey.get().value().getResultItem(registryAccess).is(upgradedItem)) {
+                    RECIPE_CACHE.put(upgradedItem, byKey.get().value());
+                    return byKey.get().value();
                 }
             }
         }
 
         for (RecipeHolder<?> holder : recipeManager.getRecipes()) {
+            if (!RecipeVariantRules.isVariantAllowed(holder.id(), allRecipeIds, expensive)) {
+                continue;
+            }
             Recipe<?> recipe = holder.value();
             if (recipe.getResultItem(registryAccess).is(upgradedItem)) {
                 RECIPE_CACHE.put(upgradedItem, recipe);

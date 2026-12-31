@@ -285,12 +285,44 @@ public final class GlaucusKinematics {
         }
     }
 
+    // 每条轨迹独占暂存区。采样、切线和曲率每步都会完整写入，重置轨迹时无需清零。
+    private static final class ChainScratch {
+        final double[] arcLengths, sampleX, sampleY, sampleZ, trailBackX, trailBackY, trailBackZ;
+        final double[] rawCurv, cumSignedYaw, curvStress;
+        final double[] tmpDir = new double[3];
+
+        ChainScratch(int n) {
+            arcLengths = new double[n];
+            double total = headToFirstSegmentBlocks();
+            for (int i = 0; i < n; i++) {
+                if (i > 0) total += segmentStepBlocks(i);
+                arcLengths[i] = total;
+            }
+            sampleX = new double[n];
+            sampleY = new double[n];
+            sampleZ = new double[n];
+            trailBackX = new double[n];
+            trailBackY = new double[n];
+            trailBackZ = new double[n];
+            rawCurv = new double[n];
+            cumSignedYaw = new double[n];
+            curvStress = new double[n];
+        }
+    }
+
     /**
      * 头部三维历史轨迹环形缓冲：
      * 按精确累计弧长重采样 28 节体节位置，避免大角度紧致盘旋时纯距离拖链向圆心塌缩，
      * 彻底杜绝中段“断点体节大幅度旋转、尾部体节基本不动”的问题。
      */
     public static final class TrailHistory {
+        private ChainScratch scratch;
+
+        private ChainScratch scratch(int n) {
+            if (scratch == null || scratch.arcLengths.length != n) scratch = new ChainScratch(n);
+            return scratch;
+        }
+
         private static final int CAPACITY = 256;
         private final double[] xs = new double[CAPACITY];
         private final double[] ys = new double[CAPACITY];
@@ -397,6 +429,9 @@ public final class GlaucusKinematics {
     private static final double CHAIN_MAX_TOTAL_GUIDE_WEIGHT = 0.58D;
     private static final double CHAIN_WHIP_INERTIA = 0.14D;
     private static final double CHAIN_MAX_BEND_DEG = 36.0D;
+    private static final double CHAIN_MAX_BEND_COS = Math.cos(Math.toRadians(CHAIN_MAX_BEND_DEG));
+    private static final double BEND_ASSIST_START_COS = Math.cos(Math.toRadians(26.0D));
+    private static final double BEND_ASSIST_END_COS = Math.cos(Math.toRadians(58.0D));
     /** 移动时体链非谐波游弋摆动（侧向/垂向微抖）基础幅度（较原 0.065 / 0.022 弱化 30%） */
     public static final double CHAIN_WAVE_LATERAL_AMPLITUDE = 0.065D * 0.70D;
     public static final double CHAIN_WAVE_VERTICAL_AMPLITUDE = 0.022D * 0.70D;
@@ -419,17 +454,11 @@ public final class GlaucusKinematics {
         double headStep = trail.recordHeadAndStep(headX, headY, headZ);
 
         int n = segments.length;
-        double[] arcLengths = new double[n];
-        double total = headToFirstSegmentBlocks();
-        for (int i = 0; i < n; i++) {
-            if (i > 0) {
-                total += segmentStepBlocks(i);
-            }
-            arcLengths[i] = total;
-        }
-        double[] sampleX = new double[n];
-        double[] sampleY = new double[n];
-        double[] sampleZ = new double[n];
+        ChainScratch work = trail.scratch(n);
+        double[] arcLengths = work.arcLengths;
+        double[] sampleX = work.sampleX;
+        double[] sampleY = work.sampleY;
+        double[] sampleZ = work.sampleZ;
         trail.sampleSegments(arcLengths, sampleX, sampleY, sampleZ, headYawDeg);
 
         // 头部三维向后基准单位向量（由前指向后，与体链伸展方向一致）
@@ -441,9 +470,9 @@ public final class GlaucusKinematics {
         double headBackZ = -Math.cos(hYawRad) * cosHP;
 
         // 1. 预计算沿头部历史轨迹的逐节单位向后切线（与节距尺度无关，尾尖短节亦稳定无翻转）
-        double[] trailBackX = new double[n];
-        double[] trailBackY = new double[n];
-        double[] trailBackZ = new double[n];
+        double[] trailBackX = work.trailBackX;
+        double[] trailBackY = work.trailBackY;
+        double[] trailBackZ = work.trailBackZ;
         for (int i = 0; i < n; i++) {
             double p0x = (i == 0) ? headX : sampleX[i - 1];
             double p0y = (i == 0) ? headY : sampleY[i - 1];
@@ -470,8 +499,8 @@ public final class GlaucusKinematics {
 
         // 2. 计算与体节长度无关的局部三维曲率（度/格）与持续同向累积偏航角
         //    S 弯中左右转向相互抵消，体链保持极高拉绳自由度；持续紧致同向盘旋时累积转角平滑升高，防止尾链塌缩
-        double[] rawCurv = new double[n];
-        double[] cumSignedYaw = new double[n];
+        double[] rawCurv = work.rawCurv;
+        double[] cumSignedYaw = work.cumSignedYaw;
         double accSignedYaw = 0.0D;
         double prevTrailYaw = Math.toDegrees(Mth.atan2(headBackX, -headBackZ));
         for (int i = 0; i < n; i++) {
@@ -492,7 +521,7 @@ public final class GlaucusKinematics {
         }
 
         // 3. 沿脊柱平滑曲率包络（纯轨迹前馈，不与体节当前位置形成闭环，彻底避免阈值回弹抖动）
-        double[] curvStress = new double[n];
+        double[] curvStress = work.curvStress;
         double runningEnv = 0.0D;
         for (int i = 0; i < n; i++) {
             double acc = 0.0D;
@@ -524,7 +553,7 @@ public final class GlaucusKinematics {
         double parentBackX = headBackX;
         double parentBackY = headBackY;
         double parentBackZ = headBackZ;
-        double[] tmpDir = new double[3];
+        double[] tmpDir = work.tmpDir;
 
         for (int i = 0; i < n; i++) {
             NodePose seg = segments[i];
@@ -576,8 +605,10 @@ public final class GlaucusKinematics {
 
             // 5. 曲率自适应球面插值：宽弯几乎纯拉绳，紧致盘旋平滑融入轨迹切线防塌缩，大折角时额外助推防折断
             double bendDot = Mth.clamp(parentBackX * ropeDirX + parentBackY * ropeDirY + parentBackZ * ropeDirZ, -1.0D, 1.0D);
-            double bendDeg = Math.toDegrees(Math.acos(bendDot));
-            double bendAssist = smoothstep01(26.0D, 58.0D, bendDeg) * 0.36D;
+            // 平缓转弯时辅助权重恒为零，只有过渡带需要求反余弦。
+            double bendAssist = bendDot >= BEND_ASSIST_START_COS ? 0.0D
+                    : bendDot <= BEND_ASSIST_END_COS ? 0.36D
+                    : smoothstep01(26.0D, 58.0D, Math.toDegrees(Math.acos(bendDot))) * 0.36D;
 
             double guideW = (CHAIN_BASE_GUIDE_WEIGHT + (CHAIN_MAX_CURV_GUIDE_WEIGHT - CHAIN_BASE_GUIDE_WEIGHT) * stress)
                     * moveScale;
@@ -590,7 +621,7 @@ public final class GlaucusKinematics {
             // 6. 相邻节最大折角柔性限幅（保证即使瞬间大转弯也不出现折断）
             clampAngleToRef(tmpDir[0], tmpDir[1], tmpDir[2],
                     parentBackX, parentBackY, parentBackZ,
-                    CHAIN_MAX_BEND_DEG, tmpDir);
+                    tmpDir);
 
             // 7. 垂直俯仰角限幅
             clampPitchDirection(tmpDir[0], tmpDir[1], tmpDir[2], parentYaw, tmpDir);
@@ -725,19 +756,19 @@ public final class GlaucusKinematics {
         }
     }
 
-    /** 将单位方向向量与参考方向之间的夹角柔和限制在 maxDeg 以内 */
+    /** 限制相邻体节折角，未超限时直接保留原向量。 */
     private static void clampAngleToRef(double dx, double dy, double dz,
                                         double rx, double ry, double rz,
-                                        double maxDeg, double[] out) {
+                                        double[] out) {
         double dot = Mth.clamp(rx * dx + ry * dy + rz * dz, -1.0D, 1.0D);
-        double angDeg = Math.toDegrees(Math.acos(dot));
-        if (angDeg <= maxDeg || angDeg < 1.0E-5D) {
+        if (dot >= CHAIN_MAX_BEND_COS) {
             out[0] = dx;
             out[1] = dy;
             out[2] = dz;
             return;
         }
-        slerpUnit(rx, ry, rz, dx, dy, dz, maxDeg / angDeg, out);
+        double angDeg = Math.toDegrees(Math.acos(dot));
+        slerpUnit(rx, ry, rz, dx, dy, dz, CHAIN_MAX_BEND_DEG / angDeg, out);
     }
 
     /** 将单位方向向量的垂直分量限制在 MAX_PITCH_DEG 范围内 */
@@ -1059,6 +1090,12 @@ public final class GlaucusKinematics {
 
     /** 按原版三段式方程推进 1 MC tick（3 帧），返回 {@code [nextSpeed, nextRotDegPerFrame, totalTurnDegThisTick]} */
     public static double[] stepBarrageDynamicsOneTick(int ageTicks, double speed, double rotDegPerFrame) {
+        double[] result = new double[3];
+        stepBarrageDynamicsOneTick(ageTicks, speed, rotDegPerFrame, result);
+        return result;
+    }
+
+    static void stepBarrageDynamicsOneTick(int ageTicks, double speed, double rotDegPerFrame, double[] result) {
         double s = speed;
         double r = rotDegPerFrame;
         double totalTurn = 0.0D;
@@ -1076,19 +1113,28 @@ public final class GlaucusKinematics {
             }
             totalTurn += r;
         }
-        return new double[]{s, r, totalTurn};
+        result[0] = s;
+        result[1] = r;
+        result[2] = totalTurn;
     }
 
     // 3. 蛇形火焰弹正弦摆动与 Rodrigues 旋转（oGlaucusSpit）
     /** 按原版蛇形正弦方程推进 1 MC tick（3 帧），返回 {@code [nextPhase, deltaAngleDegThisTick]} */
     public static double[] stepSpitSerpentineOneTick(double phase, double frequencyPerFrame, double amplitudeDegPerFrame) {
+        double[] result = new double[2];
+        stepSpitSerpentineOneTick(phase, frequencyPerFrame, amplitudeDegPerFrame, result);
+        return result;
+    }
+
+    static void stepSpitSerpentineOneTick(double phase, double frequencyPerFrame, double amplitudeDegPerFrame, double[] result) {
         double p = phase;
         double deltaDeg = 0.0D;
         for (int f = 0; f < ND_FRAMES_PER_TICK; f++) {
             deltaDeg += Math.sin(p * Math.PI) * amplitudeDegPerFrame;
             p += frequencyPerFrame;
         }
-        return new double[]{p, deltaDeg};
+        result[0] = p;
+        result[1] = deltaDeg;
     }
 
     /** Rodrigues 旋转公式：将向量 {@code v} 绕单位轴 {@code axis} 旋转 {@code angleRad} 弧度 */

@@ -2,6 +2,7 @@ package com.gytrinket.gytrinket.core.entity.construct.drone;
 
 import com.gytrinket.gytrinket.core.entity.construct.ConstructAnimationMath;
 import com.gytrinket.gytrinket.core.entity.construct.client.ConstructAnimRenderer;
+import com.gytrinket.gytrinket.core.entity.construct.client.ConstructBuffers;
 import com.gytrinket.shared.client.ConstructDetail;
 import com.gytrinket.shared.client.EmissiveModel;
 import com.mojang.blaze3d.vertex.PoseStack;
@@ -141,7 +142,7 @@ public class DroneRenderer extends LivingEntityRenderer<DroneConstructEntity, En
         if (opacity <= 0.0F && !entity.isDeathAnimating()) return;
 
         var detail = pickModel(entity);
-        this.model = detail.select(entity, entityRenderDispatcher.distanceToSqr(entity), entity.isDefenseDrone() ? 0.64F : 0.8F);
+        this.model = detail.selectFormation(entity, entityRenderDispatcher.distanceToSqr(entity), entity.isDefenseDrone() ? 0.64F : 0.8F);
         var parts = entity.isAssaultDrone() ? assaultRecoilParts : normalRecoilParts;
         if (detail != defenseModel) parts.reset();
 
@@ -191,6 +192,10 @@ public class DroneRenderer extends LivingEntityRenderer<DroneConstructEntity, En
             return;
         }
 
+        // 防御机的半透明护罩需要保持原来的排序。
+        if (detail != defenseModel && !entity.isInvisible()) {
+            bufferSource = ConstructBuffers.forEntity(bufferSource, getTextureLocation(entity), pickGlow(entity).texture());
+        }
         super.render(entity, entityYaw, partialTicks, poseStack, bufferSource, packedLight);
     }
 

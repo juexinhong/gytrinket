@@ -1,6 +1,8 @@
 package com.gytrinket.gytrinket.core.explosion;
 
 import com.gytrinket.gytrinket.client.effect.energywave.EnergyWaveVisualManager;
+import com.gytrinket.gytrinket.core.projectile.ConstructShot;
+import com.gytrinket.gytrinket.core.projectile.ConstructShotBatch;
 import com.gytrinket.gytrinket.core.attribute.AttributeManager;
 import com.gytrinket.gytrinket.core.damage.DamageAttributionWindow;
 import com.gytrinket.gytrinket.core.damage.SecondaryDamageMerger;
@@ -165,12 +167,17 @@ public class EnergyWaveExplosion {
         // 多体节：体节不注册进 level 实体列表，只查父实体会漏掉伸出的头/颈/翅/尾/节段
         // （娜迦父实体只有头部 2×2，身体节段拖出 20+ 格）；每个父实体只结算一次，
         // 命中箱取离波心最近的那个（父实体 AABB 与原版爆炸一致恒参与）
-        List<MultipartHitScan.Hit> hits = MultipartHitScan.collectInRegion(level, aabb, center,
-                e -> entityFilter.test((LivingEntity) e),
-                box -> isInEnergyWave(box, center, direction, effectiveLength, baseHalfWidth, behindLength),
-                false);
+        ConstructShot shot = damageSource.getDirectEntity() instanceof ConstructShot sourceShot ? sourceShot : null;
+        MultipartHitScan.PathCandidates grid = shot != null && level instanceof ServerLevel server
+                ? ConstructShotBatch.waveCandidates(server, shot) : null;
+        Predicate<Entity> canHit = e -> entityFilter.test((LivingEntity) e);
+        Predicate<AABB> shape = box -> isInEnergyWave(box, center, direction, effectiveLength, baseHalfWidth, behindLength);
+        List<MultipartHitScan.Hit> hits = grid != null
+                ? grid.collectWave(aabb, center, canHit, shape)
+                : MultipartHitScan.collectInRegion(level, aabb, center, canHit, shape,
+                        false, shot != null ? 0.0 : MultipartHitScan.PART_SEARCH_MARGIN);
 
-        boolean[] hitAnyRef = {false};
+        boolean[] hitAnyRef = hits.isEmpty() ? null : new boolean[1];
         for (MultipartHitScan.Hit hit : hits) {
             LivingEntity target = hit.target();
             Entity hitbox = hit.hitbox();
@@ -180,12 +187,10 @@ public class EnergyWaveExplosion {
                     : mergeType + ":part:" + hitbox.getId();
 
             if (waveMergeType == null) {
-                hitAnyRef[0] |= applyWaveHit(hitbox, target, center, direction, effectiveLength, baseHalfWidth, behindLength,
-                        damage, damageSource, owner, resetInvulnerable, postHitCallback);
+                hitAnyRef[0] |= applyWaveHit(hitbox, target, damage, damageSource, owner, resetInvulnerable, postHitCallback);
             } else {
-                SecondaryDamageMerger.accumulate(target, waveMergeType, damage, (t, mergedDamage) -> {
-                    if (applyWaveHit(hitbox, t, center, direction, effectiveLength, baseHalfWidth, behindLength,
-                            mergedDamage, damageSource, owner, resetInvulnerable, postHitCallback)) {
+                SecondaryDamageMerger.accumulate(target, waveMergeType, damage, owner != null ? owner : damageSource.getEntity(), (t, mergedDamage) -> {
+                    if (applyWaveHit(hitbox, t, mergedDamage, damageSource, owner, resetInvulnerable, postHitCallback)) {
                         hitAnyRef[0] = true;
                     }
                 });
@@ -194,10 +199,14 @@ public class EnergyWaveExplosion {
 
         // 触发能量波爆炸视觉特效
         if (showVisual && level instanceof ServerLevel serverLevel) {
-            NetworkHandler.sendEnergyWaveExplosionToAll(serverLevel, center, direction, splashLength);
+            if (shot != null && !shot.isAddedToLevel()) {
+                shot.setWaveLength(splashLength);
+            } else {
+                NetworkHandler.sendEnergyWaveExplosionToAll(serverLevel, center, direction, splashLength);
+            }
         }
 
-        return hitAnyRef[0];
+        return hitAnyRef != null && hitAnyRef[0];
     }
 
     /**
@@ -208,8 +217,7 @@ public class EnergyWaveExplosion {
      *
      * @return 是否造成了伤害
      */
-    private static boolean applyWaveHit(Entity hitbox, LivingEntity entity, Vec3 center, Vec3 direction, double effectiveLength,
-                                        double baseHalfWidth, double behindLength,
+    private static boolean applyWaveHit(Entity hitbox, LivingEntity entity,
                                         float damage, DamageSource damageSource, Player owner,
                                         boolean resetInvulnerable, Consumer<LivingEntity> postHitCallback) {
         if (resetInvulnerable) {
@@ -217,22 +225,21 @@ public class EnergyWaveExplosion {
         }
 
         // 归属：施加源可以携带归属者（供下面的归属窗口判定），但真正 hurt 的伤害源
-        // 恒不带玩家——本模组体系约定玩家归属只在斩杀（ExecuteDamageHandler 以
-        // execute_damage 重施加致死伤害）时才成立。若带玩家，LivingEntity#hurt 会写入
+        // 恒不带玩家，斩杀只在死亡结算时切换归属。若带玩家，LivingEntity#hurt 会写入
         // lastHurtByMob / lastHurtByPlayer：非致死时对玩家触发仇恨（爆炸不在 no_anger
         // 标签内），致死时即便没走斩杀也会被计为玩家击杀。
-        boolean windowed = owner != null && damageSource.getEntity() != null;
+        boolean windowed = owner != null;
         DamageSource appliedSource = damageSource.getEntity() instanceof Player
                 ? entity.damageSources().explosion(null)
                 : damageSource;
         if (windowed) {
-            DamageAttributionWindow.mark(entity, owner, appliedSource);
+            DamageAttributionWindow.mark(entity, owner, appliedSource, damageSource);
         }
 
         int depth = APPLYING_EXPLOSION_DEPTH.get();
         APPLYING_EXPLOSION_DEPTH.set(depth + 1);
         try {
-            KnockbackManager.withoutKnockback(entity.getUUID(), () -> hitbox.hurt(appliedSource, damage));
+            KnockbackManager.withoutKnockback(entity.getUUID(), () -> SecondaryDamageMerger.hurt(hitbox, appliedSource, damage));
         } finally {
             if (depth == 0) {
                 APPLYING_EXPLOSION_DEPTH.remove();
@@ -279,13 +286,12 @@ public class EnergyWaveExplosion {
                                           double effectiveLength, double baseHalfWidth, double behindLength) {
         if (effectiveLength <= 0) return false;
 
-        Vec3 entityCenter = entityBox.getCenter();
+        double dx = (entityBox.minX + entityBox.maxX) * 0.5D - center.x;
+        double dy = (entityBox.minY + entityBox.maxY) * 0.5D - center.y;
+        double dz = (entityBox.minZ + entityBox.maxZ) * 0.5D - center.z;
+        double alongRay = dx * direction.x + dy * direction.y + dz * direction.z;
 
-        // 实体中心到原点的向量
-        Vec3 toEntity = entityCenter.subtract(center);
-        double alongRay = toEntity.dot(direction);
-
-        // AABB半对角线（保守的各方向半径估计）
+        // AABB 半对角线
         double halfX = entityBox.getXsize() / 2;
         double halfY = entityBox.getYsize() / 2;
         double halfZ = entityBox.getZsize() / 2;
@@ -297,10 +303,8 @@ public class EnergyWaveExplosion {
         }
 
         // 长方形包围盒：恒定半宽，实体中心到轴线的垂直距离
-        double perpDistSq = toEntity.lengthSqr() - alongRay * alongRay;
-        double perpDist = Math.sqrt(Math.max(0, perpDistSq));
-
-        // 垂直距离在恒定半宽内（加上AABB半径容差，确保不漏判）
-        return perpDist < baseHalfWidth + aabbRadius;
+        double perpDistSq = dx * dx + dy * dy + dz * dz - alongRay * alongRay;
+        double radius = baseHalfWidth + aabbRadius;
+        return radius > 0 && perpDistSq < radius * radius;
     }
 }

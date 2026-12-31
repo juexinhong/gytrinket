@@ -65,6 +65,12 @@
       ]
     },
     {
+      "name": "DepthScale",
+      "type": "float",
+      "count": 2,
+      "values": [ 1.0, 1.0 ]
+    },
+    {
       "name": "UseSceneDepth",
       "type": "float",
       "count": 1,

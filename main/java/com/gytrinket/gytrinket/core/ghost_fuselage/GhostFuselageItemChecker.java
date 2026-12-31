@@ -20,6 +20,7 @@ public class GhostFuselageItemChecker {
 
     @SubscribeEvent
     public static void onAttributesCalculated(PlayerAttributesCalculatedEvent event) {
+        if (!event.isFullRecalculation()) return;
         ServerPlayer player = event.getPlayer();
         if (player == null) {
             return;

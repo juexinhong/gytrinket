@@ -5,7 +5,17 @@
   "compatibilityLevel": "JAVA_21",
   "minVersion": "0.8",
   "client": [
+    "CloudLayerMixin",
+    "CloudProgramMixin",
+    "ConstructBufferMixin",
     "FovSpeedCacheMixin",
+    "compat.CloudChunkRendererMixin",
+    "compat.CloudIrisMixin",
+    "compat.CloudSodiumMixin",
+    "compat.IrisLightMaterialsMixin",
+    "compat.IrisVanillaPipelineMixin",
+    "compat.IslandCompositeMixin",
+    "compat.IslandProgramMixin",
     "compat.TaczClientShootMixin",
     "compat.TaczShootKeyMixin",
     "LivingEntityClientMixin",
@@ -16,6 +26,8 @@
     "ClientLevelMixin"
   ],
   "mixins": [
+    "InterceptorArrowMixin",
+    "ProjectileOwnerAccessor",
     "compat.TaczBulletMixin",
     "compat.TaczServerShootMixin",
     "compat.TaczScriptShootMixin",
@@ -33,7 +45,8 @@
     "ThrowableProjectileMixin",
     "TargetingConditionsMixin",
     "WorldDimensionsMixin",
-    "LevelMixin"
+    "LevelMixin",
+    "RecipeManagerMixin"
   ],
   "injectors": {
     "defaultRequire": 1

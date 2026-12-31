@@ -247,12 +247,7 @@ public class LightningRenderManager {
             RenderSystem.blendFunc(GlStateManager.SourceFactor.ONE, GlStateManager.DestFactor.ONE);
 
             volShader.setSampler("SegData", segDataTexId);
-            if (sceneDepthTex > 0) {
-                volShader.setSampler("SceneDepth", sceneDepthTex);
-                setUniformSafe(volShader, "UseSceneDepth", 1.0f);
-            } else {
-                setUniformSafe(volShader, "UseSceneDepth", 0.0f);
-            }
+            ShaderModCompat.bindSceneDepth(volShader, sceneDepthTex);
             setUniformSafe(volShader, "ViewportSize", (float) width, (float) height);
             setUniformSafe(volShader, "Time", (float) (currentTime % 48000.0));
 

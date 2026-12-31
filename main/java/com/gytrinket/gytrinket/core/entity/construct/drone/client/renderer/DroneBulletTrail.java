@@ -105,6 +105,14 @@ public class DroneBulletTrail {
      * 标记为分离模式，计算与目标模型的相交位置作为最终位置。
      */
     public void detach() {
+        detach(null);
+    }
+
+    boolean needsImpactScan() {
+        return !detached && bullet.isRemoved() && trailType == TrailType.TURRET_MISSILE;
+    }
+
+    private void detach(MultipartHitScan.PathCandidates impacts) {
         if (this.detached) return;
         this.detached = true;
         this.detachedTicks = 0;
@@ -119,14 +127,14 @@ public class DroneBulletTrail {
             stopAtImpact(history, finalPosition, finalForward);
         } else {
             this.finalPosition = this.dissipatingScale != null
-                    ? currentPos : findHitPosition(currentPos, currentPos.add(velocity));
+                    ? currentPos : findHitPosition(currentPos, currentPos.add(velocity), impacts);
         }
     }
 
     /**
      * 沿射线查找第一个与碰撞箱相交的位置（与服务端共用 {@link MultipartHitScan}）。
      */
-    private Vec3 findHitPosition(Vec3 currentPos, Vec3 nextPos) {
+    private Vec3 findHitPosition(Vec3 currentPos, Vec3 nextPos, MultipartHitScan.PathCandidates impacts) {
         Level level = Minecraft.getInstance().level;
         if (level == null) {
             return nextPos;
@@ -136,15 +144,15 @@ public class DroneBulletTrail {
         MultipartHitScan.Hit hit = MultipartHitScan.findFirstOnPath(level, currentPos, nextPos,
                 MultipartHitScan.DEFAULT_HITBOX_INFLATE,
                 candidate -> candidate != bulletOwner && (trailType != TrailType.TURRET_BULLET
-                        || (!(candidate instanceof Player) && candidate.isAlive() && !candidate.isSpectator())));
+                        || (!(candidate instanceof Player) && candidate.isAlive() && !candidate.isSpectator())), impacts);
         return hit != null ? hit.position() : nextPos;
     }
 
     /**
      * 按帧推进拖尾历史节点（直接记录平滑插值位置，杜绝二次插值弯折）。
      */
-    void updateFrame(float partialTicks, long now) {
-        if (!detached && bullet.isRemoved()) detach();
+    void updateFrame(float partialTicks, long now, MultipartHitScan.PathCandidates impacts) {
+        if (!detached && bullet.isRemoved()) detach(impacts);
         float deltaTicks;
         if (lastUpdateMs == 0) {
             deltaTicks = 0.5F;
@@ -170,27 +178,40 @@ public class DroneBulletTrail {
         } else {
             Vec3 livePos = liveBulletPos(partialTicks);
             Vec3 prevLive = (this.lastLivePos != null) ? this.lastLivePos : livePos;
-            float prevCooldown = spawnCooldown;
-            spawnCooldown += deltaTicks;
-            while (spawnCooldown >= SPAWN_INTERVAL) {
-                float stepTime = SPAWN_INTERVAL - prevCooldown;
-                float frac = deltaTicks > 1.0E-4F ? Mth.clamp(stepTime / deltaTicks, 0.0F, 1.0F) : 1.0F;
-                Vec3 samplePos = prevLive.lerp(livePos, frac);
-                System.arraycopy(history, 1, history, 2, trailLength - 2);
-                history[1] = samplePos;
-                prevCooldown -= SPAWN_INTERVAL;
-                spawnCooldown -= SPAWN_INTERVAL;
-            }
-            history[0] = livePos;
+            spawnCooldown = sampleHistory(history, prevLive, livePos, spawnCooldown, deltaTicks);
             this.lastLivePos = livePos;
         }
+    }
+
+    /** 慢帧仍按原间距补齐所有有效采样，旧节点只挪一次。 */
+    static float sampleHistory(Vec3[] nodes, Vec3 prev, Vec3 live, float cooldown, float elapsed) {
+        float remaining = cooldown + elapsed;
+        int steps = 0;
+        while (remaining >= SPAWN_INTERVAL) {
+            remaining -= SPAWN_INTERVAL;
+            steps++;
+        }
+        if (steps > 0) {
+            int keep = nodes.length - 1 - steps;
+            if (keep > 0) System.arraycopy(nodes, 1, nodes, 1 + steps, keep);
+            for (int slot = steps; slot > 0; slot--) {
+                if (slot < nodes.length) {
+                    float fraction = elapsed > 1.0E-4F
+                            ? Mth.clamp((SPAWN_INTERVAL - cooldown) / elapsed, 0.0F, 1.0F) : 1.0F;
+                    nodes[slot] = prev.lerp(live, fraction);
+                }
+                cooldown -= SPAWN_INTERVAL;
+            }
+        }
+        nodes[0] = live;
+        return remaining;
     }
 
     private Vec3 liveBulletPos(float partialTicks) {
         // 首刻删除包可能还在路上。仅预测一次贴脸交点，避免先画完整一刻再回拉。
         if (trailType == TrailType.TURRET_BULLET && bullet.tickCount == 1) {
             if (firstTickEnd == null) {
-                firstTickEnd = findHitPosition(new Vec3(bullet.xo, bullet.yo, bullet.zo), bullet.position());
+                firstTickEnd = findHitPosition(new Vec3(bullet.xo, bullet.yo, bullet.zo), bullet.position(), null);
             }
             return clampAtImpact(interpolatePosition(partialTicks), firstTickEnd, bullet.getDeltaMovement());
         }
@@ -265,7 +286,7 @@ public class DroneBulletTrail {
     /**
      * 将本条拖尾的相机朝向飘带与弹头辉光写入共享顶点缓冲。
      */
-    void appendVertices(BufferBuilder buffer, Vec3 cameraPos, Vec3 camRight, Vec3 camUp, float partialTicks, MeshScratch work) {
+    void appendVertices(BufferBuilder buffer, Vec3 cameraPos, Vec3 camRight, Vec3 camUp, float partialTicks, MeshScratch work, boolean dense) {
         float detachedFade = detached
                 ? (float) Math.pow(Math.max(0.0F, 1.0F - detachedTicks / fadeTicks()), 1.35)
                 : 1.0F;
@@ -298,68 +319,18 @@ public class DroneBulletTrail {
         }
         final float outerMaxWidth = trailType.maxWidth * GLOW_WIDTH_MULT * this.lastWidthScale;
 
-        Vector3d[] sides = work.sides;
         Vector3d headTangent = work.headTangent;
         Vector3d view = work.view;
         if (totalLen > 1.0E-4F) {
             int color = FastColor.ARGB32.colorFromFloat(effectiveAlpha, trailType.r, trailType.g, trailType.b);
-            Vector3d t = work.tangent;
-            double tangentSq = 1.0;
-            for (int i = 0; i < len; i++) {
-                Vector3d prev = pts[Math.max(i - 1, 0)];
-                Vector3d next = pts[Math.min(i + 1, len - 1)];
-                double segmentSq = prev.distanceSquared(next);
-                if (segmentSq >= 1.0E-8) {
-                    prev.sub(next, t);
-                    tangentSq = segmentSq;
-                } else if (i == 0) {
-                    fallbackForward(t);
-                } // 重合节点沿用前一段切线
-                if (i == 0) headTangent.set(t).normalize();
-
-                // 只归一化叉积。用两向量的长度平方还原原先的 sin² 退化阈值。
-                double viewSq = pts[i].lengthSquared();
-                if (viewSq > 1.0E-8) {
-                    pts[i].negate(view);
-                } else {
-                    view.set(camUp.x, camUp.y, camUp.z);
-                    viewSq = 1.0;
-                }
-                Vector3d side = t.cross(view, sides[i]);
-                if (side.lengthSquared() < 1.0E-4 * tangentSq * viewSq) {
-                    view.normalize();
-                    side.set(camRight.x, camRight.y, camRight.z);
-                    side.fma(-side.dot(view), view);
-                    if (side.lengthSquared() < 1.0E-6) side.set(camUp.x, camUp.y, camUp.z);
-                }
-                side.normalize();
-                if (i > 0 && side.dot(sides[i - 1]) < 0.0) side.negate();
-            }
-
-            // 1) 圆润弹头延伸帽
-            Vector3d capPos = work.cap.set(pts[0]).fma(outerMaxWidth * 0.65F, headTangent);
-            addRibbonQuad(buffer,
-                    capPos, pts[0],
-                    sides[0], sides[0],
-                    outerMaxWidth, outerMaxWidth,
-                    -0.14F, 0.0F,
-                    color);
-
-            // 2) 连续全视角飘带主体（由头至尾平滑收细）
-            float u0 = 0.0F, w0 = outerMaxWidth;
-            for (int i = 1; i < len; i++) {
-                if (pts[i - 1].distanceSquared(pts[i]) < 1.0E-9) continue;
-                float u1 = cumLen[i] / totalLen;
-                float w1 = outerMaxWidth * (0.14F + 0.86F * (float) Math.pow(1.0F - u1, 0.72));
-
-                addRibbonQuad(buffer,
-                        pts[i - 1], pts[i],
-                        sides[i - 1], sides[i],
-                        w0, w1,
-                        u0, u1,
-                        color);
-                u0 = u1;
-                w0 = w1;
+            if (trailType == TrailType.TURRET_MISSILE
+                    && straightMissile(work, len, totalLen, outerMaxWidth)) {
+                addStraightRibbon(buffer, work, pts[0], pts[len - 1], headTangent, work.sides[0],
+                        outerMaxWidth, totalLen, color);
+            } else {
+                int count = dense && trailType == TrailType.TURRET_MISSILE
+                        ? compactCurve(work, len, outerMaxWidth) : len;
+                appendCurve(buffer, camRight, camUp, work, count, totalLen, outerMaxWidth, color);
             }
         } else {
             fallbackForward(headTangent);
@@ -377,6 +348,124 @@ public class DroneBulletTrail {
             float flareAlpha = effectiveAlpha * flareWeight;
             int flareColor = FastColor.ARGB32.colorFromFloat(flareAlpha, trailType.r, trailType.g, trailType.b);
             addHeadFlareQuad(buffer, pts[0], camRight, camUp, flareRadius, flareColor);
+        }
+    }
+
+    // 折线长 L、首尾弦长 D。整条轨迹距弦的偏差不超过 sqrt(L²-D²)/2。
+    // 偏差小于光带半宽的 1/8 才合并。贴近相机、近轴向和急转弯仍逐段绘制。
+    static boolean straightMissile(MeshScratch work, int len, float length, float width) {
+        Vector3d head = work.points[0], tail = work.points[len - 1];
+        double chordSq = head.distanceSquared(tail);
+        if (chordSq < 1.0E-8 || (double) length * length - chordSq > width * width / 16.0
+                || head.lengthSquared() < 1.0 || tail.lengthSquared() < 1.0) return false;
+        Vector3d tangent = work.headTangent;
+        head.sub(tail, tangent);
+        Vector3d side = tangent.cross(head.negate(work.view), work.sides[0]);
+        if (side.lengthSquared() < 1.0E-4 * chordSq * Math.max(head.lengthSquared(), tail.lengthSquared())) return false;
+        tangent.normalize();
+        side.normalize();
+        return true;
+    }
+
+    static void addStraightRibbon(BufferBuilder buffer, MeshScratch work,
+                                  Vector3d head, Vector3d tail, Vector3d forward, Vector3d side,
+                                  float width, float length, int color) {
+        Vector3d cap = work.cap.set(head).fma(width * 0.65, forward);
+        // U 的符号表示端点，绝对值携带帽长/弹长。着色器还原圆头和两段收尖。
+        float encoded = 4.0F + width * 0.65F / length;
+        // 片元只保留 |v| < min(1 - 0.68u, 1.18 - 1.04u)。用第一条直线包住全部可见区域，
+        // 同比例收窄几何和 V，保持 UV 在整个平面线性，避免三角剖分的斜缝。极短弹仍用矩形。
+        float ratio = encoded - 4.0F;
+        float slope = ratio < 0.5F ? 0.68F : 0.0F;
+        addTaperedRibbon(buffer, cap, tail, side, width, 1 + slope * ratio, 1 - slope, encoded, -encoded, color);
+    }
+
+    // 保留头尾、近景和折角。只合并相邻两段，弦中点误差至多为半宽的四分之一。
+    static int compactCurve(MeshScratch work, int len, float width) {
+        var points = work.points;
+        int kept = 2;
+        double limit = width * width / 16.0;
+        for (int i = 2; i < len; i++) {
+            if (i + 2 < len && points[i].lengthSquared() > 9.0) {
+                var a = points[kept - 1];
+                var b = points[i];
+                var c = points[i + 1];
+                double dx = (a.x + c.x) * 0.5 - b.x;
+                double dy = (a.y + c.y) * 0.5 - b.y;
+                double dz = (a.z + c.z) * 0.5 - b.z;
+                if (dx * dx + dy * dy + dz * dz <= limit) i++;
+            }
+            if (kept != i) {
+                points[kept].set(points[i]);
+                work.lengths[kept] = work.lengths[i];
+            }
+            kept++;
+        }
+        return kept;
+    }
+
+    private void appendCurve(BufferBuilder buffer, Vec3 camRight, Vec3 camUp, MeshScratch work, int len,
+                             float totalLen, float outerMaxWidth, int color) {
+        Vector3d[] pts = work.points, sides = work.sides;
+        Vector3d headTangent = work.headTangent, view = work.view;
+        float[] cumLen = work.lengths;
+        Vector3d t = work.tangent;
+        double tangentSq = 1.0;
+        for (int i = 0; i < len; i++) {
+            Vector3d prev = pts[Math.max(i - 1, 0)];
+            Vector3d next = pts[Math.min(i + 1, len - 1)];
+            double segmentSq = prev.distanceSquared(next);
+            if (segmentSq >= 1.0E-8) {
+                prev.sub(next, t);
+                tangentSq = segmentSq;
+            } else if (i == 0) {
+                fallbackForward(t);
+            } // 重合节点沿用前一段切线
+            if (i == 0) headTangent.set(t).normalize();
+
+            // 只归一化叉积。用两向量的长度平方还原原先的 sin² 退化阈值。
+            double viewSq = pts[i].lengthSquared();
+            if (viewSq > 1.0E-8) {
+                pts[i].negate(view);
+            } else {
+                view.set(camUp.x, camUp.y, camUp.z);
+                viewSq = 1.0;
+            }
+            Vector3d side = t.cross(view, sides[i]);
+            if (side.lengthSquared() < 1.0E-4 * tangentSq * viewSq) {
+                view.normalize();
+                side.set(camRight.x, camRight.y, camRight.z);
+                side.fma(-side.dot(view), view);
+                if (side.lengthSquared() < 1.0E-6) side.set(camUp.x, camUp.y, camUp.z);
+            }
+            side.normalize();
+            if (i > 0 && side.dot(sides[i - 1]) < 0.0) side.negate();
+        }
+
+        // 1) 圆润弹头延伸帽
+        Vector3d capPos = work.cap.set(pts[0]).fma(outerMaxWidth * 0.65F, headTangent);
+        addRibbonQuad(buffer,
+                capPos, pts[0],
+                sides[0], sides[0],
+                outerMaxWidth, outerMaxWidth,
+                -0.14F, 0.0F,
+                color);
+
+        // 2) 连续全视角飘带主体（由头至尾平滑收细）
+        float u0 = 0.0F, w0 = outerMaxWidth;
+        for (int i = 1; i < len; i++) {
+            if (pts[i - 1].distanceSquared(pts[i]) < 1.0E-9) continue;
+            float u1 = cumLen[i] / totalLen;
+            float w1 = outerMaxWidth * (0.14F + 0.86F * (float) Math.pow(1.0F - u1, 0.72));
+
+            addRibbonQuad(buffer,
+                    pts[i - 1], pts[i],
+                    sides[i - 1], sides[i],
+                    w0, w1,
+                    u0, u1,
+                    color);
+            u0 = u1;
+            w0 = w1;
         }
     }
 
@@ -398,17 +487,31 @@ public class DroneBulletTrail {
                                       float w0, float w1,
                                       float u0, float u1,
                                       int color) {
+        addRibbonQuad(buffer, p0, p1, s0, s1, w0, w1, 1, 1, u0, u1, color);
+    }
+
+    static void addTaperedRibbon(BufferBuilder buffer, Vector3d p0, Vector3d p1, Vector3d side,
+                                 float width, float v0, float v1, float u0, float u1, int color) {
+        addRibbonQuad(buffer, p0, p1, side, side, width * v0, width * v1, v0, v1, u0, u1, color);
+    }
+
+    private static void addRibbonQuad(BufferBuilder buffer,
+                                      Vector3d p0, Vector3d p1,
+                                      Vector3d s0, Vector3d s1,
+                                      float w0, float w1, float v0, float v1,
+                                      float u0, float u1,
+                                      int color) {
         buffer.addVertex((float) (p0.x - s0.x * w0), (float) (p0.y - s0.y * w0), (float) (p0.z - s0.z * w0))
-                .setUv(u0, -1.0F)
+                .setUv(u0, -v0)
                 .setColor(color);
         buffer.addVertex((float) (p0.x + s0.x * w0), (float) (p0.y + s0.y * w0), (float) (p0.z + s0.z * w0))
-                .setUv(u0, 1.0F)
+                .setUv(u0, v0)
                 .setColor(color);
         buffer.addVertex((float) (p1.x + s1.x * w1), (float) (p1.y + s1.y * w1), (float) (p1.z + s1.z * w1))
-                .setUv(u1, 1.0F)
+                .setUv(u1, v1)
                 .setColor(color);
         buffer.addVertex((float) (p1.x - s1.x * w1), (float) (p1.y - s1.y * w1), (float) (p1.z - s1.z * w1))
-                .setUv(u1, -1.0F)
+                .setUv(u1, -v1)
                 .setColor(color);
     }
 

@@ -92,12 +92,25 @@ public final class SwarmFlight {
      * 调用方以稳定的实体顺序传入位置，避让向每一对蜂群施加大小相同、方向相反的作用。
      */
     public static Member[] plan(List<Vec3> positions) {
-        int count = positions.size();
-        Layout layout = count <= 100 ? LAYOUTS.computeIfAbsent(count, SwarmFlight::layout) : layout(count);
-        Vec3[] separation = BoidCalculator.groupSeparation(positions, layout.offsets, SEPARATION_RANGE);
-        Member[] members = new Member[count];
-        for (int i = 0; i < count; i++) members[i] = new Member(layout.slots[i], separation[i]);
-        return members;
+        return new Formation(positions.size()).update(positions);
+    }
+
+    /** 随当前玩家的有序成员快照复用。超大编队的轨道表不进入静态缓存。 */
+    public static final class Formation {
+        private final Layout layout;
+
+        public Formation(int count) {
+            layout = count <= 100 ? LAYOUTS.computeIfAbsent(count, SwarmFlight::layout) : layout(count);
+        }
+
+        public Member[] update(List<Vec3> positions) {
+            int count = positions.size();
+            if (count != layout.slots.length) throw new IllegalArgumentException("Formation size changed");
+            Vec3[] separation = BoidCalculator.groupSeparation(positions, layout.offsets, SEPARATION_RANGE);
+            Member[] members = new Member[count];
+            for (int i = 0; i < count; i++) members[i] = new Member(layout.slots[i], separation[i]);
+            return members;
+        }
     }
 
     private static Layout layout(int count) {
@@ -144,6 +157,29 @@ public final class SwarmFlight {
         double avoidanceSpeed = Math.min(0.65D, speed * 1.45D);
         desired = desired.add(limitSpeed(centerVelocity, speed).scale(0.7D)).add(separation.scale(avoidanceSpeed));
         return limitSpeed(velocity.lerp(desired, 0.4D), speed * 5.0D);
+    }
+
+    /**
+     * 仅修正会越过电弧射程的下一步速度，保留沿轨道的运动。
+     * 若目标已经拉开距离，按巡航速度逐步回收，不直接把蜂群拉到射程边缘。
+     */
+    static Vec3 limitAttackOrbit(Vec3 position, Vec3 velocity, Vec3 target, double targetHeight,
+                                 double range, double speed) {
+        double dx = position.x - target.x;
+        double dy = position.y - (target.y + targetHeight * 0.7D);
+        double dz = position.z - target.z;
+        double x = dx + velocity.x, y = dy + velocity.y, z = dz + velocity.z;
+        double nextSquared = x * x + y * y + z * z;
+        double safe = range - Math.min(0.08D, range * 0.05D);
+        if (nextSquared <= safe * safe || speed <= 0.0D) return velocity;
+
+        double currentSquared = dx * dx + dy * dy + dz * dz;
+        if (currentSquared > safe * safe) {
+            safe = Math.max(safe, Math.sqrt(currentSquared) - speed * 0.5D);
+            if (nextSquared <= safe * safe) return velocity;
+        }
+        double scale = safe / Math.sqrt(nextSquared);
+        return limitSpeed(new Vec3(x * scale - dx, y * scale - dy, z * scale - dz), speed * 5.0D);
     }
 
     private static Vec3 limitSpeed(Vec3 velocity, double limit) {

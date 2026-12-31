@@ -30,7 +30,7 @@ import java.util.UUID;
  * 进入孤岛：
  * <ul>
  *   <li>如果以前离开过孤岛，回到上次离开时的孤岛位置；</li>
- *   <li>否则固定落在城镇 1 北门外，既在城镇旁边，又不会生成在城墙/建筑里；</li>
+ *   <li>否则固定落在古城北岸观景台，朝向金枝古塔；</li>
  *   <li>进入前记录当前维度与坐标，作为离开孤岛时的返回点。</li>
  * </ul>
  * 离开孤岛：
@@ -57,14 +57,11 @@ public final class IslandTeleporter {
     /** 上次离开孤岛时的位置（重进点）。 */
     private static final String LAST_ISLAND_KEY = "gytrinket:island_last";
 
-    /**
-     * 城镇 1 北门外 10.5 格的固定落点。
-     * 城镇模板范围是 x/z ∈ [-93, 197]，这里在 z=-103.5，位于城墙外侧。
-     */
-    private static final double TOWN_ARRIVAL_X = 0.5;
-    private static final double TOWN_ARRIVAL_Z = Town1Structure.ORIGIN.getZ() - 10.5;
-    /** 面朝南，正好看向城镇北门。 */
-    private static final float TOWN_ARRIVAL_YAW = 0.0F;
+    /** 古城北岸观景台，脚下高度由世界实际地表决定。 */
+    private static final double TOWN_ARRIVAL_X = -8.5;
+    private static final double TOWN_ARRIVAL_Z = -158.5;
+    private static final float TOWN_ARRIVAL_YAW = -5F;
+    private static final float TOWN_ARRIVAL_PITCH = -18.5F;
 
     /** 每 tick 缓存的孤岛位置；只有离开维度/下线时才写入玩家 NBT。 */
     private static final Map<UUID, SavedPos> LAST_ISLAND_CACHE = new HashMap<>();
@@ -140,7 +137,7 @@ public final class IslandTeleporter {
     }
 
     /**
-     * 没有上次孤岛位置时：城镇 1 北门外的固定落点，高度取地表。
+     * 没有上次孤岛位置时：古城北岸观景台的固定落点，高度取地表。
      */
     private static SavedPos townArrival(ServerLevel island) {
         int x = Mth.floor(TOWN_ARRIVAL_X);
@@ -151,7 +148,7 @@ public final class IslandTeleporter {
             y = BattlefieldTerrain.PAD_TOP + 1;
         }
         return new SavedPos(ISLAND_DIMENSION, TOWN_ARRIVAL_X, y, TOWN_ARRIVAL_Z,
-                TOWN_ARRIVAL_YAW, 0.0F);
+                TOWN_ARRIVAL_YAW, TOWN_ARRIVAL_PITCH);
     }
 
     /**

@@ -108,12 +108,11 @@ public class ChargedShieldManager {
         if (isCharging) {
             // 充能中：线性过渡到目标值（物品级数值覆盖：取首个生效物品的覆盖值，未覆盖回退 Config 默认）
             double chargeValue = ChargedAttackManager.getChargeValue(player);
-            double chargeRatio = DefsManager.resolveMechanicValue(player.getServer(), uuid,
-                    "charged_shield_items", "charge_ratio",
+            var values = DefsManager.mechanicValues(player.getServer(), uuid, "charged_shield_items");
+            double chargeRatio = values.get("charge_ratio",
                     com.gytrinket.gytrinket.core.defs.MechanicValueDefs.defaultValueOf(
                             "charged_shield_items", "charge_ratio", 0.1));
-            double maxBonus = DefsManager.resolveMechanicValue(player.getServer(), uuid,
-                    "charged_shield_items", "max_bonus",
+            double maxBonus = values.get("max_bonus",
                     com.gytrinket.gytrinket.core.defs.MechanicValueDefs.defaultValueOf(
                             "charged_shield_items", "max_bonus", 0.8));
             double targetBonus = Math.min(chargeValue * chargeRatio, maxBonus);
@@ -125,8 +124,7 @@ public class ChargedShieldManager {
             }
 
             // 线性过渡
-            double transitionRate = DefsManager.resolveMechanicValue(player.getServer(), uuid,
-                    "charged_shield_items", "decay_rate",
+            double transitionRate = values.get("decay_rate",
                     com.gytrinket.gytrinket.core.defs.MechanicValueDefs.defaultValueOf(
                             "charged_shield_items", "decay_rate", 0.08));
             if (currentBonus < targetBonus) {

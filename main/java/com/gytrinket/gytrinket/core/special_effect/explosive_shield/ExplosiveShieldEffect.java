@@ -65,8 +65,9 @@ public class ExplosiveShieldEffect {
 
             DamageSource damageSource = effectCenter.damageSources().explosion(effectCenter, player);
 
-            double centerRadius = radius * TurretVariantManager.getPointDefenseShieldRadiusMultiplier(effectCenter);
-            float centerDamage = (float) (damage * TurretVariantManager.getPointDefenseShieldPowerMultiplier(effectCenter));
+            var defense = TurretVariantManager.pointDefenseShield(effectCenter);
+            double centerRadius = radius * defense.radius();
+            float centerDamage = (float) (damage * defense.power());
 
             SimulatedExplosion.execute(
                     effectCenter.level(),

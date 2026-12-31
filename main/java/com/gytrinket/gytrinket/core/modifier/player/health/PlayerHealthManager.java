@@ -46,6 +46,7 @@ public class PlayerHealthManager {
 
     @SubscribeEvent
     public static void onAttributesCalculated(PlayerAttributesCalculatedEvent event) {
+        if (!event.isFullRecalculation()) return;
         UUID playerUUID = event.getPlayerUUID();
 
         ServerPlayer player = event.getPlayer();
@@ -68,7 +69,7 @@ public class PlayerHealthManager {
         UUID playerUUID = event.getPlayerUUID();
         String attrName = event.getAttributeName();
 
-        if (!attrName.equals("player_health_percent") && !attrName.equals("player_health_independent")
+        if (!attrName.equals("player_health") && !attrName.equals("player_health_percent") && !attrName.equals("player_health_independent")
                 && !attrName.equals("player_health_flat")
                 && !attrName.equals("player_health_lock")
                 && !attrName.equals("player_health_lock_percent")
@@ -238,7 +239,7 @@ public class PlayerHealthManager {
         PLAYER_HEALTH_CAP_CACHE.remove(event.getEntity().getUUID());
     }
 
-    @SubscribeEvent
+    @SubscribeEvent(priority = net.neoforged.bus.api.EventPriority.LOWEST)
     public static void onPlayerRespawn(PlayerEvent.PlayerRespawnEvent event) {
         if (!(event.getEntity() instanceof ServerPlayer player)) {
             return;

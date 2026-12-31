@@ -1,5 +1,11 @@
 package com.gytrinket.gytrinket.blocks;
 
+import net.minecraft.world.item.DyeColor;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.SoundType;
+import net.minecraft.world.level.block.StainedGlassBlock;
+import net.minecraft.world.level.block.StainedGlassPaneBlock;
+import net.minecraft.world.level.material.MapColor;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockBehaviour;
 import net.neoforged.neoforge.registries.DeferredBlock;
@@ -12,6 +18,48 @@ import net.neoforged.neoforge.registries.DeferredRegister;
 public class ModBlocks {
     // 延迟注册器，用于注册方块
     public static final DeferredRegister.Blocks BLOCKS = DeferredRegister.createBlocks(com.gytrinket.gytrinket.gytrinket.MODID);
+
+    // 树冠是古塔的永久结构，无距离衰减、随机刻和树苗掉落。
+    public static final DeferredBlock<Block> GOLDEN_LEAVES = BLOCKS.register("golden_leaves",
+            () -> new Block(BlockBehaviour.Properties.of().mapColor(MapColor.GOLD)
+                    .strength(0.3F).sound(SoundType.AZALEA_LEAVES).noOcclusion()
+                    .isSuffocating((state, level, pos) -> false)
+                    .isViewBlocking((state, level, pos) -> false)
+                    .lightLevel(state -> 14)));
+
+    // 保留旧云团的注册名。晨光、薄霭分别用于朝阳的轮廓和稀薄的云边。
+    public static final DeferredBlock<Block> CLOUD_SILVER = cloud("cloud_silver", 11);
+    public static final DeferredBlock<Block> CLOUD_LILAC = cloud("cloud_lilac", 8);
+    public static final DeferredBlock<Block> CLOUD_SHADOW = cloud("cloud_shadow", 6);
+    public static final DeferredBlock<Block> CLOUD_PEARL = cloud("cloud_pearl", 13);
+    public static final DeferredBlock<Block> CLOUD_WISP = cloud("cloud_wisp", 8);
+
+    public static final DeferredBlock<Block> AMBER_GLASS = BLOCKS.register("amber_glass",
+            () -> new StainedGlassBlock(DyeColor.ORANGE, glazing(Blocks.ORANGE_STAINED_GLASS, 12)));
+    public static final DeferredBlock<Block> AMBER_GLASS_PANE = BLOCKS.register("amber_glass_pane",
+            () -> new StainedGlassPaneBlock(DyeColor.ORANGE, glazing(Blocks.ORANGE_STAINED_GLASS_PANE, 12)));
+    public static final DeferredBlock<Block> STAR_GLASS = BLOCKS.register("star_glass",
+            () -> new StainedGlassBlock(DyeColor.YELLOW, glazing(Blocks.YELLOW_STAINED_GLASS, 14)));
+    public static final DeferredBlock<Block> STAR_GLASS_PANE = BLOCKS.register("star_glass_pane",
+            () -> new StainedGlassPaneBlock(DyeColor.YELLOW, glazing(Blocks.YELLOW_STAINED_GLASS_PANE, 14)));
+    public static final DeferredBlock<Block> GILDED_LAMP = BLOCKS.register("gilded_lamp",
+            () -> new Block(BlockBehaviour.Properties.of().mapColor(MapColor.GOLD)
+                    .sound(SoundType.LANTERN).strength(0.6F).lightLevel(state -> 15)));
+
+    // 北岸书商行会的窄幅织旗。整面旗只有一个锚点，不阻塞街道。
+    public static final DeferredBlock<Block> ARCHIVE_STANDARD = BLOCKS.register("archive_standard",
+            () -> new Block(BlockBehaviour.Properties.of().mapColor(MapColor.COLOR_BLUE)
+                    .strength(0.3F).sound(SoundType.WOOL).noCollission().noOcclusion()
+                    .lightLevel(state -> 6)));
+
+    private static DeferredBlock<Block> cloud(String name, int light) {
+        return BLOCKS.register(name, () -> new CloudBlock(light));
+    }
+
+    private static BlockBehaviour.Properties glazing(Block original, int light) {
+        return BlockBehaviour.Properties.ofFullCopy(original).noOcclusion()
+                .lightLevel(state -> light).emissiveRendering((state, level, pos) -> true);
+    }
 
     // 注册光点核心方块
     public static final DeferredBlock<Block> LIGHT_POINT_CORE = BLOCKS.register("light_point_core",

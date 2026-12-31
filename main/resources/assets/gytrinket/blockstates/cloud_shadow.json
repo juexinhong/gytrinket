@@ -1,0 +1,36 @@
+{
+  "variants": {
+    "": [
+      {
+        "model": "gytrinket:block/cloud"
+      },
+      {
+        "model": "gytrinket:block/cloud",
+        "y": 90
+      },
+      {
+        "model": "gytrinket:block/cloud",
+        "y": 180
+      },
+      {
+        "model": "gytrinket:block/cloud",
+        "y": 270
+      },
+      {
+        "model": "gytrinket:block/cloud_tuft"
+      },
+      {
+        "model": "gytrinket:block/cloud_tuft",
+        "y": 90
+      },
+      {
+        "model": "gytrinket:block/cloud_tuft",
+        "y": 180
+      },
+      {
+        "model": "gytrinket:block/cloud_tuft",
+        "y": 270
+      }
+    ]
+  }
+}

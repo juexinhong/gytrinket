@@ -2,7 +2,6 @@ package com.gytrinket.gytrinket.config;
 
 import com.gytrinket.gytrinket.gytrinket;
 import com.gytrinket.gytrinket.core.attribute.AttributeManager;
-import com.gytrinket.gytrinket.core.attribute.ItemAttributeConfig;
 import com.gytrinket.gytrinket.core.attribute.AttributeType;
 import com.gytrinket.gytrinket.core.defs.DefsManager;
 import com.gytrinket.gytrinket.core.defs.ThreatExclusions;
@@ -37,7 +36,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.HashMap;
 import java.util.HashSet;
-import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Set;
 
@@ -198,6 +196,7 @@ public class Config {
     // ===== 24.5.2 次级攻击伤害合并 (secondary_damage_merge) =====
 
     public static final ModConfigSpec.BooleanValue SECONDARY_DAMAGE_MERGE_ENABLED;
+    public static final ModConfigSpec.BooleanValue CONSTRUCT_LAG_COMPENSATION;
     public static final ModConfigSpec.IntValue SECONDARY_DAMAGE_MERGE_WINDOW_TICKS;
 
     // 次级爆炸（爆炸半径模块特殊机制）：数值已迁移到 item_definitions 的 values 段
@@ -288,7 +287,7 @@ public class Config {
         EXPENSIVE_RECIPES_ENABLED = BUILDER.comment(
             "是否启用昂贵配方版本（物品合成模式（重度）/ 构建池与物品合成模式使用）",
             "启用后，本模组物品合成使用独立的昂贵版本配方替换普通配方（更昂贵的材料与配方）",
-            "修改后自动重载配方生效（首次运行选择模式时同样自动应用）",
+            "修改后立即生效（首次运行选择模式时同样自动应用），无需重载数据包",
             "默认 false"
         ).define("expensiveRecipes", false);
         BUILDER.pop();
@@ -494,8 +493,8 @@ public class Config {
 
         DRONE_EXECUTE_ENABLED = BUILDER.comment(
             "是否启用斩杀机制",
-            "启用时：当目标生命值低于本模组非玩家伤害，伤害归属玩家（爆炸伤害源）",
-            "禁用时：伤害量不变，但伤害源不归属玩家（不会触发玩家的击杀效果）"
+            "启用时，构造体、灼烧、虹吸等造成的击杀在死亡结算时归属玩家，不追加伤害",
+            "禁用时，保留原伤害源和击杀归属"
         ).define("droneExecuteEnabled", true);
 
         BUILDER.pop();
@@ -643,6 +642,11 @@ public class Config {
             "启用后，无人机子弹/僚机爆破弹/模拟爆炸/能量波爆炸等次级攻击的伤害",
             "在同一目标的时间窗口内累积合并，时间结束后一次性施加，降低实体受击频率"
         ).define("secondaryDamageMergeEnabled", true);
+
+        CONSTRUCT_LAG_COMPENSATION = BUILDER.comment(
+            "服务端持续低于20 TPS时补偿构造体对非玩家的攻击伤害（最高4倍）",
+            "独立于次级伤害合并，不增加弹量或触发次数"
+        ).define("constructLagCompensation", true);
 
         SECONDARY_DAMAGE_MERGE_WINDOW_TICKS = BUILDER.comment(
             "次级攻击伤害合并时间窗口（tick）",
@@ -846,7 +850,7 @@ public class Config {
         ).defineInRange("naturalRecoveryShield", 0.0, 0.0, 10.0);
         NATURAL_RECOVERY_ATTACK_COOLDOWN_PENALTY = BUILDER.comment(
             "攻击冷却期间恢复惩罚系数（0-1，越低恢复越少）",
-            "玩家处于攻击冷却（攻击强度刻度 > 0.5）时，生命与护盾的恢复量乘以此系数",
+            "攻击当刻和攻击强度未回满的每一刻，生命与护盾自然恢复量乘以此系数",
             "默认 0.8 = 恢复量降低 20%"
         ).defineInRange("naturalRecoveryAttackCooldownPenalty", 0.8, 0.0, 1.0);
 
@@ -1335,6 +1339,8 @@ public class Config {
         DisableSystem.loadConfig();
         UpgradeManager.loadConfig();
         ShieldTypeManager.init();
+        // 物品定义 / 属性变化会改变“注册了本模组实际效果”的判定，刷新配方动态过滤缓存
+        com.gytrinket.gytrinket.core.crafting.CraftingDisableHandler.invalidateRecipeFilter();
 
     }
 

@@ -18,6 +18,9 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.phys.AABB;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.tick.PlayerTickEvent;
+import net.neoforged.neoforge.event.entity.player.PlayerEvent;
+import net.neoforged.neoforge.event.server.ServerStoppedEvent;
+import net.minecraft.server.level.ServerPlayer;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 
@@ -26,12 +29,15 @@ import java.util.*;
 @EventBusSubscriber(modid = com.gytrinket.gytrinket.gytrinket.MODID)
 public class WeaponizedShieldManager {
 
-    private static final Set<UUID> PLAYER_HAS_WEAPONIZED_SHIELD = new java.util.concurrent.CopyOnWriteArraySet<>();
+    private static final Set<UUID> PLAYER_HAS_WEAPONIZED_SHIELD = java.util.concurrent.ConcurrentHashMap.newKeySet();
     
     private static final Map<UUID, Set<UUID>> PLAYER_VULNERABILITY_TARGETS = new java.util.concurrent.ConcurrentHashMap<>();
     
     private static final Map<UUID, Integer> TICK_COUNTER = new java.util.concurrent.ConcurrentHashMap<>();
     
+    // 目标 -> 按施加先后排列的来源。非叠加易伤沿用最后一次施加的数值。
+    private static final Map<UUID, LinkedHashMap<UUID, Float>> SOURCES = new HashMap<>();
+
     private static final int CHECK_INTERVAL = 5;
     private static final String VULNERABILITY_NAME = "weaponized_shield";
 
@@ -79,14 +85,13 @@ public class WeaponizedShieldManager {
         }
 
         double shieldEffectRadius = AttributeManager.getGroupAttribute(playerUUID, "shield_effect_radius");
-        double baseRadius = DefsManager.resolveMechanicValue(player.getServer(), playerUUID,
-                "weaponized_shield_items", "radius",
+        var values = DefsManager.mechanicValues(player.getServer(), playerUUID, "weaponized_shield_items");
+        double baseRadius = values.get("radius",
                 com.gytrinket.gytrinket.core.defs.MechanicValueDefs.defaultValueOf("weaponized_shield_items", "radius", 4.0));
         double radius = baseRadius * shieldEffectRadius;
 
         double shieldEffect = AttributeManager.getGroupAttribute(playerUUID, "shield_effect");
-        float baseVulnerability = (float) DefsManager.resolveMechanicValue(player.getServer(), playerUUID,
-                "weaponized_shield_items", "vulnerability",
+        float baseVulnerability = (float) values.get("vulnerability",
                 com.gytrinket.gytrinket.core.defs.MechanicValueDefs.defaultValueOf("weaponized_shield_items", "vulnerability", 0.2));
         float vulnerabilityValue = (float)(baseVulnerability * shieldEffect);
 
@@ -100,16 +105,17 @@ public class WeaponizedShieldManager {
             AABB boundingBox = center.getBoundingBox().inflate(radius);
             // 多体节：体节不注册进 level 实体列表，只查父实体会漏掉伸出的身体节段；
             // 易伤按生物结算（每个父实体只记一次）
-            for (MultipartHitScan.Hit hit : MultipartHitScan.collectInRegion(
+            for (MultipartHitScan.Hit hit : MultipartHitScan.collectShieldHits(
                     player.level(), boundingBox, center.position(),
                     entity -> isValidTarget((LivingEntity) entity, player),
-                    boundingBox::intersects,
-                    false)) {
+                    boundingBox::intersects)) {
                 LivingEntity target = hit.target();
                 UUID targetUUID = target.getUUID();
-                currentTargets.add(targetUUID);
-
-                applyVulnerability(target, vulnerabilityValue);
+                if (currentTargets.add(targetUUID)) {
+                    SOURCES.computeIfAbsent(targetUUID, ignored -> new LinkedHashMap<>())
+                            .putLast(playerUUID, vulnerabilityValue);
+                    applyVulnerability(target, vulnerabilityValue);
+                }
             }
         }
 
@@ -129,10 +135,6 @@ public class WeaponizedShieldManager {
             return false;
         }
 
-        if (!(entity instanceof net.minecraft.world.entity.LivingEntity)) {
-            return false;
-        }
-
         return HostileTargetManager.shouldAttackPlayer(entity, player);
     }
 
@@ -147,24 +149,11 @@ public class WeaponizedShieldManager {
     }
 
     private static void removeVulnerabilityForTarget(UUID playerUUID, UUID targetUUID) {
-        var server = net.neoforged.neoforge.server.ServerLifecycleHooks.getCurrentServer();
-        if (server == null) {
-            return;
-        }
-
-        server.getPlayerList().getPlayers().forEach(player -> {
-            if (player.getUUID().equals(targetUUID)) {
-                VulnerabilityManager.removeVulnerability(player, VULNERABILITY_NAME);
-            }
-        });
-
-        for (var level : server.getAllLevels()) {
-            level.getEntitiesOfClass(LivingEntity.class, new AABB(0, 0, 0, 0, 0, 0).inflate(1000),
-                entity -> entity.getUUID().equals(targetUUID)
-            ).forEach(entity -> {
-                VulnerabilityManager.removeVulnerability(entity, VULNERABILITY_NAME);
-            });
-        }
+        var owners = SOURCES.get(targetUUID);
+        if (owners == null || owners.remove(playerUUID) == null) return;
+        if (owners.isEmpty()) SOURCES.remove(targetUUID);
+        VulnerabilityManager.withdrawSource(targetUUID, VULNERABILITY_NAME,
+                owners.isEmpty() ? null : owners.lastEntry().getValue());
     }
 
     private static void clearAllVulnerabilities(UUID playerUUID) {
@@ -178,6 +167,7 @@ public class WeaponizedShieldManager {
 
     @SubscribeEvent
     public static void onAttributesCalculated(PlayerAttributesCalculatedEvent event) {
+        if (!event.isFullRecalculation()) return;
         UUID playerUUID = event.getPlayerUUID();
 
         boolean hasWeaponizedShield = false;
@@ -198,6 +188,16 @@ public class WeaponizedShieldManager {
         }
     }
 
+    @SubscribeEvent
+    public static void onLogout(PlayerEvent.PlayerLoggedOutEvent event) {
+        if (event.getEntity() instanceof ServerPlayer player) clearPlayerData(player.getUUID());
+    }
+
+    @SubscribeEvent
+    public static void onServerStopped(ServerStoppedEvent event) {
+        clearAllData();
+    }
+
     public static void clearPlayerData(UUID playerUUID) {
         PLAYER_HAS_WEAPONIZED_SHIELD.remove(playerUUID);
         clearAllVulnerabilities(playerUUID);
@@ -212,6 +212,7 @@ public class WeaponizedShieldManager {
             }
         });
         PLAYER_VULNERABILITY_TARGETS.clear();
+        SOURCES.clear();
         TICK_COUNTER.clear();
     }
 }

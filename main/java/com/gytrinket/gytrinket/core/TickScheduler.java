@@ -1,10 +1,10 @@
 package com.gytrinket.gytrinket.core;
 
+import com.gytrinket.gytrinket.core.entity.construct.ConstructGroupCache;
 import com.gytrinket.gytrinket.core.entity.construct.ConstructManager;
 import com.gytrinket.gytrinket.core.entity.construct.drone.DroneBeamManager;
 import com.gytrinket.gytrinket.core.entity.construct.drone.DroneManager;
 import com.gytrinket.gytrinket.core.entity.construct.drone.CommanderManager;
-import com.gytrinket.gytrinket.core.entity.construct.drone.behavior.FormationBehavior;
 import com.gytrinket.gytrinket.core.entity.construct.wingman.WingmanManager;
 import com.gytrinket.gytrinket.core.entity.construct.swarm.SwarmManager;
 import com.gytrinket.gytrinket.core.entity.construct.turret.TurretManager;
@@ -75,8 +75,7 @@ public class TickScheduler {
         // 驱动无实体无人机光束炮碰撞判定
         DroneBeamManager.tick();
 
-        // 重置列队阵列的攻击传递状态
-        FormationBehavior.resetTickState();
+        ConstructGroupCache.getInstance().endAttackTick();
     }
 
     public static void register(String name, int intervalTicks, Runnable task) {

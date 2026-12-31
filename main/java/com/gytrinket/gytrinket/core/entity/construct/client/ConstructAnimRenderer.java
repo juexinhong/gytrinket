@@ -564,7 +564,7 @@ public final class ConstructAnimRenderer {
             }
         }
 
-        private record Piece(ModelPart.Cube cube, PoseStack.Pose pose) {}
+        private record Piece(ModelPart.Cube cube, PoseStack.Pose pose, boolean moving) {}
         private final Part[] parts;
         private final Piece[] body;
         private final Piece[] distantBody;
@@ -603,11 +603,19 @@ public final class ConstructAnimRenderer {
             for (int i = 0; i < cubes.size(); i++) {
                 Part parent = parents.get(i);
                 boolean moves = Math.abs(x[i] - center) > threshold;
-                body[i] = new Piece(cubes.get(i), moves ? parent.moving : parent.fixed);
+                body[i] = new Piece(cubes.get(i), moves ? parent.moving : parent.fixed, moves);
                 if (glow.includes(cubes.get(i))) lit.add(body[i]);
             }
             distantBody = Arrays.stream(body).filter(piece -> distant.test(piece.cube())).toArray(Piece[]::new);
             lights = lit.toArray(Piece[]::new);
+        }
+
+        public ConstructMesh bakeDistant(net.minecraft.server.packs.resources.ResourceManager resources,
+                                         ResourceLocation texture, ModelPart root) {
+            var included = new java.util.IdentityHashMap<ModelPart.Cube, Boolean>();
+            for (Piece part : distantBody) included.put(part.cube, part.moving);
+            return ConstructMesh.bake(resources, texture, root, included::containsKey,
+                    cube -> Boolean.TRUE.equals(included.get(cube)), glow::includes);
         }
 
         public void render(AbstractConstructEntity entity, boolean distant, ResourceLocation base, float recoil, float opacity,

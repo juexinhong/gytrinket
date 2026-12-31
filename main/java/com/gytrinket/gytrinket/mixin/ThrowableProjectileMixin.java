@@ -1,7 +1,7 @@
 package com.gytrinket.gytrinket.mixin;
 
-import com.gytrinket.gytrinket.core.entity.construct.drone.DroneBullet;
 import com.gytrinket.gytrinket.core.projectile.ModProjectileWaterParticles;
+import com.gytrinket.gytrinket.core.entity.construct.turret.TurretMissileEntity;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import net.minecraft.core.particles.ParticleOptions;
@@ -20,12 +20,12 @@ import java.util.function.Predicate;
 public class ThrowableProjectileMixin {
     @WrapOperation(method = "tick", at = @At(value = "INVOKE",
             target = "Lnet/minecraft/world/entity/projectile/ProjectileUtil;getHitResultOnMoveVector(Lnet/minecraft/world/entity/Entity;Ljava/util/function/Predicate;)Lnet/minecraft/world/phys/HitResult;"))
-    private HitResult gytrinket$skipDuplicateBulletEntityQuery(Entity projectile, Predicate<Entity> filter,
-                                                              Operation<HitResult> original) {
-        if (projectile.getClass() != DroneBullet.class) {
+    private HitResult gytrinket$skipDuplicateMissileScan(Entity projectile, Predicate<Entity> filter,
+                                                                   Operation<HitResult> original) {
+        if (projectile.getClass() != TurretMissileEntity.class) {
             return original.call(projectile, filter);
         }
-        // DroneBullet already sweeps for entities. Keep the vanilla block result for projectile impact hooks.
+        // 导弹已精确扫掠实体，保留原版方块碰撞、传送门及撞击事件。
         Vec3 start = projectile.position();
         return projectile.level().clip(new ClipContext(start, start.add(projectile.getDeltaMovement()),
                 ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, projectile));

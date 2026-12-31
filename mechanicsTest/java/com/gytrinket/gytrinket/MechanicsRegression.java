@@ -1,5 +1,8 @@
 package com.gytrinket.gytrinket;
 
+import com.gytrinket.shared.combat.ConstructTickWindow;
+import com.gytrinket.shared.construct.FormationRelay;
+import com.gytrinket.shared.combat.ConstructFireRate;
 import com.gytrinket.gytrinket.core.shield.ShieldRingLayout;
 import com.gytrinket.gytrinket.core.attribute.AttributeManager;
 import com.gytrinket.gytrinket.core.attribute.AttributeType;
@@ -19,6 +22,7 @@ import com.gytrinket.gytrinket.core.entity.boss.glaucus.GlaucusKinematics;
 import com.gytrinket.gytrinket.core.entity.boss.glaucus.GlaucusMaelstromEntity;
 import com.gytrinket.gytrinket.core.entity.boss.glaucus.GlaucusProjectileEntity;
 import com.gytrinket.gytrinket.core.entity.boss.glaucus.GlaucusVenomSpitEntity;
+import com.gytrinket.gytrinket.core.explosion.SecondaryExplosionHandler;
 import com.gytrinket.gytrinket.core.projectile.MultipartHitScan;
 import com.gytrinket.gytrinket.core.world.terrain.GlaucusLairLayout;
 import com.gytrinket.gytrinket.core.entity.construct.ConstructAnimationMath;
@@ -57,7 +61,202 @@ import java.util.UUID;
 public final class MechanicsRegression {
     private static final UUID PLAYER = new UUID(0, 17);
 
+    private static void testFormationRelay() {
+        for (int delay : new int[]{1, 3, 60}) {
+            var relay = new FormationRelay();
+            for (int tick = 0; tick < 150 + delay; tick++) {
+                if (tick < 150 && tick % 2 == 0) relay.send(tick, delay);
+                if (relay.ready(tick) != (tick >= delay)) throw new AssertionError("Lost formation volley");
+                relay.consume();
+                if (tick < 150 && tick % 2 != 0) relay.send(tick, delay);
+                if (relay.ready(tick)) throw new AssertionError("Duplicate formation volley");
+            }
+            relay.send(300, delay);
+            relay.clear();
+            if (relay.ready(301)) throw new AssertionError("Stale formation volley");
+        }
+    }
+
+    private static void testConstructTiming() {
+        ConstructTickWindow ticks = new ConstructTickWindow();
+        // 38 刻射击周期与 12 刻补偿窗口不对齐。跨过环形数组回绕、突变和追赶。
+        {
+            long time = 1;
+            double[] issued = new double[560];
+            boolean recovered = false;
+            for (int j = 0; j < issued.length; j++) {
+                ticks.begin(time);
+                issued[j] = ticks.multiplier();
+                if (issued[j] < 1) recovered = true;
+                for (int period : new int[]{1, 6, 38, 128, 300}) {
+                    int n = Math.min(128, Math.min(period, j - 19));
+                    if (n <= 0) continue;
+                    double sum = 0;
+                    for (int k = 0; k < n; k++) sum += issued[j - k];
+                    if (Math.abs(ticks.burstMultiplier(period) - sum / n) > 1e-7)
+                        throw new AssertionError("Burst compensation mismatch at " + j + " / " + period);
+                }
+                long duration = (j < 100 ? 100L : j < 160 ? 5L : j % 38 < 15 ? 95L : 15L) * 1_000_000L;
+                ticks.sample(duration);
+                time += duration;
+            }
+            if (!recovered) throw new AssertionError("Expected catch-up debits");
+            ticks.reset();
+            if (ticks.burstMultiplier(38) != 1) throw new AssertionError("Stale burst on reset");
+        }
+        for (int tps : new int[]{20, 15, 10, 5, 1}) {
+            ticks.reset();
+            for (int j = 0; j < 19; j++) ticks.sample(1_000_000_000L / tps);
+            if (ticks.multiplier() != 1) throw new AssertionError("Timing warmup");
+            ticks.sample(1_000_000_000L / tps);
+            if (Math.abs(ticks.multiplier() - Math.min(4, 20.0 / tps)) > 1e-6) {
+                throw new AssertionError("Construct lag compensation " + tps);
+            }
+            for (int j = 0; j < 3; j++) ticks.sample(30_000_000);
+            if (ticks.multiplier() != 1) throw new AssertionError("Timing recovery");
+        }
+        for (int j = 0; j < 40; j++) ticks.sample(j % 12 == 0 ? 900_000_000L : 49_000_000L);
+        if (ticks.multiplier() != 1) throw new AssertionError("Isolated hitch");
+        for (int j = 0; j < 21; j++) ticks.sample(j == 10 ? 900_000_000L : 100_000_000L);
+        if (ticks.multiplier() != 2) throw new AssertionError("Hitch during sustained load");
+        ticks.reset();
+        if (ticks.multiplier() != 1) throw new AssertionError("Timing reset");
+
+        // 两种平均 65 ms 的节奏都应补到 1.3 倍，覆盖整个循环的每个相位。
+        for (int[] ms : new int[][]{{200, 20, 20, 20}, {120, 120, 120, 10, 10, 10}}) {
+            ticks.reset();
+            for (int j = 0; j < 60; j++) {
+                ticks.sample(ms[j % ms.length] * 1_000_000L);
+                if (j >= 20 && Math.abs(ticks.multiplier() - 1.3) > 1e-8) {
+                    throw new AssertionError("Periodic lag at " + j + ": " + ticks.multiplier());
+                }
+            }
+        }
+        ticks.reset();
+        for (int j = 0; j < 32; j++) ticks.sample(50_000_000);
+        for (int j = 0; j < 32; j++) {
+            ticks.sample(100_000_000);
+            if (j == 0 && ticks.multiplier() != 1) throw new AssertionError("One slow tick");
+            if (j >= 1 && ticks.multiplier() != 2) throw new AssertionError("Step down to 10 TPS");
+        }
+        for (int j = 0; j < 32; j++) {
+            ticks.sample(50_000_000);
+            if (j >= 1 && ticks.multiplier() != 1) throw new AssertionError("Step up to 20 TPS");
+        }
+        for (int j = 0; j < 10; j++) {
+            ticks.sample(110_000_000);
+            for (int k = 0; k < 3; k++) ticks.sample(20_000_000);
+            if (ticks.multiplier() != 1) throw new AssertionError("Fully recovered time");
+        }
+        ticks.sample(-1);
+        if (ticks.multiplier() != 1) throw new AssertionError("Invalid sample");
+
+        // 同样是短活动刻，正常等待与实测追赶必须分开处理。
+        long start = 0;
+        double credit = 0;
+        for (int i = 0; i < 32; i++) {
+            ticks.begin(start);
+            credit += ticks.multiplier() - 1;
+            ticks.sample(60_000_000);
+            start += 60_000_000;
+        }
+        double debit = 0;
+        for (int i = 0; i < 48; i++) {
+            ticks.begin(start);
+            if (ticks.multiplier() < 0.5) throw new AssertionError("Catch-up floor");
+            credit += Math.max(0, ticks.multiplier() - 1);
+            debit += Math.max(0, 1 - ticks.multiplier());
+            ticks.sample(45_000_000);
+            start += 45_000_000;
+        }
+        // 最多抵扣已经补偿的部分，追赶超过该额度不会继续减伤。
+        if (credit <= 0 || Math.abs(debit - credit) > 1e-6) throw new AssertionError("Catch-up budget " + debit);
+        ticks.reset();
+        for (int i = 0; i < 64; i++) {
+            ticks.begin(start);
+            if (i >= 36 && ticks.multiplier() != 1) throw new AssertionError("Idle is not catch-up");
+            ticks.sample(i < 32 ? 100_000_000 : 12_000_000);
+            start += i < 32 ? 100_000_000 : 50_000_000;
+        }
+        ticks.reset();
+        for (int i = 0; i < 80; i++) {
+            ticks.begin(start);
+            if (i >= 20 && Math.abs(ticks.multiplier() - 1.3) > 1e-8) {
+                throw new AssertionError("Periodic catch-up double debit");
+            }
+            long cost = i % 4 == 0 ? 200_000_000 : 20_000_000;
+            ticks.sample(cost);
+            start += cost;
+        }
+        // 非整除窗口的周期中有连续短刻，不能按均值补偿后再次抵扣。
+        for (int[] ms : new int[][]{{200, 200, 20, 20, 20, 20, 20, 20, 20}, {180, 180, 5, 5, 5, 5, 5}}) {
+            ticks.reset();
+            double expected = 0, actual = 0;
+            for (int j = 0; j < 120 * ms.length; j++) {
+                long cost = ms[j % ms.length] * 1_000_000L;
+                ticks.begin(start);
+                if (j >= 20 * ms.length) {
+                    expected += cost / 50_000_000.0;
+                    actual += ticks.multiplier();
+                }
+                ticks.sample(cost);
+                start += cost;
+            }
+            if (Math.abs(actual - expected) > 1e-5) throw new AssertionError("Periodic debit " + actual + "/" + expected);
+        }
+        // 突卸负载后，1 ms 的追赶刻不应在一瞬间多结算半秒伤害。
+        ticks.reset();
+        double grant = 0;
+        for (int j = -40; j < 66; j++) {
+            int active = j < 0 ? 2 : j < 22 ? 100 : 1;
+            int elapsed = j < 0 ? 50 : j < 22 ? 100 : j < 44 ? 1 : j == 44 ? 28 : 50;
+            ticks.begin(start);
+            if (j >= 0) grant += ticks.multiplier();
+            if (ticks.multiplier() < 0.049999 || (j > 45 && ticks.multiplier() != 1)) {
+                throw new AssertionError("Rapid catch-up guard");
+            }
+            ticks.sample(active * 1_000_000L);
+            start += elapsed * 1_000_000L;
+        }
+        if (Math.abs(grant - 66) > 3) throw new AssertionError("Load removal " + grant);
+        // 慢刻有波动，12 刻平均值滞后于实际卸载。即使上刻预测还在增伤也能抵扣。
+        ticks.reset();
+        for (int j = 0; j < 40; j++) {
+            ticks.begin(start);
+            ticks.sample((j % 2 == 0 ? 130 : 145) * 1_000_000L);
+            start += (j % 2 == 0 ? 130 : 145) * 1_000_000L;
+        }
+        for (int j = 0; j < 5; j++) {
+            ticks.begin(start);
+            if (j == 4 && ticks.multiplier() >= 1) throw new AssertionError("Stale slow forecast");
+            ticks.sample(1_000_000);
+            start += 1_000_000;
+        }
+    }
+
+    private static void testConstructFireRates() {
+        for (double cap : new double[]{0.5, 1.0, 2.0}) {
+            for (double raw : new double[]{0.1, cap, cap * 1.02, cap * 2, cap * 1000}) {
+                var rate = ConstructFireRate.compute(0.5, raw * 10, cap);
+                if (Math.abs(rate.effectiveShotsPerTick() - Math.min(raw, cap)) > 1e-9
+                        || Math.abs(rate.effectiveShotsPerTick() * rate.overflowDamageMultiplier() - raw) > 1e-9
+                        || rate.cooldownTicks() != Math.max(1, (int) (1 / Math.min(raw, cap)))) {
+                    throw new AssertionError("Construct rate " + raw + " / " + cap + " => " + rate);
+                }
+            }
+        }
+        if (ConstructFireRate.compute(0.5, 0, 1).cooldownTicks() != Integer.MAX_VALUE
+                || ConstructFireRate.compute(0.5, 40, 1).scaleDamage(0.5) != 2.0F) {
+            throw new AssertionError("Stopped or overloaded construct");
+        }
+    }
+
     public static void main(String[] args) {
+        testConstructFireRates();
+        testConstructTiming();
+        testFormationRelay();
+        com.gytrinket.shared.combat.GhostMovementRegression.run();
+        com.gytrinket.gytrinket.core.shield.RecoveryRegression.run();
         com.gytrinket.shared.client.SharedFrameworkRegression.run();
         // Close-range hit reported after a full client tick, including backwards and vertical shots.
         for (Vec3 direction : new Vec3[]{new Vec3(1, 0, 0), new Vec3(0, -1, 0), new Vec3(-1, 1, -1)}) {
@@ -80,6 +279,7 @@ public final class MechanicsRegression {
         com.gytrinket.shared.construct.ConstructAttributesRegression.run();
         com.gytrinket.shared.combat.PlayerTargetMarksRegression.run();
         com.gytrinket.shared.network.MessageValidationRegression.run();
+        com.gytrinket.shared.crafting.RecipeVariantRulesRegression.run();
         networkSamples();
         com.gytrinket.gytrinket.core.defs.DefsSnapshotRegression.run();
         attributes();
@@ -103,6 +303,8 @@ public final class MechanicsRegression {
         chargedAttackNovaDrift();
         adaptiveArmorNovaDrift();
         ghostFuselageNovaDrift();
+        com.gytrinket.gytrinket.core.defs.MechanicValuesRegression.run();
+        projectileSplash();
         counterPulseNovaDrift();
         swarmFlight();
         swarmClientMotion();
@@ -118,6 +320,8 @@ public final class MechanicsRegression {
         GlaucusContactRegression.run();
         glaucusNovaDriftBehaviors();
         glaucusSounds();
+        com.gytrinket.gytrinket.core.world.GoldenIslandRegression.run();
+        com.gytrinket.gytrinket.client.world.CloudRenderingRegression.run();
         BattlefieldTerrain terrain = new BattlefieldTerrain(42);
         if (!terrain.sample(-132, 110).equals(new BattlefieldTerrain.Sample(32, 0, 0, 0, 1))) {
             throw new AssertionError("central town platform changed");
@@ -1361,20 +1565,20 @@ public final class MechanicsRegression {
 
         // Attack speed cap (2 bullets/tick) & 1:1 excess fire rate -> bullet damage conversion (preserves full DPS)
         double baseInterval = 1.0 / 6.5;
-        var normalRate = TurretAimMath.computeFireRateAndOverflowDamage(baseInterval, 1.0);
+        var normalRate = ConstructFireRate.compute(baseInterval, 1.0, 2);
         equal(0.325, normalRate.effectiveShotsPerTick());
         equal(1.0, normalRate.overflowDamageMultiplier());
 
         double exactCapMult = 40.0 / 6.5;
-        var atCap = TurretAimMath.computeFireRateAndOverflowDamage(baseInterval, exactCapMult);
+        var atCap = ConstructFireRate.compute(baseInterval, exactCapMult, 2);
         equal(2.0, atCap.effectiveShotsPerTick());
         equal(1.0, atCap.overflowDamageMultiplier());
 
-        var doubleCap = TurretAimMath.computeFireRateAndOverflowDamage(baseInterval, exactCapMult * 2.0);
+        var doubleCap = ConstructFireRate.compute(baseInterval, exactCapMult * 2.0, 2);
         equal(2.0, doubleCap.effectiveShotsPerTick());
         equal(2.0, doubleCap.overflowDamageMultiplier());
 
-        var slightOverflow = TurretAimMath.computeFireRateAndOverflowDamage(baseInterval, exactCapMult * 1.02);
+        var slightOverflow = ConstructFireRate.compute(baseInterval, exactCapMult * 1.02, 2);
         equal(2.0, slightOverflow.effectiveShotsPerTick());
         equal(1.02, slightOverflow.overflowDamageMultiplier());
 
@@ -2231,6 +2435,17 @@ public final class MechanicsRegression {
         equal(3.0, GhostFuselageManager.computeDamageBonus(1.0, 0, 3.0, 0.005));
         equal(3.5, GhostFuselageManager.computeDamageBonus(1.0, 100, 3.0, 0.005));
         equal(1.75, GhostFuselageManager.computeDamageBonus(0.5, 100, 3.0, 0.005));
+    }
+
+    private static void projectileSplash() {
+        String set = "projectile_explosion_items";
+        double base = MechanicValueDefs.defaultValueOf(set, "radius_base", -1);
+        double scale = MechanicValueDefs.defaultValueOf(set, "radius_per_damage", -1);
+        equal(0.15, MechanicValueDefs.defaultValueOf(set, "damage_fraction", -1));
+        equal(2, SecondaryExplosionHandler.baseRadius(0, base, scale));
+        equal(4, SecondaryExplosionHandler.baseRadius(16, base, scale));
+        equal(7, SecondaryExplosionHandler.baseRadius(100, base, scale));
+        equal(12, SecondaryExplosionHandler.baseRadius(400, base, scale));
     }
 
     private static void counterPulseNovaDrift() {

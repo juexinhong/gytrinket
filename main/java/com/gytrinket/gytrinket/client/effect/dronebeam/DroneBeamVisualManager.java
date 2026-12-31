@@ -10,6 +10,7 @@ import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 import org.joml.Matrix4f;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.concurrent.ThreadLocalRandom;
 
@@ -28,7 +29,28 @@ public final class DroneBeamVisualManager {
     private static Matrix4f savedModelViewMatrix = null;
     private static Matrix4f savedPoseStackMatrix = null;
 
+    private record Ray(Vec3 origin, Vec3 forward, float length, int duration, boolean commander) {}
+    private static long prepared = Long.MIN_VALUE;
+    private static boolean dirty;
+
     private DroneBeamVisualManager() {}
+
+    private static void prepare(long time) {
+        if (prepared == time && !dirty) return;
+        prepared = time;
+        dirty = false;
+        BEAMS.removeIf(beam -> beam.isExpired(time));
+        if (BEAMS.size() < 64) return;
+        // 仅压缩同一发射点、方向和长度的重叠体积，保留最新三层的点火、主体和余辉。
+        // 从后往前标记，再按原顺序绘制，避免改变不同光束的混合顺序。
+        var layers = new HashMap<Ray, Integer>();
+        for (int i = BEAMS.size() - 1; i >= 0; i--) {
+            var beam = BEAMS.get(i);
+            var ray = new Ray(beam.box.origin(), beam.box.forward(), beam.length, beam.durationTicks, beam.isCommander);
+            if (layers.merge(ray, 1, Integer::sum) > 3) BEAMS.set(i, null);
+        }
+        BEAMS.removeIf(java.util.Objects::isNull);
+    }
 
     public static void addBeam(double startX, double startY, double startZ,
                                double dirX, double dirY, double dirZ,
@@ -42,6 +64,7 @@ public final class DroneBeamVisualManager {
         int safeDuration = Math.max(1, durationTicks);
         float seed = ThreadLocalRandom.current().nextFloat();
 
+        dirty = true;
         BEAMS.add(new BeamVisualData(
                 new Vec3(startX, startY, startZ), dir,
                 safeLen, currentTime, safeDuration,
@@ -51,6 +74,8 @@ public final class DroneBeamVisualManager {
 
     public static void clear() {
         BEAMS.clear();
+        prepared = Long.MIN_VALUE;
+        dirty = false;
         savedProjectionMatrix = null;
         savedModelViewMatrix = null;
         savedPoseStackMatrix = null;
@@ -68,7 +93,7 @@ public final class DroneBeamVisualManager {
         if (ShaderModCompat.isRenderingShadows()) return;
 
         long currentTime = mc.level.getGameTime();
-        BEAMS.removeIf(b -> b.isExpired(currentTime));
+        prepare(currentTime);
         if (BEAMS.isEmpty()) return;
 
         boolean shaderActive = ShaderModCompat.isShaderPackInUse();

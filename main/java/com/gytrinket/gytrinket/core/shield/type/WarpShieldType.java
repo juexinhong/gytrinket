@@ -301,12 +301,13 @@ public class WarpShieldType implements IShieldType {
         }
 
         // 获取护盾效果属性组（影响爆炸伤害，叠加据点防守锚点加成）
+        var defense = TurretVariantManager.pointDefenseShield(anchor);
         double shieldEffect = AttributeManager.getGroupAttribute(player.getUUID(), "shield_effect")
-                * TurretVariantManager.getPointDefenseShieldPowerMultiplier(anchor);
+                * defense.power();
 
         // 获取护盾效果半径属性组（影响爆炸半径，叠加据点防守锚点加成）
         double shieldEffectRadius = AttributeManager.getGroupAttribute(player.getUUID(), "shield_effect_radius")
-                * TurretVariantManager.getPointDefenseShieldRadiusMultiplier(anchor);
+                * defense.radius();
 
         // 计算实际爆炸半径 = 基础半径（按物品实例取值） × 护盾效果半径属性组
         double baseExplosionRadius = Math.max(0.0, DefsManager.resolveShieldTypeValueForItem(player.getServer(), itemId,

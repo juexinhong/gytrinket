@@ -84,19 +84,7 @@ public class ReflectShieldType implements IShieldType {
     /**
      * 反射弹射物信息类
      */
-    private static class ReflectedProjectileInfo {
-        final long expireTime;
-        /** 提供该 reflect 实例的物品 ID */
-        final String itemId;
-        /** 据点防守等锚点级护盾效果强度倍率 */
-        final double anchorPowerMult;
-
-        ReflectedProjectileInfo(String itemId, long expireTime, double anchorPowerMult) {
-            this.itemId = itemId;
-            this.expireTime = expireTime;
-            this.anchorPowerMult = anchorPowerMult;
-        }
-    }
+    private record ReflectedProjectileInfo(String itemId, long expireTime, double anchorPowerMult) {}
 
     @Override
     public String getName() {
@@ -233,9 +221,8 @@ public class ReflectShieldType implements IShieldType {
      * @param info 弹射物信息（包含原始速度、位置等）
      */
     private static void reflectProjectile(Projectile projectile, Player player, LivingEntity attackedEntity, ProjectileDamageInfo info) {
-        double anchorRadiusMult = TurretVariantManager.getPointDefenseShieldRadiusMultiplier(attackedEntity);
-        double anchorPowerMult = TurretVariantManager.getPointDefenseShieldPowerMultiplier(attackedEntity);
-        double shieldEffect_radius = AttributeManager.getGroupAttribute(player.getUUID(), "shield_effect_radius") * anchorRadiusMult - 1;
+        var defense = TurretVariantManager.pointDefenseShield(attackedEntity);
+        double shieldEffect_radius = AttributeManager.getGroupAttribute(player.getUUID(), "shield_effect_radius") * defense.radius() - 1;
         // 数值按提供该 reflect 实例的物品取（每实例独立）
         double speedBaseModifier = Math.max(0.0, DefsManager.resolveShieldTypeValueForItem(player.getServer(), info.getItemId(),
                 "reflect", "speed_base_modifier", ShieldValueDefs.defaultValueOf("reflect", "speed_base_modifier", 1.5)));
@@ -277,7 +264,7 @@ public class ReflectShieldType implements IShieldType {
         // 先登记反射记录再加入世界：EntityJoinLevelEvent（点射注册等）在 addFreshEntity 内同步触发，
         // 届时需能通过 ShieldTypeManager.isReflectedProjectile 查到本弹射物
         long expireTime = System.currentTimeMillis() + REFLECTED_PROJECTILE_EXPIRE_TIME;
-        REFLECTED_PROJECTILES.put(reflected.getId(), new ReflectedProjectileInfo(info.getItemId(), expireTime, anchorPowerMult));
+        REFLECTED_PROJECTILES.put(reflected.getId(), new ReflectedProjectileInfo(info.getItemId(), expireTime, defense.power()));
 
         player.level().addFreshEntity(reflected);
     }

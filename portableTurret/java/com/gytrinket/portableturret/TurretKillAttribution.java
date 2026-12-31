@@ -2,6 +2,7 @@ package com.gytrinket.portableturret;
 
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceKey;
+import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.damagesource.DamageType;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
@@ -16,13 +17,16 @@ import net.neoforged.neoforge.event.server.ServerStoppedEvent;
 public final class TurretKillAttribution {
     static final ResourceKey<DamageType> EXECUTE_DAMAGE =
             ResourceKey.create(Registries.DAMAGE_TYPE, PortableTurretMod.id("execute_damage"));
-    private static final ExecuteDamage EXECUTION = new ExecuteDamage();
+
+    // Keep the injected method distinct when GyTrinket is installed alongside this mod.
+    public interface KillCredit {
+        void portableTurret$creditExecution(Player owner);
+    }
 
     private TurretKillAttribution() {}
 
-    @SubscribeEvent(priority = EventPriority.HIGHEST)
-    public static void onLivingDeath(LivingDeathEvent event) {
-        EXECUTION.redirectDeath(event.getEntity(), event.getSource(), () -> event.setCanceled(true), (source, target) -> {
+    public static DamageSource deathSource(LivingEntity victim, DamageSource original) {
+        return ExecuteDamage.deathSource(victim, original, (source, target) -> {
             Player owner = DamageAttributionWindow.get(target, source);
             if (owner != null) {
                 return owner;
@@ -33,9 +37,13 @@ public final class TurretKillAttribution {
         });
     }
 
-    @SubscribeEvent(priority = EventPriority.LOWEST, receiveCanceled = true)
-    public static void markCompletedDeath(LivingDeathEvent event) {
-        EXECUTION.markDuplicate(event.getEntity(), event.getSource(), event.isCanceled());
+    @SubscribeEvent(priority = EventPriority.LOWEST)
+    public static void onLivingDeath(LivingDeathEvent event) {
+        DamageSource source = event.getSource();
+        if (!event.getEntity().level().isClientSide && source.is(EXECUTE_DAMAGE)
+                && source.getEntity() instanceof Player owner) {
+            ((KillCredit) event.getEntity()).portableTurret$creditExecution(owner);
+        }
     }
 
     @SubscribeEvent

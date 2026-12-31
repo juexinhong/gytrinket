@@ -199,6 +199,7 @@ public record ConfigDefsSyncPayload(Map<String, DefsManager.SpecialMechanicOverr
             if (payload.hasAttributes) {
                 com.gytrinket.gytrinket.client.ClientItemAttributes.replace(payload.attributes);
             }
+            com.gytrinket.gytrinket.client.ClientRecipeDisplayHandler.refreshAll();
         });
     }
 

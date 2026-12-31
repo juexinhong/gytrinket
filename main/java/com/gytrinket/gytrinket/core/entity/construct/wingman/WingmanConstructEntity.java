@@ -33,9 +33,9 @@ import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
-import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
@@ -374,6 +374,19 @@ public class WingmanConstructEntity extends AbstractConstructEntity {
     }
 
     @Override
+    public AABB getBoundingBoxForCulling() {
+        // 翼尖与上方挂载超出碰撞箱。俯仰时也要覆盖实体原点下方。
+        double radius = 1.25D * getScale();
+        return new AABB(position(), position()).inflate(radius);
+    }
+
+    // 无物理碰撞飞行时，原版逐个扫描推挤邻居最终也不会施加推力。编队避让独立更新。
+    @Override
+    protected void pushEntities() {
+        if (!noPhysics) super.pushEntities();
+    }
+
+    @Override
     public void tick() {
         super.tick();
 
@@ -420,6 +433,10 @@ public class WingmanConstructEntity extends AbstractConstructEntity {
         }
 
         if (owner != null && owner.isAlive() && this.isAlive()) {
+            if (shouldRecall(owner)) {
+                recallToOwner(owner);
+                return;
+            }
             WingmanScan scan = ConstructGroupCache.getInstance().wingmanScan(owner, position(), SEARCH_RANGE);
             LivingEntity target = findTarget(owner, scan);
             int targetId = target == null ? NO_TARGET : target.getId();
@@ -562,7 +579,7 @@ public class WingmanConstructEntity extends AbstractConstructEntity {
 
     /**
      * 搜索目标
-     * 不可选择以玩家为中心半径 PLAYER_MAX_TARGET_RANGE 格之外的敌人
+     * 标记可以放宽索敌和追击范围，实际开火仍检查武器射程。
      */
     private LivingEntity findTarget(LivingEntity owner, WingmanScan scan) {
         Player player = owner instanceof Player p ? p : null;
@@ -573,8 +590,9 @@ public class WingmanConstructEntity extends AbstractConstructEntity {
             // 排除玩家自己的构造体（避免友伤）
             if (isOwnConstruct(entity, owner.getUUID())) return false;
             if (!HostileTargetManager.shouldAttackPlayer(entity, player)) return false;
-            // 限制：不可选择玩家 PLAYER_MAX_TARGET_RANGE 格外的敌人
-            return entity.distanceTo(owner) <= PLAYER_MAX_TARGET_RANGE;
+            return entity.distanceToSqr(owner) <= PLAYER_MAX_TARGET_RANGE * PLAYER_MAX_TARGET_RANGE
+                    || (HostileTargetManager.withinMarkedFollowRange(owner, entity)
+                        && HostileTargetManager.isMarkedBy(owner.getUUID(), entity));
         });
     }
 
@@ -668,6 +686,19 @@ public class WingmanConstructEntity extends AbstractConstructEntity {
         applyBoidAndSetMovement(wingman, scan, finalMovement);
     }
 
+    @Override
+    protected void recallToOwner(LivingEntity owner) {
+        clearTargetMemory(owner);
+        entityData.set(DATA_FACING_TARGET, NO_TARGET);
+        if (lastTrackedTarget != null) {
+            InterceptorAttackModeManager.onTargetChanged(this, lastTrackedTarget, null);
+            lastTrackedTarget = null;
+        }
+        endMeleeCharge();
+        teleportTo(owner.getX(), owner.getY() + STANDBY_HEIGHT, owner.getZ());
+        setDeltaMovement(Vec3.ZERO);
+    }
+
     private void standbyMovement(Entity wingman, LivingEntity owner, WingmanScan scan) {
         Vec3 pos = wingman.position();
         Vec3 ownerPos = owner.position();
@@ -680,7 +711,7 @@ public class WingmanConstructEntity extends AbstractConstructEntity {
         double horizontalDist = Math.sqrt(dx * dx + dz * dz);
 
         if (horizontalDist > 20.0) {
-            wingman.teleportTo(ownerPos.x, ownerPos.y + STANDBY_HEIGHT, ownerPos.z);
+            recallToOwner(owner);
             return;
         }
 
@@ -715,7 +746,7 @@ public class WingmanConstructEntity extends AbstractConstructEntity {
      */
     private void applyBoidAndSetMovement(Entity wingman, WingmanScan scan, Vec3 movement) {
         // 叠加Boid集群力（分离+聚合+对齐）
-        Vec3 boidForce = BoidHelper.calculateBoidForce(wingman, scan.allies(), BOID_CONFIG);
+        Vec3 boidForce = BoidHelper.calculateBoidForce(wingman, scan.neighbors(), BOID_CONFIG);
         Vec3 finalMovement = movement.add(boidForce);
 
         // 限制最大速度
@@ -731,14 +762,13 @@ public class WingmanConstructEntity extends AbstractConstructEntity {
     // ===== 攻击逻辑 =====
 
     private void executeAttack(Entity wingman, LivingEntity owner, LivingEntity target, boolean interceptor) {
-        if (attackCooldown > 0 && !interceptor) return;
+        if (attackCooldown > 0 && (!interceptor || weaponAttackCooldown > 0)) return;
 
-        double distance = wingman.distanceTo(target);
-        float attackRange = getBaseAttackRange();
-        if (distance > attackRange && !HostileTargetManager.isMarkedBy(owner.getUUID(), target)) return;
+        double attackRange = getBaseAttackRange();
+        if (wingman.distanceToSqr(target) > attackRange * attackRange) return;
 
         // 爆破弹攻击（始终可用，独立冷却）
-        executeExplosiveAttack(wingman, owner, target);
+        executeExplosiveAttack(owner, target);
 
         // 拦截机模式：额外执行武器攻击（独立冷却）
         if (interceptor && owner instanceof Player player) {
@@ -749,14 +779,11 @@ public class WingmanConstructEntity extends AbstractConstructEntity {
     /**
      * 爆破弹攻击（僚机常规攻击，正常攻击速度）
      */
-    private void executeExplosiveAttack(Entity wingman, LivingEntity owner, LivingEntity target) {
+    private void executeExplosiveAttack(LivingEntity owner, LivingEntity target) {
         if (this.attackCooldown > 0) return;
 
-        fireExplosiveProjectiles(this, owner, target);
-
-        float attackInterval = getBaseAttackInterval();
-        int cooldown = (int) (attackInterval * 20.0f / this.getAttackSpeedMultiplier());
-        this.attackCooldown = Math.max(1, cooldown);
+        var rate = beginAttack(getBaseAttackInterval(), 1.0D);
+        fireExplosiveProjectiles(owner, target, rate.overflowDamageMultiplier());
     }
 
     /**
@@ -800,11 +827,7 @@ public class WingmanConstructEntity extends AbstractConstructEntity {
             triggerAttackAnimation();
         }
 
-        // 通过武器模式执行攻击（不设置冷却）
-        InterceptorAttackModeManager.executeWeaponAttack(this, target, weapon, player);
-
-        // 计算基础冷却（通过武器模式）
-        int baseCooldown = InterceptorAttackModeManager.calculateWeaponCooldown(this, weapon, player);
+        int baseCooldown = InterceptorAttackModeManager.attackWithCooldown(this, target, weapon, player);
 
         // 模块模式修改冷却
         int modifiedCooldown = InterceptorAttackModeManager.modifyCooldown(baseCooldown, this, player);
@@ -828,10 +851,10 @@ public class WingmanConstructEntity extends AbstractConstructEntity {
      *     左1  右1
      *   左2      右2
      */
-    private void fireExplosiveProjectiles(Entity wingman, LivingEntity owner, LivingEntity target) {
-        if (wingman.level().isClientSide) return;
+    private void fireExplosiveProjectiles(LivingEntity owner, LivingEntity target, double overflow) {
+        if (this.level().isClientSide) return;
 
-        Vec3 wingmanPos = wingman.position();
+        Vec3 wingmanPos = this.position();
         Vec3 targetPos = target.position().add(0, target.getEyeHeight() * 0.5, 0);
         // 使用属性系统计算有效爆破弹数量（底数来自Config + construct_wingman_explosive_count_base）
         ConstructType type =
@@ -845,39 +868,24 @@ public class WingmanConstructEntity extends AbstractConstructEntity {
         // 缓存中心发射方向（所有爆破弹共用，保证平行飞行）
         Vec3 centerDirection = targetPos.subtract(wingmanPos).normalize();
 
-        // 计算横向右方向（垂直于中心方向的水平分量）
-        Vec3 horizontalDir = new Vec3(centerDirection.x, 0, centerDirection.z);
-        if (horizontalDir.lengthSqr() < 1.0E-6) {
-            horizontalDir = new Vec3(1, 0, 0);
-        }
-        horizontalDir = horizontalDir.normalize();
-        Vec3 right = new Vec3(-horizontalDir.z, 0, horizontalDir.x).normalize();
-        // 后方向：中心方向的反方向
-        Vec3 back = centerDirection.reverse();
-
+        // 平行齐射共享速度和偏移基向量；每发仅计算标量坐标。
+        double horizontal = Math.sqrt(centerDirection.x * centerDirection.x + centerDirection.z * centerDirection.z);
+        double rightX = horizontal < 1.0E-3 ? 0.0 : -centerDirection.z / horizontal;
+        double rightZ = horizontal < 1.0E-3 ? 1.0 : centerDirection.x / horizontal;
+        double launchY = wingmanPos.y + getBbHeight() * 0.5;
+        Vec3 velocity = centerDirection.scale(1.3F);
         for (int i = 0; i < projectileCount; i++) {
-            int tier;    // 距中心层级（0=中心）
-            int side;    // 方向（0=中心, 1=右, -1=左）
-
-            if (i == 0) {
-                tier = 0;
-                side = 0;
-            } else {
-                side = (i % 2 == 1) ? 1 : -1;
-                tier = (i + 1) / 2;
-            }
-
-            // 横向偏移 + 三角形后移（层级越深越靠后），发射高度为自身身高一半处
-            Vec3 offset = right.scale(side * tier * LAUNCH_SPACING)
-                .add(back.scale(tier * TIER_BACK_OFFSET));
-            Vec3 launchPos = wingmanPos.add(offset).add(0, wingman.getBbHeight() * 0.5, 0);
-
+            int tier = (i + 1) / 2;
+            double side = ((i & 1) == 1 ? tier : -tier) * LAUNCH_SPACING;
+            double back = tier * TIER_BACK_OFFSET;
             ExplosiveProjectile projectile = new ExplosiveProjectile(
-                wingman.level(), (LivingEntity) wingman, damage
+                this.level(), this, damage, overflow
             );
-            projectile.setPos(launchPos);
-            projectile.shoot(centerDirection.x, centerDirection.y, centerDirection.z, 1.3f, 0.0f);
-            wingman.level().addFreshEntity(projectile);
+            projectile.setPos(wingmanPos.x + (rightX * side - centerDirection.x * back),
+                    launchY - centerDirection.y * back,
+                    wingmanPos.z + (rightZ * side - centerDirection.z * back));
+            projectile.setDeltaMovement(velocity);
+            projectile.launch();
         }
         if (projectileCount > 0) {
             this.triggerAttackAnimation();

@@ -4,6 +4,7 @@ uniform sampler2D SceneColor;
 uniform sampler2D SceneDepth;
 uniform float Time;
 uniform float UseSceneDepth;
+uniform vec2 DepthScale;
 in vec2 field;
 in vec4 material;
 out vec4 fragColor;
@@ -41,7 +42,7 @@ void main() {
 
     if (UseSceneDepth > 0.5) {
         vec2 depthUv = pixel / vec2(textureSize(SceneDepth, 0));
-        float sceneZ = texture(SceneDepth, depthUv).r;
+        float sceneZ = texture(SceneDepth, depthUv * DepthScale).r;
         if (gl_FragCoord.z > sceneZ + 0.000015) discard;
     }
 
@@ -70,7 +71,7 @@ void main() {
         vec2 disp = (tang * (1.85 + 1.05 * swirl) - rad * (0.75 + 0.55 * swirl)) * (4.8 * mask);
         vec2 bentUv = clamp((pixel + disp) / size, vec2(0.001), vec2(0.999));
         if (UseSceneDepth > 0.5) {
-            float bentZ = texture(SceneDepth, bentUv).r;
+            float bentZ = texture(SceneDepth, bentUv * DepthScale).r;
             if (bentZ < gl_FragCoord.z - 0.00025) bentUv = uv;
         }
 
@@ -128,9 +129,9 @@ void main() {
     vec2 uvB = clamp(bentUv - chromaOff / size, vec2(0.002), vec2(0.998));
     if (UseSceneDepth > 0.5) {
         float minBgZ = gl_FragCoord.z - 0.00025;
-        if (texture(SceneDepth, bentUv).r < minBgZ) bentUv = uv;
-        if (texture(SceneDepth, uvR).r < minBgZ) uvR = bentUv;
-        if (texture(SceneDepth, uvB).r < minBgZ) uvB = bentUv;
+        if (texture(SceneDepth, bentUv * DepthScale).r < minBgZ) bentUv = uv;
+        if (texture(SceneDepth, uvR * DepthScale).r < minBgZ) uvR = bentUv;
+        if (texture(SceneDepth, uvB * DepthScale).r < minBgZ) uvB = bentUv;
     }
 
     vec3 bent = vec3(

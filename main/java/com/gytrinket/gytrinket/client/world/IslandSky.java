@@ -2,6 +2,7 @@ package com.gytrinket.gytrinket.client.world;
 
 import com.gytrinket.gytrinket.client.compat.ShaderModCompat;
 import com.gytrinket.gytrinket.client.shader.ModShaders;
+import com.gytrinket.gytrinket.client.effect.VolumetricDepthHelper;
 import com.gytrinket.gytrinket.core.world.IslandTeleporter;
 import com.gytrinket.gytrinket.gytrinket;
 import com.mojang.blaze3d.systems.RenderSystem;
@@ -15,278 +16,273 @@ import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.ShaderInstance;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.Mth;
+import net.minecraft.world.level.LightLayer;
 import net.minecraft.world.level.material.FogType;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.api.distmarker.Dist;
+import net.neoforged.bus.api.EventPriority;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 import org.joml.Matrix4f;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import org.lwjgl.opengl.GL11;
+import org.lwjgl.opengl.GL14;
 
 /**
- * 孤岛维度的天空：上半球是程序化星云，下半球是暗淡的镜面星空。 * <p>
- * 全屏四边形绘制，片元着色器用逆投影逐像素重建视线，因此没有天球网格
- * 在广角边缘产生的额外拉扯；FOV 完全沿用原版投影，不会单独增强。 * <p>
- * 性能：天空不�?{@code renderSky} 阶段先画一遍，而是推迟到不透明地形
- * 之后（AFTER_CUTOUT_BLOCKS），用深度测试只在“没有地形覆盖”的像素�? * 执行片元着色器。看地面时，绝大多数天空片元会被 depth test 直接拒绝�? * 不再为被地形遮住的像素计算整片星云。看天空时仍然保持完整画质。 * <p>
- * Shader-pack compatibility: when Iris/Oculus/OptiFine is using a shader pack,
- * the normal sky pass can be skipped or overwritten by the pack.  In that case
- * the sky is drawn again at AFTER_LEVEL, depth-tested against the terrain, so
- * the island keeps its own sky instead of the pack's overworld sky.
+ * 原版在不透明地形写完深度后绘制天空。Iris 在 LevelRenderer 返回前完成合成，
+ * 因此光影下在 AFTER_LEVEL 最先补画天空，再由各特效按正常顺序绘制。
  */
 @EventBusSubscriber(modid = gytrinket.MODID, value = Dist.CLIENT)
 public final class IslandSky {
-
-    /** 与地形雾共享的颜色（线性空间，�?FogRenderer 使用同一组数值） */
-    public static final Vec3 FOG_COLOR = new Vec3(0.115, 0.165, 0.255);
-
-    /** 天空镜面海的参考高度（维度 sea level）。 */
-    private static final double SKY_SEA_LEVEL = 0.0;
-    /** 有限地平线距离：相机越高，地平线越低于准心。 */
-    private static final double SKY_HORIZON_DISTANCE = 1024.0;
-
-    private static final int GL_LEQUAL = 515;
-    private static final Matrix4f IDENTITY = new Matrix4f();
-    private static final Matrix4f SHADER_PROJECTION = new Matrix4f();
-    private static final Logger LOGGER = LoggerFactory.getLogger("IslandSky");
-
-    /**
-     * When a shader pack is active, force the island sky over the pack's sky.
-     * Can be disabled for troubleshooting with
-     * {@code -Dgytrinket.forceSkyWithShaders=false}.
-     */
+    private static final ResourceLocation HORIZON = ResourceLocation.fromNamespaceAndPath(
+            gytrinket.MODID, "textures/environment/island_horizon.png");
+    public static final Vec3 FOG_COLOR = new Vec3(0.396, 0.411, 0.590);
+    private static final int GL_LEQUAL = GL11.GL_LEQUAL;
     private static final boolean FORCE_SKY_WITH_SHADERS =
             !"false".equalsIgnoreCase(System.getProperty("gytrinket.forceSkyWithShaders"));
-
     private static VertexBuffer quad;
-
-    /** Set by renderSky; consumed once by the after-cutout depth-tested pass. */
     private static boolean skyVisible;
     private static float skyTime;
-    private static boolean shaderSkyDrawn;
-    private static boolean shaderCompatLogged;
-    private static boolean hasShaderProjection;
 
-    private IslandSky() {
-    }
+    private IslandSky() {}
 
-    /**
-     * Called from {@code DimensionSpecialEffects.renderSky}.  We deliberately
-     * do not draw here: the sky is deferred until opaque/cutout terrain has
-     * filled the depth buffer.  Returning true still suppresses the vanilla sky.
-     */
     public static void prepare(ClientLevel level, float partialTick, Camera camera, boolean isFoggy) {
         skyVisible = !isFoggy && camera.getFluidInCamera() == FogType.NONE;
         skyTime = (level.getGameTime() % 240000L) + partialTick;
     }
 
-    /**
-     * Shader-pack path, called from {@code DimensionSpecialEffects.renderSky}.
-     * Iris/Oculus composites its own gbuffer into the main framebuffer later;
-     * draw directly into that gbuffer so the island sky survives the final
-     * composite.  Without Iris this returns without drawing and the normal
-     * AFTER_LEVEL fallback handles it.
-     */
-    public static void drawInShaderPipeline(ClientLevel level, float partialTick, Camera camera,
-                                            Matrix4f modelView, Matrix4f projection, boolean isFoggy) {
-        skyVisible = !isFoggy && camera.getFluidInCamera() == FogType.NONE;
-        skyTime = (level.getGameTime() % 240000L) + partialTick;
-        shaderSkyDrawn = false;
-
-        if (!ShaderModCompat.bindIrisDefaultFramebuffer()) {
-            if (!shaderCompatLogged) {
-                shaderCompatLogged = true;
-                LOGGER.info("[island-sky] shader pack active, Iris gbuffer unavailable; using AFTER_LEVEL fallback");
-            }
-            return;
-        }
-        if (!shaderCompatLogged) {
-            shaderCompatLogged = true;
-            LOGGER.info("[island-sky] shader pack active, island sky written into Iris gbuffer");
-        }
-
-        // The gbuffer depth is already cleared; this is the sky layer.
-        drawDeferred(projection, false);
-        Minecraft.getInstance().getMainRenderTarget().bindWrite(false);
-        shaderSkyDrawn = true;
-    }
-
-    @SubscribeEvent
-    public static void onRenderLevelStage(RenderLevelStageEvent event) {
-        RenderLevelStageEvent.Stage stage = event.getStage();
-        if (stage != RenderLevelStageEvent.Stage.AFTER_CUTOUT_BLOCKS
-                && stage != RenderLevelStageEvent.Stage.AFTER_LEVEL) {
-            return;
-        }
-        ClientLevel level = Minecraft.getInstance().level;
-        if (level == null || !level.dimension().equals(IslandTeleporter.ISLAND_DIMENSION)) {
-            return;
-        }
-        boolean forceShaderSky = forceSkyWithShaders();
-
-        if (stage == RenderLevelStageEvent.Stage.AFTER_CUTOUT_BLOCKS) {
-            // With a shader pack the final sky is drawn from GameRendererMixin
-            // after Iris' composite; skip the normal deferred pass.
-            if (skyVisible && !forceShaderSky) {
-                drawDeferred(event.getProjectionMatrix());
-            }
-        } else if (forceShaderSky) {
-            // The tail pass runs after Iris' final composite, where the world
-            // projection is gone.  Cache the real projection here; the camera
-            // rotation is read from the main camera at draw time.
-            SHADER_PROJECTION.set(event.getProjectionMatrix());
-            hasShaderProjection = true;
-        }
-    }
-
-    /**
-     * Some shader packs skip {@code DimensionSpecialEffects.renderSky}, so the
-     * normal prepare call never runs.  Rebuild the per-frame state from the
-     * current client camera when forcing the sky at AFTER_LEVEL.
-     */
     private static boolean forceSkyWithShaders() {
         return FORCE_SKY_WITH_SHADERS
                 && (ShaderModCompat.isShadersEnabled()
                     || Boolean.getBoolean("gytrinket.testForceSkyWithShaders"));
     }
 
-    /**
-     * 这一帧孤岛天空会不会在 {@code renderLevel} 末尾补画一次。
-     * <p>
-     * 会补画就说明它**盖在一切之上**（包括 {@code AFTER_LEVEL} 画的护盾粒子），
-     * 所以粒子要等它画完再补一遍。只有开光影、且当前在孤岛维度时才成立。
-     */
-    public static boolean willPaintAfterLevel() {
-        ClientLevel level = Minecraft.getInstance().level;
-        if (level == null || !level.dimension().equals(IslandTeleporter.ISLAND_DIMENSION)) {
-            return false;
-        }
-        return forceSkyWithShaders() && skyVisible;
-    }
-
-    private static void ensurePrepared() {
-        Minecraft minecraft = Minecraft.getInstance();
-        ClientLevel level = minecraft.level;
-        if (level == null || !level.dimension().equals(IslandTeleporter.ISLAND_DIMENSION)) {
-            skyVisible = false;
-            return;
-        }
-        Camera camera = minecraft.gameRenderer.getMainCamera();
-        Vec3 position = camera.getPosition();
-        boolean foggy = level.effects().isFoggyAt(Mth.floor(position.x), Mth.floor(position.z));
-        skyVisible = !foggy && camera.getFluidInCamera() == FogType.NONE;
-        skyTime = level.getGameTime() % 240000L;
-    }
-
-    /**
-     * Last-chance pass from GameRenderer.renderLevel TAIL.  Iris runs its final
-     * composite there, so this is the only point where the custom sky is
-     * guaranteed to be on top of the pack's own overworld sky.
-     */
-    public static void onGameRendererTail() {
-        if (!forceSkyWithShaders()) {
-            return;
-        }
-        ensurePrepared();
-        if (!skyVisible) {
-            return;
-        }
-        int depthTexture = ShaderModCompat.getIrisNoHandDepthTexture();
-        if (depthTexture <= 0) {
-            // OptiFine has no Iris gbuffer; main depth is still scene depth.
-            if (!ShaderModCompat.isIrisLoaded()) {
-                drawDeferred(RenderSystem.getProjectionMatrix(), true);
+    @SubscribeEvent
+    public static void onRenderLevelStage(RenderLevelStageEvent event) {
+        if (event.getStage() == RenderLevelStageEvent.Stage.AFTER_TRANSLUCENT_BLOCKS) {
+            if (skyVisible && !forceSkyWithShaders() && !ShaderModCompat.isRenderingShadows()) {
+                lightSilhouettes(event);
             }
             return;
         }
-        // Main-framebuffer depth is no longer the scene depth after Iris' final
-        // pass.  Disable hardware depth test and discard using Iris' depth tex.
-        Matrix4f projection = hasShaderProjection ? SHADER_PROJECTION : RenderSystem.getProjectionMatrix();
-        drawDeferred(projection, false, depthTexture);
+        if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_CUTOUT_BLOCKS
+                || ShaderModCompat.isRenderingShadows()) return;
+        ClientLevel level = Minecraft.getInstance().level;
+        if (level == null || !IslandTeleporter.ISLAND_DIMENSION.equals(level.dimension())) {
+            skyVisible = false;
+            return;
+        }
+        if (skyVisible && !forceSkyWithShaders()) {
+            drawDeferred(event.getModelViewMatrix(), event.getProjectionMatrix(), true, -1, event);
+        }
     }
 
-    private static void drawDeferred(Matrix4f projection) {
-        drawDeferred(projection, true, -1);
+    // 弹道、光束等只混合颜色，不写深度。天空晚于它们绘制时，无法从深度识别这些像素。
+    @SubscribeEvent(priority = EventPriority.HIGHEST)
+    public static void paintWithShaders(RenderLevelStageEvent event) {
+        if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_LEVEL
+                || !forceSkyWithShaders() || ShaderModCompat.isRenderingShadows()) return;
+        Minecraft mc = Minecraft.getInstance();
+        ClientLevel level = mc.level;
+        if (level == null || !IslandTeleporter.ISLAND_DIMENSION.equals(level.dimension())) return;
+
+        // 光影可以跳过 DimensionSpecialEffects.renderSky，需重新取相机状态。
+        Camera camera = event.getCamera();
+        Vec3 eye = camera.getPosition();
+        prepare(level, event.getPartialTick().getGameTimeDeltaPartialTick(false), camera,
+                level.effects().isFoggyAt(Mth.floor(eye.x), Mth.floor(eye.z)));
+        if (!skyVisible) return;
+
+        // Iris 1.8 的 NoHand 缺少半透明地形。使用包含云、玻璃和水的完整深度，
+        // 与主深度附件重合时先复制，避免同时读写同一纹理。
+        var target = mc.getMainRenderTarget();
+        int depth = ShaderModCompat.getIrisDepthTexture();
+        if (depth <= 0 || depth == target.getDepthTextureId()) {
+            depth = VolumetricDepthHelper.getSceneDepth(event, target);
+        }
+        if (depth <= 0) return;
+        drawDeferred(event.getModelViewMatrix(), event.getProjectionMatrix(), false, depth, event);
     }
 
-    private static void drawDeferred(Matrix4f projection, boolean depthTest) {
-        drawDeferred(projection, depthTest, -1);
-    }
-
-    private static void drawDeferred(Matrix4f projection, boolean depthTest, int depthTexture) {
+    private static void drawDeferred(Matrix4f modelView, Matrix4f projection, boolean depthTest, int depthTexture,
+                                     RenderLevelStageEvent event) {
         ShaderInstance shader = ModShaders.getIslandSkyShader();
         if (shader == null) {
             return;
         }
 
         float m11 = projection.m11();
-        int width = Minecraft.getInstance().getWindow().getWidth();
-        int height = Minecraft.getInstance().getWindow().getHeight();
-        float pixelAngle = 2.0F / (Math.max(1, height) * Math.max(0.0001F, m11));
-        float aspect = (float) Math.max(1, width) / Math.max(1, height);
-        float tanHalfFov = 1.0F / Math.max(0.0001F, m11);
-
-        Camera camera = Minecraft.getInstance().gameRenderer.getMainCamera();
-        var forward = camera.getLookVector();
-        var up = camera.getUpVector();
-        var left = camera.getLeftVector();
+        int screenW = Minecraft.getInstance().getMainRenderTarget().width;
+        int screenH = Minecraft.getInstance().getMainRenderTarget().height;
+        float pixelAngle = 2.0F / (Math.max(1, screenH) * Math.max(0.0001F, m11));
 
         setUniform(shader, "SkyTime", skyTime);
         setUniform(shader, "PixelAngle", pixelAngle);
         setUniform(shader, "SkyDepthEnabled", depthTexture > 0 ? 1.0F : 0.0F);
-        setUniform(shader, "SkyTanHalfFov", tanHalfFov);
-        setUniform(shader, "SkyAspect", aspect);
-        setUniform(shader, "SkyCameraRight", -left.x, -left.y, -left.z);
-        setUniform(shader, "SkyCameraUp", up.x, up.y, up.z);
-        setUniform(shader, "SkyCameraForward", forward.x, forward.y, forward.z);
-        // 把地平线锚定在世界空间的海平面，而不是相机眼高。
-        // 有限距离让高空视角的地平线明显低于准心，而低处接近准心。
-        double horizonElev = -Math.atan2(
-                camera.getPosition().y - SKY_SEA_LEVEL, SKY_HORIZON_DISTANCE);
-        setUniform(shader, "SkyHorizonElev", (float) horizonElev);
+        // JOML 按列索引。取世界→视图旋转的前三行，相机前方对应视图 -Z。
+        setUniform(shader, "SkyCameraRight", modelView.m00(), modelView.m10(), modelView.m20());
+        setUniform(shader, "SkyCameraUp", modelView.m01(), modelView.m11(), modelView.m21());
+        setUniform(shader, "SkyCameraForward", -modelView.m02(), -modelView.m12(), -modelView.m22());
+        setUniform(shader, "SkyTanHalfFov", 1.0F / Math.max(0.0001F, m11));
+        setUniform(shader, "SkyAspect", m11 / Math.max(0.0001F, projection.m00()));
+        // Iris 的 gbuffer 可能比主 framebuffer 小（启动后被启动器改窗口尺寸时）；
+        // 此时深度纹理只有左/下部分被写入，压缩 UV 到写入区域，避免右上角漏出天空。
+        float depthScaleX = 1.0F;
+        float depthScaleY = 1.0F;
+        int[] targetSize = depthTexture > 0 ? ShaderModCompat.getIrisRenderTargetSize() : null;
+        if (targetSize != null && targetSize[0] > 0 && targetSize[1] > 0 && screenW > 0 && screenH > 0) {
+            depthScaleX = Math.min(1.0F, targetSize[0] / (float) screenW);
+            depthScaleY = Math.min(1.0F, targetSize[1] / (float) screenH);
+        }
+        if (depthTexture > 0) {
+            depthScaleX *= ShaderModCompat.depthViewportScale();
+            depthScaleY *= ShaderModCompat.depthViewportScale();
+        }
+        setUniform(shader, "SkyDepthScaleX", depthScaleX);
+        setUniform(shader, "SkyDepthScaleY", depthScaleY);
         setUniform(shader, "SkyFogColor", (float) FOG_COLOR.x,
                 (float) FOG_COLOR.y, (float) FOG_COLOR.z);
-        RenderSystem.depthMask(false);
-        // The terrain pass may leave a chunk/debug scissor enabled; it would
-        // clip the fullscreen sky into rectangular holes.
+        // 防止地形阶段遗留的区块裁剪截断噪声表或天空。
         RenderSystem.disableScissor();
         RenderSystem.disableCull();
         RenderSystem.disableBlend();
-        RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
-
+        // 首次构建噪声表会重设深度测试和采样器，必须先于下列状态设置。
         VertexBuffer buffer = quadBuffer();
         buffer.bind();
-        try {
-            IslandSkyNoise.bind(shader, buffer);
-            shader.setSampler("SkyDepth", Math.max(depthTexture, 0));
+        // 由材质管理器维护重载后的纹理，避免保留已失效的 GL 纹理编号。
+        shader.setSampler("HorizonMap", Minecraft.getInstance().getTextureManager().getTexture(HORIZON).getId());
+        IslandSkyNoise.bind(shader, buffer);
+        shader.setSampler("SkyDepth", Math.max(depthTexture, 0));
 
-            // The quad is at far depth, so LEQUAL rejects pixels covered by terrain.
-            // With Iris the fragment shader tests the scene depth texture instead.
-            if (depthTest) {
-                RenderSystem.enableDepthTest();
-                RenderSystem.depthFunc(GL_LEQUAL);
-            } else {
-                RenderSystem.disableDepthTest();
-            }
-            buffer.drawWithShader(IDENTITY, projection, shader);
+        // 非光影：深度缓冲此时已写满实体/镂空地形，LEQUAL 只在天空像素通过。
+        // 光影补画：额外采样 SkyDepth 做 discard。
+        RenderSystem.depthMask(false);
+        if (depthTest) {
+            RenderSystem.enableDepthTest();
+            RenderSystem.depthFunc(GL_LEQUAL);
+        } else {
+            RenderSystem.disableDepthTest();
+        }
+        RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
+
+        // 光影 composite 之后 viewport 不一定是全屏；天空必须覆盖整个 framebuffer，
+        // 否则残留的 viewport 会在右上角留下一块没被天空覆盖的旧画面。
+        int[] previousViewport = new int[4];
+        GL11.glGetIntegerv(GL11.GL_VIEWPORT, previousViewport);
+        boolean viewportFixed = previousViewport[0] != 0 || previousViewport[1] != 0
+                || previousViewport[2] != screenW || previousViewport[3] != screenH;
+        if (viewportFixed) {
+            RenderSystem.viewport(0, 0, screenW, screenH);
+        }
+
+        try {
+            buffer.drawWithShader(modelView, projection, shader);
+            lightCity(buffer, modelView, projection, depthTexture, depthScaleX, depthScaleY, false, event);
         } finally {
             VertexBuffer.unbind();
+            if (viewportFixed) {
+                RenderSystem.viewport(previousViewport[0], previousViewport[1],
+                        previousViewport[2], previousViewport[3]);
+            }
             RenderSystem.depthMask(true);
             RenderSystem.enableDepthTest();
             RenderSystem.depthFunc(GL_LEQUAL);
             RenderSystem.enableCull();
+            RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
+        }
+    }
+
+    // 原版天空早于半透明方块绘制。云和屋脊都写完深度后，只补一遍朝向
+    // 日冕的窄边。光影管线已有完整场景深度，直接在合成后的光照通道里完成。
+    private static void lightSilhouettes(RenderLevelStageEvent event) {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.level == null || !IslandTeleporter.ISLAND_DIMENSION.equals(mc.level.dimension())) return;
+        Camera camera = mc.gameRenderer.getMainCamera();
+        if (camera.getFluidInCamera() != FogType.NONE || camera.getPosition().horizontalDistanceSqr() > 285 * 285) {
+            return;
+        }
+        Matrix4f view = event.getModelViewMatrix();
+        Matrix4f projection = event.getProjectionMatrix();
+        VertexBuffer buffer = quadBuffer();
+        if (buffer == null) return;
+        var main = mc.getMainRenderTarget();
+        var translucent = mc.levelRenderer.getTranslucentTarget();
+        // 极佳画质的半透明层有独立的深度和透明度。保留现有覆盖率。
+        if (translucent != null) translucent.bindWrite(false);
+        RenderSystem.disableCull();
+        RenderSystem.depthMask(false);
+        RenderSystem.colorMask(true, true, true, false);
+        buffer.bind();
+        try {
+            lightCity(buffer, view, projection, -1, 1.0F, 1.0F, true, event);
+        } finally {
+            VertexBuffer.unbind();
+            RenderSystem.colorMask(true, true, true, true);
+            RenderSystem.depthMask(true);
+            RenderSystem.enableDepthTest();
+            RenderSystem.depthFunc(GL_LEQUAL);
+            RenderSystem.enableCull();
+            if (translucent != null) main.bindWrite(false);
+        }
+    }
+
+    // 复用场景深度快照，避免采样当前绘制目标的深度附件。
+    // Frustum.z 与 island_light.fsh 约定为 -1 轮廓、0 原版地形、1 光影合成。
+    private static void lightCity(VertexBuffer buffer, Matrix4f view, Matrix4f projection,
+                                  int irisDepth, float scaleX, float scaleY, boolean silhouetteOnly,
+                                  RenderLevelStageEvent event) {
+        ShaderInstance light = ModShaders.getIslandLightShader();
+        Minecraft mc = Minecraft.getInstance();
+        Camera cam = mc.gameRenderer.getMainCamera();
+        Vec3 eye = cam.getPosition();
+        if (light == null || mc.level == null || cam.getFluidInCamera() != FogType.NONE
+                || eye.horizontalDistanceSqr() > 300 * 300) return;
+
+        var translucent = silhouetteOnly ? mc.levelRenderer.getTranslucentTarget() : null;
+        var target = translucent != null ? translucent : mc.getMainRenderTarget();
+        int depth = irisDepth > 0 && irisDepth != target.getDepthTextureId() ? irisDepth
+                : VolumetricDepthHelper.getSceneDepth(event, target);
+        if (depth <= 0) return;
+        float sky = mc.level.getBrightness(LightLayer.SKY, cam.getBlockPosition()) / 15.0F;
+        setUniform(light, "Eye", (float) eye.x, (float) eye.y, (float) eye.z);
+        setUniform(light, "RightDir", view.m00(), view.m10(), view.m20());
+        setUniform(light, "UpDir", view.m01(), view.m11(), view.m21());
+        setUniform(light, "ForwardDir", -view.m02(), -view.m12(), -view.m22());
+        setUniform(light, "DepthParams", projection.m22(), projection.m32(), sky);
+        setUniform(light, "Frustum", 1.0F / projection.m00(), 1.0F / projection.m11(), silhouetteOnly ? -1 : (irisDepth > 0 ? 1 : 0));
+        setUniform(light, "Viewport", scaleX / target.width, scaleY / target.height,
+                mc.options.getEffectiveRenderDistance() * 16.0F);
+        light.setSampler("TerrainDepth", depth);
+        RenderSystem.disableDepthTest();
+        RenderSystem.enableBlend();
+        // 1.21 的 ShaderInstance 不再应用 JSON 中的 blend。晨光按透明度合成，
+        // 光丝叠加到地形上，两个阶段都保留目标透明度。
+        try {
+            RenderSystem.blendEquation(GL14.GL_FUNC_ADD);
+            RenderSystem.blendFuncSeparate(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA, GL11.GL_ZERO, GL11.GL_ONE);
+            buffer.drawWithShader(view, projection, light);
+            if (silhouetteOnly) return;
+            RenderSystem.blendFuncSeparate(GL11.GL_SRC_ALPHA, GL11.GL_ONE, GL11.GL_ZERO, GL11.GL_ONE);
+            IslandLightThreads.draw(view, projection, eye, depth, skyTime * 0.05F,
+                    scaleX / target.width, scaleY / target.height, mc.options.getEffectiveRenderDistance() * 16.0F);
+        } finally {
+            RenderSystem.defaultBlendFunc();
+            RenderSystem.disableBlend();
         }
     }
 
     private static void setUniform(ShaderInstance shader, String name, float value) {
-        shader.safeGetUniform(name).set(value);
+        if (shader.getUniform(name) != null) {
+            shader.getUniform(name).set(value);
+        }
     }
 
     private static void setUniform(ShaderInstance shader, String name, float x, float y, float z) {
-        shader.safeGetUniform(name).set(x, y, z);
+        if (shader.getUniform(name) != null) {
+            shader.getUniform(name).set(x, y, z);
+        }
     }
 
     private static VertexBuffer quadBuffer() {

@@ -37,7 +37,7 @@ public class IgniteManager {
     /** 实体点燃数据映射（目标UUID -> 点燃数据列表） */
     private static final Map<UUID, List<IgniteData>> ENTITY_IGNITE_DATA = new HashMap<>();
 
-    /** 点燃伤害施加中窗口（目标UUID -> 施加中的点燃数据），供斩杀死效预估解析归属 */
+    /** 点燃伤害施加中窗口（目标UUID -> 施加中的点燃数据），供斩杀解析归属 */
     private static final Map<UUID, IgniteData> IGNITE_APPLYING = new HashMap<>();
 
     /**
@@ -297,8 +297,7 @@ public class IgniteManager {
         float damage = igniteData.getDamagePerTick();
 
         // 施加时不带攻击者（避免非致死时触发仇恨）：
-        // 预估致死时由 ExecuteDamageHandler 取消原伤害并改用归属玩家的
-        // 斩杀伤害源（execute_damage）完成最后一击
+        // 仅在死亡结算时由 ExecuteDamageHandler 将击杀归属玩家。
         // 施加期间打标记，供 ExecuteDamageHandler 解析点燃归属发起者
         IGNITE_APPLYING.put(target.getUUID(), igniteData);
         try {
@@ -314,7 +313,7 @@ public class IgniteManager {
     }
 
     /**
-     * 获取正在施加的点燃伤害的归属发起者（供斩杀死效预估解析归属）
+     * 获取正在施加的点燃伤害的归属发起者（供斩杀解析归属）
      */
     public static Entity getCurrentIgniteInitiator(LivingEntity target) {
         IgniteData igniteData = IGNITE_APPLYING.get(target.getUUID());

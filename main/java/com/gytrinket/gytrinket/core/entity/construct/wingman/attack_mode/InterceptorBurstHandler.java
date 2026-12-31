@@ -179,10 +179,11 @@ public class InterceptorBurstHandler implements InterceptorAttackModeHandler {
         int totalCombo = wingman.getPersistentData().getInt(BURST_COMBO_KEY);
         if (totalCombo <= 0) totalCombo = 1;
 
-        int baseWeaponCooldown = InterceptorAttackModeManager.calculateWeaponCooldown(
-                wingman, wingman.getInterceptorWeapon(), owner);
+        ItemStack weapon = wingman.getInterceptorWeapon();
+        if (weapon.isEmpty()) weapon = owner.getMainHandItem();
+        int baseWeaponCooldown = InterceptorAttackModeManager.calculateWeaponCooldown(wingman, weapon, owner);
 
-        int totalCooldown = Math.max(2, baseWeaponCooldown * totalCombo);
+        int totalCooldown = (int) Math.min(Integer.MAX_VALUE, Math.max(2L, (long) baseWeaponCooldown * totalCombo));
         wingman.setWeaponAttackCooldown(totalCooldown);
 
         // 清除连击锁定

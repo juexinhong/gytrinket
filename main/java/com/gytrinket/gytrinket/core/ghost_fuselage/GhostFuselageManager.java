@@ -72,25 +72,19 @@ public class GhostFuselageManager {
     public static final int PROJECTILE_FIRING_TICKS = 20;
 
     /** 拥有幽灵机身能力的玩家集合 */
-    private static final Set<UUID> PLAYER_HAS_GHOST = new java.util.concurrent.CopyOnWriteArraySet<>();
+    private static final Set<UUID> PLAYER_HAS_GHOST = ConcurrentHashMap.newKeySet();
 
     /** 玩家隐身进度数据 (0.0 ~ 1.0) */
     private static final Map<UUID, GhostData> PLAYER_GHOST_DATA = new ConcurrentHashMap<>();
 
-    /** 客户端同步的移动隐身消耗量（客户端计算好的值） */
-    private static final Map<UUID, Float> SYNCED_MOVE_REDUCTION = new ConcurrentHashMap<>();
+    // 移动上报独立于隐身进度，避免在进度归零或冲刺中换装时错误恢复。
+    private static final Set<UUID> FAST_PLAYERS = ConcurrentHashMap.newKeySet();
 
     private GhostFuselageManager() {}
 
-    /**
-     * 接收客户端同步的移动隐身消耗量
-     */
     public static void setSyncedMoveReduction(UUID playerUUID, float reduction) {
-        if (reduction < 0.0001f) {
-            SYNCED_MOVE_REDUCTION.remove(playerUUID);
-        } else {
-            SYNCED_MOVE_REDUCTION.put(playerUUID, reduction);
-        }
+        if (Float.isFinite(reduction) && reduction >= 0.0001F) FAST_PLAYERS.add(playerUUID);
+        else FAST_PLAYERS.remove(playerUUID);
     }
 
     /**
@@ -174,7 +168,7 @@ public class GhostFuselageManager {
         data.progress = 0.0;
         data.firingTicks = 0;
         data.wasFullyStealthed = false;
-        updateDamageAttribute(server, playerUUID, 0.0);
+        AttributeManager.setDynamicAttribute(playerUUID, NAMESPACE, ATTR_DAMAGE_INDEPENDENT, 0.0);
 
         if (server != null) {
             ServerPlayer player = server.getPlayerList().getPlayer(playerUUID);
@@ -255,18 +249,14 @@ public class GhostFuselageManager {
 
         GhostData data = PLAYER_GHOST_DATA.computeIfAbsent(uuid, k -> new GhostData());
 
-        // 物品级数值覆盖：取首个生效物品的覆盖值，未覆盖回退 Config 默认
-        MinecraftServer server = player.getServer();
-        double decayPerTick = DefsManager.resolveMechanicValue(server, uuid,
-                "ghost_fuselage_items", "decay_rate",
+        var values = DefsManager.mechanicValues(player.getServer(), uuid, "ghost_fuselage_items");
+        double decayPerTick = values.get("decay_rate",
                 com.gytrinket.gytrinket.core.defs.MechanicValueDefs.defaultValueOf(
                         "ghost_fuselage_items", "decay_rate", DEFAULT_DECAY_PER_TICK));
-        double stealthBonusPerLevel = DefsManager.resolveMechanicValue(server, uuid,
-                "ghost_fuselage_items", "stealth_speed_bonus_per_level",
+        double stealthBonusPerLevel = values.get("stealth_speed_bonus_per_level",
                 com.gytrinket.gytrinket.core.defs.MechanicValueDefs.defaultValueOf(
                         "ghost_fuselage_items", "stealth_speed_bonus_per_level", 0.005));
-        int fullStealthTicks = Math.max(1, (int) DefsManager.resolveMechanicValue(server, uuid,
-                "ghost_fuselage_items", "full_stealth_ticks",
+        int fullStealthTicks = Math.max(1, (int) values.get("full_stealth_ticks",
                 com.gytrinket.gytrinket.core.defs.MechanicValueDefs.defaultValueOf(
                         "ghost_fuselage_items", "full_stealth_ticks", 40.0)));
 
@@ -274,7 +264,7 @@ public class GhostFuselageManager {
         // (firing || usingItem) || (speed >= cloakSpeedThreshold) -> 每 tick 线性消退 decayPerTick（默认 0.075）
         // 否则 -> 立即从当前进度恢复累加（不强制归零）
         boolean isFiring = data.firingTicks > 0 || player.isUsingItem();
-        boolean movingFast = SYNCED_MOVE_REDUCTION.getOrDefault(uuid, 0f) > 0f;
+        boolean movingFast = FAST_PLAYERS.contains(uuid);
         boolean shouldDecay = isFiring || movingFast;
 
         if (data.firingTicks > 0) {
@@ -285,7 +275,7 @@ public class GhostFuselageManager {
                 data.progress, shouldDecay, decayPerTick, fullStealthTicks, modLevel, stealthBonusPerLevel);
 
         // 更新伤害属性（隐身加伤随隐身进度同步变化）
-        updateDamageAttribute(server, uuid, data.progress);
+        updateDamageAttribute(values, uuid, modLevel, data.progress);
 
         // 完全隐身时设置原版invisible标签（供渲染/其他系统识别）
         // 目标选取排除由 TargetingConditionsMixin 处理
@@ -441,15 +431,12 @@ public class GhostFuselageManager {
     /**
      * 更新动态伤害属性
      */
-    private static void updateDamageAttribute(MinecraftServer server, UUID playerUUID, double progress) {
-        int modLevel = Math.max(0, ModLevelManager.getModLevel(playerUUID));
-        // 物品级数值覆盖：取首个生效物品的覆盖值，未覆盖回退 Config 默认
-        double baseMaxDamage = DefsManager.resolveMechanicValue(server, playerUUID,
-                "ghost_fuselage_items", "base_max_damage_bonus",
+    private static void updateDamageAttribute(DefsManager.MechanicValues values, UUID playerUUID,
+                                              int modLevel, double progress) {
+        double baseMaxDamage = values.get("base_max_damage_bonus",
                 com.gytrinket.gytrinket.core.defs.MechanicValueDefs.defaultValueOf(
                         "ghost_fuselage_items", "base_max_damage_bonus", 3.0));
-        double maxBonusPerLevel = DefsManager.resolveMechanicValue(server, playerUUID,
-                "ghost_fuselage_items", "max_bonus_per_level",
+        double maxBonusPerLevel = values.get("max_bonus_per_level",
                 com.gytrinket.gytrinket.core.defs.MechanicValueDefs.defaultValueOf(
                         "ghost_fuselage_items", "max_bonus_per_level", 0.005));
         double currentBonus = computeDamageBonus(progress, modLevel, baseMaxDamage, maxBonusPerLevel);
@@ -484,7 +471,7 @@ public class GhostFuselageManager {
         UUID uuid = player.getUUID();
         PLAYER_HAS_GHOST.remove(uuid);
         PLAYER_GHOST_DATA.remove(uuid);
-        SYNCED_MOVE_REDUCTION.remove(uuid);
+        FAST_PLAYERS.remove(uuid);
     }
 
     @SubscribeEvent
@@ -494,14 +481,14 @@ public class GhostFuselageManager {
         }
         UUID uuid = player.getUUID();
         PLAYER_GHOST_DATA.remove(uuid);
-        SYNCED_MOVE_REDUCTION.remove(uuid);
+        FAST_PLAYERS.remove(uuid);
         AttributeManager.removeDynamicAttribute(uuid, NAMESPACE, ATTR_DAMAGE_INDEPENDENT);
     }
 
     public static void clearAllData() {
         PLAYER_HAS_GHOST.clear();
         PLAYER_GHOST_DATA.clear();
-        SYNCED_MOVE_REDUCTION.clear();
+        FAST_PLAYERS.clear();
     }
 
     /**

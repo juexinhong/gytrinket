@@ -76,8 +76,7 @@ public class DamageManager {
         var damageTypeKey = source.typeHolder().unwrapKey();
         if (bypassesShieldChain(damageTypeKey.orElse(null))) {
             // FINAL_DAMAGE：已按护盾链处理完毕的最终伤害，不再重复介入
-            // EXECUTE_DAMAGE：斩杀伤害必须一击必杀，不进入护盾链削减，
-            // 也避免 斩杀→FINAL_DAMAGE→斩杀 的往返递归
+            // 斩杀归属源只用于死亡结算，不参与护盾链。
             // CONSTRUCT_SELF_DAMAGE：构造体自伤（如炮台持续流失、炉心融解）不可被护盾阻挡或削减
             return;
         }
@@ -112,7 +111,12 @@ public class DamageManager {
             ShieldTypeManager.recordProjectileForReflect(shieldOwner, projectile);
         }
 
-        float originalDamage = event.getAmount();
+        // 仅在护盾链内部预览增伤。未拦截时原事件继续结算，转发的 FINAL_DAMAGE 不再增伤。
+        float originalDamage = OutgoingDamage.resolve(attackedEntity, source, event.getAmount());
+        if (originalDamage <= 0) {
+            event.setCanceled(true);
+            return;
+        }
         DamageContext context = new DamageContext(source, attacker, attackedEntity, shieldOwner, originalDamage);
         DamageHandlerChain.getInstance().process(context);
 

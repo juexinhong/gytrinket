@@ -57,7 +57,13 @@ public final class WingmanGameTests {
             second.setYRot(0);
             second.tick();
             test.assertTrue(second.getYRot() == 0, "Removed target retained by scan or memory");
-            test.assertTrue(scan != cache.wingmanScan(owner, origin.add(6, 0, 0), 20), "Incomplete scan reused");
+            var wider = cache.wingmanScan(owner, origin.add(6, 0, 0), 20);
+            test.assertTrue(scan != wider, "Incomplete scan reused");
+            test.assertTrue(wider == cache.wingmanScan(owner, origin.add(-3, 0, 0), 20),
+                    "Opposite flank evicted within the same tick");
+            var distant = cache.wingmanScan(owner, origin.add(100, 0, 0), 20);
+            test.assertTrue(distant != wider && !distant.allies().contains(first),
+                    "Distant group extended the scan without a bound");
         } finally {
             first.discard();
             second.discard();

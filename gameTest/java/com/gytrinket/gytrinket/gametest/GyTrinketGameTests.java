@@ -16,6 +16,10 @@ import com.gytrinket.gytrinket.core.shield.DisableSystem;
 import com.gytrinket.gytrinket.core.shield.ShieldInstance;
 import com.gytrinket.gytrinket.core.shield.ShieldManager;
 import com.gytrinket.gytrinket.core.shield.ShieldNaturalRecoveryHandler;
+import com.gytrinket.gytrinket.core.shield.type.AmplificationShieldType;
+import com.gytrinket.gytrinket.core.shield.type.SiphonShieldType;
+import com.gytrinket.gytrinket.core.special_effect.weaponized_shield.WeaponizedShieldManager;
+import com.gytrinket.gytrinket.core.vulnerability.VulnerabilityManager;
 import com.gytrinket.gytrinket.core.upgrade.UpgradeManager;
 import com.gytrinket.gytrinket.event.PlayerUpdateManager;
 import com.gytrinket.gytrinket.event.QuickEquipEvent;
@@ -39,16 +43,23 @@ import net.minecraft.server.network.CommonListenerCookie;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.animal.Wolf;
+import net.minecraft.world.entity.projectile.Arrow;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.crafting.CraftingInput;
 import net.minecraft.world.item.crafting.ShapedRecipe;
+import net.minecraft.world.item.crafting.RecipeType;
 import net.minecraft.world.level.GameType;
+import net.minecraft.world.level.Explosion;
 import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.phys.BlockHitResult;
 import net.neoforged.fml.common.Mod;
 import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.event.entity.ProjectileImpactEvent;
+import net.neoforged.neoforge.event.level.ExplosionEvent;
 import net.neoforged.neoforge.event.tick.EntityTickEvent;
+import net.neoforged.neoforge.event.tick.PlayerTickEvent;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 import net.neoforged.neoforge.network.registration.ChannelAttributes;
@@ -337,6 +348,79 @@ public final class GyTrinketGameTests {
         test.succeed();
     }
 
+    @GameTest(template = "empty", batch = "projectile_splash")
+    public static void projectileSplashFiltersDirectAndNeutralTargets(GameTestHelper test) {
+        var level = test.getLevel();
+        var owner = newPlayer(test);
+        equip(owner, ModItems.EXPLOSION_RADIUS_MODULE.get());
+        var direct = test.spawn(EntityType.CREEPER, 1, 1, 1);
+        var pierced = test.spawn(EntityType.CREEPER, 2, 1, 1);
+        var nearby = test.spawn(EntityType.CREEPER, 4, 1, 1);
+        var neutral = test.spawn(EntityType.COW, 1, 1, 2);
+        var outside = test.spawn(EntityType.CREEPER, 1, 1, 5);
+        for (var mob : List.of(direct, pierced, nearby, neutral, outside)) mob.setNoAi(true);
+        var arrow = new Arrow(EntityType.ARROW, level);
+        arrow.setOwner(owner);
+        arrow.setPos(direct.position());
+        level.addFreshEntity(arrow);
+        test.assertTrue(pierced.hurt(level.damageSources().arrow(arrow, owner), 8), "Earlier, stronger hit");
+        test.assertTrue(direct.hurt(level.damageSources().arrow(arrow, owner), 4), "Arrow deals direct damage");
+        arrow.discard();
+        test.runAfterDelay(1, () -> {
+            near(test, 16, direct.getHealth(), "Direct hit is excluded even when marked hostile");
+            near(test, 12, pierced.getHealth(), "Pierced targets do not take a second hit");
+            near(test, 19.4, nearby.getHealth(), "15% splash within (2 + 0.5 * sqrt(4)) * 1.1 blocks");
+            near(test, neutral.getMaxHealth(), neutral.getHealth(), "Unmarked passive mob is protected");
+            near(test, 20, outside.getHealth(), "Outside the scaled radius");
+            test.succeed();
+        });
+    }
+
+    @GameTest(template = "empty", batch = "projectile_suppression")
+    public static void projectileSplashSkipsNativeExplosionsAndLateDiscards(GameTestHelper test) {
+        var level = test.getLevel();
+        var owner = newPlayer(test);
+        equip(owner, ModItems.EXPLOSION_RADIUS_MODULE.get());
+        var direct = test.spawn(EntityType.CREEPER, 1, 1, 1);
+        var nearby = test.spawn(EntityType.CREEPER, 2, 1, 1);
+        direct.setNoAi(true);
+        nearby.setNoAi(true);
+        var explosive = new Arrow(EntityType.ARROW, level);
+        var piercing = new Arrow(EntityType.ARROW, level);
+        var damageOnly = new Arrow(EntityType.ARROW, level);
+        var unloading = new Arrow(EntityType.ARROW, level);
+        var wallHit = new Arrow(EntityType.ARROW, level);
+        var tagged = EntityType.FIREBALL.create(level);
+        for (var projectile : List.of(explosive, piercing, damageOnly, unloading, wallHit, tagged)) {
+            projectile.setOwner(owner);
+            projectile.setPos(test.absoluteVec(new Vec3(3, 4, 3)));
+            level.addFreshEntity(projectile);
+            direct.invulnerableTime = 0;
+            test.assertTrue(direct.hurt(level.damageSources().mobProjectile(projectile, owner), 1), "Projectile hits");
+        }
+        direct.invulnerableTime = 0;
+        test.assertTrue(direct.hurt(level.damageSources().explosion(damageOnly, owner), 1),
+                "Custom explosive deals tagged damage without a level explosion");
+        damageOnly.discard();
+        unloading.remove(net.minecraft.world.entity.Entity.RemovalReason.UNLOADED_TO_CHUNK);
+        NeoForge.EVENT_BUS.post(new ProjectileImpactEvent(wallHit, new BlockHitResult(
+                wallHit.position(), net.minecraft.core.Direction.UP, wallHit.blockPosition(), false)));
+        wallHit.discard();
+        tagged.discard();
+        explosive.discard();
+        // Some mods remove the round before creating its own explosion.
+        NeoForge.EVENT_BUS.post(new ExplosionEvent.Start(level, new Explosion(level, explosive,
+                0, 0, 0, 2, false, Explosion.BlockInteraction.KEEP)));
+        test.runAfterDelay(1, () -> {
+            near(test, 20, nearby.getHealth(), "No secondary hit for an explosive or surviving projectile");
+            piercing.discard();
+            test.runAfterDelay(1, () -> {
+                near(test, 20, nearby.getHealth(), "Discard on a later tick cannot replay an old hit");
+                test.succeed();
+            });
+        });
+    }
+
     @GameTest(template = "empty", batch = "turret_impact")
     public static void turretBulletSendsImpactBeforeRemoval(GameTestHelper test) {
         var level = test.getLevel();
@@ -385,6 +469,10 @@ public final class GyTrinketGameTests {
             var part = boss.getParts()[0];
             var point = boss.position().add(0, 24, 0);
             part.setPos(point);
+            var region = part.getBoundingBox().inflate(0.1);
+            var shieldHits = MultipartHitScan.collectShieldHits(level, region, point, e -> e == boss, region::intersects);
+            test.assertTrue(shieldHits.size() == 1 && shieldHits.getFirst().target() == boss,
+                    "Shield filter must retain distant body parts and count the parent once");
             var hit = MultipartHitScan.findFirstOnPath(level, point, point, 0.3, e -> e == boss);
             test.assertTrue(hit != null && hit.target() == boss && hit.hitbox() == part,
                     "Registered part outside the parent search area must resolve to the correct hitbox");
@@ -449,6 +537,109 @@ public final class GyTrinketGameTests {
                 "duplicate copies of the same shield item id create only one instance");
         near(test, 8.0D, ShieldManager.getMaxShield(player.getUUID()),
                 "duplicate shield copies do not double the maximum shield");
+        test.succeed();
+    }
+
+    @GameTest(template = "empty")
+    public static void islandSurfaceMatchesRecomputedSamples(GameTestHelper test) {
+        var level = test.getLevel();
+        var biomes = level.registryAccess().registryOrThrow(net.minecraft.core.registries.Registries.BIOME);
+        var source = level.getChunkSource().getGenerator().getBiomeSource();
+        var generator = new com.gytrinket.gytrinket.core.world.IslandChunkGenerator(source);
+        var uncached = new com.gytrinket.gytrinket.core.world.IslandChunkGenerator(source);
+        var random = level.getChunkSource().randomState();
+        var height = net.minecraft.world.level.LevelHeightAccessor.create(-64, 384);
+        var pos = new net.minecraft.core.BlockPos.MutableBlockPos();
+        for (int cx : new int[]{0, -23, 67}) {
+            var chunkPos = new net.minecraft.world.level.ChunkPos(cx, -3);
+            var a = new net.minecraft.world.level.chunk.ProtoChunk(chunkPos,
+                    net.minecraft.world.level.chunk.UpgradeData.EMPTY, height, biomes, null);
+            var b = new net.minecraft.world.level.chunk.ProtoChunk(chunkPos,
+                    net.minecraft.world.level.chunk.UpgradeData.EMPTY, height, biomes, null);
+            generator.fillFromNoise(null, random, level.structureManager(), a).join();
+            generator.buildSurface(null, level.structureManager(), random, a);
+            generator.fillFromNoise(null, random, level.structureManager(), b).join();
+            uncached.buildSurface(null, level.structureManager(), random, b);
+            for (int x = 0; x < 16; x++) {
+                for (int z = 0; z < 16; z++) {
+                    for (int y = -64; y < 320; y++) {
+                        pos.set(chunkPos.getMinBlockX() + x, y, chunkPos.getMinBlockZ() + z);
+                        if (a.getBlockState(pos) != b.getBlockState(pos)) test.fail("Terrain changed at " + pos);
+                    }
+                }
+            }
+        }
+        test.succeed();
+    }
+
+    @GameTest(template = "empty")
+    public static void weaponizedShieldTracksEachOwner(GameTestHelper test) {
+        var zombie = test.spawn(EntityType.ZOMBIE, 2, 2, 2);
+        ServerPlayer first = newPlayer(test);
+        ServerPlayer second = newPlayer(test);
+        try {
+            for (ServerPlayer player : List.of(first, second)) {
+                player.setPos(zombie.position().add(1, 0, 0));
+                equip(player, ModItems.SHIELD_GY.get(), ModItems.SHIELD_EFFECT_BOOST_MODULE.get(),
+                        ModItems.DIVERGENT_SHIELD_MODULE.get(),
+                        ModItems.WEAPONIZED_SHIELD_MODULE.get());
+                ShieldManager.getInstances(player.getUUID()).getFirst().completeCooldown();
+                for (int i = 0; i < 5; i++) WeaponizedShieldManager.onPlayerTick(new PlayerTickEvent.Post(player));
+            }
+            var data = VulnerabilityManager.getVulnerabilityData(zombie);
+            test.assertTrue(data != null && data.hasVulnerability("weaponized_shield"), "Missing shield vulnerability");
+            data.addVulnerability("other", 0.3F, false, test.getLevel().getGameTime());
+            WeaponizedShieldManager.clearPlayerData(second.getUUID());
+            test.assertTrue(data.hasVulnerability("weaponized_shield"), "One remaining owner should still apply");
+            first.setPos(zombie.position().add(20, 0, 0));
+            for (int i = 0; i < 5; i++) WeaponizedShieldManager.onPlayerTick(new PlayerTickEvent.Post(first));
+            test.assertTrue(!data.hasVulnerability("weaponized_shield") && data.hasVulnerability("other"),
+                    "Leaving range should remove only the weaponized shield effect");
+        } finally {
+            WeaponizedShieldManager.clearPlayerData(first.getUUID());
+            WeaponizedShieldManager.clearPlayerData(second.getUUID());
+            equip(first);
+            equip(second);
+            VulnerabilityManager.clearAllVulnerabilities(zombie);
+            zombie.discard();
+        }
+        test.succeed();
+    }
+
+    @GameTest(template = "empty")
+    public static void shieldStateIsScopedToOwner(GameTestHelper test) {
+        var zombie = test.spawn(EntityType.ZOMBIE, 2, 2, 2);
+        ServerPlayer first = newPlayer(test);
+        ServerPlayer second = newPlayer(test);
+        try {
+            var amplifier = new AmplificationShieldType();
+            for (ServerPlayer player : List.of(first, second)) {
+                player.setPos(zombie.position().add(1, 0, 0));
+                equip(player, ModItems.SHIELD_AMPLIFIER.get());
+                ShieldManager.getInstances(player.getUUID()).getFirst().completeCooldown();
+                for (int i = 0; i < 5; i++) amplifier.onTick(player, ModItems.SHIELD_AMPLIFIER.get().getDefaultInstance());
+                test.assertTrue(AmplificationShieldType.getProgress(player.getUUID()) > 0, "Threat activates amplifier");
+            }
+            ShieldManager.setCurrentShield(first.getUUID(), 0);
+            for (int i = 0; i < 2; i++) amplifier.onTick(first, ModItems.SHIELD_AMPLIFIER.get().getDefaultInstance());
+            test.assertTrue(AmplificationShieldType.getProgress(first.getUUID()) == 0
+                    && AmplificationShieldType.getProgress(second.getUUID()) > 0, "Breaking one player's shield is local");
+            var siphon = new SiphonShieldType();
+            for (ServerPlayer player : List.of(first, second)) {
+                equip(player, ModItems.SHIELD_SIPHON.get());
+                ShieldManager.getInstances(player.getUUID()).getFirst().completeCooldown();
+                for (int i = 0; i < 10; i++) siphon.onTick(player, ModItems.SHIELD_SIPHON.get().getDefaultInstance());
+            }
+            int stacks = SiphonShieldType.getSiphonStacks(second.getUUID());
+            test.assertTrue(stacks > 0 && SiphonShieldType.getSiphonStacks(first.getUUID()) > 0, "Both siphons gain stacks");
+            siphon.onRemoved(first);
+            test.assertTrue(SiphonShieldType.getSiphonStacks(first.getUUID()) == 0
+                    && SiphonShieldType.getSiphonStacks(second.getUUID()) == stacks, "Siphon removal is local");
+        } finally {
+            equip(first);
+            equip(second);
+            zombie.discard();
+        }
         test.succeed();
     }
 
@@ -546,14 +737,17 @@ public final class GyTrinketGameTests {
         var recipeManager = server.getRecipeManager();
         test.assertTrue(recipeManager.getRecipes().size() > 100,
                 "recipes should load, got " + recipeManager.getRecipes().size());
-        test.assertTrue(recipeManager.byKey(ResourceLocation.parse("gytrinket:shield_gy")).isEmpty(),
-                "basic shield recipe is disabled in default crafting mode 1");
-        test.assertTrue(recipeManager.byKey(ResourceLocation.parse("gytrinket:shield_gy_expensive")).isEmpty(),
-                "expensive shield recipe stays disabled by default");
-        test.assertTrue(recipeManager.byKey(ResourceLocation.parse("gytrinket:modular_framework")).isPresent(),
-                "material recipe without item effects stays available");
-        test.assertTrue(recipeManager.byKey(ResourceLocation.parse("gytrinket:pool_refund")).isPresent(),
-                "pool refund recipe is never disabled");
+        // The complete catalogue is synchronized, but crafting must only see active entries.
+        var active = recipeManager.getAllRecipesFor(RecipeType.CRAFTING);
+        for (String path : List.of("shield_gy", "shield_gy_expensive", "modular_framework", "pool_refund")) {
+            var id = ResourceLocation.fromNamespaceAndPath("gytrinket", path);
+            var recipe = recipeManager.byKey(id).orElseThrow();
+            boolean allowed = path.equals("modular_framework") || path.equals("pool_refund");
+            test.assertTrue(CraftingDisableHandler.isServerRecipeActive(recipe) == allowed,
+                    "Default last-recipe filter for " + path);
+            test.assertTrue(active.stream().anyMatch(holder -> holder.id().equals(id)) == allowed,
+                    "Default crafting lookup for " + path);
+        }
 
         test.assertTrue(QuickEquipEvent.isQuickEquipItem("gytrinket:shield_gy", ModItems.SHIELD_GY.get()),
                 "shield_gy is a quick-equip item");
@@ -576,7 +770,7 @@ public final class GyTrinketGameTests {
      */
     private static final List<String> PAYLOAD_CHANNELS = List.of(
             "amplifier_links", "architect_self_destruct", "assault_attack", "attack_state", "aura_particle",
-            "charged_attack", "charged_sweep_particle", "client_sync_request", "config_add_item",
+            "charged_attack", "charged_sweep_particle", "client_sync_request", "construct_shots", "config_add_item",
             "config_defs_sync", "config_delete_item", "config_mechanic_values", "config_remove_attr",
             "config_reset", "config_shield_types", "config_shield_values", "config_special_mechanic",
             "config_update", "config_value_update", "config_values_request", "config_values_sync",
@@ -596,7 +790,7 @@ public final class GyTrinketGameTests {
             "sync_player_data_snapshot", "sync_shield", "sync_token_count", "toggle_execute",
             "upgrade_consume", "upgrade_return");
 
-    private static ServerPlayer newPlayer(GameTestHelper test) {
+    static ServerPlayer newPlayer(GameTestHelper test) {
         MinecraftServer server = test.getLevel().getServer();
         CommonListenerCookie cookie = CommonListenerCookie.createInitial(
                 new GameProfile(UUID.randomUUID(), "test-mock-player"), false);
@@ -621,7 +815,7 @@ public final class GyTrinketGameTests {
         return player;
     }
 
-    private static void equip(ServerPlayer player, Item... items) {
+    static void equip(ServerPlayer player, Item... items) {
         var store = PlayerStoreManager.getOrCreatePlayerStore(player);
         var handler = store.getItemHandler();
         for (int slot = 0; slot < handler.getSlots(); slot++) {

@@ -555,7 +555,25 @@ public class GlaucusBossEntity extends Monster {
 
     @Override
     public AABB getBoundingBoxForCulling() {
-        return this.getBoundingBox().inflate(54.0D, 36.0D, 54.0D);
+        if (!chainInitialized || deathTime > 0) {
+            return this.getBoundingBox().inflate(54.0D, 36.0D, 54.0D);
+        }
+        // 同时覆盖插值两端。头和体节保留 8 格旋转余量，前后鳍另计最长鳍刺的完整展幅。
+        double x0 = Math.min(headPose.x, headPose.prevX) - 8, x1 = Math.max(headPose.x, headPose.prevX) + 8;
+        double y0 = Math.min(headPose.y, headPose.prevY) - 8, y1 = Math.max(headPose.y, headPose.prevY) + 8;
+        double z0 = Math.min(headPose.z, headPose.prevZ) - 8, z1 = Math.max(headPose.z, headPose.prevZ) + 8;
+        for (int i = 0; i < segments.length; i++) {
+            GlaucusKinematics.NodePose node = segments[i];
+            double reach = i == GlaucusFinLayout.FORE.segment() ? GlaucusFinLayout.FORE.reach() + 2
+                    : i == GlaucusFinLayout.HIND.segment() ? GlaucusFinLayout.HIND.reach() + 2 : 8;
+            x0 = Math.min(x0, Math.min(node.x, node.prevX) - reach);
+            y0 = Math.min(y0, Math.min(node.y, node.prevY) - reach);
+            z0 = Math.min(z0, Math.min(node.z, node.prevZ) - reach);
+            x1 = Math.max(x1, Math.max(node.x, node.prevX) + reach);
+            y1 = Math.max(y1, Math.max(node.y, node.prevY) + reach);
+            z1 = Math.max(z1, Math.max(node.z, node.prevZ) + reach);
+        }
+        return new AABB(x0, y0, z0, x1, y1, z1);
     }
 
     @Override
@@ -813,7 +831,7 @@ public class GlaucusBossEntity extends Monster {
             this.homeAnchorSet = true;
         }
         // 服务端只有飞行控制器移动本体；两次 AI 步之间的外部移位不能作为部位速度。
-        if (!this.chainInitialized || this.headPose.pos().distanceToSqr(this.position())
+        if (!this.chainInitialized || this.position().distanceToSqr(headPose.x, headPose.y, headPose.z)
                 > (this.level().isClientSide ? 256.0D : 1.0E-8D)) {
             float initYaw = this.getYRot();
             this.bodyYawSmooth = initYaw;
@@ -1354,10 +1372,19 @@ public class GlaucusBossEntity extends Monster {
         GlaucusKinematics.NodePose hindHost = this.segments[GlaucusFinLayout.HIND.segment()];
         AABB foreBounds = GlaucusFinLayout.FORE.contactBounds(foreHost);
         AABB hindBounds = GlaucusFinLayout.HIND.contactBounds(hindHost);
-        AABB bounds = foreBounds.minmax(hindBounds);
+        double x0 = Math.min(foreBounds.minX, hindBounds.minX), x1 = Math.max(foreBounds.maxX, hindBounds.maxX);
+        double y0 = Math.min(foreBounds.minY, hindBounds.minY), y1 = Math.max(foreBounds.maxY, hindBounds.maxY);
+        double z0 = Math.min(foreBounds.minZ, hindBounds.minZ), z1 = Math.max(foreBounds.maxZ, hindBounds.maxZ);
         for (GlaucusPartEntity part : this.allParts) {
-            bounds = bounds.minmax(part.getBoundingBox());
+            AABB box = part.getBoundingBox();
+            x0 = Math.min(x0, box.minX);
+            y0 = Math.min(y0, box.minY);
+            z0 = Math.min(z0, box.minZ);
+            x1 = Math.max(x1, box.maxX);
+            y1 = Math.max(y1, box.maxY);
+            z1 = Math.max(z1, box.maxZ);
         }
+        AABB bounds = new AABB(x0, y0, z0, x1, y1, z1);
 
         samplePlayerMotion(bounds);
         List<LivingEntity> candidates = this.level().getEntitiesOfClass(LivingEntity.class, bounds.inflate(inflate),
@@ -1390,8 +1417,9 @@ public class GlaucusBossEntity extends Monster {
             }
             AABB padded = victimBox.inflate(inflate);
             for (GlaucusPartEntity part : this.bodyParts) {
-                AABB contactBox = GlaucusKinematics.scaleAabbAroundCenter(part.getBoundingBox(), bodyContactScale);
-                if (padded.intersects(contactBox)) {
+                AABB box = part.getBoundingBox();
+                if (bodyContactScale <= 1.0D && !padded.intersects(box)) continue;
+                if (padded.intersects(GlaucusKinematics.scaleAabbAroundCenter(box, bodyContactScale))) {
                     GlaucusKinematics.NodePose pose = part == headPart ? headPose : segments[part.segmentIndex];
                     hurtByContact(victim, source, part.position(), pose.velocity(), GlaucusKinematics.BODY_COLLISION_DAMAGE, 1.0D);
                     break;

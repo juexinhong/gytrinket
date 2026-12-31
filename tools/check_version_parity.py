@@ -72,6 +72,52 @@ def port_java(source, package):
                   r"\1" + package.replace("/", "."), source, flags=re.MULTILINE)
 
 
+def port_shared_java(source, name, package):
+    """Map only known loader APIs. Compare the resulting complete file, including tests."""
+    if name in {"RecipeVariantRules.java", "RecipeVariantRulesRegression.java"}:
+        source = source.replace("ResourceLocation.fromNamespaceAndPath(", "new ResourceLocation(")
+        source = source.replace("expensiveRecipeId(\n                        new ResourceLocation(",
+                                "expensiveRecipeId(new ResourceLocation(")
+    elif name == "EmissiveModelRegression.java":
+        source = source.replace("com.gytrinket.gytrinket.core.", package.replace("/", ".") + ".core.")
+        source = source.replace('ResourceLocation.parse("gytrinket:textures/entity/"',
+                                'new ResourceLocation("gytrinket", "textures/entity/"')
+        if package == NEO_PACKAGE:
+            source = source.replace("import org.joml.Matrix4f;", "import com.mojang.math.Matrix4f;")
+    elif name == "EmissiveModel.java":
+        source = source.replace("cube.compile(pose, this, 0, 0, -1);",
+                                "cube.compile(pose, this, 0, 0, 1.0F, 1.0F, 1.0F, 1.0F);")
+        for new, old in (("setUv(", "uv("), ("setUv1(", "overlayCoords("), ("setUv2(", "uv2("),
+                         ("setColor(", "color("), ("setNormal(", "normal("),
+                         ("addVertex(float x, float y, float z)", "vertex(double x, double y, double z)")):
+            source = source.replace("VertexConsumer " + new, "VertexConsumer " + old)
+        end = "        @Override public VertexConsumer normal(float x, float y, float z) { return this; }"
+        source = source.replace(end, end + """
+        @Override public void endVertex() {}
+        @Override public void defaultColor(int r, int g, int b, int a) {}
+        @Override public void unsetDefaultColor() {}""")
+    elif name == "ConstructDetail.java":
+        source = source.replace("int overlay, int color)", "int overlay,\n                               float red, float green, float blue, float alpha)")
+        source = source.replace("light, overlay, color);", "light, overlay, red, green, blue, alpha);")
+        if package == NEO_PACKAGE:
+            source = source.replace("import javax.annotation.Nullable;",
+                                    "import javax.annotation.Nullable;\nimport java.nio.FloatBuffer;")
+            source = source.replace("RenderSystem.getProjectionMatrix().m11()",
+                                    "projectionM11(RenderSystem.getProjectionMatrix())")
+            marker = "    public boolean includes(ModelPart.Cube cube)"
+            source = source.replace(marker, """    // 仅在渲染线程访问。1.19 的 Matrix4f 未公开 m11。
+    private static final FloatBuffer PROJECTION = FloatBuffer.allocate(16);
+
+    private static float projectionM11(com.mojang.math.Matrix4f projection) {
+        PROJECTION.clear();
+        projection.store(PROJECTION);
+        return PROJECTION.get(5);
+    }
+
+""" + marker)
+    return source
+
+
 def read_json(file):
     return json.loads(file.read_text(encoding="utf-8-sig"), parse_float=Decimal)
 
@@ -127,6 +173,8 @@ def plan_updates(neo, paths, root, package, errors):
         else:
             if source.is_relative_to(neo / "src/main/java" / NEO_PACKAGE):
                 text = port_java(text, package)
+            else:
+                text = port_shared_java(text, source.name, package)
             if exists:
                 if target.read_text(encoding="utf-8-sig") == text:
                     continue

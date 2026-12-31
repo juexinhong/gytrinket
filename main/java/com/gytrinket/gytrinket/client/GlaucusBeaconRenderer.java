@@ -6,7 +6,6 @@ import com.gytrinket.gytrinket.blocks.ModBlockEntities;
 import com.gytrinket.gytrinket.client.compat.ShaderModCompat;
 import com.gytrinket.gytrinket.client.effect.VolumetricDepthHelper;
 import com.gytrinket.gytrinket.client.shader.ModShaders;
-import com.gytrinket.gytrinket.client.world.IslandSky;
 import com.gytrinket.gytrinket.gytrinket;
 import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.mojang.blaze3d.platform.GlStateManager;
@@ -373,7 +372,7 @@ public final class GlaucusBeaconRenderer implements BlockEntityRenderer<GlaucusS
      * <ul>
      *   <li>原版 Fast/Fancy：{@code AFTER_WEATHER} 时主缓冲深度已同时包含地形与云层，直接硬件深度测试；</li>
      *   <li>原版 Fabulous：{@code AFTER_LEVEL} 时云层已合成到主画面，硬件测主深度 + 着色器测 {@code cloudsTarget} 深度；</li>
-     *   <li>Iris 光影：{@code AFTER_PARTICLES} 保存矩阵，{@code AFTER_LEVEL}（或孤岛补画天空后）采样场景深度绘制。</li>
+     *   <li>Iris 光影：{@code AFTER_PARTICLES} 保存矩阵，{@code AFTER_LEVEL} 采样场景深度绘制。</li>
      * </ul>
      */
     public static void onRenderLevelStage(RenderLevelStageEvent event) {
@@ -395,9 +394,6 @@ public final class GlaucusBeaconRenderer implements BlockEntityRenderer<GlaucusS
             if (stage == RenderLevelStageEvent.Stage.AFTER_PARTICLES) {
                 captureStageMatrices(event.getCamera());
             } else if (stage == RenderLevelStageEvent.Stage.AFTER_LEVEL) {
-                if (IslandSky.willPaintAfterLevel()) {
-                    return;
-                }
                 renderDeferredIris(mc);
                 PENDING_BEAMS.clear();
             }
@@ -417,16 +413,6 @@ public final class GlaucusBeaconRenderer implements BlockEntityRenderer<GlaucusS
                     RenderSystem.getShaderFogStart(), RenderSystem.getShaderFogEnd());
             PENDING_BEAMS.clear();
         }
-    }
-
-    /** 孤岛维度开启光影时，待 IslandSky.onGameRendererTail 补画天空后再补画信标光束。 */
-    public static void renderAfterSky() {
-        if (PENDING_BEAMS.isEmpty() || ShaderModCompat.isRenderingShadows()) return;
-        if (!ShaderModCompat.isShaderPackInUse() || !IslandSky.willPaintAfterLevel()) return;
-        Minecraft mc = Minecraft.getInstance();
-        if (mc.level == null) return;
-        renderDeferredIris(mc);
-        PENDING_BEAMS.clear();
     }
 
     private static void captureStageMatrices(Camera camera) {
@@ -559,7 +545,10 @@ public final class GlaucusBeaconRenderer implements BlockEntityRenderer<GlaucusS
             RenderSystem.applyModelViewMatrix();
 
             RenderSystem.setShaderTexture(0, AURA);
-            setUniformSafe(shader, "ViewportSize", (float) Math.max(main.width, 1), (float) Math.max(main.height, 1));
+            // 光束与天空使用相同的内部深度视口，保证屋顶遮挡。
+            float depthScale = irisDepth > 0 ? ShaderModCompat.depthViewportScale() : 1.0F;
+            setUniformSafe(shader, "ViewportSize", Math.max(main.width, 1) / depthScale,
+                    Math.max(main.height, 1) / depthScale);
             setUniformSafe(shader, "UseCloudsDepth", 0.0F);
             setUniformSafe(shader, "BeamFogStart", savedFogStart);
             setUniformSafe(shader, "BeamFogEnd", savedFogEnd);

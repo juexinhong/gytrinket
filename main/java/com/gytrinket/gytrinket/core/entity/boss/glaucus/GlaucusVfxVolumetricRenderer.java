@@ -5,7 +5,6 @@ import com.gytrinket.gytrinket.client.effect.VolumetricBox;
 import com.gytrinket.gytrinket.client.effect.VolumetricDepthHelper;
 import com.gytrinket.gytrinket.client.effect.VolumetricRenderGeometry;
 import com.gytrinket.gytrinket.client.shader.ModShaders;
-import com.gytrinket.gytrinket.client.world.IslandSky;
 import com.gytrinket.gytrinket.core.entity.construct.drone.client.renderer.DroneBulletTrailManager;
 import com.gytrinket.gytrinket.core.entity.construct.drone.client.renderer.TrailType;
 import com.mojang.blaze3d.pipeline.RenderTarget;
@@ -18,6 +17,11 @@ import com.mojang.blaze3d.vertex.DefaultVertexFormat;
 import com.mojang.blaze3d.vertex.Tesselator;
 import com.mojang.blaze3d.vertex.VertexFormat;
 import com.mojang.blaze3d.vertex.VertexSorting;
+import it.unimi.dsi.fastutil.ints.Int2ObjectLinkedOpenHashMap;
+import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
+import net.minecraft.client.multiplayer.ClientLevel;
+import net.neoforged.neoforge.event.entity.EntityJoinLevelEvent;
+import net.neoforged.neoforge.event.entity.EntityLeaveLevelEvent;
 import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.ShaderInstance;
@@ -75,17 +79,58 @@ public final class GlaucusVfxVolumetricRenderer {
     private static Matrix4f savedModelViewMatrix = null;
     private static Matrix4f savedPoseStackMatrix = null;
     private static Vec3 savedCamUp = AXIS_Y;
-    private static Frustum savedFrustum = null;
     private static float savedPartialTick = 0.0F;
+
+    private static ClientLevel trackedLevel;
+    private static final Int2ObjectLinkedOpenHashMap<Entity> candidates = new Int2ObjectLinkedOpenHashMap<>();
+    private static final IntOpenHashSet changedIds = new IntOpenHashSet();
+    private static SceneBatch fabulousBatch;
 
     private GlaucusVfxVolumetricRenderer() {}
 
+    private static boolean isCandidate(Entity entity) {
+        return entity instanceof GlaucusBossEntity || entity instanceof GlaucusMaelstromEntity
+                || entity instanceof GlaucusProjectileEntity || entity instanceof GlaucusVenomSpitEntity;
+    }
+
+    public static void onEntityJoin(EntityJoinLevelEvent event) {
+        if (event.getLevel() == trackedLevel && isCandidate(event.getEntity())) changedIds.add(event.getEntity().getId());
+    }
+
+    public static void onEntityLeave(EntityLeaveLevelEvent event) {
+        if (event.getLevel() == trackedLevel && isCandidate(event.getEntity())) changedIds.add(event.getEntity().getId());
+    }
+
+    // 加入事件早于正式插入，渲染时按 ID 确认，兼容事件取消和同 ID 替换。
+    private static void refreshCandidates(ClientLevel level) {
+        if (level != trackedLevel) {
+            trackedLevel = level;
+            candidates.clear();
+            changedIds.clear();
+            fabulousBatch = null;
+            for (Entity entity : level.entitiesForRendering()) {
+                if (isCandidate(entity)) candidates.put(entity.getId(), entity);
+            }
+        } else if (!changedIds.isEmpty()) {
+            for (var ids = changedIds.iterator(); ids.hasNext();) {
+                int id = ids.nextInt();
+                Entity entity = level.getEntity(id);
+                if (isCandidate(entity)) candidates.put(id, entity);
+                else candidates.remove(id);
+            }
+            changedIds.clear();
+        }
+    }
+
     public static void clear() {
+        trackedLevel = null;
+        candidates.clear();
+        changedIds.clear();
+        fabulousBatch = null;
         savedProjectionMatrix = null;
         savedModelViewMatrix = null;
         savedPoseStackMatrix = null;
         savedCamUp = AXIS_Y;
-        savedFrustum = null;
         savedPartialTick = 0.0F;
         releaseTarget(sceneColorCopyTarget);
         releaseTarget(maelstromVolumeTarget);
@@ -114,12 +159,13 @@ public final class GlaucusVfxVolumetricRenderer {
         }
         Minecraft mc = Minecraft.getInstance();
         if (mc.level == null) return;
-        if (ShaderModCompat.isRenderingShadows()) return;
+        refreshCandidates(mc.level);
+        if (candidates.isEmpty() || ShaderModCompat.isRenderingShadows()) return;
 
         if (stage == RenderLevelStageEvent.Stage.AFTER_ENTITIES) {
             // Sodium 在关闭光影时不会触发 Iris 阴影通道的实体剔除豁免，空中弹射物可能被区块可见性剔除而跳过
             // EntityRenderer.render，导致拖尾漏注册。此处直接按客户端活跃实体兜底注册流弹与蛇形火焰弹拖尾。
-            registerProjectileTrails(mc);
+            registerProjectileTrails();
             return;
         }
 
@@ -131,30 +177,31 @@ public final class GlaucusVfxVolumetricRenderer {
                 savedModelViewMatrix = new Matrix4f(RenderSystem.getModelViewStack());
                 savedPoseStackMatrix = new Matrix4f(event.getPoseStack().last().pose());
                 savedPartialTick = event.getPartialTick().getGameTimeDeltaPartialTick(false);
-                savedFrustum = event.getFrustum();
                 Vector3f up = event.getCamera().getUpVector();
                 savedCamUp = new Vec3(up.x(), up.y(), up.z()).normalize();
             } else if (stage == RenderLevelStageEvent.Stage.AFTER_LEVEL) {
-                if (IslandSky.willPaintAfterLevel()) {
-                    return;
-                }
                 renderIris(mc, event.getCamera().getPosition(), event.getFrustum());
             }
         } else if (fabulous) {
             if (stage == RenderLevelStageEvent.Stage.AFTER_WEATHER) {
                 // 极佳画质的 transparencyChain.process() 末尾 blit 会清空主缓冲深度；
                 // 必须在 AFTER_WEATHER（合成前）先复制完整主场景深度，供 AFTER_LEVEL 采样裁剪。
-                VolumetricDepthHelper.getSceneDepth(event, mc.getMainRenderTarget());
+                fabulousBatch = visibleBatch(event);
+                if (!fabulousBatch.isEmpty()) VolumetricDepthHelper.getSceneDepth(event, mc.getMainRenderTarget());
             } else if (stage == RenderLevelStageEvent.Stage.AFTER_LEVEL) {
-                renderFabulous(event, mc);
+                SceneBatch batch = fabulousBatch;
+                fabulousBatch = null;
+                if (batch != null && !batch.isEmpty()) renderFabulous(event, mc, batch);
             }
         } else if (stage == RenderLevelStageEvent.Stage.AFTER_WEATHER) {
-            renderVanilla(event, mc, VolumetricDepthHelper.getSceneDepth(event, mc.getMainRenderTarget()));
+            SceneBatch batch = visibleBatch(event);
+            if (!batch.isEmpty()) renderVanilla(event, mc, batch,
+                    VolumetricDepthHelper.getSceneDepth(event, mc.getMainRenderTarget()));
         }
     }
 
-    private static void registerProjectileTrails(Minecraft mc) {
-        for (Entity entity : mc.level.entitiesForRendering()) {
+    private static void registerProjectileTrails() {
+        for (Entity entity : candidates.values()) {
             if (entity instanceof GlaucusProjectileEntity proj) {
                 DroneBulletTrailManager.registerTrail(proj, TrailType.GLAUCUS_BARRAGE_DART);
             } else if (entity instanceof GlaucusVenomSpitEntity spit) {
@@ -164,29 +211,21 @@ public final class GlaucusVfxVolumetricRenderer {
         }
     }
 
-    /** 孤岛维度开启光影时，待 IslandSky.onGameRendererTail 补画完天空后再补画蓝龙体积光与技能体积特效。 */
-    public static void renderAfterSky() {
-        if (ShaderModCompat.isRenderingShadows() || !ShaderModCompat.isShaderPackInUse()) return;
-        if (!IslandSky.willPaintAfterLevel()) return;
-        Minecraft mc = Minecraft.getInstance();
-        if (mc.level == null) return;
-        renderIris(mc, mc.gameRenderer.getMainCamera().getPosition(), savedFrustum);
+    private static SceneBatch visibleBatch(RenderLevelStageEvent event) {
+        return collectVisible(event.getFrustum(), event.getCamera().getPosition(),
+                event.getPartialTick().getGameTimeDeltaPartialTick(false));
     }
 
-    private static void renderVanilla(RenderLevelStageEvent event, Minecraft mc, int sceneDepthTex) {
+    private static void renderVanilla(RenderLevelStageEvent event, Minecraft mc, SceneBatch batch, int sceneDepthTex) {
         ShaderInstance auraShader = ENABLE_BOSS_AURA_VOLUMETRIC ? ModShaders.getGlaucusAuraVolShader() : null;
         ShaderInstance maelstromShader = ModShaders.getGlaucusMaelstromVolShader();
         ShaderInstance projectileShader = ModShaders.getGlaucusProjectileVolShader();
         if (auraShader == null && maelstromShader == null && projectileShader == null) return;
 
-        float partialTick = event.getPartialTick().getGameTimeDeltaPartialTick(false);
         Camera camera = event.getCamera();
         Vec3 camPos = camera.getPosition();
         Vector3f upVec = camera.getUpVector();
         Vec3 camUp = new Vec3(upVec.x(), upVec.y(), upVec.z()).normalize();
-
-        SceneBatch batch = collectVisible(mc, event.getFrustum(), camPos, partialTick);
-        if (batch.isEmpty()) return;
 
         RenderTarget main = mc.getMainRenderTarget();
 
@@ -219,7 +258,7 @@ public final class GlaucusVfxVolumetricRenderer {
         }
     }
 
-    private static void renderFabulous(RenderLevelStageEvent event, Minecraft mc) {
+    private static void renderFabulous(RenderLevelStageEvent event, Minecraft mc, SceneBatch batch) {
         RenderTarget main = mc.getMainRenderTarget();
         int sceneDepthTex = VolumetricDepthHelper.getCapturedDepthTexture(main);
         Matrix4f prevProj = new Matrix4f(RenderSystem.getProjectionMatrix());
@@ -230,7 +269,7 @@ public final class GlaucusVfxVolumetricRenderer {
             mvStack.identity();
             mvStack.mul(event.getModelViewMatrix());
             RenderSystem.applyModelViewMatrix();
-            renderVanilla(event, mc, sceneDepthTex);
+            renderVanilla(event, mc, batch, sceneDepthTex);
         } finally {
             mvStack.popMatrix();
             RenderSystem.applyModelViewMatrix();
@@ -247,7 +286,7 @@ public final class GlaucusVfxVolumetricRenderer {
         ShaderInstance projectileShader = ModShaders.getGlaucusProjectileVolShader();
         if (auraShader == null && maelstromShader == null && projectileShader == null) return;
 
-        SceneBatch batch = collectVisible(mc, frustum, camPos, savedPartialTick);
+        SceneBatch batch = collectVisible(frustum, camPos, savedPartialTick);
         if (batch.isEmpty()) return;
 
         RenderTarget main = mc.getMainRenderTarget();
@@ -293,12 +332,12 @@ public final class GlaucusVfxVolumetricRenderer {
         }
     }
 
-    private static SceneBatch collectVisible(Minecraft mc, Frustum frustum, Vec3 camPos, float partialTick) {
+    private static SceneBatch collectVisible(Frustum frustum, Vec3 camPos, float partialTick) {
         List<BossAuraItem> bossAuras = ENABLE_BOSS_AURA_VOLUMETRIC ? new ArrayList<>() : List.of();
         List<MaelstromItem> maelstroms = new ArrayList<>();
         List<ProjectileOrChargeItem> projectiles = new ArrayList<>();
 
-        for (Entity entity : mc.level.entitiesForRendering()) {
+        for (Entity entity : candidates.values()) {
             if (entity instanceof GlaucusMaelstromEntity maelstrom) {
                 float radius = maelstrom.getRenderRadius(partialTick);
                 if (radius <= 0.03F) continue;
@@ -711,41 +750,63 @@ public final class GlaucusVfxVolumetricRenderer {
         BufferUploader.drawWithShader(buffer.buildOrThrow());
     }
 
+    // 32 个体积盒共 48 个 mat4，低于 GLSL 150 最低顶点 uniform 容量。
+    // 前 32 个各存一套局部坐标轴和包围盒，后 16 个每两枚弹共享一个矩阵的四列。
+    private static final int PROJECTILE_BATCH = 32;
+    private static final float[] PROJECTILE_DATA = new float[PROJECTILE_BATCH * 24];
+    // 三位依次为 X、Y、Z 正负号。按外向 CCW 绕序，仍由背面启动光线步进。
+    private static final int[] BOX_CORNERS = {
+            1, 5, 7, 3,  4, 0, 2, 6,  5, 4, 6, 7,
+            0, 1, 3, 2,  3, 7, 6, 2,  0, 4, 5, 1
+    };
+
     private static void drawProjectilesAndCharges(ShaderInstance shader, Matrix4f vertexMatrix, Vec3 camPos,
                                                   List<ProjectileOrChargeItem> items) {
-        for (ProjectileOrChargeItem item : items) {
-            VolumetricBox box = item.box;
-            Vec3 relCenter = box.origin().subtract(camPos);
-            Vec3 right = box.right();
-            Vec3 up = box.up();
-            Vec3 forward = box.forward();
-
-            setUniformSafe(shader, "RightAxis", (float) right.x, (float) right.y, (float) right.z);
-            setUniformSafe(shader, "UpAxis", (float) up.x, (float) up.y, (float) up.z);
-            setUniformSafe(shader, "ForwardAxis", (float) forward.x, (float) forward.y, (float) forward.z);
-            setUniformSafe(shader, "EffectCenter", (float) relCenter.x, (float) relCenter.y, (float) relCenter.z);
-            setUniformSafe(shader, "MaxSpan", box.span());
-            setUniformSafe(shader, "MaxBack", box.back());
-            setUniformSafe(shader, "MaxForward", box.front());
-            setUniformSafe(shader, "Kind", item.kind);
-            setUniformSafe(shader, "Radius", item.radius);
-            setUniformSafe(shader, "FrontLen", item.frontLen);
-            setUniformSafe(shader, "BackLen", item.backLen);
-            setUniformSafe(shader, "Time", item.timeSec);
-            setUniformSafe(shader, "Alpha", item.alpha);
-            setUniformSafe(shader, "HuePhase", item.huePhase);
-            setUniformSafe(shader, "Seed", item.seed);
-            setUniformSafe(shader, "DetailScale", VolumetricRenderGeometry.detailScale(box.bounds(), camPos));
-
+        shader.safeGetUniform("BoxTransform").set(vertexMatrix);
+        var data = shader.getUniform("ProjectileData");
+        if (data == null) return;
+        // 保持跨种类的远到近顺序，才不会改变发光层的混合结果。
+        for (int first = 0; first < items.size(); first += PROJECTILE_BATCH) {
+            int count = Math.min(PROJECTILE_BATCH, items.size() - first);
             BufferBuilder buffer = Tesselator.getInstance().begin(
-                    VertexFormat.Mode.TRIANGLES, DefaultVertexFormat.POSITION_TEX);
-            VolumetricRenderGeometry.emitRightHandedBox(
-                    vertexMatrix, buffer, relCenter, right, up, forward,
-                    box.span(), box.back(), box.front());
+                    VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_TEX);
+            for (int slot = 0; slot < count; slot++) {
+                ProjectileOrChargeItem item = items.get(first + slot);
+                VolumetricBox box = item.box;
+                int p = slot * 16;
+                putAxis(p, box.right(), box.span());
+                putAxis(p + 4, box.up(), box.back());
+                putAxis(p + 8, box.forward(), box.front());
+                putAxis(p + 12, box.origin().subtract(camPos), item.kind);
 
+                int m = PROJECTILE_BATCH * 16 + slot * 8;
+                PROJECTILE_DATA[m] = item.radius;
+                PROJECTILE_DATA[m + 1] = item.frontLen;
+                PROJECTILE_DATA[m + 2] = item.backLen;
+                PROJECTILE_DATA[m + 3] = item.timeSec;
+                PROJECTILE_DATA[m + 4] = item.alpha;
+                PROJECTILE_DATA[m + 5] = item.huePhase;
+                PROJECTILE_DATA[m + 6] = item.seed;
+                PROJECTILE_DATA[m + 7] = VolumetricRenderGeometry.detailScale(box.bounds(), camPos);
+
+                for (int corner : BOX_CORNERS) {
+                    float x = (corner & 4) != 0 ? box.span() : -box.span();
+                    float y = (corner & 2) != 0 ? box.span() : -box.span();
+                    float z = (corner & 1) != 0 ? box.front() : -box.back();
+                    buffer.addVertex(x, y, z).setUv(slot, 0);
+                }
+            }
+            data.set(PROJECTILE_DATA);
             RenderSystem.setShader(() -> shader);
             BufferUploader.drawWithShader(buffer.buildOrThrow());
         }
+    }
+
+    private static void putAxis(int offset, Vec3 axis, float w) {
+        PROJECTILE_DATA[offset] = (float) axis.x;
+        PROJECTILE_DATA[offset + 1] = (float) axis.y;
+        PROJECTILE_DATA[offset + 2] = (float) axis.z;
+        PROJECTILE_DATA[offset + 3] = w;
     }
 
     private static void beginVolumetricPass() {
@@ -777,12 +838,7 @@ public final class GlaucusVfxVolumetricRenderer {
             shader.getUniform("InvProjMat").set(invProj);
         }
         setUniformSafe(shader, "ViewportSize", (float) Math.max(width, 1), (float) Math.max(height, 1));
-        if (depthTexId > 0) {
-            shader.setSampler("SceneDepth", depthTexId);
-            setUniformSafe(shader, "UseSceneDepth", 1.0F);
-        } else {
-            setUniformSafe(shader, "UseSceneDepth", 0.0F);
-        }
+        ShaderModCompat.bindSceneDepth(shader, depthTexId);
     }
 
     private static void setUniformSafe(ShaderInstance shader, String name, float v0) {

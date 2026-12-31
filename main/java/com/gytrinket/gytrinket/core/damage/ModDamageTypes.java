@@ -27,7 +27,7 @@ import org.jetbrains.annotations.Nullable;
  *   <li>{@link #PROTOCOL_SHIELD_SELF_DAMAGE} - 协议护盾自伤</li>
  *   <li>{@link #PROTOCOL_PLAYER_SELF_DAMAGE} - 协议玩家自伤</li>
  *   <li>{@link #SWARM_DAMAGE} - 蜂群电弧伤害</li>
- *   <li>{@link #EXECUTE_DAMAGE} - 斩杀伤害（致命一击，归属玩家，穿透护甲/魔法保护/抗性）</li>
+ *   <li>{@link #EXECUTE_DAMAGE} - 斩杀归属（仅用于死亡结算，不额外造成伤害）</li>
  * </ul>
  * <p>
  * 每个伤害类型都需要对应的JSON数据文件，位于：
@@ -102,7 +102,7 @@ public class ModDamageTypes {
             Registries.DAMAGE_TYPE, ResourceLocation.fromNamespaceAndPath(NAMESPACE, "swarm_damage")
     );
 
-    /** 斩杀伤害（致命一击，归属玩家，穿透护甲/魔法保护/抗性） */
+    /** 斩杀归属（仅用于死亡结算，不额外造成伤害） */
     public static final ResourceKey<DamageType> EXECUTE_DAMAGE = ResourceKey.create(
             Registries.DAMAGE_TYPE, ResourceLocation.fromNamespaceAndPath(NAMESPACE, "execute_damage")
     );

@@ -4,6 +4,7 @@ import com.gytrinket.gytrinket.config.Config;
 import com.gytrinket.gytrinket.core.defs.DefsManager;
 import com.gytrinket.gytrinket.core.shield.DisableSystem;
 import com.gytrinket.gytrinket.gytrinket;
+import com.gytrinket.shared.combat.DamageModifiers;
 import com.gytrinket.gytrinket.event.AttributeDynamicChangeEvent;
 import com.gytrinket.gytrinket.event.PlayerAttributesCalculatedEvent;
 import com.gytrinket.gytrinket.storage.PlayerStoreUtils;
@@ -28,6 +29,8 @@ public class AttributeManager {
 
     private static final Map<UUID, Map<String, AttributeValueSet>> PLAYER_STATIC_ATTRIBUTES = new HashMap<>();
     private static final Map<UUID, Map<String, AttributeValueSet>> PLAYER_DYNAMIC_ATTRIBUTES = new ConcurrentHashMap<>();
+    // 齐射时同一玩家的所有命中共用不可变快照。属性源变更时立即失效，不等防抖事件。
+    private static final Map<UUID, DamageModifiers> DAMAGE_MODIFIERS = new ConcurrentHashMap<>();
 
     // ===== 局部重算：脏属性追踪 + 防抖 =====
 
@@ -79,6 +82,7 @@ public class AttributeManager {
             }
         }
 
+        if (!DAMAGE_MODIFIERS.isEmpty()) DAMAGE_MODIFIERS.clear();
     }
 
     public static void registerItemAttributes(String itemId, ItemAttributeConfig config) {
@@ -245,6 +249,7 @@ public class AttributeManager {
         }
 
         PLAYER_STATIC_ATTRIBUTES.put(playerUUID, staticAttrs);
+        DAMAGE_MODIFIERS.remove(playerUUID);
 
         AttributeResult result = new AttributeResult();
         for (Map.Entry<String, AttributeDefinition> entry : ATTRIBUTE_DEFINITIONS.entrySet()) {
@@ -316,6 +321,7 @@ public class AttributeManager {
 
     public static void clearPlayerCache(UUID playerUUID) {
         PLAYER_STATIC_ATTRIBUTES.remove(playerUUID);
+        DAMAGE_MODIFIERS.remove(playerUUID);
         DIRTY_ATTRIBUTES.remove(playerUUID);
         PENDING_RECALC.remove(playerUUID);
     }
@@ -352,6 +358,7 @@ public class AttributeManager {
         }
 
         valueSet.setProviderValue(def.getType(), providerKey, value);
+        invalidateDamageModifiers(playerUUID, def);
 
         // 立即触发 AttributeDynamicChangeEvent，让需要即时响应的监听器（如 AttackSpeedManager）更新 Vanilla 属性
         MinecraftServer server = ServerLifecycleHooks.getCurrentServer();
@@ -403,6 +410,7 @@ public class AttributeManager {
             }
 
             valueSet.removeProviderValue(providerKey);
+            invalidateDamageModifiers(playerUUID, def);
 
             if (valueSet.isEmpty()) {
                 dynamicAttrs.remove(attributeName);
@@ -440,6 +448,27 @@ public class AttributeManager {
      */
     public static double getGroupMultiplier(UUID playerUUID, String groupName) {
         return calculateGroup(playerUUID, groupName, null, true);
+    }
+
+    public static DamageModifiers getDamageModifiers(UUID playerUUID) {
+        DamageModifiers cached = DAMAGE_MODIFIERS.get(playerUUID);
+        if (cached != null) return cached;
+        // 离线玩家可能还有延迟命中，避免重新缓存已清理的 UUID。
+        if (!PLAYER_STATIC_ATTRIBUTES.containsKey(playerUUID) && !PLAYER_DYNAMIC_ATTRIBUTES.containsKey(playerUUID)) {
+            return DamageModifiers.NONE;
+        }
+        return DAMAGE_MODIFIERS.computeIfAbsent(playerUUID, id -> new DamageModifiers(
+                getPlayerAttribute(id, "melee_damage"), getGroupMultiplier(id, "melee_damage"),
+                getPlayerAttribute(id, "ranged_damage"), getGroupMultiplier(id, "ranged_damage"),
+                getGroupMultiplier(id, "global_damage")));
+    }
+
+    private static void invalidateDamageModifiers(UUID playerUUID, AttributeDefinition definition) {
+        if (definition == null) return;
+        String group = definition.getGroup();
+        if ("melee_damage".equals(group) || "ranged_damage".equals(group) || "global_damage".equals(group)) {
+            DAMAGE_MODIFIERS.remove(playerUUID);
+        }
     }
 
     /**
@@ -542,11 +571,7 @@ public class AttributeManager {
 
     public static void clearPlayerDynamicAttributes(UUID playerUUID) {
         PLAYER_DYNAMIC_ATTRIBUTES.remove(playerUUID);
-    }
-
-    @SubscribeEvent
-    public static void onAttributeDynamicChange(AttributeDynamicChangeEvent event) {
-        // 已废弃：动态属性变化现在通过 markDirtyAndScheduleRecalc 处理
+        DAMAGE_MODIFIERS.remove(playerUUID);
     }
 
     public static boolean isItemAttributeRegistered(String itemId) {
@@ -576,12 +601,14 @@ public class AttributeManager {
         }
         UUID playerUUID = player.getUUID();
         PLAYER_STATIC_ATTRIBUTES.remove(playerUUID);
+        DAMAGE_MODIFIERS.remove(playerUUID);
         PLAYER_DYNAMIC_ATTRIBUTES.remove(playerUUID);
         DIRTY_ATTRIBUTES.remove(playerUUID);
         PENDING_RECALC.remove(playerUUID);
     }
 
-    @SubscribeEvent
+    // 禁用状态与移速缓存先重建，生命值在 LOWEST 阶段恢复。
+    @SubscribeEvent(priority = net.neoforged.bus.api.EventPriority.LOW)
     public static void onPlayerRespawn(PlayerEvent.PlayerRespawnEvent event) {
         if (!(event.getEntity() instanceof ServerPlayer player)) {
             return;
@@ -644,6 +671,7 @@ public class AttributeManager {
 
     public static void clearAllPlayerAttributes() {
         PLAYER_STATIC_ATTRIBUTES.clear();
+        DAMAGE_MODIFIERS.clear();
     }
 
     public static class AttributeValueSet {

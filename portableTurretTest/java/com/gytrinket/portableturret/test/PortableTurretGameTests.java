@@ -1,5 +1,7 @@
 package com.gytrinket.portableturret.test;
 
+import com.gytrinket.portableturret.ConstructDamageTiming;
+import com.gytrinket.portableturret.ConstructTickWindow;
 import com.gytrinket.portableturret.DamageAttributionWindow;
 import com.gytrinket.portableturret.PortableTurret;
 import com.gytrinket.portableturret.PortableTurretMod;
@@ -538,5 +540,58 @@ public final class PortableTurretGameTests {
 
     private static void near(GameTestHelper test, double actual, double expected, String description) {
         test.assertTrue(Math.abs(actual - expected) < 0.001D, description + " expected " + expected + " but was " + actual);
+    }
+
+    @GameTest(template = "empty", batch = "turret_compensation")
+    @SuppressWarnings("removal")
+    public static void missileDamageSurvivesAnonymousAttribution(GameTestHelper test) throws ReflectiveOperationException {
+        var level = test.getLevel();
+        ServerPlayer owner = test.makeMockServerPlayerInLevel();
+        var turret = new PortableTurret(PortableTurretMod.TURRET.get(), level);
+        var data = new CompoundTag();
+        data.putUUID("Owner", owner.getUUID());
+        turret.readAdditionalSaveData(data);
+        var target = test.spawn(EntityType.CREEPER, 2, 1, 2);
+        var field = ConstructDamageTiming.class.getDeclaredField("WINDOW");
+        field.setAccessible(true);
+        var window = (ConstructTickWindow) field.get(null);
+        window.reset();
+        try {
+            for (int i = 0; i < 20; i++) window.sample(100_000_000L);
+            var missile = new TurretMissileEntity(level, turret, target, 2, 2);
+            missile.setPos(target.position().add(0, 0.9, 0));
+            missile.tick();
+            test.assertTrue(missile.isRemoved(), "Missile should hit");
+            near(test, target.getMaxHealth() - target.getHealth(), 4, "Missile at 10 TPS");
+            target.invulnerableTime = 0;
+            target.hurt(level.damageSources().playerAttack(owner), 2);
+            near(test, target.getMaxHealth() - target.getHealth(), 6, "Ordinary player attack");
+        } finally {
+            window.reset();
+        }
+        test.succeed();
+    }
+
+    @GameTest(template = "empty", batch = "turret_weighted_compensation")
+    public static void bulletsKeepHitTiming(GameTestHelper test) throws ReflectiveOperationException {
+        var turret = new PortableTurret(PortableTurretMod.TURRET.get(), test.getLevel());
+        var target = test.spawn(EntityType.CREEPER, 2, 1, 4);
+        target.setNoAi(true);
+        var origin = target.position().add(0, 1, -2);
+        var field = ConstructDamageTiming.class.getDeclaredField("WINDOW");
+        field.setAccessible(true);
+        var window = (ConstructTickWindow) field.get(null);
+        window.reset();
+        try {
+            fireTestBullet(test, turret, origin, 1);
+            for (int i = 0; i < 20; i++) window.sample(100_000_000);
+            fireTestBullet(test, turret, origin, 2);
+        } finally {
+            window.reset();
+        }
+        test.runAfterDelay(14, () -> {
+            near(test, target.getMaxHealth() - target.getHealth(), 5, "One normal hit plus two damage at 10 TPS");
+            test.succeed();
+        });
     }
 }

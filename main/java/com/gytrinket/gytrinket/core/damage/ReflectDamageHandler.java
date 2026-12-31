@@ -123,10 +123,11 @@ public class ReflectDamageHandler implements DamageHandler {
         float originalDamage = context.getOriginalDamage();
 
         // 护盾效果属性增强爆炸伤害 / 护盾效果半径属性增强溅射长度（受据点防守锚点加成）
+        var defense = TurretVariantManager.pointDefenseShield(attackedEntity);
         double shieldEffect = AttributeManager.getGroupAttribute(shieldOwnerUUID, "shield_effect")
-                * TurretVariantManager.getPointDefenseShieldPowerMultiplier(attackedEntity);
+                * defense.power();
         double shieldEffectRadius = AttributeManager.getGroupAttribute(shieldOwnerUUID, "shield_effect_radius")
-                * TurretVariantManager.getPointDefenseShieldRadiusMultiplier(attackedEntity);
+                * defense.radius();
 
         // 基础位置：与护盾受击粒子环（ShieldParticleHandler）保持完全一致的球心高度 bbHeight / 1.5
         Vec3 baseCenter = new Vec3(

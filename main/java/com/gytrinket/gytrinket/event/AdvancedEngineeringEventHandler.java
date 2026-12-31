@@ -20,6 +20,7 @@ public class AdvancedEngineeringEventHandler {
 
     @SubscribeEvent
     public static void onAttributesCalculated(PlayerAttributesCalculatedEvent event) {
+        if (!event.isFullRecalculation()) return;
         ServerPlayer player = event.getPlayer();
         if (player != null) {
             applyEngineeringBonus(player);

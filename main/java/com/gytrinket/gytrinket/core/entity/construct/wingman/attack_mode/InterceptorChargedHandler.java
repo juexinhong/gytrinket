@@ -11,7 +11,6 @@ import com.gytrinket.gytrinket.core.modifier.player.attack.AttackSpeedManager;
 import com.gytrinket.gytrinket.core.projectile.MultipartHitScan;
 import com.gytrinket.gytrinket.core.shield.ShieldManager;
 import com.gytrinket.gytrinket.core.shield_transfer.ShieldTransferManager;
-import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.player.Player;
@@ -320,21 +319,20 @@ public class InterceptorChargedHandler implements InterceptorAttackModeHandler {
         double totalLost = healthLost + shieldLost;
 
         double rancor = getRancorValue(wingman);
+        var values = totalLost > 0.0 || rancor > 0.0
+                ? DefsManager.mechanicValues(owner.getServer(), ownerUUID, "grudge_items") : null;
         if (totalLost > 0.0) {
-            double conversionRatio = DefsManager.resolveMechanicValue(owner.getServer(), ownerUUID,
-                    "grudge_items", "conversion_ratio",
+            double conversionRatio = values.get("conversion_ratio",
                     com.gytrinket.gytrinket.core.defs.MechanicValueDefs.defaultValueOf(
                             "grudge_items", "conversion_ratio", GrudgeManager.DEFAULT_CONVERSION_RATIO));
             rancor += GrudgeManager.computeRancorGain(totalLost, conversionRatio, currentBaseCharge);
         }
 
         if (rancor > 0.0) {
-            double fadeBase = DefsManager.resolveMechanicValue(owner.getServer(), ownerUUID,
-                    "grudge_items", "fade_base",
+            double fadeBase = values.get("fade_base",
                     com.gytrinket.gytrinket.core.defs.MechanicValueDefs.defaultValueOf(
                             "grudge_items", "fade_base", GrudgeManager.DEFAULT_FADE_BASE_PER_TICK));
-            double fadePercent = DefsManager.resolveMechanicValue(owner.getServer(), ownerUUID,
-                    "grudge_items", "fade_percent",
+            double fadePercent = values.get("fade_percent",
                     com.gytrinket.gytrinket.core.defs.MechanicValueDefs.defaultValueOf(
                             "grudge_items", "fade_percent", GrudgeManager.DEFAULT_FADE_PERCENT_PER_TICK));
             rancor = GrudgeManager.stepRancorDecayTick(rancor, fadePercent, fadeBase);
@@ -377,25 +375,29 @@ public class InterceptorChargedHandler implements InterceptorAttackModeHandler {
         // 盟友拦截机充能伤害倍率：1 + 1.15 * storedCharge
         float damageBonus = (float) (computeAllyDamageMultiplier(storedCharge) - 1.0);
 
-        // 临时提升攻击伤害属性
-        var attackDamageAttr = wingman.getAttribute(Attributes.ATTACK_DAMAGE);
-        net.minecraft.resources.ResourceLocation chargedModifierId =
-                net.minecraft.resources.ResourceLocation.fromNamespaceAndPath("gytrinket", "interceptor_charged_attack");
-        if (attackDamageAttr != null) {
-            attackDamageAttr.removeModifier(chargedModifierId);
-            attackDamageAttr.addTransientModifier(new net.minecraft.world.entity.ai.attributes.AttributeModifier(
-                chargedModifierId,
-                damageBonus,
-                net.minecraft.world.entity.ai.attributes.AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL
-            ));
-        }
+        // 充能速度已含射速和强袭。释放时只结算蓄力倍率，不重复使用普通武器的溢出倍率。
+        var mode = InterceptorAttackModeManager.getCurrentWeaponMode(wingman);
+        if (mode instanceof InterceptorWeaponMode.RateLimited timed) {
+            timed.fire(wingman, target, weapon, owner, 1.0D + damageBonus);
+        } else {
+            // 临时提升攻击伤害属性
+            var attackDamageAttr = wingman.getAttribute(Attributes.ATTACK_DAMAGE);
+            net.minecraft.resources.ResourceLocation chargedModifierId =
+                    net.minecraft.resources.ResourceLocation.fromNamespaceAndPath("gytrinket", "interceptor_charged_attack");
+            if (attackDamageAttr != null) {
+                attackDamageAttr.removeModifier(chargedModifierId);
+                attackDamageAttr.addTransientModifier(new net.minecraft.world.entity.ai.attributes.AttributeModifier(
+                    chargedModifierId,
+                    damageBonus,
+                    net.minecraft.world.entity.ai.attributes.AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL
+                ));
+            }
 
-        // 通过管理器调用武器模式执行攻击
-        InterceptorAttackModeManager.executeWeaponAttack(wingman, target, weapon, owner);
-
-        // 移除临时伤害修饰符
-        if (attackDamageAttr != null) {
-            attackDamageAttr.removeModifier(chargedModifierId);
+            try {
+                if (mode != null) mode.executeAttack(wingman, target, weapon, owner);
+            } finally {
+                if (attackDamageAttr != null) attackDamageAttr.removeModifier(chargedModifierId);
+            }
         }
 
         // 剑类武器触发充能横扫增强

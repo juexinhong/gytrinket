@@ -25,6 +25,7 @@ public record ClientSyncRequestPayload() implements CustomPacketPayload {
         context.enqueueWork(() -> {
             if (context.player() instanceof ServerPlayer player) {
                 ConfigDefsSyncPayload.sendDefinitionsToPlayer(player);
+                com.gytrinket.gytrinket.network.NetworkHandler.sendConfigValuesToPlayer(player, false);
             }
         });
     }

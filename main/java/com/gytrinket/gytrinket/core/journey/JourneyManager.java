@@ -62,6 +62,7 @@ public class JourneyManager {
 
     @SubscribeEvent
     public static void onAttributesCalculated(PlayerAttributesCalculatedEvent event) {
+        if (!event.isFullRecalculation()) return;
         UUID uuid = event.getPlayerUUID();
         Player player = event.getPlayer();
         boolean hasModule = player != null && PlayerStoreUtils.hasActiveItem(player, Config::isJourneyModuleItem);

@@ -48,7 +48,41 @@ public final class TurretBullet extends ThrowableItemProjectile {
         spawnOrigin = origin;
     }
 
+    // 扫掠和原版位移必须使用同一速度，水流不能把已检查的路径推过区块边界。
+    @Override
+    public boolean isPushedByFluid() {
+        return false;
+    }
+
+    @Override
+    public void onAboveBubbleCol(boolean downwards) {}
+
+    @Override
+    public void onInsideBubbleColumn(boolean downwards) {}
+
+    @Override
+    public boolean shouldBeSaved() {
+        return false;
+    }
+
+    @Override
+    public void onAddedToLevel() {
+        super.onAddedToLevel();
+        if (level() instanceof ServerLevel server) ProjectileLifecycle.track(server, this);
+    }
+
     boolean tryImmediateSpawnHit(Vec3 from, Vec3 to) {
+        if (level() instanceof ServerLevel server) {
+            double fraction = ConstructFlightBoundary.limit(server, from, to.subtract(from));
+            if (fraction < 1.0D) {
+                if (fraction <= 0 || !hitOnPath(from, from.lerp(to, fraction))) discard();
+                return true;
+            }
+        }
+        return hitOnPath(from, to);
+    }
+
+    private boolean hitOnPath(Vec3 from, Vec3 to) {
         if (TurretCounterArtilleryManager.tryInterceptOnBulletPath(this, from, to)) {
             return true;
         }
@@ -61,10 +95,11 @@ public final class TurretBullet extends ThrowableItemProjectile {
 
         setPos(hit.position());
         String mergeType = hit.hitbox() == hit.target() ? "turret_shot" : "turret_shot:part:" + hit.hitbox().getId();
-        SecondaryDamageMerger.accumulate(hit.target(), mergeType, damage, (target, mergedDamage) -> {
+        SecondaryDamageMerger.accumulate(hit.target(), mergeType, damage, turret, (target, mergedDamage) -> {
             target.invulnerableTime = 0;
             try {
-                hit.hitbox().hurt(target.damageSources().source(TURRET_SHOT, this, turret), mergedDamage);
+                SecondaryDamageMerger.hurt(hit.hitbox(),
+                        target.damageSources().source(TURRET_SHOT, this, turret), mergedDamage);
             } finally {
                 target.invulnerableTime = 0;
             }

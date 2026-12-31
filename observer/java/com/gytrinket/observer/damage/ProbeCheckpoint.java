@@ -21,6 +21,10 @@ final class ProbeCheckpoint extends GeneratedEventListener {
         this.next = next;
     }
 
+    boolean precedes(net.neoforged.bus.api.EventListener listener) {
+        return next == listener;
+    }
+
     @Override
     public void invoke(Event event) {
         DamageProbe.checkpoint(event, next);

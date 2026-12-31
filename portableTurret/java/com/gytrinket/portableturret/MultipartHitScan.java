@@ -88,16 +88,45 @@ public final class MultipartHitScan {
     @Nullable
     public static Hit findFirstOnPath(Level level, Vec3 from, Vec3 to, double hitboxInflate,
                                       Predicate<Entity> canHit) {
+        return findFirstOnPath(level, from, to, hitboxInflate, canHit, null);
+    }
+
+    /** 共享尾迹渲染器一帧内使用，原炮弹的逐次碰撞查询保持独立。 */
+    public static final class PathCandidates {
+        private final Level level;
+        private AABB area;
+        private List<LivingEntity> targets;
+
+        public PathCandidates(Level level) {
+            this.level = level;
+        }
+
+        private List<LivingEntity> query(AABB box) {
+            if (area == null || area.minX > box.minX || area.minY > box.minY || area.minZ > box.minZ
+                    || area.maxX < box.maxX || area.maxY < box.maxY || area.maxZ < box.maxZ) {
+                area = box.inflate(4);
+                targets = level.getEntitiesOfClass(LivingEntity.class, area);
+            }
+            return targets;
+        }
+    }
+
+    @Nullable
+    public static Hit findFirstOnPath(Level level, Vec3 from, Vec3 to, double hitboxInflate,
+                                      Predicate<Entity> canHit, @Nullable PathCandidates cache) {
         AABB path = new AABB(from, to);
         AABB segmentBox = path.inflate(hitboxInflate);
         AABB searchBox = path.inflate(PART_SEARCH_MARGIN);
         Best best = new Best(from);
 
         // 按类型使用区段索引。只有多体节目标需要在较大的范围内保留为候选。
-        List<LivingEntity> candidates = level.getEntitiesOfClass(LivingEntity.class, searchBox,
-                target -> target.isMultipartEntity() || segmentBox.intersects(target.getBoundingBox()));
+        boolean cached = cache != null && cache.level == level;
+        List<LivingEntity> candidates = cached ? cache.query(searchBox)
+                : level.getEntitiesOfClass(LivingEntity.class, searchBox,
+                        target -> target.isMultipartEntity() || segmentBox.intersects(target.getBoundingBox()));
         for (LivingEntity target : candidates) {
             boolean multipart = target.isMultipartEntity();
+            if (cached && (target.isRemoved() || !(multipart ? searchBox : segmentBox).intersects(target.getBoundingBox()))) continue;
             if (!canHit.test(target)) {
                 continue;
             }

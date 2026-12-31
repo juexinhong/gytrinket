@@ -124,6 +124,7 @@ public final class ClientPacketHandler {
 
     public static void handleConfigValuesSync(ConfigValuesSyncPayload msg) {
         ConfigValueRegistry.applyClientSync(msg.ids(), msg.values());
+        com.gytrinket.gytrinket.client.ClientRecipeDisplayHandler.onConfigValuesSynced();
         Minecraft mc = Minecraft.getInstance();
         Screen currentScreen = mc.screen;
         // 其他玩家已完成首次运行选择（或代币模式已开启）时，关闭已失效的首次运行选择界面

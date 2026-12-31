@@ -5,6 +5,7 @@ uniform sampler2D NoiseTex;
 uniform float Time;
 uniform float Mode;
 uniform float UseSceneDepth;
+uniform vec2 DepthScale;
 in vec2 field;
 in vec4 material;
 in vec3 viewPos;
@@ -751,7 +752,7 @@ vec4 ampGlow(float t) {
 void main() {
     if (UseSceneDepth > 0.5) {
         vec2 depthUv = gl_FragCoord.xy / vec2(textureSize(SceneDepth, 0));
-        float sceneZ = texture(SceneDepth, depthUv).r;
+        float sceneZ = texture(SceneDepth, depthUv * DepthScale).r;
         if (gl_FragCoord.z > sceneZ + 0.000015) discard;
     }
 

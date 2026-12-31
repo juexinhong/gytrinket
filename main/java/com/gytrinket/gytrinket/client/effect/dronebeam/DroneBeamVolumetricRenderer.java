@@ -121,9 +121,11 @@ public final class DroneBeamVolumetricRenderer {
 
     private static List<BeamVisualData> visibleBeams(RenderLevelStageEvent event, List<BeamVisualData> beams, long time) {
         var frustum = event.getFrustum();
-        return beams.stream()
-                .filter(beam -> !beam.isExpired(time) && VolumetricBox.isVisible(frustum, beam.box.bounds()))
-                .toList();
+        var visible = new java.util.ArrayList<BeamVisualData>(beams.size());
+        for (BeamVisualData beam : beams) {
+            if (!beam.isExpired(time) && VolumetricBox.isVisible(frustum, beam.box.bounds())) visible.add(beam);
+        }
+        return visible;
     }
 
     private static void setupVolumetricState(ShaderInstance shader, int width, int height, int depthTexId,
@@ -144,12 +146,7 @@ public final class DroneBeamVolumetricRenderer {
             shader.getUniform("InvProjMat").set(invProj);
         }
         setUniformSafe(shader, "ViewportSize", (float) Math.max(width, 1), (float) Math.max(height, 1));
-        if (depthTexId > 0) {
-            shader.setSampler("SceneDepth", depthTexId);
-            setUniformSafe(shader, "UseSceneDepth", 1.0f);
-        } else {
-            setUniformSafe(shader, "UseSceneDepth", 0.0f);
-        }
+        ShaderModCompat.bindSceneDepth(shader, depthTexId);
     }
 
     private static void restoreVolumetricState() {

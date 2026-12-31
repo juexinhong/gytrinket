@@ -46,6 +46,8 @@ import java.nio.file.Path;
 @EventBusSubscriber(modid = gytrinket.MODID, value = Dist.CLIENT)
 public final class ClientConsole {
 
+    private static int pollTicks;
+
     private ClientConsole() {
     }
 
@@ -56,6 +58,7 @@ public final class ClientConsole {
             return;
         }
         ShieldDemoHarness.tick(mc);
+        if ((pollTicks++ & 3) != 0) return;
         Path file = mc.gameDirectory.toPath().resolve("gytrinket_cmd.txt");
         if (!Files.exists(file)) {
             return;

@@ -3,6 +3,7 @@ package com.gytrinket.shared.client;
 import com.gytrinket.shared.bootstrap.ModuleOrder;
 import com.gytrinket.shared.construct.ConstructAttributeTokens;
 import com.gytrinket.shared.defs.DefinitionIndex;
+import com.gytrinket.shared.display.DisplayOrder;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -15,6 +16,7 @@ public final class SharedFrameworkRegression {
     private SharedFrameworkRegression() {}
 
     public static void run() {
+        displayOrder();
         constructAttributes();
         Module storage = new Module("storage", Set.of("registry"));
         Module network = new Module("network", Set.of());
@@ -63,6 +65,27 @@ public final class SharedFrameworkRegression {
         check(backend.depthTexture(ShaderBackend.Depth.SCENE) == -1, "unsupported depth wrapper falls back");
         ShaderApi.enabled = false;
         check(!backend.isShaderPackInUse(), "pack can be disabled again");
+    }
+
+    private static void displayOrder() {
+        List<String> attributes = new ArrayList<>(List.of("other_z", "construct_wingman_damage_base",
+                "shield_base", "attack_damage_independent", "player_health", "other_a",
+                "attack_damage_percent", "attack_damage", "construct_turret_count_base"));
+        attributes.sort(DisplayOrder.ATTRIBUTES);
+        check(attributes.equals(List.of("attack_damage", "attack_damage_percent", "attack_damage_independent",
+                "shield_base", "player_health", "construct_turret_count_base", "construct_wingman_damage_base",
+                "other_a", "other_z")), "attribute categories, modifier order and extension fallback");
+        check(DisplayOrder.category("global_damage_percent") == DisplayOrder.Category.ATTACK
+                && DisplayOrder.category("construct_swarm_damage_independent") == DisplayOrder.Category.CONSTRUCT
+                && DisplayOrder.category("other_z") == DisplayOrder.Category.OTHER, "attribute tab routing");
+
+        List<String> items = new ArrayList<>(List.of("extension:shield_gy", "gytrinket:shield_gy3",
+                "gytrinket:turret_module", "gytrinket:health_boost_module", "gytrinket:shield_gy",
+                "gytrinket:fast_shooting_module", "gytrinket:shield_gy1"));
+        items.sort(DisplayOrder.ITEMS);
+        check(items.equals(List.of("gytrinket:fast_shooting_module", "gytrinket:shield_gy",
+                "gytrinket:shield_gy1", "gytrinket:shield_gy3", "gytrinket:health_boost_module",
+                "gytrinket:turret_module", "extension:shield_gy")), "item order, tiers and namespaces");
     }
 
     private static void constructAttributes() {

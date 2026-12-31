@@ -2,6 +2,7 @@ package com.gytrinket.portableturret.mixin;
 
 import com.gytrinket.portableturret.ModProjectileWaterParticles;
 import com.gytrinket.portableturret.TurretBullet;
+import com.gytrinket.portableturret.TurretMissileEntity;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import net.minecraft.core.particles.ParticleOptions;
@@ -22,7 +23,7 @@ public class ThrowableProjectileMixin {
             target = "Lnet/minecraft/world/entity/projectile/ProjectileUtil;getHitResultOnMoveVector(Lnet/minecraft/world/entity/Entity;Ljava/util/function/Predicate;)Lnet/minecraft/world/phys/HitResult;"))
     private HitResult portableTurret$skipDuplicateBulletEntityQuery(Entity projectile, Predicate<Entity> filter,
                                                                    Operation<HitResult> original) {
-        if (!(projectile instanceof TurretBullet)) {
+        if (!(projectile instanceof TurretBullet) && projectile.getClass() != TurretMissileEntity.class) {
             return original.call(projectile, filter);
         }
         // TurretBullet already sweeps for entities. Keep the vanilla block result for projectile impact hooks.

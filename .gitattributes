@@ -1,0 +1,7 @@
+gradlew text eol=lf
+gradlew.bat text eol=crlf
+*.jar binary
+*.bin binary
+*.nbt binary
+*.png binary
+*.ogg binary

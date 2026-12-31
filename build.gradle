@@ -1,0 +1,309 @@
+plugins {
+    id 'eclipse'
+    id 'idea'
+    id 'maven-publish'
+    id 'net.minecraftforge.gradle' version '[5.1,5.2)'
+    id 'org.spongepowered.mixin' version '0.7.+'
+}
+
+version = mod_version
+group = mod_group_id
+
+archivesBaseName = mod_id
+
+java.toolchain.languageVersion = JavaLanguageVersion.of(17)
+
+println "Java: ${System.getProperty 'java.version'}, JVM: ${System.getProperty 'java.vm.version'} (${System.getProperty 'java.vendor'}), Arch: ${System.getProperty 'os.arch'}"
+
+// ============================================================================
+// observer 独立源集：观察/操控工具模组（独立 modId gytrinket_observer，单独出 jar）
+// 主 jar 里不会出现 observer 的 class 和 [[mods]] 元数据。
+// 必须定义在 minecraft { runs { } } 之前：runs 的 mods 块会引用 sourceSets.observer。
+// ============================================================================
+sourceSets {
+    observer {
+        java.srcDirs = ['src/observer/java']
+        resources.srcDirs = ['src/observer/resources']
+        compileClasspath += sourceSets.main.output + sourceSets.main.compileClasspath
+        // 注意：不要在这里叠加 main.runtimeClasspath —— 依赖解析发生在配置期，
+        // 会让 compileJava 也被迫解析运行期库（离线构建会失败）。
+    }
+
+    // 纯 Java 引擎测试（P5）：编译期只挂主源集 class，从机制上阻止 engineTest 里 import MC/Forge。
+    engineTest {
+        java.srcDirs = ['src/engineTest/java']
+        compileClasspath = sourceSets.main.output
+        runtimeClasspath = output + sourceSets.main.output
+    }
+}
+
+sourceSets {
+    expedition {
+        java.srcDirs = ['src/expedition/java']
+        resources.srcDirs = ['src/expedition/resources']
+        compileClasspath += sourceSets.main.output + sourceSets.main.compileClasspath
+        runtimeClasspath += sourceSets.main.output + sourceSets.main.runtimeClasspath
+    }
+}
+
+minecraft {
+    mappings channel: mapping_channel, version: mapping_version
+
+    runs {
+        configureEach {
+            workingDirectory project.file('run')
+            property 'forge.logging.markers', 'REGISTRIES'
+            property 'forge.logging.console.level', 'debug'
+
+            // 长时间实测会 OOM（2026-10-26 客户端跑 20 分钟 OOM 崩过一次）：
+            // 本机 16G 内存，dev client 给 4G、dev server 给 3G 足够，避免默认堆偏小
+            jvmArgs '-Xms1G', '-Xmx4G'
+
+            mods {
+                "${mod_id}" {
+                    source sourceSets.main
+                }
+                // 开发运行期把 observer 工具模组一起挂上（官方映射直接加载，不用先出 reobf jar）
+                "${mod_id}_observer" {
+                    source sourceSets.observer
+                }
+            }
+        }
+
+        client {
+            property 'forge.enabledGameTestNamespaces', mod_id
+        }
+
+        server {
+            property 'forge.enabledGameTestNamespaces', mod_id
+            args '--nogui'
+        }
+
+        gameTestServer {
+            property 'forge.enabledGameTestNamespaces', mod_id
+        }
+    }
+}
+
+sourceSets.main.resources {
+    srcDir 'src/generated/resources'
+    exclude '**/.cache/**', 'assets/gytrinket/models/entity/wingman.java.txt'
+}
+
+repositories {
+    maven {
+        url 'https://cursemaven.com'
+        content { includeModule('curse.maven', 'timeless-and-classics-zero-1028108') }
+    }
+    // Curios 饰品栏 API（可选联动）
+    maven {
+        name = 'Curios'
+        url 'https://maven.theillusivec4.top/'
+    }
+    // JEI API（可选联动，编译期依赖，运行时由整合包提供）
+    maven {
+        name = 'BlameJared'
+        url 'https://maven.blamejared.com/'
+    }
+}
+
+dependencies {
+    minecraft "net.minecraftforge:forge:${minecraft_version}-${forge_version}"
+
+    def curios = 'top.theillusivec4.curios:curios-forge:1.19.2-5.1.6.4'
+    compileOnly fg.deobf(curios)
+    runtimeOnly fg.deobf(curios)
+
+    // TaCZ 1.1.4-hotfix2 for Forge 1.19.2.
+    def tacz = 'curse.maven:timeless-and-classics-zero-1028108:9470786'
+    compileOnly fg.deobf(tacz)
+    if (providers.gradleProperty('taczDev').map { it.toBoolean() }.getOrElse(false)) {
+        runtimeOnly fg.deobf(tacz)
+    }
+
+    annotationProcessor "org.spongepowered:mixin:0.8.5:processor"
+
+    // JEI API（可选联动）：仅编译期使用，运行时若未安装 JEI 则不加载该插件类
+    compileOnly "mezz.jei:jei-1.19.2-common-api:${jei_version}"
+}
+
+tasks.named('processResources', ProcessResources).configure {
+    var replaceProperties = [
+            minecraft_version      : minecraft_version, minecraft_version_range: minecraft_version_range,
+            forge_version          : forge_version, forge_version_range: forge_version_range,
+            loader_version_range   : loader_version_range,
+            mod_id                 : mod_id, mod_name: mod_name, mod_license: mod_license, mod_version: mod_version,
+            mod_authors            : mod_authors, mod_description: mod_description,
+    ]
+    inputs.properties replaceProperties
+
+    filesMatching(['META-INF/mods.toml', 'pack.mcmeta']) {
+        expand replaceProperties + [project: project]
+    }
+}
+
+mixin {
+    add sourceSets.main, 'gytrinket.refmap.json'
+    config 'gytrinket.mixins.json'
+}
+
+tasks.named('jar', Jar).configure {
+    from(tasks.named('compileJava').map { it.temporaryDir }) {
+        include 'compileJava-refmap.json'
+        rename { 'gytrinket.refmap.json' }
+    }
+    manifest {
+        attributes([
+                'Specification-Title'     : mod_id,
+                'Specification-Vendor'    : mod_authors,
+                'Specification-Version'   : '1',
+                'Implementation-Title'    : project.name,
+                'Implementation-Version'  : project.jar.archiveVersion,
+                'Implementation-Vendor'   : mod_authors,
+                'Implementation-Timestamp': new Date().format("yyyy-MM-dd'T'HH:mm:ssZ"),
+                'MixinConfigs'            : 'gytrinket.mixins.json'
+        ])
+    }
+    finalizedBy 'reobfJar'
+}
+
+// ============================================================================
+// observer 源集已在文件上方（minecraft 块之前）定义，这里只挂配置继承。
+// ============================================================================
+configurations {
+    observerImplementation.extendsFrom implementation
+    observerCompileOnly.extendsFrom compileOnly
+    observerRuntimeOnly.extendsFrom runtimeOnly
+}
+
+dependencies {
+    observerAnnotationProcessor "org.spongepowered:mixin:0.8.5:processor"
+}
+
+mixin {
+    add sourceSets.observer, "gytrinket_observer.refmap.json"
+    config "gytrinket_observer.mixins.json"
+}
+
+tasks.named('processObserverResources', ProcessResources).configure {
+    filteringCharset = 'UTF-8'
+    var replaceProperties = [
+            minecraft_version      : minecraft_version, minecraft_version_range: minecraft_version_range,
+            forge_version          : forge_version, forge_version_range: forge_version_range,
+            loader_version_range   : loader_version_range,
+            mod_id                 : mod_id, mod_name: mod_name, mod_license: mod_license, mod_version: mod_version,
+            mod_authors            : mod_authors, mod_description: mod_description,
+    ]
+    inputs.properties replaceProperties
+
+    filesMatching(['META-INF/mods.toml']) {
+        expand replaceProperties + [project: project]
+    }
+}
+
+tasks.register('observerJar', Jar) {
+    group = 'build'
+    description = 'Assembles the observer tool mod jar (observer source set only).'
+    archiveBaseName = "${mod_id}-observer"
+    archiveVersion = mod_version
+    archiveClassifier = ''
+    from sourceSets.observer.output
+    from(tasks.named('compileObserverJava').map { it.temporaryDir }) {
+        include 'compileObserverJava-refmap.json'
+        rename { 'gytrinket_observer.refmap.json' }
+    }
+    manifest {
+        attributes([
+                'Specification-Title'     : "${mod_id}-observer",
+                'Specification-Vendor'    : mod_authors,
+                'Specification-Version'   : '1',
+                'Implementation-Title'    : "${mod_id}-observer",
+                'Implementation-Version'  : project.jar.archiveVersion,
+                'Implementation-Vendor'   : mod_authors,
+                'MixinConfigs'            : 'gytrinket_observer.mixins.json',
+                'Implementation-Timestamp': new Date().format("yyyy-MM-dd'T'HH:mm:ssZ")
+        ])
+    }
+    finalizedBy 'reobfObserverJar'
+}
+
+// MixinGradle otherwise adds every source set's mixins to every Jar task.
+tasks.configureEach {
+    if (name in ['addMixinsToJar', 'addMixinsToObserverJar', 'addMixinsToExpeditionJar']) {
+        enabled = false
+    }
+}
+
+tasks.register('expeditionJar', Jar) {
+    group = "build"
+    description = "Build Lightpoint Expedition pack rules and data"
+    archiveBaseName = "lightpoint-expedition"
+    archiveVersion = "0.2.0"
+    from sourceSets.expedition.output
+    finalizedBy 'reobfExpeditionJar'
+}
+
+reobf {
+    expeditionJar { }
+    observerJar { }
+}
+
+// P5 引擎测试：零依赖断言 harness，跑在纯 JDK 上（classpath 不含 MC/Forge）。
+tasks.register('engineTest', JavaExec) {
+    group = 'verification'
+    description = 'Runs the dependency-free engine test harness.'
+    classpath = sourceSets.engineTest.runtimeClasspath
+    mainClass = 'com.gytrinket.gytrinket.engine.EngineTestMain'
+}
+
+
+publishing {
+    publications {
+        register('mavenJava', MavenPublication) {
+            artifact jar
+        }
+    }
+    repositories {
+        maven {
+            url "file://${project.projectDir}/mcmodsrepo"
+        }
+    }
+}
+
+
+// Mixin refmaps describe the whole source set and must survive subsequent incremental builds.
+['compileJava', 'compileObserverJava'].each { taskName ->
+    tasks.named(taskName, JavaCompile).configure {
+        options.incremental = false
+        outputs.files(
+                layout.buildDirectory.file("tmp/$taskName/${taskName}-refmap.json"),
+                layout.buildDirectory.file("tmp/$taskName/${taskName}-mappings.tsrg"))
+    }
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8' // Use the UTF-8 charset for Java compilation
+}
+
+sourceSets {
+    mechanicsTest {
+        java.srcDirs = ["src/mechanicsTest/java"]
+        compileClasspath += sourceSets.main.output + sourceSets.main.compileClasspath
+        runtimeClasspath += sourceSets.main.output + sourceSets.main.runtimeClasspath
+    }
+}
+
+tasks.register("mechanicsRegression", JavaExec) {
+    group = "verification"
+    description = "Validate shield mechanics, item attributes and Forge packet codecs"
+    classpath = sourceSets.mechanicsTest.runtimeClasspath
+    mainClass.set("com.gytrinket.gytrinket.MechanicsRegression")
+}
+
+tasks.register("marksBenchmark", JavaExec) {
+    group = "verification"
+    description = "Measure marked-target selection with 0, small and dense mark sets"
+    dependsOn tasks.named("mechanicsTestClasses")
+    classpath = sourceSets.mechanicsTest.runtimeClasspath
+    mainClass.set("com.gytrinket.shared.combat.PlayerTargetMarksBenchmark")
+}

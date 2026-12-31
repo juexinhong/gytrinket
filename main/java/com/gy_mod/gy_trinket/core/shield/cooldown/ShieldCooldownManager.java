@@ -175,7 +175,7 @@ public class ShieldCooldownManager {
         UUID playerUUID = event.getPlayerUUID();
         String attrName = event.getAttributeName();
 
-        if (attrName.equals("shield_cooldown_reduction_percent") ||
+        if (attrName.equals("shield_cooldown_time") || attrName.equals("shield_cooldown_reduction_percent") ||
             attrName.equals("shield_cooldown_reduction_independent") ||
             attrName.equals("recovery_efficiency_percent") ||
             attrName.equals("recovery_efficiency_independent")) {

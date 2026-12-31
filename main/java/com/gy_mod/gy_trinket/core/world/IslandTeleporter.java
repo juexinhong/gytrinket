@@ -26,7 +26,7 @@ import java.util.UUID;
 /**
  * 孤岛维度传送器（Forge 1.20.1）。
  * <p>
- * 进入孤岛：有上次离开记录则回到该位置，否则落在城镇 1 北门外；
+ * 进入孤岛：有上次离开记录则回到该位置，否则落在古城北岸；
  * 离开孤岛：记录当前孤岛位置，并优先返回进入前记录的位置；
  * 没有记录时按正常坐标对应回主世界。
  */
@@ -39,10 +39,11 @@ public final class IslandTeleporter {
     private static final String RETURN_KEY = "gytrinket:island_return";
     private static final String LAST_ISLAND_KEY = "gytrinket:island_last";
 
-    /** 城镇 1 北门外 10.5 格；城镇模板范围 x/z ∈ [-93, 197]。 */
-    private static final double TOWN_ARRIVAL_X = 0.5;
-    private static final double TOWN_ARRIVAL_Z = Town1Structure.ORIGIN.getZ() - 10.5;
-    private static final float TOWN_ARRIVAL_YAW = 0.0F;
+    /** 古城北岸观景台，脚下高度由世界实际地表决定。 */
+    private static final double TOWN_ARRIVAL_X = -8.5;
+    private static final double TOWN_ARRIVAL_Z = -158.5;
+    private static final float TOWN_ARRIVAL_YAW = -5F;
+    private static final float TOWN_ARRIVAL_PITCH = -18.5F;
 
     private static final Map<UUID, SavedPos> LAST_ISLAND_CACHE = new HashMap<>();
 
@@ -115,7 +116,7 @@ public final class IslandTeleporter {
             y = BattlefieldTerrain.PAD_TOP + 1;
         }
         return new SavedPos(ISLAND_DIMENSION, TOWN_ARRIVAL_X, y, TOWN_ARRIVAL_Z,
-                TOWN_ARRIVAL_YAW, 0.0F);
+                TOWN_ARRIVAL_YAW, TOWN_ARRIVAL_PITCH);
     }
 
     private static SavedPos normalPosition(ServerPlayer player, ServerLevel targetLevel) {

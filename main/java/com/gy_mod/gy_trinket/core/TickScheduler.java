@@ -1,9 +1,9 @@
 package com.gy_mod.gy_trinket.core;
 
+import com.gy_mod.gy_trinket.core.entity.construct.ConstructGroupCache;
 import com.gy_mod.gy_trinket.core.entity.construct.ConstructManager;
 import com.gy_mod.gy_trinket.core.entity.construct.drone.DroneManager;
 import com.gy_mod.gy_trinket.core.entity.construct.drone.CommanderManager;
-import com.gy_mod.gy_trinket.core.entity.construct.drone.behavior.FormationBehavior;
 import com.gy_mod.gy_trinket.core.entity.construct.wingman.WingmanManager;
 import com.gy_mod.gy_trinket.core.entity.construct.swarm.SwarmManager;
 import com.gy_mod.gy_trinket.core.entity.construct.turret.TurretManager;
@@ -83,7 +83,7 @@ public class TickScheduler {
 
             // 重置列队阵列的攻击传递状态
             com.gy_mod.gy_trinket.core.entity.construct.drone.DroneBeamManager.tick();
-            FormationBehavior.resetTickState();
+            ConstructGroupCache.getInstance().endAttackTick();
         }
     }
 

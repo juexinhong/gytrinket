@@ -99,7 +99,8 @@ public class BurnManager {
         }
         lastProcessedTick = currentTick;
 
-        for (UUID uuid : new HashMap<UUID, BurnData>(ENTITY_BURN_DATA).keySet()) {
+        if (ENTITY_BURN_DATA.isEmpty()) return;
+        for (UUID uuid : ENTITY_BURN_DATA.keySet().toArray(UUID[]::new)) {
             BurnData burnData = ENTITY_BURN_DATA.get(uuid);
             if (burnData == null) {
                 continue;
@@ -135,14 +136,16 @@ public class BurnManager {
     }
 
     private static void completeBurn(BurnData burnData, LivingEntity target) {
-        float finalDamage = Math.max(MIN_BURN_DAMAGE, burnData.getAccumulatedDamage());
+        float finalDamage = burnData.damageAtExpiry(MIN_BURN_DAMAGE);
 
         // 施加时不带攻击者（避免非致死时触发仇恨）：
-        // 预估致死时由 ExecuteDamageHandler 取消原伤害并改用归属玩家的
-        // 斩杀伤害源（execute_damage）完成最后一击
-        applyBurnDamage(target, finalDamage);
-
-        burnData.reset();
+        // 仅在死亡结算时由 ExecuteDamageHandler 将击杀归属玩家。
+        try {
+            if (finalDamage > 0) applyBurnDamage(target, finalDamage);
+        } finally {
+            burnData.reset();
+            ENTITY_BURN_DATA.remove(target.getUUID(), burnData);
+        }
     }
 
     private static void applyBurnDamage(LivingEntity target, float damage) {
@@ -174,14 +177,14 @@ public class BurnManager {
 
     /**
      * 该伤害源是否正是本模组灼烧施加中的 magic 半份
-     * （两段式施加窗口，供斩杀死效预估识别；按伤害源实例比对）
+     * （两段式施加窗口，供斩杀识别；按伤害源实例比对）
      */
     public static boolean isBurnApplying(LivingEntity target, DamageSource source) {
         return BURN_APPLYING.get(target.getUUID()) == source;
     }
 
     /**
-     * 获取当前灼烧的归属发起者（贡献最多的灼烧源，供斩杀死效预估解析归属）
+     * 获取当前灼烧的归属发起者（贡献最多的灼烧源，供斩杀解析归属）
      */
     public static Entity getCurrentBurnInitiator(LivingEntity target) {
         BurnData burnData = getBurnData(target);

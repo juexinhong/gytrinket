@@ -58,6 +58,7 @@ public class JourneyManager {
 
     @net.minecraftforge.eventbus.api.SubscribeEvent
     public static void onAttributesCalculated(PlayerAttributesCalculatedEvent event) {
+        if (!event.isFullRecalculation()) return;
         UUID uuid = event.getPlayerUUID();
         Player player = event.getPlayer();
         boolean hasModule = player != null && PlayerStoreUtils.hasActiveItem(player, Config::isJourneyModuleItem);

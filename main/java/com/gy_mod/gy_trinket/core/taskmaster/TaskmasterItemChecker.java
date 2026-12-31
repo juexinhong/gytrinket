@@ -1,9 +1,11 @@
 package com.gy_mod.gy_trinket.core.taskmaster;
 
 import com.gy_mod.gy_trinket.config.Config;
+import com.gy_mod.gy_trinket.event.LightPointStoreSyncHandler;
 import com.gy_mod.gy_trinket.event.PlayerAttributesCalculatedEvent;
 import com.gy_mod.gy_trinket.gytrinket;
 import com.gy_mod.gy_trinket.storage.PlayerStoreUtils;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.player.Player;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
@@ -23,6 +25,7 @@ public class TaskmasterItemChecker {
 
     @SubscribeEvent
     public static void onAttributesCalculated(PlayerAttributesCalculatedEvent event) {
+        if (!event.affectsConstructCount()) return;
         UUID playerUUID = event.getPlayerUUID();
         Player player = event.getPlayer();
 
@@ -33,10 +36,14 @@ public class TaskmasterItemChecker {
 
         boolean hasTaskmaster = PlayerStoreUtils.hasActiveItem(player, Config::isTaskmasterItem);
 
+        boolean changed = TaskmasterManager.hasTaskmaster(player) != hasTaskmaster;
         if (hasTaskmaster) {
             TaskmasterManager.updateDynamicAttributes(playerUUID, player);
         } else {
             TaskmasterManager.removeDynamicAttributes(playerUUID);
+        }
+        if (changed && player instanceof ServerPlayer serverPlayer) {
+            LightPointStoreSyncHandler.sendAttackInputModes(serverPlayer);
         }
     }
 }

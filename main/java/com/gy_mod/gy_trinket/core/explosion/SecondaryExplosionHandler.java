@@ -1,203 +1,155 @@
 package com.gy_mod.gy_trinket.core.explosion;
 
-import com.gy_mod.gy_trinket.config.Config;
-import com.gy_mod.gy_trinket.core.defs.MechanicValueDefs;
 import com.gy_mod.gy_trinket.core.damage.ModDamageTypes;
 import com.gy_mod.gy_trinket.core.defs.DefsManager;
+import com.gy_mod.gy_trinket.core.defs.MechanicValueDefs;
+import com.gy_mod.gy_trinket.core.entity.construct.HostileTargetManager;
 import com.gy_mod.gy_trinket.gytrinket;
-import net.minecraft.nbt.CompoundTag;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.tags.DamageTypeTags;
+import net.minecraft.tags.TagKey;
 import net.minecraft.world.damagesource.DamageSource;
-import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.projectile.Projectile;
+import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
-import net.minecraftforge.event.entity.EntityLeaveLevelEvent;
+import net.minecraftforge.event.TickEvent;
+import net.minecraftforge.event.entity.ProjectileImpactEvent;
 import net.minecraftforge.event.entity.living.LivingHurtEvent;
+import net.minecraftforge.event.level.ExplosionEvent;
+import net.minecraftforge.event.server.ServerStoppedEvent;
 import net.minecraftforge.eventbus.api.EventPriority;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 
-/**
- * 弹射物次级爆炸处理器
- * <p>
- * 机制分两步：
- * <ol>
- *   <li><b>伤害标记</b>：归属玩家的弹射物（{@link Projectile}）对实体造成伤害时，以持久化 NBT
- *       标记该弹射物并记录伤害值；同一弹射物多次造成伤害时只计入最高的一次</li>
- *   <li><b>移除爆炸</b>：弹射物从世界移除时（{@link EntityLeaveLevelEvent}，命中消失/消亡/
- *       被拾取等），若携带标记，则在记录的命中点产生模拟爆炸</li>
- * </ol>
- * <p>
- * 基础爆炸参数：
- * <ul>
- *   <li>爆心：命中点（最高伤害那次命中时受击者的位置）。枪械等模组的自定义弹道弹射物
- *       实体位置不随弹道前进（移除时可能仍停在发射点），因此不可用弹射物位置作爆心</li>
- *   <li>爆炸伤害：弹射物已记录的最高伤害 × 伤害比例（config 可配置，默认 15%）</li>
- *   <li>爆炸半径：基础值 + 爆炸伤害 × 每点伤害半径增量（config 可配置，默认 2 格 + 0.5 格/点）</li>
- *   <li>无击退效果（击退倍率覆盖为 0）</li>
- * </ul>
- * 以上为基础爆炸参数，由 {@link SimulatedExplosion} 在 owner 非 null 时
- * 自动应用爆炸伤害（explosion_damage）与爆炸半径（explosion_radius）属性组再增幅。
- * <p>
- * 标记判定条件（全部满足才标记弹射物）：
- * <ul>
- *   <li>伤害类型不是爆炸（{@link DamageTypeTags#IS_EXPLOSION}）：爆炸伤害不属于弹射物本体伤害，
- *       且防止爆炸伤害再次标记造成连锁</li>
- *   <li>直接伤害来源是弹射物（{@link Projectile}）</li>
- *   <li>不是护盾系统转发的最终伤害（FINAL_DAMAGE）：转发伤害非弹射物本体伤害，避免重复标记</li>
- *   <li>伤害归属服务端玩家：{@link DamageSource#getEntity()} 为服务端玩家</li>
- * </ul>
- * <p>
- * 标记使用 {@link EventPriority#LOWEST} 最后执行，确保
- * {@link com.gy_mod.gy_trinket.event.IndirectDamageHandler}（默认优先级）先完成
- * 伤害属性增幅后，记录增幅后的最终弹射物伤害。
- * <p>
- * 生效门槛（数据驱动）：弹射物归属玩家需在光点核心或饰品栏装备声明了
- * {@code projectile_explosion_items} 特殊机制集合的物品
- * （默认为爆炸半径模块：special_mechanics/explosion_radius_module.json）；
- * 玩家离线或未装备指定物品时不产生爆炸。
- * <p>
- * 爆炸伤害经 mergeType="secondary_explosion" 接入次级伤害合并系统，
- * 同一实体在时间窗口内受到的多次爆炸伤害会累积合并后施加。
- */
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.IdentityHashMap;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+
+/** 非爆炸弹射物的命中溅射。仅跟踪本刻实例，不把命中状态写入可被复制或存盘的弹射物 NBT。 */
 @Mod.EventBusSubscriber(modid = gytrinket.MODID)
-public class SecondaryExplosionHandler {
+public final class SecondaryExplosionHandler {
+    private static final String MECHANIC = "projectile_explosion_items";
 
-    /** 次级爆炸伤害合并类型 */
-    private static final String MERGE_TYPE = "secondary_explosion";
-    /** NBT 键：弹射物已记录的最高伤害 */
-    private static final String NBT_KEY_DAMAGE = "gytrinket:projectile_explosion_damage";
-    /** NBT 键：弹射物归属玩家 UUID */
-    private static final String NBT_KEY_OWNER = "gytrinket:projectile_explosion_owner";
-    /** NBT 键：命中点 X（最高伤害那次命中时受击者位置，作为爆心） */
-    private static final String NBT_KEY_HIT_X = "gytrinket:projectile_explosion_hit_x";
-    /** NBT 键：命中点 Y */
-    private static final String NBT_KEY_HIT_Y = "gytrinket:projectile_explosion_hit_y";
-    /** NBT 键：命中点 Z */
-    private static final String NBT_KEY_HIT_Z = "gytrinket:projectile_explosion_hit_z";
+    // Forge 旧版在加载注册表键时会启动游戏注册表，按需读取以便独立运行公式回归。
+    private static final class ProjectileTags {
+        private static final TagKey<EntityType<?>> EXPLOSIVE = TagKey.create(Registries.ENTITY_TYPE,
+                new ResourceLocation(gytrinket.MODID, "explosive_projectiles"));
+    }
 
-    /**
-     * 伤害标记：归属玩家的弹射物造成伤害时，NBT 标记弹射物并记录最高伤害
-     */
+    private record Impact(ServerLevel level, UUID owner, UUID target, Vec3 center, float damage,
+                          Set<UUID> directTargets) {}
+
+    private static final Map<Projectile, Impact> HITS = new IdentityHashMap<>();
+    private static final Set<Projectile> EXPLODED = Collections.newSetFromMap(new IdentityHashMap<>());
+
+    // Start 和 Detonate 都可识别。即使原爆炸被护盾等取消，也不能绕过拦截补一次溅射。
+    @SubscribeEvent(receiveCanceled = true)
+    public static void onExplosionStart(ExplosionEvent.Start event) {
+        markExplosive(event);
+    }
+
+    @SubscribeEvent
+    public static void onExplosionDetonate(ExplosionEvent.Detonate event) {
+        markExplosive(event);
+    }
+
+    private static void markExplosive(ExplosionEvent event) {
+        if (event.getLevel() instanceof ServerLevel
+                && event.getExplosion().getDirectSourceEntity() instanceof Projectile projectile) {
+            EXPLODED.add(projectile);
+        }
+    }
+
     @SubscribeEvent(priority = EventPriority.LOWEST)
+    public static void onBlockImpact(ProjectileImpactEvent event) {
+        // 同刻穿透实体后撞墙，不能在先前穿过的实体身上补爆。自定义弹道不强制上报碰撞事件。
+        if (event.getProjectile().level() instanceof ServerLevel
+                && event.getRayTraceResult().getType() == HitResult.Type.BLOCK) {
+            HITS.remove(event.getProjectile());
+        }
+    }
+
+    // 先记录专项增幅后的直击，随后 LOWEST 才乘全局倍率，避免溅射再次放大全局伤害。
+    @SubscribeEvent(priority = EventPriority.LOW, receiveCanceled = true)
     public static void onLivingHurt(LivingHurtEvent event) {
         DamageSource source = event.getSource();
+        if (!(source.getDirectEntity() instanceof Projectile projectile)
+                || !(event.getEntity().level() instanceof ServerLevel level)) return;
 
-        // 爆炸伤害不属于弹射物本体伤害，且防止连锁标记
+        // 部分模组自行施加爆炸伤害，不创建原版 Explosion。
         if (source.is(DamageTypeTags.IS_EXPLOSION)) {
+            EXPLODED.add(projectile);
             return;
         }
+        if (event.isCanceled() || source.is(ModDamageTypes.FINAL_DAMAGE)
+                || !(source.getEntity() instanceof ServerPlayer owner)
+                || projectile.getType().is(ProjectileTags.EXPLOSIVE) || EXPLODED.contains(projectile)) return;
 
-        // 仅处理弹射物造成的伤害
-        if (!(source.getDirectEntity() instanceof Projectile projectile)) {
-            return;
-        }
-
-        // 护盾系统转发的最终伤害非弹射物本体伤害，避免重复标记
-        if (source.typeHolder().unwrapKey().orElse(null) == ModDamageTypes.FINAL_DAMAGE) {
-            return;
-        }
-
-        // 仅处理归属服务端玩家的弹射物
-        if (!(source.getEntity() instanceof ServerPlayer player)) {
-            return;
-        }
-
-        CompoundTag data = projectile.getPersistentData();
-
-        // 记录归属玩家（首次标记时固定）
-        if (!data.hasUUID(NBT_KEY_OWNER)) {
-            data.putUUID(NBT_KEY_OWNER, player.getUUID());
-        }
-
-        // 多次造成伤害只计入最高的一次（同时记录该次命中点 = 受击者位置：
-        // 枪械等模组的自定义弹道弹射物实体位置不随弹道前进，不可用作爆心）
-        float amount = event.getAmount();
-        if (amount > data.getFloat(NBT_KEY_DAMAGE)) {
-            data.putFloat(NBT_KEY_DAMAGE, amount);
-            data.putDouble(NBT_KEY_HIT_X, event.getEntity().getX());
-            data.putDouble(NBT_KEY_HIT_Y, event.getEntity().getY() + event.getEntity().getBbHeight() / 2.0);
-            data.putDouble(NBT_KEY_HIT_Z, event.getEntity().getZ());
-        }
+        float damage = event.getAmount();
+        if (!Float.isFinite(damage) || damage <= 0) return;
+        UUID target = event.getEntity().getUUID();
+        Impact previous = HITS.get(projectile);
+        // 穿透时采用最后一次命中。枪械可能对同一目标拆分普通/穿甲伤害，保留较大一段。
+        if (previous != null && previous.target().equals(target) && previous.damage() >= damage) return;
+        // 同刻穿透的所有直击目标均不再吃溅射。
+        Set<UUID> directTargets = previous == null ? new HashSet<>(2) : previous.directTargets();
+        directTargets.add(target);
+        // 部分枪械的弹射物位置仍在枪口，使用命中时的目标中心。
+        HITS.put(projectile, new Impact(level, owner.getUUID(), target,
+                event.getEntity().getBoundingBox().getCenter(), damage, directTargets));
     }
 
-    /**
-     * 移除爆炸：携带标记的弹射物从世界移除时，在记录的命中点产生模拟爆炸
-     */
+    @SubscribeEvent(priority = EventPriority.LOWEST)
+    public static void onServerTick(TickEvent.ServerTickEvent event) {
+        if (event.phase != TickEvent.Phase.END) return;
+        // 同一刻先直击、后移除、再自爆也只结算原爆炸。跨刻拾取、消亡不会复用旧命中。
+        if (!HITS.isEmpty()) {
+            var pending = new IdentityHashMap<>(HITS);
+            HITS.clear();
+            pending.forEach((projectile, hit) -> {
+                var reason = projectile.getRemovalReason();
+                if (reason == null || !reason.shouldDestroy() || EXPLODED.contains(projectile)) return;
+                ServerPlayer owner = event.getServer().getPlayerList().getPlayer(hit.owner());
+                if (owner != null && owner.level() == hit.level()) detonate(hit, owner);
+            });
+        }
+        EXPLODED.clear();
+    }
+
     @SubscribeEvent
-    public static void onEntityLeaveLevel(EntityLeaveLevelEvent event) {
-        // 仅服务端处理
-        if (event.getLevel().isClientSide()) {
-            return;
-        }
-
-        // 仅处理弹射物
-        if (!(event.getEntity() instanceof Projectile projectile)) {
-            return;
-        }
-
-        CompoundTag data = projectile.getPersistentData();
-
-        // 未携带标记（未造成过归属玩家的伤害）则不爆炸
-        if (!data.hasUUID(NBT_KEY_OWNER)) {
-            return;
-        }
-
-        float recordedDamage = data.getFloat(NBT_KEY_DAMAGE);
-        if (recordedDamage <= 0) {
-            return;
-        }
-
-        // 解析归属玩家
-        ServerPlayer resolvedOwner = null;
-        if (event.getLevel() instanceof ServerLevel serverLevel) {
-            resolvedOwner = serverLevel.getServer().getPlayerList().getPlayer(data.getUUID(NBT_KEY_OWNER));
-        }
-        final ServerPlayer owner = resolvedOwner;
-
-        // 生效门槛：归属玩家离线（无法验证物品）或未装备指定物品时不爆炸
-        if (owner == null || !hasRequiredItem(owner)) {
-            return;
-        }
-
-        // 基础爆炸参数（config secondary_explosion 节可配置）；之后由 SimulatedExplosion 应用属性组增幅
-        var server = owner.getServer();
-        float explosionDamage = (float) (recordedDamage * DefsManager.resolveMechanicValue(server, owner.getUUID(),
-                "projectile_explosion_items", "damage_fraction", MechanicValueDefs.defaultValueOf("projectile_explosion_items", "damage_fraction", 0.15)));
-        double explosionRadius = DefsManager.resolveMechanicValue(server, owner.getUUID(),
-                "projectile_explosion_items", "radius_base", MechanicValueDefs.defaultValueOf("projectile_explosion_items", "radius_base", 2))
-                + explosionDamage * DefsManager.resolveMechanicValue(server, owner.getUUID(),
-                "projectile_explosion_items", "radius_per_damage", MechanicValueDefs.defaultValueOf("projectile_explosion_items", "radius_per_damage", 0.5));
-
-        // 爆心 = 记录的命中点（最高伤害那次命中时受击者的位置），而非弹射物移除位置
-        Vec3 explosionPos = new Vec3(
-                data.getDouble(NBT_KEY_HIT_X),
-                data.getDouble(NBT_KEY_HIT_Y),
-                data.getDouble(NBT_KEY_HIT_Z));
-
-        // owner 非 null 时 SimulatedExplosion 自动应用爆炸伤害/爆炸半径属性组增幅；击退倍率 0 = 无击退
-        SimulatedExplosion.execute(
-                event.getLevel(),
-                explosionPos,
-                explosionRadius,
-                explosionDamage,
-                event.getLevel().damageSources().explosion(null, owner),
-                e -> e != owner && e.isAlive(),
-                true,
-                owner,
-                0.0,
-                MERGE_TYPE
-        );
+    public static void onServerStopped(ServerStoppedEvent event) {
+        HITS.clear();
+        EXPLODED.clear();
     }
 
-    /**
-     * 物品门槛判定：玩家已装备物品（光点核心存储 + Curios 饰品栏）中，
-     * 有通过 special_mechanics 数据驱动声明 {@code projectile_explosion_items}
-     * 特殊机制集合的物品才生效（含运行时覆盖与物品禁用检查）
-     */
-    private static boolean hasRequiredItem(ServerPlayer owner) {
-        return DefsManager.playerHasEquippedMechanic(owner.getServer(), owner.getUUID(), "projectile_explosion_items");
+    private static void detonate(Impact hit, ServerPlayer owner) {
+        var values = DefsManager.mechanicValues(owner.getServer(), owner.getUUID(), MECHANIC);
+        if (values.isEmpty()) return;
+        float damage = (float) (hit.damage() * value(values, "damage_fraction", 0.15));
+        // 沿用存档中的 radius_per_damage 键，现在表示每 √直击伤害增加的格数。
+        double radius = baseRadius(hit.damage(), value(values, "radius_base", 2.0),
+                value(values, "radius_per_damage", 0.5));
+        if (!Float.isFinite(damage) || damage <= 0 || !Double.isFinite(radius) || radius <= 0) return;
+
+        SimulatedExplosion.execute(hit.level(), hit.center(), radius, damage,
+                hit.level().damageSources().explosion(null, owner),
+                target -> !hit.directTargets().contains(target.getUUID())
+                        && HostileTargetManager.shouldAttackPlayer(target, owner),
+                true, owner, 0.0, "secondary_explosion");
+    }
+
+    public static double baseRadius(double directDamage, double base, double scale) {
+        return base + scale * Math.sqrt(directDamage);
+    }
+
+    private static double value(DefsManager.MechanicValues values, String key, double fallback) {
+        return values.get(key, MechanicValueDefs.defaultValueOf(MECHANIC, key, fallback));
     }
 }

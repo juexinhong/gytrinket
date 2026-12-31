@@ -29,6 +29,7 @@ public class ClientSyncRequestMessage {
             var player = context.getSender();
             if (player != null) {
                 NetworkHandler.sendDefsSyncToPlayer(player);
+                NetworkHandler.sendConfigValuesToPlayer(player, false);
             }
         });
         context.setPacketHandled(true);

@@ -1,5 +1,6 @@
 package com.gy_mod.gy_trinket.client.screen;
 
+import com.gytrinket.shared.display.DisplayOrder.Category;
 import com.gy_mod.gy_trinket.client.datacenter.ClientDataCenter;
 import com.gy_mod.gy_trinket.config.Config;
 import com.gy_mod.gy_trinket.core.attribute.PanelStatSummary;
@@ -20,7 +21,6 @@ import net.minecraft.nbt.ListTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.player.Inventory;
-import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 
 import java.util.ArrayList;
@@ -35,7 +35,7 @@ import java.util.Optional;
  * <p>
  * - 左栏：恢复按列纵向排列的 18×18 紧凑槽位；打开界面自动检测每个已装备物品是否凑齐升级材料，
  *   材料足够时高亮该物品槽位边框；左键点击任意可升级物品（材料不足也可点击）即可直接展开升级内容。
- * - 中栏：4 类属性筛选（护盾 / 构造体 / 玩家 / 其他），按 Nova Drift 属性展示方式汇总为固定条目。
+ * - 中栏：4 类属性筛选（攻击 / 护盾 / 生命 / 构造体），按 Nova Drift 属性展示方式汇总为固定条目。
  * - 右栏：仅构建池模式使用原版 2-3-2 切角方形槽（无多余提示框）；物品合成模式（轻/重）不显示右栏与升级追踪。
  * - 顶栏：白色加粗「玩家面板」标题 + 模式徽章 + 「配置」按钮（取消独立「升级」按钮）。
  */
@@ -47,21 +47,33 @@ public class PlayerPanelScreen extends AbstractPanelScreen {
     private static final int ATTR_ROW_H = 12;
     private static final int TEXT_WHITE = 0xFFFFFFFF;
 
-    // 4 类属性筛选：护盾 / 构造体 / 玩家 / 其他（“全部”已移除）
-    private static final int FILTER_SHIELD = 0;
-    private static final int FILTER_CONSTRUCT = 1;
-    private static final int FILTER_PLAYER = 2;
-    private static final int FILTER_OTHER = 3;
-    private static final String[] FILTER_KEYS = {
-            "screen.gytrinket.attr_filter.shield",
-            "screen.gytrinket.attr_filter.construct",
-            "screen.gytrinket.attr_filter.player",
-            "screen.gytrinket.attr_filter.other"
-    };
+    private static final List<Category> STAT_TABS = List.of(
+            Category.ATTACK, Category.SHIELD, Category.LIFE, Category.CONSTRUCT);
 
     private enum StatFormat { NUMBER, PERCENT, SIGNED_PERCENT, PERCENT_PER_SECOND, SECONDS }
 
     private record StatSpec(String labelKey, String valueKey, StatFormat format) {}
+
+    private static final StatSpec[] ATTACK_STATS = {
+            new StatSpec("screen.gytrinket.stat.attack_damage", PanelStatSummary.ATTACK_DAMAGE, StatFormat.NUMBER),
+            new StatSpec("screen.gytrinket.stat.melee_damage_base", PanelStatSummary.MELEE_DAMAGE_BASE, StatFormat.NUMBER),
+            new StatSpec("screen.gytrinket.stat.melee_damage_bonus", PanelStatSummary.MELEE_DAMAGE_BONUS, StatFormat.SIGNED_PERCENT),
+            new StatSpec("screen.gytrinket.stat.ranged_damage_base", PanelStatSummary.RANGED_DAMAGE_BASE, StatFormat.NUMBER),
+            new StatSpec("screen.gytrinket.stat.ranged_damage_bonus", PanelStatSummary.RANGED_DAMAGE_BONUS, StatFormat.SIGNED_PERCENT),
+            new StatSpec("screen.gytrinket.stat.global_damage_bonus", PanelStatSummary.GLOBAL_DAMAGE_BONUS, StatFormat.SIGNED_PERCENT),
+            new StatSpec("screen.gytrinket.stat.attack_speed", PanelStatSummary.ATTACK_SPEED, StatFormat.NUMBER),
+            new StatSpec("screen.gytrinket.stat.combo", PanelStatSummary.COMBO, StatFormat.NUMBER),
+            new StatSpec("screen.gytrinket.stat.player_knockback_power", PanelStatSummary.PLAYER_KNOCKBACK_POWER, StatFormat.SIGNED_PERCENT),
+            new StatSpec("screen.gytrinket.stat.weapon_extra_damage", PanelStatSummary.WEAPON_EXTRA_DAMAGE, StatFormat.NUMBER),
+            new StatSpec("screen.gytrinket.stat.weapon_projectile_count", PanelStatSummary.WEAPON_PROJECTILE_COUNT, StatFormat.NUMBER),
+            new StatSpec("screen.gytrinket.stat.weapon_projectile_speed", PanelStatSummary.WEAPON_PROJECTILE_SPEED, StatFormat.SIGNED_PERCENT),
+            new StatSpec("screen.gytrinket.stat.weapon_projectile_size", PanelStatSummary.WEAPON_PROJECTILE_SIZE, StatFormat.SIGNED_PERCENT),
+            new StatSpec("screen.gytrinket.stat.weapon_spread_angle", PanelStatSummary.WEAPON_SPREAD_ANGLE, StatFormat.SIGNED_PERCENT),
+            new StatSpec("screen.gytrinket.stat.weapon_homing_angle", PanelStatSummary.WEAPON_HOMING_ANGLE, StatFormat.SIGNED_PERCENT),
+            new StatSpec("screen.gytrinket.stat.explosion_damage", PanelStatSummary.EXPLOSION_DAMAGE, StatFormat.SIGNED_PERCENT),
+            new StatSpec("screen.gytrinket.stat.explosion_radius", PanelStatSummary.EXPLOSION_RADIUS, StatFormat.SIGNED_PERCENT),
+            new StatSpec("screen.gytrinket.stat.weapon_explosion_radius", PanelStatSummary.WEAPON_EXPLOSION_RADIUS, StatFormat.SIGNED_PERCENT)
+    };
 
     private static final StatSpec[] SHIELD_STATS = {
             new StatSpec("screen.gytrinket.stat.shield_value", PanelStatSummary.SHIELD_VALUE, StatFormat.NUMBER),
@@ -73,41 +85,25 @@ public class PlayerPanelScreen extends AbstractPanelScreen {
             new StatSpec("screen.gytrinket.stat.shield_cooldown", PanelStatSummary.SHIELD_COOLDOWN, StatFormat.SECONDS)
     };
 
-    private static final StatSpec[] CONSTRUCT_STATS = {
-            new StatSpec("screen.gytrinket.stat.construct_turret_limit", PanelStatSummary.CONSTRUCT_TURRET_LIMIT, StatFormat.NUMBER),
-            new StatSpec("screen.gytrinket.stat.construct_drone_limit", PanelStatSummary.CONSTRUCT_DRONE_LIMIT, StatFormat.NUMBER),
-            new StatSpec("screen.gytrinket.stat.construct_wingman_limit", PanelStatSummary.CONSTRUCT_WINGMAN_LIMIT, StatFormat.NUMBER),
-            new StatSpec("screen.gytrinket.stat.construct_swarm_limit", PanelStatSummary.CONSTRUCT_SWARM_LIMIT, StatFormat.NUMBER),
-            new StatSpec("screen.gytrinket.stat.construct_hull_modifier", PanelStatSummary.CONSTRUCT_HULL_MODIFIER, StatFormat.SIGNED_PERCENT),
-            new StatSpec("screen.gytrinket.stat.construct_build_speed_modifier", PanelStatSummary.CONSTRUCT_BUILD_SPEED_MODIFIER, StatFormat.SIGNED_PERCENT),
-            new StatSpec("screen.gytrinket.stat.construct_attack_speed_modifier", PanelStatSummary.CONSTRUCT_ATTACK_SPEED_MODIFIER, StatFormat.SIGNED_PERCENT)
-    };
-
-    private static final StatSpec[] PLAYER_STATS = {
+    private static final StatSpec[] LIFE_STATS = {
             new StatSpec("screen.gytrinket.stat.player_health", PanelStatSummary.PLAYER_HEALTH, StatFormat.NUMBER),
             new StatSpec("screen.gytrinket.stat.player_regen", PanelStatSummary.PLAYER_REGEN, StatFormat.PERCENT_PER_SECOND),
             new StatSpec("screen.gytrinket.stat.player_damage_reduction", PanelStatSummary.PLAYER_DAMAGE_REDUCTION, StatFormat.PERCENT),
-            new StatSpec("screen.gytrinket.stat.player_knockback_resistance", PanelStatSummary.PLAYER_KNOCKBACK_RESISTANCE, StatFormat.PERCENT),
-            new StatSpec("screen.gytrinket.stat.player_knockback_power", PanelStatSummary.PLAYER_KNOCKBACK_POWER, StatFormat.SIGNED_PERCENT),
-            new StatSpec("screen.gytrinket.stat.player_thrust", PanelStatSummary.PLAYER_THRUST, StatFormat.SIGNED_PERCENT),
             new StatSpec("screen.gytrinket.stat.player_self_damage_reduction", PanelStatSummary.PLAYER_SELF_DAMAGE_REDUCTION, StatFormat.PERCENT),
             new StatSpec("screen.gytrinket.stat.player_coating", PanelStatSummary.PLAYER_COATING, StatFormat.NUMBER),
-            new StatSpec("screen.gytrinket.stat.player_adaptive_armor_duration", PanelStatSummary.PLAYER_ADAPTIVE_ARMOR_DURATION, StatFormat.SIGNED_PERCENT)
+            new StatSpec("screen.gytrinket.stat.player_adaptive_armor_duration", PanelStatSummary.PLAYER_ADAPTIVE_ARMOR_DURATION, StatFormat.SIGNED_PERCENT),
+            new StatSpec("screen.gytrinket.stat.player_knockback_resistance", PanelStatSummary.PLAYER_KNOCKBACK_RESISTANCE, StatFormat.PERCENT),
+            new StatSpec("screen.gytrinket.stat.player_thrust", PanelStatSummary.PLAYER_THRUST, StatFormat.SIGNED_PERCENT)
     };
 
-    private static final StatSpec[] OTHER_STATS = {
-            new StatSpec("screen.gytrinket.stat.attack_damage", PanelStatSummary.ATTACK_DAMAGE, StatFormat.NUMBER),
-            new StatSpec("screen.gytrinket.stat.attack_speed", PanelStatSummary.ATTACK_SPEED, StatFormat.NUMBER),
-            new StatSpec("screen.gytrinket.stat.weapon_projectile_count", PanelStatSummary.WEAPON_PROJECTILE_COUNT, StatFormat.NUMBER),
-            new StatSpec("screen.gytrinket.stat.weapon_projectile_speed", PanelStatSummary.WEAPON_PROJECTILE_SPEED, StatFormat.SIGNED_PERCENT),
-            new StatSpec("screen.gytrinket.stat.weapon_projectile_size", PanelStatSummary.WEAPON_PROJECTILE_SIZE, StatFormat.SIGNED_PERCENT),
-            new StatSpec("screen.gytrinket.stat.weapon_spread_angle", PanelStatSummary.WEAPON_SPREAD_ANGLE, StatFormat.SIGNED_PERCENT),
-            new StatSpec("screen.gytrinket.stat.weapon_homing_angle", PanelStatSummary.WEAPON_HOMING_ANGLE, StatFormat.SIGNED_PERCENT),
-            new StatSpec("screen.gytrinket.stat.explosion_damage", PanelStatSummary.EXPLOSION_DAMAGE, StatFormat.SIGNED_PERCENT),
-            new StatSpec("screen.gytrinket.stat.explosion_radius", PanelStatSummary.EXPLOSION_RADIUS, StatFormat.SIGNED_PERCENT),
-            new StatSpec("screen.gytrinket.stat.weapon_explosion_radius", PanelStatSummary.WEAPON_EXPLOSION_RADIUS, StatFormat.SIGNED_PERCENT),
-            new StatSpec("screen.gytrinket.stat.weapon_extra_damage", PanelStatSummary.WEAPON_EXTRA_DAMAGE, StatFormat.NUMBER),
-            new StatSpec("screen.gytrinket.stat.combo", PanelStatSummary.COMBO, StatFormat.NUMBER)
+    private static final StatSpec[] CONSTRUCT_STATS = {
+            new StatSpec("screen.gytrinket.stat.construct_hull_modifier", PanelStatSummary.CONSTRUCT_HULL_MODIFIER, StatFormat.SIGNED_PERCENT),
+            new StatSpec("screen.gytrinket.stat.construct_attack_speed_modifier", PanelStatSummary.CONSTRUCT_ATTACK_SPEED_MODIFIER, StatFormat.SIGNED_PERCENT),
+            new StatSpec("screen.gytrinket.stat.construct_build_speed_modifier", PanelStatSummary.CONSTRUCT_BUILD_SPEED_MODIFIER, StatFormat.SIGNED_PERCENT),
+            new StatSpec("screen.gytrinket.stat.construct_turret_limit", PanelStatSummary.CONSTRUCT_TURRET_LIMIT, StatFormat.NUMBER),
+            new StatSpec("screen.gytrinket.stat.construct_drone_limit", PanelStatSummary.CONSTRUCT_DRONE_LIMIT, StatFormat.NUMBER),
+            new StatSpec("screen.gytrinket.stat.construct_wingman_limit", PanelStatSummary.CONSTRUCT_WINGMAN_LIMIT, StatFormat.NUMBER),
+            new StatSpec("screen.gytrinket.stat.construct_swarm_limit", PanelStatSummary.CONSTRUCT_SWARM_LIMIT, StatFormat.NUMBER)
     };
 
     // 随机构建池：原版四边形槽位 2-3-2 排列
@@ -133,8 +129,8 @@ public class PlayerPanelScreen extends AbstractPanelScreen {
     private int tokenCount;
     private String[] disabledReasons = new String[0];
 
-    private int activeAttrFilter = FILTER_SHIELD;
-    private StatSpec[] activeStatSpecs = SHIELD_STATS;
+    private Category activeAttrFilter = Category.ATTACK;
+    private StatSpec[] activeStatSpecs;
     private String[] formattedStats;
     private int attrVisibleLines;
     private Component hoveredText;
@@ -155,11 +151,6 @@ public class PlayerPanelScreen extends AbstractPanelScreen {
     // 底部升级点悬停区域
     private int pointsHoverX, pointsHoverY, pointsHoverW;
     private boolean pointsPenalized;
-
-    // 属性筛选标签区域
-    private final int[] filterTabX = new int[FILTER_KEYS.length];
-    private final int[] filterTabW = new int[FILTER_KEYS.length];
-    private int filterTabY;
 
     private UITheme activeTheme;
     private SciFiButton configButton;
@@ -286,10 +277,10 @@ public class PlayerPanelScreen extends AbstractPanelScreen {
 
     private void rebuildSortedAttrs() {
         this.activeStatSpecs = switch (activeAttrFilter) {
-            case FILTER_CONSTRUCT -> CONSTRUCT_STATS;
-            case FILTER_PLAYER -> PLAYER_STATS;
-            case FILTER_OTHER -> OTHER_STATS;
-            default -> SHIELD_STATS;
+            case SHIELD -> SHIELD_STATS;
+            case LIFE -> LIFE_STATS;
+            case CONSTRUCT -> CONSTRUCT_STATS;
+            default -> ATTACK_STATS;
         };
         formattedStats = new String[activeStatSpecs.length];
         scrollBar.updateMaxScroll(activeStatSpecs.length, Math.max(1, attrVisibleLines));
@@ -482,18 +473,14 @@ public class PlayerPanelScreen extends AbstractPanelScreen {
             return true;
         }
 
-        // 属性 4 分类标签点击
-        if (mouseY >= filterTabY - 1 && mouseY < filterTabY + 11) {
-            for (int i = 0; i < FILTER_KEYS.length; i++) {
-                if (filterTabW[i] > 0 && mouseX >= filterTabX[i] && mouseX < filterTabX[i] + filterTabW[i]) {
-                    if (activeAttrFilter != i) {
-                        activeAttrFilter = i;
-                        scrollBar.setScrollOffset(0);
-                        rebuildSortedAttrs();
-                    }
-                    return true;
-                }
+        Category tab = attributeTabAt(STAT_TABS, attrColX(), bodyTop() + 13, attrColWidth(), mouseX, mouseY);
+        if (tab != null) {
+            if (activeAttrFilter != tab) {
+                activeAttrFilter = tab;
+                scrollBar.setScrollOffset(0);
+                rebuildSortedAttrs();
             }
+            return true;
         }
 
         // 随机构建池四边形槽位点击兑换
@@ -692,7 +679,7 @@ public class PlayerPanelScreen extends AbstractPanelScreen {
     }
 
     /**
-     * 中栏：4 分类筛选（护盾 / 构造体 / 玩家 / 其他）+ 配置界面同款悬停框。
+     * 中栏：4 分类筛选（攻击 / 护盾 / 生命 / 构造体）+ 配置界面同款悬停框。
      */
     private void renderAttributes(GuiGraphics g, int mouseX, int mouseY) {
         int colX = attrColX();
@@ -703,28 +690,8 @@ public class PlayerPanelScreen extends AbstractPanelScreen {
         drawFittedText(g, attrTitle, colX, top, colW, activeTheme.accent);
         renderer.drawTitleUnderline(g, colX, top + 10, Math.min(56, colW));
 
-        // 4 分类筛选条（紧贴标题下方，避免宽度缩窄时被挤压隐藏）
-        filterTabY = top + 13;
-        int tx = colX;
-        for (int i = 0; i < FILTER_KEYS.length; i++) {
-            String label = translated(FILTER_KEYS[i]);
-            int tw = font.width(label) + 6;
-            if (tx + tw > colX + colW + 2) {
-                filterTabW[i] = 0;
-                continue;
-            }
-            filterTabX[i] = tx;
-            filterTabW[i] = tw;
-            boolean active = (activeAttrFilter == i);
-            boolean hovered = mouseX >= tx && mouseX < tx + tw && mouseY >= filterTabY - 1 && mouseY < filterTabY + 10;
-            if (active || hovered) {
-                // 配置界面鼠标悬停同款样式
-                renderer.drawSlot(g, tx, filterTabY - 1, tw, 10, true);
-            }
-            int color = active ? 0xFFFFFFFF : (hovered ? activeTheme.valueColor : renderer.getHintColor());
-            drawText(g, label, tx + 3, filterTabY, color);
-            tx += tw + 3;
-        }
+        String tabHint = drawAttributeTabs(g, STAT_TABS, activeAttrFilter, colX, top + 13, colW, mouseX, mouseY);
+        if (tabHint != null) hoveredText = Component.literal(tabHint);
 
         int listTop = attrListTop();
         int listBottom = bodyBottom();

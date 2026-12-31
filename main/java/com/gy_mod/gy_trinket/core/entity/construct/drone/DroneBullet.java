@@ -1,12 +1,13 @@
 package com.gy_mod.gy_trinket.core.entity.construct.drone;
 
+import com.gy_mod.gy_trinket.core.projectile.ConstructFlightBoundary;
 import com.gy_mod.gy_trinket.config.Config;
 import com.gy_mod.gy_trinket.core.damage.SecondaryDamageMerger;
-import com.gy_mod.gy_trinket.core.entity.construct.AbstractConstructEntity;
-import com.gy_mod.gy_trinket.core.entity.construct.HostileTargetManager;
 import com.gy_mod.gy_trinket.core.entity.construct.turret.TurretConstructEntity;
 import com.gy_mod.gy_trinket.core.entity.construct.turret.TurretCounterArtilleryManager;
 import com.gy_mod.gy_trinket.core.modifier.player.knockback.KnockbackManager;
+import com.gy_mod.gy_trinket.core.projectile.ConstructShot;
+import com.gy_mod.gy_trinket.core.projectile.ConstructShotBatch;
 import com.gy_mod.gy_trinket.core.projectile.MultipartHitScan;
 import com.gy_mod.gy_trinket.core.vulnerability.VulnerabilityApplyEvent;
 import net.minecraft.nbt.CompoundTag;
@@ -16,12 +17,8 @@ import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
-import net.minecraft.world.entity.player.Player;
-import net.minecraft.world.entity.projectile.ThrowableItemProjectile;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.level.Level;
-import net.minecraft.world.phys.BlockHitResult;
-import net.minecraft.world.phys.EntityHitResult;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.common.MinecraftForge;
 import org.jetbrains.annotations.Nullable;
@@ -32,7 +29,7 @@ import org.jetbrains.annotations.Nullable;
  * 无人机发射的弹射物实体，对碰撞到的实体造成固定伤害。
  * 无物理模式：子弹穿过方块，每刻自行检测实体碰撞。
  */
-public class DroneBullet extends ThrowableItemProjectile {
+public class DroneBullet extends ConstructShot {
     /** 子弹基础伤害（实际值由物品级 base_damage 决定） */
     public static float getBaseDamage() {
         return (float) com.gy_mod.gy_trinket.core.defs.MechanicValueDefs.defaultValueOf(
@@ -41,6 +38,8 @@ public class DroneBullet extends ThrowableItemProjectile {
 
     // 伤害和来源只参与服务端结算与存档，无需随每发子弹同步到客户端。
     private float damage;
+    private double burstScale;
+
     private boolean fromDrone;
 
     /** 可选的发射者枢轴起点：首刻射线从该点起扫，覆盖「枢轴→炮口→下一刻」全链路，杜绝贴脸盲区 */
@@ -50,8 +49,6 @@ public class DroneBullet extends ThrowableItemProjectile {
     public DroneBullet(EntityType<? extends DroneBullet> type, Level level) {
         super(type, level);
         this.damage = getBaseDamage();
-        this.noPhysics = true;
-        this.setNoGravity(true);
     }
 
     public DroneBullet(Level level, LivingEntity owner) {
@@ -62,13 +59,15 @@ public class DroneBullet extends ThrowableItemProjectile {
         super(ModEntities.DRONE_BULLET.get(), owner, level);
         this.fromDrone = true;
         this.damage = damage;
-        this.noPhysics = true;
-        this.setNoGravity(true);
     }
 
     @Override
     protected Item getDefaultItem() {
         return net.minecraft.world.item.Items.IRON_NUGGET;
+    }
+
+    public void setBurstScale(double scale) {
+        this.burstScale = scale;
     }
 
     public void setDamage(float damage) {
@@ -97,14 +96,24 @@ public class DroneBullet extends ThrowableItemProjectile {
         if (this.level().isClientSide || this.isRemoved()) {
             return false;
         }
-        return tryHitOnPath(from, to);
+        if (level() instanceof ServerLevel world) {
+            double fraction = ConstructFlightBoundary.limit(world, from, to.subtract(from));
+            var cache = ConstructShotBatch.muzzleCandidates(world, this);
+            if (fraction < 1.0D) {
+                if (fraction > 0 && tryHitOnPath(from, from.lerp(to, fraction), cache)) return true;
+                discard();
+                return false;
+            }
+            return tryHitOnPath(from, to, cache);
+        }
+        return false;
     }
 
-    private boolean tryHitOnPath(Vec3 from, Vec3 to) {
+    private boolean tryHitOnPath(Vec3 from, Vec3 to, @Nullable MultipartHitScan.PathCandidates cache) {
         if (TurretCounterArtilleryManager.tryInterceptOnBulletPath(this, from, to)) {
             return true;
         }
-        MultipartHitScan.Hit hit = findTargetInPath(from, to);
+        MultipartHitScan.Hit hit = findTargetInPath(from, to, cache);
         if (hit != null) {
             this.setPos(hit.position().x, hit.position().y, hit.position().z);
             dealDamageToTarget(hit);
@@ -114,7 +123,8 @@ public class DroneBullet extends ThrowableItemProjectile {
         return false;
     }
 
-    /** 删除包没有坐标。已生成的炮台子弹先向跟踪者同步终点，枢轴内瞬时命中无需发包。 */
+    /** 仅兼容旧存档中的炮台弹实体。批量弹由 ConstructShotBatch 统一通知终点。 */
+    @Override
     public void finishFlight() {
         if (isAddedToWorld() && getOwner() instanceof TurretConstructEntity && level() instanceof ServerLevel server) {
             server.getChunkSource().broadcast(this, new ClientboundTeleportEntityPacket(this));
@@ -123,64 +133,10 @@ public class DroneBullet extends ThrowableItemProjectile {
     }
 
     @Override
-    protected boolean canHitEntity(Entity entity) {
-        // 无物理模式：禁用原版实体碰撞，由自定义检测处理
-        return false;
-    }
-
-    @Override
-    protected void onHitBlock(BlockHitResult result) {
-        // noPhysics模式下不会触发，保留为空
-    }
-
-    @Override
-    protected void onHitEntity(EntityHitResult result) {
-        // canHitEntity返回false不会触发，保留为空
-    }
-
-    @Override
-    public void tick() {
-        // 服务端：自定义实体碰撞检测（在移动前）
-        if (!this.level().isClientSide) {
-            Vec3 currentPos = position();
-            Vec3 scanStart = spawnOriginPos != null ? spawnOriginPos : currentPos;
-            spawnOriginPos = null;
-            if (tryHitOnPath(scanStart, currentPos.add(getDeltaMovement()))) return;
-        }
-
-        // 正常tick（noPhysics=true使子弹穿过方块）
-        super.tick();
-
-        // 3秒后销毁
-        if (!this.level().isClientSide && this.tickCount >= 60) {
-            finishFlight();
-        }
-
-    }
-
-    /**
-     * 沿子弹路径寻找第一个可攻击的碰撞箱
-     * <p>
-     * 检测方式：射线从本刻位置到下一刻位置击中碰撞箱（路径预测；
-     * 射线自本刻位置发出，天然覆盖本刻重叠情况）。
-     * <p>
-     * 多体节实体（末影龙/娜迦/九头蛇等）由 {@link MultipartHitScan} 逐个测体节：
-     * 体节不注册进 level 实体列表，只测父实体 AABB 会打空伸出的头/颈/翅/尾/节段。
-     */
-    @Nullable
-    private MultipartHitScan.Hit findTargetInPath(Vec3 currentPos, Vec3 nextPos) {
-        return MultipartHitScan.findFirstOnPath(level(), currentPos, nextPos,
-                MultipartHitScan.DEFAULT_HITBOX_INFLATE, this::canDamageTarget);
-    }
-
-    // 仅当弹道实际相交时才查询构造体归属玩家和敌对关系。
-    private boolean canDamageTarget(Entity target) {
-        Entity owner = getOwner();
-        if (target == owner) return false;
-        if (owner instanceof AbstractConstructEntity construct && construct.getOwner() instanceof Player player) {
-            return target != player && HostileTargetManager.shouldAttackPlayer(target, player);
-        }
-        return true;
+    protected boolean hitOnPath(Vec3 end, @Nullable MultipartHitScan.PathCandidates cache) {
+        Vec3 start = spawnOriginPos != null ? spawnOriginPos : position();
+        spawnOriginPos = null;
+        return tryHitOnPath(start, end, cache);
     }
 
     /**
@@ -200,23 +156,22 @@ public class DroneBullet extends ThrowableItemProjectile {
         Entity hitbox = hit.hitbox();
 
         float damage = getDamage();
-        String mergeType = hitbox == target
-                ? "drone_bullet"
-                : "drone_bullet:part:" + hitbox.getId();
-        SecondaryDamageMerger.accumulate(target, mergeType, damage, (t, mergedDamage) -> {
+        boolean commander = owner instanceof DroneConstructEntity drone && drone.isCommanderDrone();
+        String type = commander ? "commander_bullet" : owner instanceof TurretConstructEntity ? "turret_bullet" : "drone_bullet";
+        String mergeType = hitbox == target ? type : type + ":part:" + hitbox.getId();
+        SecondaryDamageMerger.accumulate(target, mergeType, damage, owner, burstScale, (t, mergedDamage) -> {
             // 攻击前：清除无敌时间（清掉残留的原版无敌帧，保证本次伤害足额施加）
             t.invulnerableTime = 0;
             // 施加时攻击者恒为无人机本体（避免非致死时对玩家触发仇恨）：
-            // 预估致死时由 ExecuteDamageHandler 取消原伤害并改用归属玩家的
-            // 斩杀伤害源（execute_damage）完成最后一击
+            // 仅在死亡结算时由 ExecuteDamageHandler 将击杀归属玩家。
             LivingEntity droneCause = owner instanceof LivingEntity living ? living : null;
             DamageSource source = ModDamageSources.droneBullet(t.level(), this, droneCause);
-            KnockbackManager.withoutKnockback(t.getUUID(), () -> hitbox.hurt(source, mergedDamage));
+            KnockbackManager.withoutKnockback(t.getUUID(), () -> SecondaryDamageMerger.hurt(hitbox, source, mergedDamage));
             // 攻击后：清除无敌时间（清掉本次 hurt 写入的原版无敌帧，
             // 避免阻挡紧随其后的下一发子弹或玩家攻击）
             t.invulnerableTime = 0;
 
-            if (owner instanceof DroneConstructEntity droneShooter && droneShooter.isCommanderDrone()) {
+            if (commander) {
                 MinecraftForge.EVENT_BUS.post(
                     new VulnerabilityApplyEvent(
                         "commander", Config.COMMANDER_VULNERABILITY.get().floatValue(), t, true
@@ -224,11 +179,6 @@ public class DroneBullet extends ThrowableItemProjectile {
                 );
             }
         });
-    }
-
-    @Override
-    public boolean isPickable() {
-        return false;
     }
 
     @Override

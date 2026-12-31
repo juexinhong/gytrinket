@@ -118,6 +118,7 @@ public final class ClientPacketHandler {
 
     public static void handleConfigValuesSync(ConfigValuesSyncMessage msg) {
         ConfigValueRegistry.applyClientSync(msg.ids, msg.values);
+        com.gy_mod.gy_trinket.client.ClientRecipeDisplayHandler.onConfigValuesSynced();
 
         Minecraft mc = Minecraft.getInstance();
         Screen currentScreen = mc.screen;

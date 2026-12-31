@@ -1,6 +1,7 @@
 package com.gy_mod.gy_trinket.client.shield.type;
 
 import com.gy_mod.gy_trinket.client.compat.ShaderModCompat;
+import com.gy_mod.gy_trinket.client.effect.VolumetricDepthHelper;
 import com.gy_mod.gy_trinket.client.shader.ModShaders;
 import com.gy_mod.gy_trinket.client.shield.ShieldHudRenderer;
 import com.gy_mod.gy_trinket.gytrinket;
@@ -175,6 +176,9 @@ public final class ShieldGroundRenderer {
             return;
         }
         savedFrameValid = false;
+        // 没有护盾时无需切换渲染状态或复制缩放后的场景深度。
+        if (REMOTE.isEmpty() && LOCAL.aura.statesByItem.isEmpty() && LOCAL.siphon.statesByItem.isEmpty()
+                && !AmplifierRenderer.hasBoards()) return;
         float pt = savedPartial;
         float time = (mc.level.getGameTime() % 48000L) + pt;
 
@@ -195,8 +199,18 @@ public final class ShieldGroundRenderer {
             activeDepthScaleY = Math.min(1.0f, gbufferSize[1] / (float) mainH);
         }
 
+        float scale = ShaderModCompat.depthViewportScale();
+        activeDepthScaleX *= scale;
+        activeDepthScaleY *= scale;
         int mainDepth = main.getDepthTextureId();
         int irisDepth = ShaderModCompat.getIrisDepthTexture();
+        if (scale != 1.0F && (irisDepth <= 0 || irisDepth == mainDepth)) {
+            // 主深度只覆盖缩放后的视口，改为采样光影提供的独立深度。
+            irisDepth = ShaderModCompat.getIrisNoHandDepthTexture();
+            if (irisDepth <= 0 || irisDepth == mainDepth) {
+                irisDepth = VolumetricDepthHelper.copySceneDepth(main, main);
+            }
+        }
         boolean separateIrisDepth = irisDepth > 0 && irisDepth != mainDepth;
         if (separateIrisDepth) {
             // 旧版分离深度管线：主 FBO 深度不可靠，使用独立的 Iris 深度纹理做软件遮挡

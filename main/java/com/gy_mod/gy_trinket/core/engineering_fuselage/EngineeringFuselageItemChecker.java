@@ -32,6 +32,7 @@ public class EngineeringFuselageItemChecker {
 
     @SubscribeEvent(priority = EventPriority.LOW)
     public static void onAttributesCalculated(PlayerAttributesCalculatedEvent event) {
+        if (!event.affectsConstructCount()) return;
         UUID playerUUID = event.getPlayerUUID();
         Player player = event.getPlayer();
 

@@ -1,6 +1,5 @@
 package com.gy_mod.gy_trinket.core.entity.construct.drone.behavior;
 
-import com.gy_mod.gy_trinket.config.Config;
 import com.gy_mod.gy_trinket.core.entity.construct.drone.DroneArrayParams;
 import com.gy_mod.gy_trinket.core.entity.construct.drone.DroneBeamManager;
 import com.gy_mod.gy_trinket.core.entity.construct.drone.DroneConstructEntity;
@@ -21,23 +20,12 @@ import java.util.*;
  * 翼根无人机可以自由攻击，攻击后向下游传递。非翼根无人机收到传递后才能攻击。
  */
 public class FormationBehavior implements IDroneBehavior {
-    private static int getConfigAttackPassDelay() { return Config.FORMATION_ATTACK_PASS_DELAY.get(); }
     private static final double MIN_DOT = Math.cos(Math.toRadians(30.0D));
 
     private final float lineSpacing = 0.7F;
     private final float lineHeight = 1.0F;
     private final float wingRootDistance = 1.5F;
     private final double backwardOffsetFactor = 0.4D;
-
-    private static final Map<UUID, AttackPassState> attackPassStates = new HashMap<>();
-    private static final Set<UUID> tickedPlayers = new HashSet<>();
-
-    private static class AttackPassState {
-        public int leftTimer = 0;
-        public int rightTimer = 0;
-        public int leftCurrentIndex = -1;
-        public int rightCurrentIndex = -1;
-    }
 
     @Override
     public Set<String> getRequiredTags() {
@@ -131,106 +119,6 @@ public class FormationBehavior implements IDroneBehavior {
     public void executeAttack(Entity drone, LivingEntity owner, LivingEntity target, boolean canAttack) {
     }
 
-    public static void onWingRootAttack(DroneConstructEntity drone, LivingEntity target) {
-        UUID ownerUUID = drone.getOwnerUUID();
-        if (ownerUUID == null) return;
-
-        AttackPassState state = attackPassStates.computeIfAbsent(ownerUUID, k -> new AttackPassState());
-
-        if (drone.isLeftSide()) {
-            state.leftCurrentIndex = 1;
-            state.leftTimer = getConfigAttackPassDelay();
-        } else {
-            state.rightCurrentIndex = 1;
-            state.rightTimer = getConfigAttackPassDelay();
-        }
-    }
-
-    public static void onNonWingRootAttack(DroneConstructEntity drone) {
-        UUID ownerUUID = drone.getOwnerUUID();
-        if (ownerUUID == null) return;
-
-        AttackPassState state = attackPassStates.get(ownerUUID);
-        if (state == null) return;
-
-        if (drone.isLeftSide()) {
-            if (state.leftCurrentIndex >= 0) {
-                state.leftCurrentIndex++;
-                state.leftTimer = getConfigAttackPassDelay();
-            }
-        } else {
-            if (state.rightCurrentIndex >= 0) {
-                state.rightCurrentIndex++;
-                state.rightTimer = getConfigAttackPassDelay();
-            }
-        }
-    }
-
-    public static void terminateAttackPass(DroneConstructEntity drone) {
-        UUID ownerUUID = drone.getOwnerUUID();
-        if (ownerUUID == null) return;
-
-        AttackPassState state = attackPassStates.get(ownerUUID);
-        if (state == null) return;
-
-        if (drone.isLeftSide()) {
-            state.leftCurrentIndex = -1;
-            state.leftTimer = 0;
-        } else {
-            state.rightCurrentIndex = -1;
-            state.rightTimer = 0;
-        }
-    }
-
-    public static boolean canNonWingRootAttack(DroneConstructEntity drone) {
-        UUID ownerUUID = drone.getOwnerUUID();
-        if (ownerUUID == null) return false;
-
-        AttackPassState state = attackPassStates.get(ownerUUID);
-        if (state == null) return false;
-
-        int wingIndex = drone.getWingIndex();
-
-        if (drone.isLeftSide()) {
-            return state.leftTimer == 0 && state.leftCurrentIndex == wingIndex;
-        } else {
-            return state.rightTimer == 0 && state.rightCurrentIndex == wingIndex;
-        }
-    }
-
-    public static void triggerNextAttack(UUID ownerUUID, boolean isLeftSide) {
-        AttackPassState state = attackPassStates.get(ownerUUID);
-        if (state == null) return;
-
-        if (isLeftSide) {
-            state.leftTimer = getConfigAttackPassDelay();
-        } else {
-            state.rightTimer = getConfigAttackPassDelay();
-        }
-    }
-
-    public static void tickAttackPass(UUID ownerUUID) {
-        if (tickedPlayers.contains(ownerUUID)) {
-            return;
-        }
-        tickedPlayers.add(ownerUUID);
-
-        AttackPassState state = attackPassStates.get(ownerUUID);
-        if (state == null) return;
-
-        if (state.leftTimer > 0) {
-            state.leftTimer--;
-        }
-
-        if (state.rightTimer > 0) {
-            state.rightTimer--;
-        }
-    }
-
-    public static void resetTickState() {
-        tickedPlayers.clear();
-    }
-
     public static void performBeamAttack(DroneConstructEntity drone, LivingEntity target) {
         Vec3 pos = drone.position().add(0, drone.getBbHeight() * 0.5, 0);
         Level level = drone.level();
@@ -246,12 +134,7 @@ public class FormationBehavior implements IDroneBehavior {
                 direction = drone.getLookAngle();
             }
 
-            float droneDamage = (float) drone.getAttributeValue(net.minecraft.world.entity.ai.attributes.Attributes.ATTACK_DAMAGE);
-            // 阵列伤害倍率（独立乘区）：光束伤害 = 攻击力属性 × 列队阵列伤害倍率（默认 2.0）
-            double damageMult = DroneArrayParams.getDamageMultiplier(
-                    drone.getServer(), drone.getOwnerUUID(), DroneArrayParams.SET_FORMATION);
-            float beamDamage = droneDamage * (float) damageMult;
-
+            float beamDamage = drone.arrayAttackDamage(DroneArrayParams.SET_FORMATION, drone.getWingIndex() == 0);
             DroneBeamManager.fireBeam(serverLevel, drone, pos, direction, beamDamage, ownerUUID);
             drone.triggerAttackAnimation();
         }

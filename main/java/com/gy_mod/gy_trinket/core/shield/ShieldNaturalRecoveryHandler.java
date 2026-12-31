@@ -100,6 +100,7 @@ public class ShieldNaturalRecoveryHandler {
      */
     @SubscribeEvent
     public static void onAttributesCalculated(PlayerAttributesCalculatedEvent event) {
+        if (!event.isFullRecalculation()) return;
         UUID playerUUID = event.getPlayerUUID();
 
         boolean hasRecoveryItem = false;

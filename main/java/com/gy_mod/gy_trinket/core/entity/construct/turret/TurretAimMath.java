@@ -7,19 +7,13 @@ import net.minecraft.world.phys.Vec3;
 import javax.annotation.Nullable;
 
 /**
- * 炮台三维索敌、俯仰角约束、超额攻速转化与惯性推挤数学工具
+ * 炮台三维索敌、俯仰角约束与惯性推挤数学工具
  * （无实体静态初始化依赖，可供回归测试直接调用）。
  */
 public final class TurretAimMath {
 
     /** 炮台最大俯仰角（度）：全向无限制（[-90°, +90°] 覆盖整个三维球面） */
     public static final float MAX_PITCH_DEGREES = 90.0F;
-
-    /** 单刻最大射弹数：每刻最多发射 2 发（左右炮管各 1 发） */
-    public static final double MAX_SHOTS_PER_TICK = 2.0D;
-
-    /** 超出攻速上限后转化为伤害的效率：超出射速上限的比例按 1:1 等价转化为子弹伤害倍率（不损失 DPS） */
-    public static final double OVERFLOW_DAMAGE_PER_ATTACK_SPEED = 1.0D;
 
     /** 战争机器齐射导弹对数默认上限（超出部分等价提升现有导弹伤害） */
     public static final int DEFAULT_MAX_MISSILE_PAIRS = 15;
@@ -296,32 +290,6 @@ public final class TurretAimMath {
         double safeSpeed = Math.max(0.2D, bulletSpeed);
         double leadTicks = Mth.clamp(dist / safeSpeed, 0.0D, 8.0D);
         return projPos.add(projVel.scale(leadTicks));
-    }
-
-    /**
-     * 攻速封顶与溢出转伤计算结果。
-     *
-     * @param effectiveShotsPerTick    实际每刻射弹数（上限 {@link #MAX_SHOTS_PER_TICK}）
-     * @param overflowDamageMultiplier 超出攻速上限后转化的伤害倍率（未超出时为 1.0）
-     */
-    public record FireRateComputation(double effectiveShotsPerTick, double overflowDamageMultiplier) {}
-
-    /**
-     * 计算炮台实际每刻射弹数与超额攻速转化的伤害倍率。
-     * <p>
-     * 当理论射速达到并超过每刻 2 发（左右双管均每刻出弹）时，射速封顶于 2 发/刻，
-     * 超出上限的比例按 1:1 等价转化为子弹伤害倍率（与强袭模块的溢出比例换算口径一致，保证 DPS 不损失）。
-     */
-    public static FireRateComputation computeFireRateAndOverflowDamage(double baseIntervalSeconds,
-                                                                       double attackSpeedMultiplier) {
-        double safeInterval = Math.max(1.0E-4D, baseIntervalSeconds);
-        double rawShotsPerTick = Math.max(0.0D, attackSpeedMultiplier) / (safeInterval * 20.0D);
-        if (rawShotsPerTick <= MAX_SHOTS_PER_TICK) {
-            return new FireRateComputation(rawShotsPerTick, 1.0D);
-        }
-        double overflowRatio = (rawShotsPerTick - MAX_SHOTS_PER_TICK) / MAX_SHOTS_PER_TICK;
-        double damageMultiplier = 1.0D + overflowRatio * OVERFLOW_DAMAGE_PER_ATTACK_SPEED;
-        return new FireRateComputation(MAX_SHOTS_PER_TICK, damageMultiplier);
     }
 
     /**

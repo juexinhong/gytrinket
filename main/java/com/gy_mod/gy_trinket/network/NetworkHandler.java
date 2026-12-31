@@ -35,7 +35,7 @@ import java.util.List;
 import java.util.Map;
 
 public class NetworkHandler {
-    private static final String PROTOCOL_VERSION = "7";
+    private static final String PROTOCOL_VERSION = "8";
 
     public static final SimpleChannel INSTANCE = NetworkRegistry.newSimpleChannel(
         new ResourceLocation("gytrinket", "main"),
@@ -100,6 +100,9 @@ public class NetworkHandler {
         INSTANCE.registerMessage(messageId++, SyncBurstFiringMessage.class, SyncBurstFiringMessage::toBytes, SyncBurstFiringMessage::new, SyncBurstFiringMessage::handle);
         INSTANCE.registerMessage(messageId++, ChargedSweepParticleMessage.class, ChargedSweepParticleMessage::toBytes, ChargedSweepParticleMessage::new, ChargedSweepParticleMessage::handle);
         INSTANCE.registerMessage(messageId++, SwarmEnergyWavePacket.class, SwarmEnergyWavePacket::toBytes, SwarmEnergyWavePacket::new, SwarmEnergyWavePacket::handle);
+        INSTANCE.registerMessage(messageId++, ConstructShotMessage.class, ConstructShotMessage::encode,
+                ConstructShotMessage::decode, ConstructShotMessage::handle,
+                java.util.Optional.of(net.minecraftforge.network.NetworkDirection.PLAY_TO_CLIENT));
         INSTANCE.registerMessage(messageId++, SwarmWaveBatchMessage.class, SwarmWaveBatchMessage::toBytes, SwarmWaveBatchMessage::new, SwarmWaveBatchMessage::handle);
         INSTANCE.registerMessage(messageId++, EnergyWaveExplosionPacket.class, EnergyWaveExplosionPacket::toBytes, EnergyWaveExplosionPacket::new, EnergyWaveExplosionPacket::handle);
         INSTANCE.registerMessage(messageId++, ReflectShieldWavePacket.class, ReflectShieldWavePacket::toBytes, ReflectShieldWavePacket::new, ReflectShieldWavePacket::handle);
@@ -263,9 +266,10 @@ public class NetworkHandler {
         INSTANCE.send(PacketDistributor.TRACKING_ENTITY_AND_SELF.with(() -> player), new AuraParticlePacket(x, y, z, radius));
     }
 
-    /** 向该维度所有玩家广播模拟爆炸贴图特效 */
+    /** 只向爆炸可见范围附近的玩家广播模拟爆炸特效 */
     public static void sendSimulatedExplosionFX(net.minecraft.server.level.ServerLevel level, net.minecraft.world.phys.Vec3 center, double radius) {
-        INSTANCE.send(PacketDistributor.DIMENSION.with(() -> level.dimension()),
+        INSTANCE.send(PacketDistributor.NEAR.with(() -> new PacketDistributor.TargetPoint(
+                        center.x, center.y, center.z, 96 + Math.abs(radius), level.dimension())),
             new SimulatedExplosionFXPacket(center.x, center.y, center.z, radius));
     }
 

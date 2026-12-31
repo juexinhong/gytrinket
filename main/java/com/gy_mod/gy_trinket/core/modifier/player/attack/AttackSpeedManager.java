@@ -40,6 +40,7 @@ public class AttackSpeedManager {
 
     @SubscribeEvent
     public static void onAttributesCalculated(PlayerAttributesCalculatedEvent event) {
+        if (!event.isFullRecalculation()) return;
         UUID playerUUID = event.getPlayerUUID();
 
         ServerPlayer player = event.getPlayer();
@@ -117,14 +118,6 @@ public class AttackSpeedManager {
     public static void onPlayerClone(PlayerEvent.Clone event) {
         AttributeInstance attribute = event.getEntity().getAttribute(Attributes.ATTACK_SPEED);
         ModifierHelper.removeAllModModifiers(attribute);
-    }
-
-    @SubscribeEvent
-    public static void onPlayerRespawn(PlayerEvent.PlayerRespawnEvent event) {
-        if (!(event.getEntity() instanceof ServerPlayer player)) {
-            return;
-        }
-        AttributeManager.recalculateAndCachePlayerAttributes(player);
     }
 
     @SubscribeEvent

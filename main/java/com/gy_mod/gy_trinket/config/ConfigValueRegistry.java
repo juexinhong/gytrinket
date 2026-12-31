@@ -290,6 +290,7 @@ public final class ConfigValueRegistry {
 
         // 二次伤害合并
         b("secondary_damage_merge.secondaryDamageMergeEnabled", GROUP_MECHANICS, () -> Config.SECONDARY_DAMAGE_MERGE_ENABLED.get() ? 1.0 : 0.0, v -> Config.SECONDARY_DAMAGE_MERGE_ENABLED.set(v != 0.0));
+        b("secondary_damage_merge.constructLagCompensation", GROUP_MECHANICS, () -> Config.CONSTRUCT_LAG_COMPENSATION.get() ? 1.0 : 0.0, v -> Config.CONSTRUCT_LAG_COMPENSATION.set(v != 0.0));
         i("secondary_damage_merge.secondaryDamageMergeWindowTicks", GROUP_MECHANICS, () -> Config.SECONDARY_DAMAGE_MERGE_WINDOW_TICKS.get(), v -> Config.SECONDARY_DAMAGE_MERGE_WINDOW_TICKS.set((int) Math.round(v)), 1, 100);
 
         // 护盾粒子圈层节奏（服务端生成延迟，三套形象共用）

@@ -1,0 +1,36 @@
+{
+  "variants": {
+    "": [
+      {
+        "model": "gytrinket:block/cloud_wisp"
+      },
+      {
+        "model": "gytrinket:block/cloud_wisp",
+        "y": 90
+      },
+      {
+        "model": "gytrinket:block/cloud_wisp",
+        "y": 180
+      },
+      {
+        "model": "gytrinket:block/cloud_wisp",
+        "y": 270
+      },
+      {
+        "model": "gytrinket:block/cloud_veil"
+      },
+      {
+        "model": "gytrinket:block/cloud_veil",
+        "y": 90
+      },
+      {
+        "model": "gytrinket:block/cloud_veil",
+        "y": 180
+      },
+      {
+        "model": "gytrinket:block/cloud_veil",
+        "y": 270
+      }
+    ]
+  }
+}

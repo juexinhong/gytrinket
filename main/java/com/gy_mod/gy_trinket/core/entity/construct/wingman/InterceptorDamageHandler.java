@@ -3,7 +3,6 @@ package com.gy_mod.gy_trinket.core.entity.construct.wingman;
 import com.gy_mod.gy_trinket.gytrinket;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.LivingEntity;
-import net.minecraft.world.entity.projectile.AbstractArrow;
 import net.minecraft.world.entity.projectile.Projectile;
 import net.minecraftforge.event.entity.living.LivingAttackEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
@@ -52,12 +51,6 @@ public class InterceptorDamageHandler {
 
         if (source.getDirectEntity() instanceof Projectile projectile) {
             if (projectile.getOwner() instanceof WingmanConstructEntity) {
-                return true;
-            }
-        }
-
-        if (source.getDirectEntity() instanceof AbstractArrow arrow) {
-            if (arrow.getOwner() instanceof WingmanConstructEntity) {
                 return true;
             }
         }

@@ -1,0 +1,14 @@
+{
+  "blend": {"func":"add","srcrgb":"srcalpha","dstrgb":"one","srcalpha":"zero","dstalpha":"one"},
+  "vertex": "gytrinket:island_thread",
+  "fragment": "gytrinket:island_thread",
+  "attributes": ["Position", "UV0", "Color"],
+  "samplers": [{"name":"TerrainDepth"}],
+  "uniforms": [
+    {"name":"ModelViewMat","type":"matrix4x4","count":16,"values":[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1]},
+    {"name":"ProjMat","type":"matrix4x4","count":16,"values":[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1]},
+    {"name":"Eye","type":"float","count":3,"values":[0,0,0]},
+    {"name":"Viewport","type":"float","count":3,"values":[0.001,0.001,192.0]},
+    {"name":"Seconds","type":"float","count":1,"values":[0.0]}
+  ]
+}

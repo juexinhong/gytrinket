@@ -1,5 +1,6 @@
 package com.gy_mod.gy_trinket.core.shield.type;
 
+import com.gy_mod.gy_trinket.core.entity.construct.turret.TurretVariantManager;
 import com.gy_mod.gy_trinket.core.attribute.AttributeManager;
 import com.gy_mod.gy_trinket.core.burn.BurnManager;
 import com.gy_mod.gy_trinket.core.burn.IBurnSource;
@@ -142,23 +143,26 @@ public class AuraShieldType implements IShieldType {
 
         int hitCount = 0;
 
-        Map<LivingEntity, Integer> hitsPerTarget = new HashMap<>();
+        Map<LivingEntity, Double> chargeWeightPerTarget = new HashMap<>();
 
         for (LivingEntity center : effectCenters) {
             if (center == null || !center.isAlive()) {
                 continue;
             }
 
-            AABB broadBox = ShieldRangeUtil.cylinderBroadBox(center, radius);
+            var defense = TurretVariantManager.pointDefenseShield(center);
+            double centerRadius = radius * defense.radius();
+            double centerPower = defense.power();
+            AABB broadBox = ShieldRangeUtil.cylinderBroadBox(center, centerRadius);
             // 多体节：体节不注册进 level 实体列表，只查父实体会漏掉伸出的身体节段；
             // 采用精确圆柱体与碰撞箱相交判定（半径 = radius，高度 = 身高 × 1.5，以脚底为中心正负各一半）
             List<MultipartHitScan.Hit> hits = MultipartHitScan.collectShieldHits(
                 player.level(), broadBox, center.position(),
                 entity -> isValidTarget((LivingEntity) entity, center),
-                box -> ShieldRangeUtil.intersectsCylinder(center, radius, box));
+                box -> ShieldRangeUtil.intersectsCylinder(center, centerRadius, box));
 
             for (MultipartHitScan.Hit hit : hits) {
-                hitsPerTarget.merge(hit.target(), 1, Integer::sum);
+                chargeWeightPerTarget.merge(hit.target(), centerPower, Double::sum);
             }
             hitCount += hits.size();
         }
@@ -181,12 +185,12 @@ public class AuraShieldType implements IShieldType {
         double cost = Math.max(0.0, DefsManager.resolveShieldTypeValueForItem(player.getServer(), itemId,
                 "aura", "shield_cost", ShieldValueDefs.defaultValueOf("aura", "shield_cost", 0.042)));
         IBurnSource burnSource = new AuraBurnSource(player);
-        for (Map.Entry<LivingEntity, Integer> entry : hitsPerTarget.entrySet()) {
-            BurnManager.applyBurnCharge(entry.getKey(), entry.getValue() * charge, burnSource);
+        for (Map.Entry<LivingEntity, Double> entry : chargeWeightPerTarget.entrySet()) {
+            BurnManager.applyBurnCharge(entry.getKey(), (float) (entry.getValue() * charge), burnSource);
         }
 
         IIgniteSource igniteSource = new AuraIgniteSource(player);
-        for (LivingEntity target : hitsPerTarget.keySet()) {
+        for (LivingEntity target : chargeWeightPerTarget.keySet()) {
             IgniteManager.applyIgnite(target, igniteSource, "AuraShield", false);
         }
 

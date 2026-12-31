@@ -1,5 +1,6 @@
 package com.gy_mod.gy_trinket.core.shield.type;
 
+import com.gy_mod.gy_trinket.core.entity.construct.turret.TurretVariantManager;
 import com.gy_mod.gy_trinket.config.Config;
 import com.gy_mod.gy_trinket.core.defs.ShieldValueDefs;
 import com.gy_mod.gy_trinket.core.attribute.AttributeManager;
@@ -178,7 +179,7 @@ public class WarpShieldType implements IShieldType {
 
             // 使用实体的眼睛位置作为起点，加上视线方向
             Vec3 eyePosition = new Vec3(entity.getX(), entity.getY() + entity.getEyeHeight(), entity.getZ());
-            Vec3 targetPosVec = eyePosition.add(lookAngle.scale(actualWarpDistance));
+            Vec3 targetPosVec = eyePosition.add(lookAngle.scale(actualWarpDistance * TurretVariantManager.getPointDefenseShieldRadiusMultiplier(entity)));
 
             // 修正目标位置：减去实体身高，避免传送位置偏高
             targetPosVec = new Vec3(targetPosVec.x(), targetPosVec.y() - entity.getBbHeight(), targetPosVec.z());
@@ -198,7 +199,7 @@ public class WarpShieldType implements IShieldType {
             }
 
             // 传送后产生爆炸
-            createExplosion(player, new Vec3(entity.getX(), entity.getY(), entity.getZ()), itemId);
+            createExplosion(player, new Vec3(entity.getX(), entity.getY(), entity.getZ()), itemId, entity);
         }
     }
 
@@ -288,7 +289,7 @@ public class WarpShieldType implements IShieldType {
      * @param position 爆炸位置
      * @param itemId 提供该 warp 实例的物品 ID（数值按该物品实例取）
      */
-    private void createExplosion(Player player, Vec3 position, String itemId) {
+    private void createExplosion(Player player, Vec3 position, String itemId, LivingEntity anchor) {
         Level level = player.level();
 
         // 发送爆炸粒子效果（在正确的爆炸位置显示）
@@ -297,10 +298,13 @@ public class WarpShieldType implements IShieldType {
         }
 
         // 获取护盾效果属性组（影响爆炸伤害）
-        double shieldEffect = AttributeManager.getGroupAttribute(player.getUUID(), "shield_effect");
+        var defense = TurretVariantManager.pointDefenseShield(anchor);
+        double shieldEffect = AttributeManager.getGroupAttribute(player.getUUID(), "shield_effect")
+                * defense.power();
 
         // 获取护盾效果半径属性组（影响爆炸半径）
-        double shieldEffectRadius = AttributeManager.getGroupAttribute(player.getUUID(), "shield_effect_radius");
+        double shieldEffectRadius = AttributeManager.getGroupAttribute(player.getUUID(), "shield_effect_radius")
+                * defense.radius();
 
         // 计算实际爆炸半径 = 基础半径（按物品实例取值） × 护盾效果半径属性组
         double baseExplosionRadius = DefsManager.resolveShieldTypeValueForItem(player.getServer(), itemId,
@@ -352,7 +356,7 @@ public class WarpShieldType implements IShieldType {
             // 在每个被保护实体位置产生第一次爆炸
             for (LivingEntity entity : protectedEntities) {
                 if (entity != null && entity.isAlive()) {
-                    shieldType.createExplosion(player, entity.position(), itemId);
+                    shieldType.createExplosion(player, entity.position(), itemId, entity);
                 }
             }
 
@@ -360,7 +364,7 @@ public class WarpShieldType implements IShieldType {
             shieldType.warpPlayer((ServerPlayer) player, itemId);
         } else {
             // 未移植时，在玩家位置产生第一次爆炸
-            shieldType.createExplosion(player, player.position(), itemId);
+            shieldType.createExplosion(player, player.position(), itemId, player);
 
             // 设置玩家无敌状态（玩家会在无敌状态结束后自动传送）
             int invincibleDuration = (int) DefsManager.resolveShieldTypeValueForItem(player.getServer(), itemId,

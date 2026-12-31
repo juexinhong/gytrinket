@@ -618,11 +618,10 @@ public class ConstructManager {
         if (playerConstructs != null) {
             Map<UUID, net.minecraft.world.entity.Entity> entities = playerConstructs.get(constructId);
             if (entities != null) {
-                entities.entrySet().removeIf(entry -> entry.getValue().isRemoved());
-
+                // 这里只排除已移除实体，保留引用供管理器统一注销和清理对应数据。
                 ResourceKey<Level> playerDim = player.level().dimension();
                 currentDimCount = entities.values().stream()
-                        .filter(e -> e.level() != null && e.level().dimension().equals(playerDim))
+                        .filter(e -> !e.isRemoved() && e.level() != null && e.level().dimension().equals(playerDim))
                         .count();
             }
         }
@@ -660,11 +659,9 @@ public class ConstructManager {
         if (playerConstructs != null) {
             Map<UUID, net.minecraft.world.entity.Entity> entities = playerConstructs.get(constructId);
             if (entities != null) {
-                entities.entrySet().removeIf(entry -> entry.getValue().isRemoved());
-
                 ResourceKey<Level> playerDim = player.level().dimension();
                 currentDimCount = entities.values().stream()
-                        .filter(e -> e.level() != null && e.level().dimension().equals(playerDim))
+                        .filter(e -> !e.isRemoved() && e.level() != null && e.level().dimension().equals(playerDim))
                         .filter(e -> matchesInstance(e, instanceKey))
                         .count();
             }
@@ -833,6 +830,7 @@ public class ConstructManager {
         // cleanupExcessConstructs 只统计 player.level().dimension()：
         // 玩家跨维度时，旧维度构造体不在本次统计内，会原样保留。
         if (cleanupDirtyPlayers.remove(playerUUID) || player.tickCount % 20 == 0) {
+            recoverStrandedConstructs(player);
             cleanupExcessConstructs(player);
         }
 
@@ -883,6 +881,32 @@ public class ConstructManager {
         if (constructs != null) {
             for (List<ConstructData> constructList : constructs.values()) {
                 constructList.removeIf(ConstructData::isDead);
+            }
+        }
+    }
+
+    /**
+     * 常加载区块中的实体可能仍在注册表中，却不再执行自身 tick。
+     * 从玩家侧检查同维度构造体，沿用追击阵列的最远召回距离，避免干扰正常索敌。
+     */
+    private void recoverStrandedConstructs(Player player) {
+        if (player.level().isClientSide || !player.isAlive()) return;
+        UUID ownerId = player.getUUID();
+        var byType = activeConstructEntities.get(ownerId);
+        if (byType == null) return;
+
+        for (var entities : byType.values()) {
+            for (var entity : entities.values()) {
+                if (!(entity instanceof AbstractConstructEntity construct) || entity.level() != player.level()
+                        || !ownerId.equals(construct.getOwnerUUID())) continue;
+
+                if (construct.isRemoved() || !construct.isAddedToWorld()) {
+                    // 失效引用必须同时清掉实体与数据记录，否则旧实体重新加载时会补注册。
+                    if (!construct.isRemoved()) construct.discard();
+                    construct.removeFromConstructManager();
+                } else if (construct.isAlive() && construct.shouldRecall(player)) {
+                    construct.recallToOwner(player);
+                }
             }
         }
     }

@@ -21,6 +21,7 @@ public class PrecisionConstructEventHandler {
 
     @SubscribeEvent
     public static void onAttributesCalculated(PlayerAttributesCalculatedEvent event) {
+        if (!event.isFullRecalculation()) return;
         ServerPlayer player = event.getPlayer();
         if (player != null) {
             applyPrecisionConstructBonus(player);

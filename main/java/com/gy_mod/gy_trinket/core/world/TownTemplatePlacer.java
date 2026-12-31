@@ -1,6 +1,5 @@
 package com.gy_mod.gy_trinket.core.world;
 
-import com.gy_mod.gy_trinket.core.world.terrain.BattlefieldTerrain;
 import net.minecraft.commands.arguments.blocks.BlockStateParser;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.Registries;
@@ -8,148 +7,116 @@ import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.WorldGenLevel;
 import net.minecraft.world.level.block.state.BlockState;
 
+import java.io.BufferedInputStream;
 import java.io.DataInputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.nio.charset.StandardCharsets;
 import java.util.zip.GZIPInputStream;
 
 /**
- * 城镇 1 模板的直接放置器（绕开原版 structure set / generate_features 开关）。
- * <p>
- * 孤岛维度必须无条件生成城镇 1：这里在 {@link IslandChunkGenerator#applyBiomeDecoration}
- * 里按区块放置模板方块。运行时读取紧凑缓存 {@code town1.bin}（稠密调色板索引，
- * 8.85 MB，含空气；结构文件 {@code town1.nbt} 仍包含空气、剔除草与泥土）。
- * 每个区块只遍历本区块的 16×16×253 体素，不解析整份 NBT。
+ * 读取 tools/golden_island 生成的古城。高程与建筑共享区块索引，按 Z、X 排列。
+ * 类初始化一次性发布只读数据，地形线程不接触方块注册表。
  */
 public final class TownTemplatePlacer {
+    private static final String RESOURCE = "/data/gytrinket/structure/golden_island.bin";
+    private static final int RADIUS = 18;
+    private static final int WIDTH = RADIUS * 2;
+    private static final int LAYERS = 384;
+    private static final int STATE_MASK = 0x7FFF;
+    static final int OUTSIDE = 255;
+    private static final Tile[] TILES = new Tile[WIDTH * WIDTH];
+    private static final String[] NAMES;
+    private static volatile BlockState[] palette;
 
-    /** 模板最小角（x/z=-93，地面层对齐孤岛台面 y=32） */
-    public static final BlockPos ORIGIN =
-            new BlockPos(-93, BattlefieldTerrain.PAD_TOP, -93);
+    private record Tile(byte[] heights, int[] blocks) {}
 
-    private static final String RESOURCE = "/data/gytrinket/structure/town1.bin";
-
-    private static int sizeX, sizeY, sizeZ;
-    private static BlockState[] palette;
-    private static byte[] dense;
-
-    private TownTemplatePlacer() {
-    }
-
-    /** 按区块放置城镇 1 的当前区块部分；不在城镇范围内的区块直接跳过。 */
-    public static void placeChunk(WorldGenLevel level, ChunkPos chunkPos) {
-        if (dense == null) {
-            load(level);
-        }
-        if (dense == null) {
-            return;
-        }
-        int minX = chunkPos.getMinBlockX();
-        int minZ = chunkPos.getMinBlockZ();
-        if (minX + 15 < ORIGIN.getX() || minX > ORIGIN.getX() + sizeX - 1
-                || minZ + 15 < ORIGIN.getZ() || minZ > ORIGIN.getZ() + sizeZ - 1) {
-            return;
-        }
-        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
-        for (int y = 0; y < sizeY; y++) {
-            int wy = ORIGIN.getY() + y;
-            for (int z = 0; z < 16; z++) {
-                int wz = minZ + z;
-                int lz = wz - ORIGIN.getZ();
-                if (lz < 0 || lz >= sizeZ) {
-                    continue;
-                }
-                for (int x = 0; x < 16; x++) {
-                    int wx = minX + x;
-                    int lx = wx - ORIGIN.getX();
-                    if (lx < 0 || lx >= sizeX) {
-                        continue;
-                    }
-                    int index = (y * sizeZ + lz) * sizeX + lx;
-                    int value = dense[index] & 0xFF;
-                    if (value == 255) {
-                        // 结构未覆盖（草/泥土剔除处）：保留孤岛地形
-                        continue;
-                    }
-                    BlockState state = palette[value];
-                    pos.set(wx, wy, wz);
-                    // 空气也占空间：已是空气则跳过，否则清成空气（压掉地形/其它结构）
-                    if (state.isAir()) {
-                        if (!level.getBlockState(pos).isAir()) {
-                            level.setBlock(pos, state, 2);
-                        }
-                        continue;
-                    }
-                    level.setBlock(pos, state, 2);
-                }
-            }
-        }
-    }
-
-    private static synchronized void load(WorldGenLevel level) {
-        if (dense != null) {
-            return;
-        }
+    static {
         try (InputStream raw = TownTemplatePlacer.class.getResourceAsStream(RESOURCE)) {
-            if (raw == null) {
-                com.gy_mod.gy_trinket.gytrinket.LOGGER.error("[town1] runtime cache missing: {}", RESOURCE);
-                return;
-            }
-            try (DataInputStream in = new DataInputStream(new GZIPInputStream(raw))) {
-                byte[] magic = new byte[4];
-                in.readFully(magic);
-                if (magic[0] != 'T' || magic[1] != '1' || magic[2] != 'B' || magic[3] != '1') {
-                    throw new IOException("bad town1.bin magic");
+            if (raw == null) throw new IOException("Missing " + RESOURCE);
+            try (var in = new DataInputStream(new BufferedInputStream(new GZIPInputStream(raw)))) {
+                if (in.readInt() != 0x47495332 || in.readUnsignedShort() != WIDTH) {
+                    throw new IOException("Invalid city header");
                 }
-                int minX = in.readInt();
-                int minY = in.readInt();
-                int minZ = in.readInt();
-                sizeX = in.readInt();
-                sizeY = in.readInt();
-                sizeZ = in.readInt();
-                // minY 是模板在源世界的底层（-60），放置时用 ORIGIN.y=32 对齐孤岛台面
-                if (minX != ORIGIN.getX() || minZ != ORIGIN.getZ()) {
-                    throw new IOException("town1.bin x/z origin mismatch: " + minX + "," + minZ);
-                }
-                int paletteCount = in.readInt();
-                BlockState[] states = new BlockState[paletteCount];
-                var blockLookup = level.holderLookup(Registries.BLOCK);
-                for (int i = 0; i < paletteCount; i++) {
-                    String name = readString(in);
-                    int props = in.readUnsignedShort();
-                    StringBuilder text = new StringBuilder(name);
-                    if (props > 0) {
-                        text.append('[');
-                        for (int p = 0; p < props; p++) {
-                            if (p > 0) {
-                                text.append(',');
-                            }
-                            text.append(readString(in)).append('=').append(readString(in));
+                NAMES = new String[in.readUnsignedShort()];
+                if (NAMES.length == 0 || NAMES.length > STATE_MASK + 1) throw new IOException("Invalid palette size");
+                for (int i = 0; i < NAMES.length; i++) NAMES[i] = in.readUTF();
+                for (int i = 0; i < TILES.length; i++) {
+                    byte[] heights = new byte[256];
+                    in.readFully(heights);
+                    int count = in.readInt();
+                    if (count < 0 || count > 256 * LAYERS) throw new IOException("Invalid tile size");
+                    int[] blocks = new int[count];
+                    for (int j = 0; j < count; j++) {
+                        int b = in.readInt();
+                        if ((b >>> 23) >= LAYERS || (b & STATE_MASK) >= NAMES.length) {
+                            throw new IOException("Invalid city block in tile " + i);
                         }
-                        text.append(']');
+                        blocks[j] = b;
                     }
-                    states[i] = BlockStateParser.parseForBlock(blockLookup, text.toString(), false).blockState();
+                    TILES[i] = new Tile(heights, blocks);
                 }
-                int total = sizeX * sizeY * sizeZ;
-                byte[] data = new byte[total];
-                in.readFully(data);
-                palette = states;
-                dense = data;
-                com.gy_mod.gy_trinket.gytrinket.LOGGER.info(
-                        "[town1] runtime cache ready: {}x{}x{}, {} palette, {} bytes",
-                        sizeX, sizeY, sizeZ, paletteCount, total);
+                if (in.read() != -1) throw new IOException("Trailing city data");
             }
-        } catch (Exception exception) {
-            dense = null;
-            com.gy_mod.gy_trinket.gytrinket.LOGGER.error("[town1] failed to load runtime cache", exception);
+        } catch (IOException ex) {
+            throw new ExceptionInInitializerError(ex);
         }
     }
 
-    private static String readString(DataInputStream in) throws IOException {
-        int length = in.readUnsignedShort();
-        byte[] bytes = new byte[length];
-        in.readFully(bytes);
-        return new String(bytes, StandardCharsets.UTF_8);
+    private TownTemplatePlacer() {}
+
+    private static Tile tile(int cx, int cz) {
+        if (cx < -RADIUS || cx >= RADIUS || cz < -RADIUS || cz >= RADIUS) return null;
+        return TILES[(cz + RADIUS) * WIDTH + cx + RADIUS];
+    }
+
+    static int ground(int x, int z) {
+        Tile t = tile(x >> 4, z >> 4);
+        if (t == null) return OUTSIDE;
+        int h = t.heights[(z & 15) * 16 + (x & 15)] & 255;
+        return h == OUTSIDE ? OUTSIDE : h - 64;
+    }
+
+    @FunctionalInterface
+    interface BlockVisitor {
+        void visit(int x, int y, int z, int state);
+    }
+
+    static String stateName(int id) {
+        return NAMES[id];
+    }
+
+    // GIS2 的 Y 偏移占 9 位。使用无符号右移，避免 Y192 以上的塔冠被解释为负数。
+    static void visitChunk(int cx, int cz, BlockVisitor visitor) {
+        Tile t = tile(cx, cz);
+        if (t == null) return;
+        int x = cx << 4;
+        int z = cz << 4;
+        for (int b : t.blocks) {
+            visitor.visit(x + ((b >>> 15) & 15), (b >>> 23) - 64, z + ((b >>> 19) & 15), b & STATE_MASK);
+        }
+    }
+
+    public static void placeChunk(WorldGenLevel level, ChunkPos chunk) {
+        Tile t = tile(chunk.x, chunk.z);
+        if (t == null || t.blocks.length == 0) return;
+        BlockState[] cached = palette;
+        BlockState[] states = cached != null ? cached : resolvePalette(level);
+        var pos = new BlockPos.MutableBlockPos();
+        visitChunk(chunk.x, chunk.z, (x, y, z, state) -> level.setBlock(pos.set(x, y, z), states[state], 2));
+    }
+
+    private static synchronized BlockState[] resolvePalette(WorldGenLevel level) {
+        if (palette != null) return palette;
+        var lookup = level.holderLookup(Registries.BLOCK);
+        BlockState[] states = new BlockState[NAMES.length];
+        for (int i = 0; i < states.length; i++) {
+            try {
+                states[i] = BlockStateParser.parseForBlock(lookup, NAMES[i], false).blockState();
+            } catch (com.mojang.brigadier.exceptions.CommandSyntaxException ex) {
+                throw new IllegalStateException("Invalid city block: " + NAMES[i], ex);
+            }
+        }
+        palette = states;
+        return states;
     }
 }

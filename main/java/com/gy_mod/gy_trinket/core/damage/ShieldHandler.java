@@ -35,6 +35,7 @@ public class ShieldHandler implements DamageHandler {
 
     @Override
     public void handle(DamageContext context) {
+        if (context.isConstructSelfDamage()) return;
         Player shieldOwner = context.getShieldOwner();
         UUID shieldOwnerUUID = shieldOwner.getUUID();
         LivingEntity attackedEntity = context.getAttackedEntity();

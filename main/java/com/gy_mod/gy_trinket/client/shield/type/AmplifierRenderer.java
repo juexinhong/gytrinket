@@ -130,6 +130,10 @@ public final class AmplifierRenderer {
         return new int[]{localPlayerId};
     }
 
+    static boolean hasBoards() {
+        return !REMOTE_POWER.isEmpty() || !SIGNALS.isEmpty() || !AmplifierClientData.LOCAL.statesByItem.isEmpty();
+    }
+
     /** 绘制所有可见增幅护盾电路（无光影 AFTER_PARTICLES 与光影 AFTER_LEVEL 共用） */
     static void drawBoards(Minecraft mc, Matrix4f pose, Vec3 camera, float time, float partial) {
         if (mc.level == null || mc.player == null) return;

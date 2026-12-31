@@ -1,5 +1,7 @@
 package com.gy_mod.gy_trinket.core.entity.meteor;
 
+import com.gy_mod.gy_trinket.core.damage.OutgoingDamage;
+
 import com.gy_mod.gy_trinket.core.damage.ModDamageTypes;
 import com.gy_mod.gy_trinket.core.modifier.player.knockback.KnockbackManager;
 import com.gy_mod.gy_trinket.core.projectile.MultipartHitScan;
@@ -582,6 +584,9 @@ public class MeteorEntity extends Entity {
             return false;
         }
 
+        // 陨石不是 LivingEntity，不会经过生物伤害事件。
+        amount = OutgoingDamage.resolve(this, source, amount);
+        if (!(amount > 0)) return false;
         this.hurtCooldown = HURT_COOLDOWN_TICKS;
         this.setHealth(this.getHealth() - amount);
 

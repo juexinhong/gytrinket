@@ -3,6 +3,8 @@ package com.gy_mod.gy_trinket.event;
 import com.gy_mod.gy_trinket.core.TickScheduler;
 import com.gy_mod.gy_trinket.core.entity.construct.ConstructAttributeApplier;
 import com.gy_mod.gy_trinket.core.entity.construct.swarm.MothershipManager;
+import com.gy_mod.gy_trinket.core.entity.construct.wingman.EvolutionManager;
+import com.gy_mod.gy_trinket.core.entity.construct.turret.TurretVariantManager;
 import com.gy_mod.gy_trinket.core.level.ModLevelChangeEvent;
 import com.gy_mod.gy_trinket.gytrinket;
 import net.minecraft.server.MinecraftServer;
@@ -66,7 +68,9 @@ public class PlayerLevelDebouncer {
 
             AdvancedEngineeringEventHandler.applyEngineeringBonus(player);
             PrecisionConstructEventHandler.applyPrecisionConstructBonus(player);
+            EvolutionManager.applyEvolutionBonus(player);
             MothershipManager.applyMothershipBonus(player);
+            TurretVariantManager.applyTurretVariantBonuses(player);
             ConstructAttributeApplier.refreshForPlayer(uuid, player);
         }
     }

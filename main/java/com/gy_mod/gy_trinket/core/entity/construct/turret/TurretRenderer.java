@@ -2,6 +2,8 @@ package com.gy_mod.gy_trinket.core.entity.construct.turret;
 
 import com.gy_mod.gy_trinket.core.entity.construct.ConstructAnimationMath;
 import com.gy_mod.gy_trinket.core.entity.construct.client.ConstructAnimRenderer;
+import com.gy_mod.gy_trinket.core.entity.construct.client.ConstructBuffers;
+import com.gy_mod.gy_trinket.core.entity.construct.client.ConstructMesh;
 import com.gytrinket.shared.client.EmissiveModel;
 import com.gytrinket.shared.client.ConstructDetail;
 import com.mojang.blaze3d.vertex.PoseStack;
@@ -60,11 +62,15 @@ public class TurretRenderer extends LivingEntityRenderer<TurretConstructEntity, 
             new ResourceLocation("gytrinket", "textures/entity/turret_max2.png");
 
     /** 单个支腿部件及其斜向滑轨方向与级联行程系数 */
+    private final org.joml.Quaternionf shellRotation = new org.joml.Quaternionf();
+
     private record LegSlidePart(ModelPart part, float dirX, float dirZ, float travelWeight, boolean dropsToGround) {}
 
     /** 4 种炮台模型共享的部件引用缓存，避免每帧字符串查找；变体特有侧翼部件按 hasChild 安全绑定 */
     private record VariantParts(
             ConstructDetail<TurretConstructEntity> detail,
+            @Nullable TurretMesh[] meshes,
+            @Nullable ConstructMesh shellMesh,
             ModelPart bone,
             EmissiveModel glow,
             ModelPart baseLegs,
@@ -88,7 +94,7 @@ public class TurretRenderer extends LivingEntityRenderer<TurretConstructEntity, 
         };
 
         static VariantParts bind(EntityModel<TurretConstructEntity> model, ModelPart rootBone,
-                                 EntityRendererProvider.Context context, ResourceLocation glow) {
+                                 EntityRendererProvider.Context context, ResourceLocation texture, ResourceLocation glow) {
             ModelPart baseLegs = rootBone.getChild("base_legs");
             ModelPart turretYaw = rootBone.getChild("turret_yaw");
             ModelPart head = turretYaw.getChild("turret_head");
@@ -113,8 +119,12 @@ public class TurretRenderer extends LivingEntityRenderer<TurretConstructEntity, 
                 }
             }
             EmissiveModel emission = EmissiveModel.bake(context.getResourceManager(), glow, rootBone);
+            var detail = new ConstructDetail<>(model, rootBone, emission);
+            var meshes = TurretMesh.bake(context.getResourceManager(), texture, rootBone, detail, emission);
+            var shellMesh = meshes == null ? null : ConstructMesh.bake(context.getResourceManager(), texture,
+                    shell, cube -> true, cube -> false, cube -> false);
             return new VariantParts(
-                    new ConstructDetail<>(model, rootBone, emission),
+                    detail, meshes, shellMesh,
                     rootBone,
                     emission,
                     baseLegs,
@@ -166,10 +176,10 @@ public class TurretRenderer extends LivingEntityRenderer<TurretConstructEntity, 
         TurretMaxEntityModel maxModel = new TurretMaxEntityModel(
                 context.bakeLayer(TurretMaxEntityModel.LAYER_LOCATION));
 
-        this.baseParts = VariantParts.bind(baseModel, baseModel.getRootPart(), context, BASE_GLOW);
-        this.pointDefenseParts = VariantParts.bind(pdModel, pdModel.getRootPart(), context, POINT_DEFENSE_GLOW);
-        this.warMachineParts = VariantParts.bind(wmModel, wmModel.getRootPart(), context, WAR_MACHINE_GLOW);
-        this.maxParts = VariantParts.bind(maxModel, maxModel.getRootPart(), context, MAX_GLOW);
+        this.baseParts = VariantParts.bind(baseModel, baseModel.getRootPart(), context, BASE_TEXTURE, BASE_GLOW);
+        this.pointDefenseParts = VariantParts.bind(pdModel, pdModel.getRootPart(), context, POINT_DEFENSE_TEXTURE, POINT_DEFENSE_GLOW);
+        this.warMachineParts = VariantParts.bind(wmModel, wmModel.getRootPart(), context, WAR_MACHINE_TEXTURE, WAR_MACHINE_GLOW);
+        this.maxParts = VariantParts.bind(maxModel, maxModel.getRootPart(), context, MAX_TEXTURE, MAX_GLOW);
 
         this.addLayer(new RenderLayer<>(this) {
             @Override
@@ -178,7 +188,11 @@ public class TurretRenderer extends LivingEntityRenderer<TurretConstructEntity, 
                                float partialTick, float ageInTicks, float netHeadYaw, float headPitch) {
                 EmissiveModel glow = pickVariantParts(entity).glow();
                 VertexConsumer glowBuffer = bufferSource.getBuffer(RenderType.eyes(glow.texture()));
-                glow.posedRoot().render(poseStack, glowBuffer, packedLight, OverlayTexture.NO_OVERLAY, 1.0F, 1.0F, 1.0F, 1.0F);
+                if (TurretRenderer.this.model instanceof TurretMesh mesh) {
+                    mesh.draw(poseStack, glowBuffer, true, packedLight, OverlayTexture.NO_OVERLAY, 1.0F, 1.0F, 1.0F, 1.0F);
+                } else {
+                    glow.posedRoot().render(poseStack, glowBuffer, packedLight, OverlayTexture.NO_OVERLAY, 1.0F, 1.0F, 1.0F, 1.0F);
+                }
             }
         });
     }
@@ -199,9 +213,8 @@ public class TurretRenderer extends LivingEntityRenderer<TurretConstructEntity, 
                        PoseStack poseStack, MultiBufferSource bufferSource, int packedLight) {
         this.shadowRadius = getShadowRadius(entity);
         VariantParts parts = pickVariantParts(entity);
-        applySplitTurretAnimation(parts, entity, partialTicks);
-
         if (entity.isDeathAnimating() || entity.isSpawnAnimating()) {
+            applySplitTurretAnimation(parts, entity, partialTicks, false);
             poseStack.pushPose();
             float entityScale = entity.getScale();
             poseStack.scale(entityScale, entityScale, entityScale);
@@ -229,7 +242,19 @@ public class TurretRenderer extends LivingEntityRenderer<TurretConstructEntity, 
             return;
         }
 
-        this.model = parts.detail().select(entity, entityRenderDispatcher.distanceToSqr(entity));
+        double distance = entityRenderDispatcher.distanceToSqr(entity);
+        this.model = parts.detail().selectTurret(entity, distance);
+        if (!entity.isInvisible() && ConstructBuffers.isWorldBuffer(bufferSource)) {
+            // 中小炮群保持原版交错提交，避免每帧合并和排序一个大灯带缓冲。
+            if (ConstructDetail.isCrowded()) {
+                bufferSource = ConstructBuffers.forEntity(bufferSource, getTextureLocation(entity), parts.glow().texture());
+            }
+            if (parts.meshes() != null
+                    && distance > 16.0 * entity.getScale() * entity.getScale()) {
+                this.model = parts.meshes()[model == parts.detail() ? 1 : 0];
+            }
+        }
+        applySplitTurretAnimation(parts, entity, partialTicks, model instanceof TurretMesh);
         super.render(entity, entityYaw, partialTicks, poseStack, bufferSource, packedLight);
         renderEjectedShells(parts, entity, partialTicks, poseStack, bufferSource, packedLight);
     }
@@ -258,17 +283,21 @@ public class TurretRenderer extends LivingEntityRenderer<TurretConstructEntity, 
      *   <li>{@code barrel_right / barrel_left}：与实际出弹侧一一对应独立液压后坐。</li>
      * </ul>
      */
-    private static void applySplitTurretAnimation(VariantParts parts, TurretConstructEntity entity, float partialTick) {
+    private static void applySplitTurretAnimation(VariantParts parts, TurretConstructEntity entity,
+                                                  float partialTick, boolean baked) {
         parts.bone().resetPose();
-        parts.baseLegs().resetPose();
-        for (LegSlidePart leg : parts.legSlideParts()) leg.part().resetPose();
+        // 关节网格已包含这些部件的静止姿态。入场、死亡和原模型路径始终完整复位。
+        if (!baked) {
+            parts.baseLegs().resetPose();
+            for (LegSlidePart leg : parts.legSlideParts()) leg.part().resetPose();
+            if (parts.core() != null) parts.core().resetPose();
+            if (parts.spine() != null) parts.spine().resetPose();
+            if (parts.crown() != null) parts.crown().resetPose();
+            for (ModelPart part : parts.leftWings()) part.resetPose();
+            for (ModelPart part : parts.rightWings()) part.resetPose();
+        }
         parts.turretYaw().resetPose();
         parts.turretHead().resetPose();
-        if (parts.core() != null) parts.core().resetPose();
-        if (parts.spine() != null) parts.spine().resetPose();
-        if (parts.crown() != null) parts.crown().resetPose();
-        for (ModelPart part : parts.leftWings()) part.resetPose();
-        for (ModelPart part : parts.rightWings()) part.resetPose();
         parts.barrelLeft().resetPose();
         parts.barrelRight().resetPose();
         parts.shellCasing().resetPose();
@@ -364,27 +393,52 @@ public class TurretRenderer extends LivingEntityRenderer<TurretConstructEntity, 
             return;
         }
         ModelPart shellPart = parts.shellCasing();
-        shellPart.resetPose();
-        shellPart.visible = true;
+        // 仅普通世界的已烘焙炮台复用壳体网格。特殊渲染保留原版模型。
+        ConstructMesh shellMesh = model instanceof TurretMesh && !entity.isDeathAnimating()
+                && !entity.isSpawnAnimating() ? parts.shellMesh() : null;
+        if (shellMesh == null) {
+            shellPart.resetPose();
+            shellPart.visible = true;
+        }
 
         VertexConsumer consumer = bufferSource.getBuffer(RenderType.entityCutoutNoCull(getTextureLocation(entity)));
         float nowTick = entity.tickCount + partialTick;
-        for (int i = 0; i < shells.size(); i++) {
-            TurretAnimationPose.SampledShell sampled = TurretAnimationPose.sampleShell(shells.get(i), nowTick);
-            if (!sampled.visible() || sampled.scale() <= 0.01F) {
-                continue;
+        // 大群远景只稀疏绘制抛出的弹壳。用出生刻固定选择，避免抛射途中闪烁。
+        // 刚抛出的两刻保留，分散各炮台的取样相位，不影响子弹和左右炮管的动作。
+        boolean distant = (model == parts.detail() || (parts.meshes() != null && model == parts.meshes()[1]))
+                && shells.size() >= 12
+                && !entity.isDeathAnimating() && !entity.isSpawnAnimating();
+        int stride = ConstructDetail.isCrowded() ? 3 : 2;
+        float keepTicks = stride == 3 ? 2.0F : 4.0F;
+        // 一组弹壳共享一层矩阵栈。逐枚还原父矩阵，保留独立的抛物线、旋转与末段缩放。
+        var parent = poseStack.last();
+        poseStack.pushPose();
+        try {
+            var pose = poseStack.last();
+            for (int i = 0; i < shells.size(); i++) {
+                var shell = shells.get(i);
+                if (distant && nowTick - shell.spawnTick() >= keepTicks
+                        && ((int) shell.spawnTick() + entity.getId()) % stride != 0) continue;
+                TurretAnimationPose.SampledShell sampled = TurretAnimationPose.sampleShell(shell, nowTick);
+                if (!sampled.visible() || sampled.scale() <= 0.01F) {
+                    continue;
+                }
+                pose.pose().set(parent.pose());
+                pose.normal().set(parent.normal());
+                poseStack.translate(sampled.offsetX(), sampled.offsetY(), sampled.offsetZ());
+                poseStack.mulPose(shellRotation.rotationYXZ(sampled.rotY(), sampled.rotX(), sampled.rotZ()));
+                float s = sampled.scale();
+                poseStack.scale(-s, -s, s);
+                if (shellMesh != null) {
+                    shellMesh.render(pose, consumer, 0, false, packedLight, OverlayTexture.NO_OVERLAY, 1, 1, 1, 1);
+                } else {
+                    shellPart.render(poseStack, consumer, packedLight, OverlayTexture.NO_OVERLAY);
+                }
             }
-            poseStack.pushPose();
-            poseStack.translate(sampled.offsetX(), sampled.offsetY(), sampled.offsetZ());
-            poseStack.mulPose(Axis.YP.rotation(sampled.rotY()));
-            poseStack.mulPose(Axis.XP.rotation(sampled.rotX()));
-            poseStack.mulPose(Axis.ZP.rotation(sampled.rotZ()));
-            float s = sampled.scale();
-            poseStack.scale(-s, -s, s);
-            shellPart.render(poseStack, consumer, packedLight, OverlayTexture.NO_OVERLAY);
+        } finally {
             poseStack.popPose();
+            shellPart.visible = false;
         }
-        shellPart.visible = false;
     }
 
     @Override

@@ -108,6 +108,7 @@ public class Config {
 
     // ===== 24.5.2 次级攻击伤害合并 (secondary_damage_merge) =====
     public static final ForgeConfigSpec.BooleanValue SECONDARY_DAMAGE_MERGE_ENABLED;
+    public static final ForgeConfigSpec.BooleanValue CONSTRUCT_LAG_COMPENSATION;
     public static final ForgeConfigSpec.IntValue SECONDARY_DAMAGE_MERGE_WINDOW_TICKS;
 
     /** 次级爆炸（爆炸半径模块特殊机制）：爆炸伤害占弹射物伤害的比例 */
@@ -258,7 +259,7 @@ public class Config {
         EXPENSIVE_RECIPES_ENABLED = BUILDER.comment(
             "是否启用昂贵配方版本（物品合成模式（重度）/ 构建池与物品合成模式使用）",
             "启用后，本模组物品合成使用独立的昂贵版本配方替换普通配方（更昂贵的材料与配方）",
-            "修改后自动重载配方生效（首次运行选择模式时同样自动应用）",
+            "修改后立即生效（首次运行选择模式时同样自动应用），无需重载数据包",
             "默认 false"
         ).define("expensiveRecipes", false);
         BUILDER.pop();
@@ -504,8 +505,8 @@ public class Config {
 
         DRONE_EXECUTE_ENABLED = BUILDER.comment(
             "是否启用斩杀机制",
-            "启用时：当目标生命值低于斩杀伤害，伤害归属玩家（爆炸伤害源）",
-            "禁用时：伤害量不变，但伤害源不归属玩家（不会触发玩家的击杀效果）"
+            "启用时，构造体、灼烧、虹吸等造成的击杀在死亡结算时归属玩家，不追加伤害",
+            "禁用时，保留原伤害源和击杀归属"
         ).define("droneExecuteEnabled", true);
 
         BUILDER.pop();
@@ -777,7 +778,7 @@ public class Config {
         BUILDER.comment("敌对目标系统配置").push("hostile_target");
 
         HOSTILE_TARGET_MARK_DURATION = BUILDER.comment(
-            "受到玩家伤害源伤害的实体会被标记为威胁，斩杀伤害除外",
+            "玩家尝试近战攻击或实际造成伤害时标记目标，排除友方和斩杀伤害",
             "20 tick = 1秒，默认6000 tick = 5分钟"
         ).defineInRange("markDuration", PlayerTargetMarks.DEFAULT_DURATION_TICKS, 1, 10000);
 
@@ -884,7 +885,7 @@ public class Config {
             "默认 0.0 = 每秒恢复最大护盾的 0%",
             "范围：0.0 ~ 10.0"
         ).defineInRange("naturalRecoveryShield", 0.0, 0.0, 10.0);
-        NATURAL_RECOVERY_ATTACK_COOLDOWN_PENALTY = BUILDER.comment("攻击冷却期间恢复惩罚系数（0-1，越低恢复越少）").defineInRange("naturalRecoveryAttackCooldownPenalty", 0.8, 0.0, 1.0);
+        NATURAL_RECOVERY_ATTACK_COOLDOWN_PENALTY = BUILDER.comment("攻击当刻和攻击强度未回满的每一刻，生命与护盾自然恢复量乘以此系数（0-1）").defineInRange("naturalRecoveryAttackCooldownPenalty", 0.8, 0.0, 1.0);
 
         BUILDER.pop();
 
@@ -897,6 +898,11 @@ public class Config {
             "对同一目标同类型在配置的时间窗口内累积合并，时间结束后一次性施加，降低受击频率",
             "默认true"
         ).define("secondaryDamageMergeEnabled", true);
+
+        CONSTRUCT_LAG_COMPENSATION = BUILDER.comment(
+            "服务端持续低于20 TPS时补偿构造体对非玩家的攻击伤害（最高4倍）",
+            "独立于次级伤害合并，不增加弹量或触发次数"
+        ).define("constructLagCompensation", true);
 
         SECONDARY_DAMAGE_MERGE_WINDOW_TICKS = BUILDER.comment(
             "次级攻击伤害合并窗口（刻）",
@@ -1074,6 +1080,8 @@ public class Config {
         DisableSystem.loadConfig();
         UpgradeManager.loadConfig();
         ShieldTypeManager.init();
+        // 物品定义 / 属性变化会改变“注册了本模组实际效果”的判定，刷新配方动态过滤缓存
+        com.gy_mod.gy_trinket.core.crafting.CraftingDisableHandler.invalidateRecipeFilter();
 
     }
 

@@ -83,6 +83,7 @@ public class TurretManager {
 
     @SubscribeEvent
     public static void onAttributesCalculated(PlayerAttributesCalculatedEvent event) {
+        if (!event.isFullRecalculation()) return;
         UUID playerUUID = event.getPlayerUUID();
         MinecraftServer server = ServerLifecycleHooks.getCurrentServer();
 

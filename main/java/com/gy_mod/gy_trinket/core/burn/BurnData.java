@@ -1,6 +1,9 @@
 package com.gy_mod.gy_trinket.core.burn;
 
+import com.gy_mod.gy_trinket.core.damage.OutgoingDamage;
+import com.gytrinket.shared.combat.DamageModifiers;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.LivingEntity;
 
 import java.util.HashMap;
@@ -18,7 +21,7 @@ public class BurnData {
     /** 灼烧目标UUID */
     private final UUID targetUUID;
     /** 灼烧目标引用 */
-    private LivingEntity target;
+    private final LivingEntity target;
     /** 累加的灼烧伤害 */
     private float accumulatedDamage;
     /** 灼烧开始时间（游戏刻） */
@@ -54,6 +57,7 @@ public class BurnData {
             this.startTick = currentTick;
             this.accumulatedDamage = 0f;
             this.sourceContributions.clear();
+            this.sourceEntities.clear();
         }
     }
 
@@ -94,7 +98,8 @@ public class BurnData {
     public IBurnSource getPrimarySource() {
         UUID primaryUUID = getPrimarySourceUUID();
         if (primaryUUID != null) {
-            return sourceContributions.containsKey(primaryUUID) ? new IBurnSource.DefaultBurnSource(target) : null;
+            Entity initiator = sourceEntities.get(primaryUUID);
+            return initiator == null ? null : new IBurnSource.DefaultBurnSource(initiator);
         }
         return null;
     }
@@ -160,6 +165,18 @@ public class BurnData {
         return accumulatedDamage;
     }
 
+    /** 按各来源的原始贡献分摊保底值，统一结算后再拆成灼烧和魔法两段。 */
+    float damageAtExpiry(float minimum) {
+        float base = Math.max(minimum, accumulatedDamage);
+        if (target instanceof Player || accumulatedDamage <= 0 || sourceContributions.isEmpty()) return base;
+        double bonus = 0;
+        for (Map.Entry<UUID, Float> entry : sourceContributions.entrySet()) {
+            double multiplier = OutgoingDamage.globalMultiplier(sourceEntities.get(entry.getKey()));
+            bonus += entry.getValue() * (multiplier - 1);
+        }
+        return DamageModifiers.asDamage(base * (1 + bonus / accumulatedDamage), base);
+    }
+
     /**
      * 获取灼烧目标
      * @return 灼烧目标实体
@@ -183,6 +200,7 @@ public class BurnData {
         this.startTick = -1;
         this.accumulatedDamage = 0f;
         this.sourceContributions.clear();
+        this.sourceEntities.clear();
     }
 
     /**

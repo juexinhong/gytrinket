@@ -362,6 +362,7 @@ public class ConfigDefsSyncMessage {
                 DefsManager.applyClientSync(shieldTypes, specialMechanicItems, itemToSets, tooltipRules,
                         specialMechanicOverrides, shieldTypeOverrides, shieldTypeParamDefaults, itemMechanicValues);
                 com.gy_mod.gy_trinket.client.ClientItemAttributes.replace(attributes);
+                com.gy_mod.gy_trinket.client.ClientRecipeDisplayHandler.refreshAll();
             });
         }
         context.setPacketHandled(true);

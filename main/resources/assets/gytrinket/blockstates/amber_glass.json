@@ -1,0 +1,18 @@
+{
+  "variants": {
+    "": [
+      {
+        "model": "gytrinket:block/amber_glass",
+        "weight": 3
+      },
+      {
+        "model": "gytrinket:block/amber_clear",
+        "weight": 3
+      },
+      {
+        "model": "gytrinket:block/amber_quiet",
+        "weight": 2
+      }
+    ]
+  }
+}

@@ -1,10 +1,15 @@
 package com.gy_mod.gy_trinket.mixin;
 
+import com.gy_mod.gy_trinket.blocks.CloudBlock;
+import com.gy_mod.gy_trinket.client.world.CloudVisibility;
 import com.gy_mod.gy_trinket.core.world.IslandTeleporter;
 import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.core.BlockPos;
+import net.minecraft.world.level.block.state.BlockState;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 /**
@@ -13,6 +18,13 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
  */
 @Mixin(ClientLevel.class)
 public abstract class ClientLevelMixin {
+
+    @Inject(method = "setBlocksDirty", at = @At("HEAD"))
+    private void gytrinket$cloudChange(BlockPos pos, BlockState oldState, BlockState state, CallbackInfo ci) {
+        if ((oldState.getBlock() instanceof CloudBlock) != (state.getBlock() instanceof CloudBlock)) {
+            CloudVisibility.changed(pos);
+        }
+    }
 
     @Inject(method = "getSkyDarken(F)F", at = @At("HEAD"), cancellable = true)
     private void gytrinket$islandLightmapSkyDarken(float partialTick, CallbackInfoReturnable<Float> cir) {

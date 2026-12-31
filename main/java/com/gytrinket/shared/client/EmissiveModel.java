@@ -10,13 +10,18 @@ import net.minecraft.server.packs.resources.ResourceManager;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.IdentityHashMap;
+import java.util.Map;
 
 /** 每次创建渲染器时按实际发光贴图裁剪模型，保留原关节层级和绘制顺序。 */
 public final class EmissiveModel {
     private final ResourceLocation texture;
     private final ModelPartSubset geometry;
+    // 只记录部分面发光的方块。位序与 Cube.compile 的四边形顺序相同。
+    private final Map<ModelPart.Cube, Integer> partialFaces;
 
-    private EmissiveModel(ResourceLocation texture, ModelPartSubset geometry) {
+    private EmissiveModel(ResourceLocation texture, ModelPartSubset geometry, Map<ModelPart.Cube, Integer> partialFaces) {
+        this.partialFaces = partialFaces;
         this.texture = texture;
         this.geometry = geometry;
     }
@@ -29,6 +34,11 @@ public final class EmissiveModel {
         return geometry.includes(cube);
     }
 
+    /** 贴图不可用、未知几何或未逐面探测时，已保留的方块沿用全量绘制。 */
+    public int faceMask(ModelPart.Cube cube) {
+        return includes(cube) ? partialFaces.getOrDefault(cube, -1) : 0;
+    }
+
     public ModelPart posedRoot() {
         return geometry.posedRoot();
     }
@@ -38,7 +48,12 @@ public final class EmissiveModel {
     }
 
     public static ModelPart bakeStatic(ResourceManager resources, ResourceLocation texture, ModelPart source) {
-        return bake(resources, texture, source, 0).posedRoot();
+        return bakeStaticMask(resources, texture, source).posedRoot();
+    }
+
+    /** 固定 UV、最近邻采样的模型可直接使用逐面掩码。 */
+    public static EmissiveModel bakeStaticMask(ResourceManager resources, ResourceLocation texture, ModelPart source) {
+        return bake(resources, texture, source, 0);
     }
 
     private static EmissiveModel bake(ResourceManager resources, ResourceLocation texture, ModelPart source, int padding) {
@@ -46,13 +61,14 @@ public final class EmissiveModel {
             return filter(image, texture, source, padding);
         } catch (IOException | RuntimeException e) {
             LogUtils.getLogger().warn("Cannot filter emissive geometry for {}, using full model", texture, e);
-            return new EmissiveModel(texture, ModelPartSubset.full(source));
+            return new EmissiveModel(texture, ModelPartSubset.full(source), Map.of());
         }
     }
 
     static EmissiveModel filter(NativeImage image, ResourceLocation texture, ModelPart source, int padding) {
         MaskProbe probe = new MaskProbe(image, padding);
-        return new EmissiveModel(texture, ModelPartSubset.select(source, probe::hasEmission));
+        var geometry = ModelPartSubset.select(source, probe::hasEmission);
+        return new EmissiveModel(texture, geometry, probe.partialFaces);
     }
 
     /** 从原版 Cube 的输出读取每个四边形的 UV，兼容资源包替换贴图和镜像面。 */
@@ -60,7 +76,8 @@ public final class EmissiveModel {
         private final NativeImage image;
         private final int padding;
         private int vertices;
-        private boolean visible;
+        private final Map<ModelPart.Cube, Integer> partialFaces = new IdentityHashMap<>();
+        private int faces;
         private float minU, maxU, minV, maxV;
 
         MaskProbe(NativeImage image, int padding) {
@@ -70,14 +87,16 @@ public final class EmissiveModel {
 
         boolean hasEmission(ModelPart.Cube cube, PoseStack.Pose pose) {
             vertices = 0;
-            visible = false;
+            faces = 0;
             cube.compile(pose, this, 0, 0, 1.0F, 1.0F, 1.0F, 1.0F);
-            return visible || vertices == 0 || vertices % 4 != 0;
+            if (vertices == 0 || vertices > 24 || vertices % 4 != 0) return true;
+            if (faces == 0) return false;
+            if (faces != (1 << (vertices / 4)) - 1) partialFaces.put(cube, faces);
+            return true;
         }
 
         @Override
         public VertexConsumer uv(float u, float v) {
-            if (visible) return this;
             if (vertices % 4 == 0) {
                 minU = maxU = u;
                 minV = maxV = v;
@@ -86,7 +105,7 @@ public final class EmissiveModel {
             maxU = Math.max(maxU, u);
             minV = Math.min(minV, v);
             maxV = Math.max(maxV, v);
-            if (++vertices % 4 == 0) visible = hasAlpha();
+            if (++vertices % 4 == 0 && hasAlpha()) faces |= 1 << (vertices / 4 - 1);
             return this;
         }
 

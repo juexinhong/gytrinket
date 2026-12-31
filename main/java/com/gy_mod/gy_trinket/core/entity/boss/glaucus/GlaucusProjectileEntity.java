@@ -48,6 +48,7 @@ public class GlaucusProjectileEntity extends GlaucusVisualProjectile {
     private boolean legacyVenomSpit;
 
     // Barrage 三段式动态状态
+    private final double[] barrageStep = new double[3];
     private double barrageSpeed = GlaucusKinematics.BARRAGE_INITIAL_SPEED;
     private double barrageRotDegPerFrame = 0.0D;
 
@@ -140,11 +141,11 @@ public class GlaucusProjectileEntity extends GlaucusVisualProjectile {
     }
 
     private Vec3 stepBarrageVelocity(Vec3 velocity) {
-        double[] stepped = GlaucusKinematics.stepBarrageDynamicsOneTick(
-                this.tickCount - 1, this.barrageSpeed, this.barrageRotDegPerFrame);
-        this.barrageSpeed = stepped[0];
-        this.barrageRotDegPerFrame = stepped[1];
-        double turnDeg = stepped[2];
+        GlaucusKinematics.stepBarrageDynamicsOneTick(
+                this.tickCount - 1, this.barrageSpeed, this.barrageRotDegPerFrame, barrageStep);
+        this.barrageSpeed = barrageStep[0];
+        this.barrageRotDegPerFrame = barrageStep[1];
+        double turnDeg = barrageStep[2];
         if (turnDeg > 1.0E-4D) {
             LivingEntity target = this.getOwner() instanceof GlaucusBossEntity boss ? boss.getCombatTarget() : null;
             if (target != null) {

@@ -1,7 +1,6 @@
 package com.gy_mod.gy_trinket.core.entity.construct.drone.behavior;
 
 import com.gy_mod.gy_trinket.core.entity.construct.ConstructGroupCache;
-import com.gy_mod.gy_trinket.core.entity.construct.ConstructManager;
 import com.gy_mod.gy_trinket.core.entity.construct.drone.DroneArrayType;
 import com.gy_mod.gy_trinket.core.entity.construct.drone.DroneArrayParams;
 import com.gy_mod.gy_trinket.core.entity.construct.drone.DroneConstructEntity;
@@ -35,8 +34,7 @@ public class GuardBehavior implements IDroneBehavior {
     private static final double SPEED_BOOST_PER_BLOCK = 0.2;
     // 每个守卫更新时的最大转向步长为 2 度。
     private static final double MAX_TURN_STEP = Math.toRadians(2.0);
-    // 丢失距离：超出40格自毁
-    private static final double LOST_DISTANCE = 40.0;
+    private static final double RECALL_DISTANCE = 40.0;
 
     // 集成服和客户端可能使用相同的实体 ID，分开保存朝向和危险物快照。
     private final ThreadLocal<Map<LivingEntity, Heading>> headings = ThreadLocal.withInitial(WeakHashMap::new);
@@ -116,20 +114,8 @@ public class GuardBehavior implements IDroneBehavior {
 
         droneEntity.getNavigation().stop();
 
-        // 检查与玩家距离，超出40格视为丢失，移除无人机
-        if (!drone.level().isClientSide && drone.distanceToSqr(owner) > LOST_DISTANCE * LOST_DISTANCE) {
-            UUID ownerUUID = owner.getUUID();
-            String constructId = droneEntity.getConstructTypeId();
-            UUID entityUUID = droneEntity.getUUID();
-            droneEntity.remove(Entity.RemovalReason.DISCARDED);
-            ConstructManager manager = ConstructManager.getInstance();
-            manager.unregisterConstructEntity(ownerUUID, constructId, entityUUID);
-            manager.removeConstruct(ownerUUID, entityUUID);
-            return Vec3.ZERO;
-        }
-
-        if (isDefenseDrone) {
-            // 防御无人机：直接传送到目标位置，无距离限制
+        // 玩家远距离传送后，普通守卫也直接归位，避免带着旧速度跨区块追赶。
+        if (isDefenseDrone || drone.distanceToSqr(owner) > RECALL_DISTANCE * RECALL_DISTANCE) {
             droneEntity.setPos(targetX, targetY, targetZ);
             droneEntity.setDeltaMovement(0, 0, 0);
         } else {

@@ -5,6 +5,7 @@ import com.gy_mod.gy_trinket.compat.ShieldEquipmentPolicy;
 import com.gy_mod.gy_trinket.core.defs.DefsManager;
 import com.gy_mod.gy_trinket.gytrinket;
 import com.gy_mod.gy_trinket.storage.datacenter.PlayerDataCenter;
+import com.gytrinket.shared.crafting.RecipeVariantRules;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
@@ -122,7 +123,7 @@ public class UpgradeManager {
             return cached;
         }
 
-        // 优先从合成禁用前快照的升级配方读取（配方表被过滤后升级系统仍可用）
+        // 兼容旧快照：配置变更时清空，正常流程直接按当前昂贵配方开关读取完整配方表
         Recipe<?> snapshotRecipe = UPGRADE_RECIPE_SNAPSHOT.get(upgradedItem);
         if (snapshotRecipe != null) {
             RECIPE_CACHE.put(upgradedItem, snapshotRecipe);
@@ -133,19 +134,37 @@ public class UpgradeManager {
             return null; // 已缓存为null（此前确认无配方）
         }
 
+        Set<ResourceLocation> allRecipeIds = new HashSet<>();
+        for (Recipe<?> recipe : recipeManager.getRecipes()) {
+            allRecipeIds.add(recipe.getId());
+        }
+        boolean expensive = Config.areExpensiveRecipesEnabled();
+
         ResourceLocation itemKey = ForgeRegistries.ITEMS.getKey(upgradedItem);
         if (itemKey != null) {
-            Optional<? extends Recipe<?>> byKey = recipeManager.byKey(itemKey);
-            if (byKey.isPresent()) {
-                Recipe<?> recipe = byKey.get();
-                if (recipe.getResultItem(registryAccess).is(upgradedItem)) {
-                    RECIPE_CACHE.put(upgradedItem, recipe);
-                    return recipe;
+            // 配方表保留全部变体（服务端动态过滤只影响合成查询），升级配方需按当前昂贵配方开关挑选变体
+            if (expensive) {
+                ResourceLocation expensiveId = RecipeVariantRules.expensiveRecipeId(itemKey);
+                Optional<? extends Recipe<?>> expensiveRecipe = recipeManager.byKey(expensiveId);
+                if (expensiveRecipe.isPresent()
+                        && expensiveRecipe.get().getResultItem(registryAccess).is(upgradedItem)) {
+                    RECIPE_CACHE.put(upgradedItem, expensiveRecipe.get());
+                    return expensiveRecipe.get();
+                }
+            }
+            if (RecipeVariantRules.isVariantAllowed(itemKey, allRecipeIds, expensive)) {
+                Optional<? extends Recipe<?>> byKey = recipeManager.byKey(itemKey);
+                if (byKey.isPresent() && byKey.get().getResultItem(registryAccess).is(upgradedItem)) {
+                    RECIPE_CACHE.put(upgradedItem, byKey.get());
+                    return byKey.get();
                 }
             }
         }
 
         for (Recipe<?> recipe : recipeManager.getRecipes()) {
+            if (!RecipeVariantRules.isVariantAllowed(recipe.getId(), allRecipeIds, expensive)) {
+                continue;
+            }
             if (recipe.getResultItem(registryAccess).is(upgradedItem)) {
                 RECIPE_CACHE.put(upgradedItem, recipe);
                 return recipe;
@@ -157,7 +176,7 @@ public class UpgradeManager {
     }
 
     /**
-     * 清空依赖配方表实例的缓存（由合成禁用系统在每次过滤前调用）。
+     * 清空依赖配方表实例的缓存（由合成禁用系统在每次配置/配方变更时调用）。
      * 配方重载会创建新的 Recipe 实例，且昂贵配方切换会替换同一物品对应的配方；
      * 必须连同快照、材料反查索引与玩家目标缓存一起失效，避免继续使用旧配方。
      */

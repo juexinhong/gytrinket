@@ -68,15 +68,19 @@ record GlaucusFinLayout(int segment, float attachX, float attachY, float attachZ
         return GlaucusKinematics.FIN_FINGER_MOUNT_RADIUS_UNITS * scale * UNIT;
     }
 
-    AABB contactBounds(GlaucusKinematics.NodePose host) {
+    double reach() {
         // Conservative reach of the palm and longest extended finger, in any orientation.
         float longestFinger = 0.0F;
         for (float fingerScale : fingerScales) {
             longestFinger = Math.max(longestFinger, fingerScale);
         }
-        double reach = Math.abs(attachXBlocks()) + Math.abs(attachY * UNIT) + Math.abs(attachZBlocks())
+        return Math.abs(attachXBlocks()) + Math.abs(attachY * UNIT) + Math.abs(attachZBlocks())
                 + DISC_OFFSET * scale * UNIT + fingerMountRadius()
                 + (FINGER_LENGTH + 5.0F) * longestFinger * UNIT;
+    }
+
+    AABB contactBounds(GlaucusKinematics.NodePose host) {
+        double reach = reach();
         return new AABB(host.x - reach, host.y - reach, host.z - reach,
                 host.x + reach, host.y + reach, host.z + reach);
     }
@@ -170,8 +174,11 @@ record GlaucusFinLayout(int segment, float attachX, float attachY, float attachZ
             }
             for (int i = 0; i < fingers.size(); i++) {
                 FingerContact finger = fingers.get(i);
+                double pad = finger.radius * rangeScale;
+                // 先用整根鳍刺的包围范围排除远处目标。临界处保留原版 clip 的浮点余量。
+                if (rangeScale <= 1.0D && !finger.mayReach(victim, pad + 1.0E-7D)) continue;
                 Vec3 scaledTip = rangeScale == 1.0D ? finger.tip : finger.base.lerp(finger.tip, rangeScale);
-                AABB padded = victim.inflate(finger.radius * rangeScale);
+                AABB padded = victim.inflate(pad);
                 if (padded.contains(finger.base) || padded.clip(finger.base, scaledTip).isPresent()) {
                     if (old == null) {
                         return new FinHit(center, initialVelocity);
@@ -223,5 +230,11 @@ record GlaucusFinLayout(int segment, float attachX, float attachY, float attachZ
         return Math.max(0.75F, 11.0F * scale * UNIT);
     }
 
-    record FingerContact(Vec3 base, Vec3 tip, float radius) {}
+    record FingerContact(Vec3 base, Vec3 tip, float radius) {
+        boolean mayReach(AABB victim, double pad) {
+            return Math.min(base.x, tip.x) <= victim.maxX + pad && Math.max(base.x, tip.x) >= victim.minX - pad
+                    && Math.min(base.y, tip.y) <= victim.maxY + pad && Math.max(base.y, tip.y) >= victim.minY - pad
+                    && Math.min(base.z, tip.z) <= victim.maxZ + pad && Math.max(base.z, tip.z) >= victim.minZ - pad;
+        }
+    }
 }

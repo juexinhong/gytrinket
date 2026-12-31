@@ -162,7 +162,9 @@ public final class WorldEffectRender {
                 }
             }
         }
-        if (sceneDepth <= 0 && (frame.energy() || frame.reflect() || frame.beam() || frame.explosion() || glaucusVisible)) {
+        // 缩放视口下，单独绘制弹道时也不能在全屏坐标上直接做硬件深度测试。
+        boolean scaledTrails = shaders && frame.trails() && ShaderModCompat.depthViewportScale() != 1.0F;
+        if (sceneDepth <= 0 && (scaledTrails || frame.energy() || frame.reflect() || frame.beam() || frame.explosion() || glaucusVisible)) {
             sceneDepth = VolumetricDepthHelper.copySceneDepth(main, main);
         }
         return sceneDepth;
@@ -172,8 +174,7 @@ public final class WorldEffectRender {
         shader.MODEL_VIEW_MATRIX.set(frame.view());
         shader.PROJECTION_MATRIX.set(frame.projection());
         shader.safeGetUniform("ViewportSize").set((float) target.viewWidth, (float) target.viewHeight);
-        shader.safeGetUniform("UseSceneDepth").set(depthTexture > 0 ? 1.0f : 0.0f);
-        shader.setSampler("SceneDepth", Math.max(0, depthTexture));
+        ShaderModCompat.bindSceneDepth(shader, depthTexture);
     }
 
     public static void setupVolumeShader(ShaderInstance shader, Frame frame, RenderTarget target, int depthTexture) {

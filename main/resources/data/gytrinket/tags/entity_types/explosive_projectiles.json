@@ -1,0 +1,10 @@
+{
+  "replace": false,
+  "values": [
+    "minecraft:fireball",
+    "minecraft:wither_skull",
+    "minecraft:firework_rocket",
+    "gytrinket:explosive_projectile",
+    "gytrinket:turret_missile"
+  ]
+}

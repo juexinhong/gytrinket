@@ -72,25 +72,19 @@ public class GhostFuselageManager {
     public static final int PROJECTILE_FIRING_TICKS = 20;
 
     /** 拥有幽灵机身能力的玩家集合 */
-    private static final Set<UUID> PLAYER_HAS_GHOST = new java.util.concurrent.CopyOnWriteArraySet<>();
+    private static final Set<UUID> PLAYER_HAS_GHOST = ConcurrentHashMap.newKeySet();
 
     /** 玩家隐身进度数据 (0.0 ~ 1.0) */
     private static final Map<UUID, GhostData> PLAYER_GHOST_DATA = new ConcurrentHashMap<>();
 
-    /** 客户端同步的移动隐身消耗量（客户端计算好的值） */
-    private static final Map<UUID, Float> SYNCED_MOVE_REDUCTION = new ConcurrentHashMap<>();
+    // 移动上报独立于隐身进度，避免在进度归零或冲刺中换装时错误恢复。
+    private static final Set<UUID> FAST_PLAYERS = ConcurrentHashMap.newKeySet();
 
     private GhostFuselageManager() {}
 
-    /**
-     * 接收客户端同步的移动隐身消耗量
-     */
     public static void setSyncedMoveReduction(UUID playerUUID, float reduction) {
-        if (reduction < 0.0001f) {
-            SYNCED_MOVE_REDUCTION.remove(playerUUID);
-        } else {
-            SYNCED_MOVE_REDUCTION.put(playerUUID, reduction);
-        }
+        if (Float.isFinite(reduction) && reduction >= 0.0001F) FAST_PLAYERS.add(playerUUID);
+        else FAST_PLAYERS.remove(playerUUID);
     }
 
     /**
@@ -274,7 +268,7 @@ public class GhostFuselageManager {
         // (firing || usingItem) || (speed >= cloakSpeedThreshold) -> 每 tick 线性消退 decayPerTick（默认 0.075）
         // 否则 -> 立即从当前进度恢复累加（不强制归零）
         boolean isFiring = data.firingTicks > 0 || player.isUsingItem();
-        boolean movingFast = SYNCED_MOVE_REDUCTION.getOrDefault(uuid, 0f) > 0f;
+        boolean movingFast = FAST_PLAYERS.contains(uuid);
         boolean shouldDecay = isFiring || movingFast;
 
         if (data.firingTicks > 0) {
@@ -480,7 +474,7 @@ public class GhostFuselageManager {
         UUID uuid = player.getUUID();
         PLAYER_HAS_GHOST.remove(uuid);
         PLAYER_GHOST_DATA.remove(uuid);
-        SYNCED_MOVE_REDUCTION.remove(uuid);
+        FAST_PLAYERS.remove(uuid);
     }
 
     @SubscribeEvent
@@ -490,14 +484,14 @@ public class GhostFuselageManager {
         }
         UUID uuid = player.getUUID();
         PLAYER_GHOST_DATA.remove(uuid);
-        SYNCED_MOVE_REDUCTION.remove(uuid);
+        FAST_PLAYERS.remove(uuid);
         AttributeManager.removeDynamicAttribute(uuid, NAMESPACE, ATTR_DAMAGE_INDEPENDENT);
     }
 
     public static void clearAllData() {
         PLAYER_HAS_GHOST.clear();
         PLAYER_GHOST_DATA.clear();
-        SYNCED_MOVE_REDUCTION.clear();
+        FAST_PLAYERS.clear();
     }
 
     /**

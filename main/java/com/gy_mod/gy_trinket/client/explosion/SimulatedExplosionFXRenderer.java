@@ -39,6 +39,9 @@ public class SimulatedExplosionFXRenderer {
 
     private static final BufferBuilder BUFFER = new BufferBuilder(4096);
     private static final List<ExplosionEffect> EFFECTS = new ArrayList<>();
+    private static final List<ExplosionEffect> VISIBLE = new ArrayList<>();
+    private static final Comparator<ExplosionEffect> FAR_FIRST =
+            Comparator.comparingDouble((ExplosionEffect effect) -> effect.distanceSq).reversed();
 
 
     private SimulatedExplosionFXRenderer() {}
@@ -46,6 +49,7 @@ public class SimulatedExplosionFXRenderer {
     /** 清空所有活跃爆炸特效与缓存矩阵（切世界/退出时调用） */
     public static void clear() {
         EFFECTS.clear();
+        VISIBLE.clear();
     }
 
     /** 添加一个模拟爆炸 3D 特效（由网络包在客户端主线程调用） */
@@ -58,7 +62,9 @@ public class SimulatedExplosionFXRenderer {
     }
 
     public static boolean hasEffects(long nowNanos) {
+        if (EFFECTS.isEmpty()) return false;
         EFFECTS.removeIf(effect -> nowNanos - effect.startNanos >= effect.durationNanos);
+        if (EFFECTS.isEmpty()) VISIBLE.clear();
         return !EFFECTS.isEmpty();
     }
 
@@ -66,10 +72,14 @@ public class SimulatedExplosionFXRenderer {
         ShaderInstance shader = ModShaders.getExplosionVolShader();
         if (shader == null) return;
         Vec3 camera = frame.camera();
-        List<ExplosionEffect> visible = EFFECTS.stream()
-                .filter(effect -> VolumetricRenderGeometry.isVisible(frame.frustum(), effect.bounds))
-                .sorted(Comparator.comparingDouble((ExplosionEffect effect) -> effect.center.distanceToSqr(camera)).reversed())
-                .toList();
+        VISIBLE.clear();
+        for (ExplosionEffect effect : EFFECTS) {
+            if (!VolumetricRenderGeometry.isVisible(frame.frustum(), effect.bounds)) continue;
+            effect.distanceSq = effect.center.distanceToSqr(camera);
+            VISIBLE.add(effect);
+        }
+        if (VISIBLE.size() > 1) VISIBLE.sort(FAR_FIRST);
+        List<ExplosionEffect> visible = VISIBLE;
         if (visible.isEmpty()) return;
         WorldEffectRender.setupVolumeShader(shader, frame, target, depthTexture);
         drawExplosions(shader, camera, frame.nowNanos(), visible);
@@ -104,6 +114,7 @@ public class SimulatedExplosionFXRenderer {
 
     private static final class ExplosionEffect {
         private final Vec3 center;
+        private double distanceSq;
         private final AABB bounds;
         private final float radius;
         private final float extent;

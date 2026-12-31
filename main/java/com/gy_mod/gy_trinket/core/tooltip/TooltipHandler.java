@@ -6,13 +6,10 @@ import com.gy_mod.gy_trinket.config.Config;
 import com.gy_mod.gy_trinket.core.attribute.AttributeDefinition;
 import com.gy_mod.gy_trinket.core.attribute.AttributeManager;
 import com.gy_mod.gy_trinket.core.attribute.AttributeType;
-import com.gy_mod.gy_trinket.core.attribute.ItemAttributeConfig;
 import com.gy_mod.gy_trinket.core.defs.DefsManager;
 import com.gy_mod.gy_trinket.core.defs.ShieldValueDefs;
 import com.gy_mod.gy_trinket.core.entity.construct.ConstructManager;
 import com.gy_mod.gy_trinket.core.entity.construct.ConstructType;
-import com.gy_mod.gy_trinket.core.entity.construct.drone.DroneBullet;
-import com.gy_mod.gy_trinket.core.entity.construct.drone.DroneConstructTypes;
 import com.gy_mod.gy_trinket.core.entity.construct.swarm.SwarmConstructTypes;
 import com.gy_mod.gy_trinket.core.entity.construct.wingman.WingmanConstructTypes;
 import com.gy_mod.gy_trinket.gytrinket;
@@ -213,15 +210,15 @@ public class TooltipHandler {
 
     private static void addItemAttributesTooltip(ItemTooltipEvent event, String itemId) {
         // 数据源 = 服务端下发的属性静态表，未同步时回退本地 item_definitions（避免必须先开一次配置界面）
-        ItemAttributeConfig config = ClientItemAttributes.getItemAttributes(itemId);
-        if (config == null || config.getAttributes().isEmpty()) {
+        var attributes = ClientItemAttributes.tooltipAttributes(itemId);
+        if (attributes.isEmpty()) {
             return;
         }
 
         event.getToolTip().add(Component.literal("").withStyle(ChatFormatting.GRAY));
         event.getToolTip().add(Component.literal("属性:").withStyle(ChatFormatting.GOLD));
 
-        for (var entry : config.getAttributes().entrySet()) {
+        for (var entry : attributes) {
             String attrName = entry.getKey();
             double attrValue = entry.getValue();
             String attrKey = TOOLTIP_PREFIX + "attr." + attrName;
@@ -239,7 +236,7 @@ public class TooltipHandler {
             event.getToolTip().add(Component.literal("  +").withStyle(ChatFormatting.GREEN)
                 .append(attrTooltip)
                 .append(Component.literal(" ").withStyle(ChatFormatting.GRAY))
-                .append(Component.literal(formatAttributeValue(attrName, entry.getValue())).withStyle(ChatFormatting.YELLOW)));
+                .append(Component.literal(formatAttributeValue(attrName, attrValue)).withStyle(ChatFormatting.YELLOW)));
         }
     }
 

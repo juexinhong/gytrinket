@@ -90,6 +90,7 @@ public final class ArchitectFuselageManager {
 
     @SubscribeEvent(priority = EventPriority.LOW)
     public static void onAttributesCalculated(PlayerAttributesCalculatedEvent event) {
+        if (!event.isFullRecalculation()) return;
         UUID playerUUID = event.getPlayerUUID();
         MinecraftServer server = event.getPlayer() != null
                 ? event.getPlayer().getServer()

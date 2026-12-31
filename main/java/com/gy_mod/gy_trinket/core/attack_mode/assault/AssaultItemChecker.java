@@ -27,6 +27,7 @@ public class AssaultItemChecker {
 
     @SubscribeEvent
     public static void onAttributesCalculated(PlayerAttributesCalculatedEvent event) {
+        if (!event.affects("combo")) return;
         UUID playerUUID = event.getPlayerUUID();
         Player player = event.getPlayer();
         if (player == null) {

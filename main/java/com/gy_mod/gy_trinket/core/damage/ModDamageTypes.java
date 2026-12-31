@@ -26,7 +26,7 @@ import org.jetbrains.annotations.Nullable;
  *   <li>{@link #INSTANT_DAMAGE} - 瞬时伤害</li>
  *   <li>{@link #PROTOCOL_SHIELD_SELF_DAMAGE} - 协议护盾自伤</li>
  *   <li>{@link #PROTOCOL_PLAYER_SELF_DAMAGE} - 协议玩家自伤</li>
- *   <li>{@link #EXECUTE_DAMAGE} - 斩杀伤害（致命一击预估，归属玩家完成击杀）</li>
+ *   <li>{@link #EXECUTE_DAMAGE} - 斩杀归属（用于死亡结算）</li>
  * </ul>
  * <p>
  * 每个伤害类型都需要对应的JSON数据文件，位于：
@@ -101,7 +101,7 @@ public class ModDamageTypes {
             Registries.DAMAGE_TYPE, new ResourceLocation(NAMESPACE, "swarm_damage")
     );
 
-    /** 斩杀伤害（致命一击预估，最终由归属玩家完成击杀） */
+    /** 斩杀归属（仅用于死亡结算，不额外造成伤害） */
     public static final ResourceKey<DamageType> EXECUTE_DAMAGE = ResourceKey.create(
             Registries.DAMAGE_TYPE, new ResourceLocation(NAMESPACE, "execute_damage")
     );

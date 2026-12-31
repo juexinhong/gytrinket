@@ -1,0 +1,15 @@
+// Optional native GL check. It runs in its own process and does not launch Minecraft.
+gradle.beforeProject { p ->
+    if (p != p.rootProject) return
+    p.afterEvaluate {
+        p.tasks.register("checkCloudUpload", JavaExec) {
+            group = "verification"
+            description = "Check isolated cloud texture readback and pixel unpack state"
+            classpath = p.sourceSets.main.runtimeClasspath
+            mainClass.set(p.file("src/tools/golden_island/diagnostics/CloudUploadCheck.java").absolutePath)
+            def isolated = p.file("build/cloud-upload-check")
+            workingDir isolated
+            doFirst { isolated.mkdirs() }
+        }
+    }
+}

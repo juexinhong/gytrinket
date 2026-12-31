@@ -236,12 +236,17 @@ public class ShieldTransferManager {
      * 登记一条护盾移植记录（写入内存映射 + 实体标签）。
      */
     private static void registerTransfer(UUID ownerUUID, LivingEntity target) {
-        ShieldTransferData transferData = new ShieldTransferData(ownerUUID, target);
-        PLAYER_TO_TRANSFERS.computeIfAbsent(ownerUUID, k -> new HashSet<>()).add(transferData);
-        ENTITY_TO_PLAYER.put(target.getUUID(), ownerUUID);
+        if (!indexTransfer(ownerUUID, new ShieldTransferData(ownerUUID, target))) return;
         setEntityTransferTag(target, ownerUUID);
-
         updateShieldTransferPenalty(ownerUUID);
+    }
+
+    /** 实体标签和玩家存档可能先后恢复同一条移植。每个目标只能登记一次，已有的在线归属优先。 */
+    private static boolean indexTransfer(UUID owner, ShieldTransferData data) {
+        if (data == null || !owner.equals(data.getOwnerUUID())) return false;
+        if (ENTITY_TO_PLAYER.putIfAbsent(data.getProtectedEntityUUID(), owner) != null) return false;
+        PLAYER_TO_TRANSFERS.computeIfAbsent(owner, k -> new HashSet<>()).add(data);
+        return true;
     }
 
     public static void transferShieldToEntity(Player owner, LivingEntity target) {
@@ -280,10 +285,11 @@ public class ShieldTransferManager {
     }
 
     public static void removeProtectionForEntity(UUID playerUUID, UUID entityUUID) {
+        if (!isEntityProtected(playerUUID, entityUUID)) return;
         Set<ShieldTransferData> transfers = PLAYER_TO_TRANSFERS.get(playerUUID);
         if (transfers != null) {
             transfers.removeIf(data -> data.getProtectedEntityUUID().equals(entityUUID));
-            ENTITY_TO_PLAYER.remove(entityUUID);
+            ENTITY_TO_PLAYER.remove(entityUUID, playerUUID);
             if (transfers.isEmpty()) {
                 PLAYER_TO_TRANSFERS.remove(playerUUID);
             }
@@ -294,11 +300,7 @@ public class ShieldTransferManager {
     }
 
     public static boolean isEntityProtected(UUID playerUUID, UUID entityUUID) {
-        Set<ShieldTransferData> transfers = PLAYER_TO_TRANSFERS.get(playerUUID);
-        if (transfers == null) {
-            return false;
-        }
-        return transfers.stream().anyMatch(data -> data.getProtectedEntityUUID().equals(entityUUID));
+        return playerUUID != null && entityUUID != null && playerUUID.equals(ENTITY_TO_PLAYER.get(entityUUID));
     }
 
     public static void transferShieldToConstructs(ServerPlayer owner) {
@@ -333,7 +335,7 @@ public class ShieldTransferManager {
         Set<ShieldTransferData> transfers = PLAYER_TO_TRANSFERS.remove(playerUUID);
         if (transfers != null) {
             for (ShieldTransferData data : transfers) {
-                ENTITY_TO_PLAYER.remove(data.getProtectedEntityUUID());
+                ENTITY_TO_PLAYER.remove(data.getProtectedEntityUUID(), playerUUID);
                 // 清空：同时移除实体标签（实体不在已加载区块时无法找到则保留，待其回归时凭标签恢复）
                 removeEntityTransferTag(findEntityAnywhere(data.getProtectedEntityUUID()));
             }
@@ -359,7 +361,7 @@ public class ShieldTransferManager {
         Set<ShieldTransferData> transfers = PLAYER_TO_TRANSFERS.get(playerUUID);
         if (transfers != null) {
             transfers.removeIf(data -> data.getProtectedEntityUUID().equals(entity.getUUID()));
-            ENTITY_TO_PLAYER.remove(entity.getUUID());
+            ENTITY_TO_PLAYER.remove(entity.getUUID(), playerUUID);
             if (transfers.isEmpty()) {
                 PLAYER_TO_TRANSFERS.remove(playerUUID);
             }
@@ -494,7 +496,7 @@ public class ShieldTransferManager {
                         .anyMatch(e -> e.getUUID().equals(entityUUID));
                 if (!stillExists) {
                     iterator.remove();
-                    ENTITY_TO_PLAYER.remove(entityUUID);
+                    ENTITY_TO_PLAYER.remove(entityUUID, playerUUID);
                 }
             }
             if (transfers.isEmpty()) {
@@ -586,7 +588,7 @@ public class ShieldTransferManager {
                 ShieldTransferData data = iterator.next();
                 if (data.getProtectedEntityAnywhere() == null) {
                     iterator.remove();
-                    ENTITY_TO_PLAYER.remove(data.getProtectedEntityUUID());
+                    ENTITY_TO_PLAYER.remove(data.getProtectedEntityUUID(), ownerUUID);
                     registerTransfer(ownerUUID, entity);
                     return;
                 }
@@ -636,6 +638,7 @@ public class ShieldTransferManager {
 
     @SubscribeEvent
     public static void onAttributesCalculated(PlayerAttributesCalculatedEvent event) {
+        if (!event.isFullRecalculation()) return;
         UUID playerUUID = event.getPlayerUUID();
 
         boolean hasShieldTransferItem = false;
@@ -668,13 +671,11 @@ public class ShieldTransferManager {
 
     public static void saveTransfersToNBT(CompoundTag playerData) {
         ListTag list = new ListTag();
-        int count = 0;
         for (Map.Entry<UUID, Set<ShieldTransferData>> entry : PLAYER_TO_TRANSFERS.entrySet()) {
             for (ShieldTransferData data : entry.getValue()) {
                 CompoundTag tag = data.save();
                 tag.putUUID("playerUUID", entry.getKey());
                 list.add(tag);
-                count++;
             }
         }
         playerData.put(NBT_TRANSFER_LIST, list);
@@ -686,18 +687,12 @@ public class ShieldTransferManager {
         }
 
         ListTag list = playerData.getList(NBT_TRANSFER_LIST, 10);
-        int count = 0;
         
         for (int i = 0; i < list.size(); i++) {
             CompoundTag tag = list.getCompound(i);
+            if (!tag.hasUUID("playerUUID")) continue;
             UUID playerUUID = tag.getUUID("playerUUID");
-            ShieldTransferData data = ShieldTransferData.load(tag);
-
-            if (data != null) {
-                PLAYER_TO_TRANSFERS.computeIfAbsent(playerUUID, k -> new HashSet<>()).add(data);
-                ENTITY_TO_PLAYER.put(data.getProtectedEntityUUID(), playerUUID);
-                count++;
-            }
+            indexTransfer(playerUUID, ShieldTransferData.load(tag));
         }
     }
 
@@ -706,13 +701,11 @@ public class ShieldTransferManager {
         Set<ShieldTransferData> transfers = PLAYER_TO_TRANSFERS.get(playerUUID);
         
         ListTag list = new ListTag();
-        int count = 0;
         
         if (transfers != null && !transfers.isEmpty()) {
             for (ShieldTransferData data : transfers) {
                 CompoundTag tag = data.save();
                 list.add(tag);
-                count++;
             }
         }
         
@@ -727,23 +720,17 @@ public class ShieldTransferManager {
         }
 
         ListTag list = playerData.getList(NBT_TRANSFER_LIST, 10);
-        int count = 0;
         
         for (int i = 0; i < list.size(); i++) {
             CompoundTag tag = list.getCompound(i);
-            ShieldTransferData data = ShieldTransferData.load(tag);
-
-            if (data != null) {
-                PLAYER_TO_TRANSFERS.computeIfAbsent(playerUUID, k -> new HashSet<>()).add(data);
-                ENTITY_TO_PLAYER.put(data.getProtectedEntityUUID(), playerUUID);
-                count++;
-            }
+            indexTransfer(playerUUID, ShieldTransferData.load(tag));
         }
     }
 
     public static void clearAllTransfers() {
         PLAYER_TO_TRANSFERS.clear();
         ENTITY_TO_PLAYER.clear();
+        PENDING_SHRINE_RE_TAG.clear();
     }
 
     public static void updateShieldTransferPenalty(UUID playerUUID) {
@@ -782,10 +769,14 @@ public class ShieldTransferManager {
 
                 ServerPlayer player = server.getPlayerList().getPlayer(playerUUID);
                 if (player == null) {
+                    for (ShieldTransferData data : transfers) {
+                        ENTITY_TO_PLAYER.remove(data.getProtectedEntityUUID(), playerUUID);
+                    }
                     toRemove.add(playerUUID);
                     continue;
                 }
 
+                int before = transfers.size();
                 Iterator<ShieldTransferData> iterator = transfers.iterator();
                 while (iterator.hasNext()) {
                     ShieldTransferData data = iterator.next();
@@ -794,10 +785,11 @@ public class ShieldTransferManager {
                     if (protectedEntity == null || !protectedEntity.isAlive()) {
                         // 仅移除记录档案；实体标签保留，实体回归/复活时凭标签自动恢复保护
                         iterator.remove();
-                        ENTITY_TO_PLAYER.remove(data.getProtectedEntityUUID());
+                        ENTITY_TO_PLAYER.remove(data.getProtectedEntityUUID(), playerUUID);
                     }
                 }
 
+                if (transfers.size() != before) updateShieldTransferPenalty(playerUUID);
                 if (transfers.isEmpty()) {
                     toRemove.add(playerUUID);
                 }

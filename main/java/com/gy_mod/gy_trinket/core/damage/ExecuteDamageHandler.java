@@ -18,74 +18,33 @@ import net.minecraftforge.fml.common.Mod;
 import net.minecraftforge.event.entity.living.LivingDeathEvent;
 
 /**
- * 斩杀处理器（死亡事件阶段拦截，以归属玩家伤害源重施加）
- * <p>
- * 本模组伤害体系（无人机子弹/光束/蜂群/虹吸/灼烧/点燃/模拟爆炸/能量波等）施加时
- * 伤害源恒不带玩家（避免非致死时对玩家触发仇恨），生物死于这些伤害时其他模组
- * （FTB 任务等）无法识别为玩家击杀。本处理器监听 {@link LivingDeathEvent}：
- * <b>当生物死于白名单伤害源（本模组自定义伤害体系）时，取消本次死亡，恢复少量
- * 血量后立即以归属玩家的斩杀伤害源（{@code execute_damage}，穿甲/穿魔咒/
- * 穿抗性）重施加致死伤害</b>——真实死亡以玩家伤害源发生，死亡事件、掉落物、
- * 经验、统计中的击杀者均为玩家，FTB 等按伤害源判定"玩家击杀"的模组可正确检测。
- * <p>
- * 在死亡事件阶段拦截（而非伤害阶段预估致死）覆盖所有致死路径：任何减免/改伤
- * 之后真实发生的死亡（含直接调用 die() 的路径）都会被拦截，无需预估伤害量。
- * <p>
- * <b>白名单资格：仅本模组自定义伤害参与斩杀</b>，玩家近战/玩家射出的箭等
- * 原版伤害不属于本模组体系，天然排除（其击杀归属本就是施加者）。判定途径：
- * <ol>
- *   <li>伤害类型属于 gytrinket 命名空间（全部自定义伤害类型）</li>
- *   <li>伤害源直接实体是本模组构造体（构造体近战使用原版 mob_attack 类型）</li>
- *   <li>{@link DamageAttributionWindow} 施加期窗口标记（模拟爆炸等施加时
- *       使用原版 explosion 类型，由窗口标记识别）</li>
- *   <li>灼烧施加中的 magic 半份（原版 magic 类型，由 {@link BurnManager}
- *       施加中标记识别）</li>
- * </ol>
- * 归属玩家解析顺序（仅资格通过后）：
- * <ol>
- *   <li>{@link DamageAttributionWindow} 施加期窗口标记（模拟爆炸/能量波/虹吸等
- *       施加时不带攻击者的伤害，在施加处登记归属玩家）</li>
- *   <li>灼烧/点燃专有解析（发起者记录在各 Manager 数据中，伤害源不带实体）</li>
- *   <li>伤害源直接实体是本模组构造体（无人机子弹/光束/蜂群/僚机/守卫等）
- *       → 归属其拥有者</li>
- * </ol>
- * 仅在斩杀开关（{@link ExecuteToggleManager}）开启时介入。
- * <p>
- * <b>重复死亡事件防护</b>：重施加的斩杀伤害完成击杀（execute 源死亡事件计数）
- * 后，外层管线/施加方可能残留重复的 die() 调用。execute 源死亡事件正常走完后
- * 标记，随后同一实体在极短窗口内的重复死亡事件在 HIGHEST 优先级（早于 FTB
- * 计数）取消；若 execute 死亡被其他模组取消（如镜魂弱点武器机制）则不标记，
- * 后续死亡事件照常交由其他模组处理。
- * <p>
- * <b>重入防护（StackOverflowError 修复）</b>：斩杀重施加是"在 LivingDeathEvent
- * 里再次 hurt()"，其他模组可能在 LivingHurtEvent 里对受伤者自身追加伤害
- * （如 Apotheosis「狂战士之怒」施加 apotheosis:corrupted），该伤害再次致死 →
- * 死亡事件再次被本处理器拦截 → 再重施加 → 死亡事件无限套娃。因此在重施加期间
- * 以 {@link ExecuteDamage} 标记目标，期间的死亡事件直接放行，绝不再回血
- * 补刀（此时真实死亡由外层已完成的斩杀/外来伤害决定，掉落与经验仍归属玩家）。
- * 同时归属窗口与灼烧窗口均绑定伤害源实例，外来伤害不会被误判成本模组伤害。
+ * 只在死亡结算时将本模组的次级伤害归属玩家，非致死伤害仍沿用原攻击者。
+ * 换源必须在 Forge 发布死亡事件前完成。取消死亡再回血补刀会让独立血量的
+ * Boss 拒绝受伤，也会让已锁定最终死亡的多节 Boss 改走体节掉落。
  */
 @Mod.EventBusSubscriber(modid = gytrinket.MODID)
-public class ExecuteDamageHandler {
+public final class ExecuteDamageHandler {
 
     private ExecuteDamageHandler() {}
 
-    private static final ExecuteDamage EXECUTION = new ExecuteDamage();
-
-    @SubscribeEvent(priority = EventPriority.HIGHEST)
-    public static void onLivingDeath(LivingDeathEvent event) {
-        EXECUTION.redirectDeath(event.getEntity(), event.getSource(), () -> event.setCanceled(true), (source, target) -> {
-            if (!isModDamage(source, target)) {
+    public static DamageSource deathSource(LivingEntity target, DamageSource source) {
+        return ExecuteDamage.deathSource(target, source, (original, victim) -> {
+            if (!isModDamage(original, victim)) {
                 return null;
             }
-            Player player = resolveAttributionPlayer(source, target);
-            return ExecuteToggleManager.isExecuteEnabled(player) ? player : null;
+            Player owner = resolveAttributionPlayer(original, victim);
+            return ExecuteToggleManager.isExecuteEnabled(owner) ? owner : null;
         });
     }
 
-    @SubscribeEvent(priority = EventPriority.LOWEST, receiveCanceled = true)
-    public static void onLivingDeathMarkDuplicate(LivingDeathEvent event) {
-        EXECUTION.markDuplicate(event.getEntity(), event.getSource(), event.isCanceled());
+    // 让免死、转阶段等监听器先处理。原版结算战利品、经验和统计还会读取玩家击杀记录。
+    @SubscribeEvent(priority = EventPriority.LOWEST)
+    public static void onLivingDeath(LivingDeathEvent event) {
+        DamageSource source = event.getSource();
+        if (!event.getEntity().level().isClientSide && source.is(ModDamageTypes.EXECUTE_DAMAGE)
+                && source.getEntity() instanceof Player owner) {
+            ((ExecuteDamage.KillCredit) event.getEntity()).gytrinket$creditExecution(owner);
+        }
     }
 
     /**

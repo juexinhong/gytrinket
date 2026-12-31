@@ -840,6 +840,11 @@ public class DefsManager {
         private Map<String, ParamValue> first;
         private List<Map<String, ParamValue>> extra;
 
+        /** 未装备任何有效提供者。只声明机制、没有覆写参数的物品仍然生效。 */
+        public boolean isEmpty() {
+            return first == null;
+        }
+
         void add(Map<String, Map<String, ParamValue>> values, String mechanicSet) {
             Map<String, ParamValue> params = values == null ? null : values.get(mechanicSet);
             if (params == null) params = Map.of();
@@ -1493,7 +1498,11 @@ public class DefsManager {
      * 客户端机制声明读快照（clientSpecialMechanicSets），数值读客户端覆盖层。
      */
     public static double clientResolveMechanicValue(Player player, String mechanicSet, String paramKey, double fallback) {
-        if (player == null) return fallback;
+        return player == null ? fallback : clientMechanicValues(player, mechanicSet).get(paramKey, fallback);
+    }
+
+    /** 同一阵列的多个参数可用一次装备遍历获取，调用方按各自的默认值读取。 */
+    public static DefsManager.MechanicValues clientMechanicValues(Player player, String mechanicSet) {
         UUID uuid = player.getUUID();
         MechanicValues result = new MechanicValues();
         PlayerStoreUtils.forEachEquipped(uuid, player, stack -> {
@@ -1503,7 +1512,7 @@ public class DefsManager {
                 result.add(clientEffectiveMechanicValues(id), mechanicSet);
             }
         });
-        return result.get(paramKey, fallback);
+        return result;
     }
 
     /** 客户端机制数值来源：同步快照/本地定义 + UI 覆写按机制整体覆盖。 */

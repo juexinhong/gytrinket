@@ -1,11 +1,15 @@
 package com.gy_mod.gy_trinket.event;
 
+import com.gy_mod.gy_trinket.core.attack_mode.charged_attack.ChargedAttackSweepHandler;
+import com.gy_mod.gy_trinket.core.entity.construct.HostileTargetManager;
 import com.gy_mod.gy_trinket.core.entity.construct.IConstructEntity;
 import com.gy_mod.gy_trinket.core.projectile.MultipartHitScan;
 import com.gy_mod.gy_trinket.gytrinket;
 import net.minecraft.world.entity.Entity;
-import net.minecraft.world.entity.projectile.Projectile;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.entity.projectile.Projectile;
+import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.EntityHitResult;
 import net.minecraft.world.phys.Vec3;
@@ -23,7 +27,7 @@ import java.util.UUID;
  * <p>
  * 1. 弹射物穿透：玩家/友方弹射物命中自己的构造体时，取消碰撞事件，弹射物继续飞行
  *    - 在客户端和服务端都取消，避免客户端先显示命中再被服务端纠正的视觉问题
- * 2. 近战穿透：玩家近战攻击自己的构造体时，取消攻击，重新做视线追踪（排除构造体），对命中实体执行攻击
+ * 2. 近战穿透：友方挡住准星时，在原有近战距离内寻找后面的目标。
  */
 @Mod.EventBusSubscriber(modid = gytrinket.MODID)
 public class ConstructPenetrationHandler {
@@ -68,27 +72,20 @@ public class ConstructPenetrationHandler {
         }
     }
 
-    /**
-     * 近战穿透：玩家近战攻击自己的构造体时，取消攻击，
-     * 从玩家视线方向重新做射线追踪（排除构造体），对命中的新实体执行攻击
-     */
+    /** 普通近战与锁定期间的标记使用同一条射线。攻击锁已在最高优先级取消事件。 */
     @SubscribeEvent
     public static void onAttackEntity(AttackEntityEvent event) {
         Player player = event.getEntity();
-        Entity target = event.getTarget();
+        LivingEntity target = ChargedAttackSweepHandler.livingTarget(event.getTarget());
+        if (target == null || !HostileTargetManager.isFriendlyTo(player, target)) return;
 
-        // 只处理玩家攻击自己的构造体
-        if (!isConstruct(target)) return;
-        UUID constructOwnerUUID = getConstructOwnerUUID(target);
-        if (constructOwnerUUID == null || !constructOwnerUUID.equals(player.getUUID())) return;
-
-        // 取消对构造体的攻击
-        event.setCanceled(true);
-
-        // 从玩家视线方向重新做射线追踪，排除构造体
-        Entity newTarget = raytraceExcludingOwnConstructs(player);
-        if (newTarget != null && newTarget.isAlive()) {
-            player.attack(newTarget);
+        Entity behind = raytracePastAllies(player);
+        if (behind != null) {
+            event.setCanceled(true);
+            player.attack(behind);
+        } else if (target instanceof IConstructEntity construct && player.getUUID().equals(construct.getOwnerUUID())) {
+            // 保留己方构造体的近战保护，其他友方在没有遮挡目标时仍走原有交互。
+            event.setCanceled(true);
         }
     }
 
@@ -109,22 +106,31 @@ public class ConstructPenetrationHandler {
         return null;
     }
 
+    /** 攻击锁生效前记录意图。这里只标记，不能用 player.attack 递归绕过攻击锁。 */
+    public static void markMeleeAttempt(Player player, LivingEntity target) {
+        if (HostileTargetManager.isFriendlyTo(player, target)) {
+            target = ChargedAttackSweepHandler.livingTarget(raytracePastAllies(player));
+        }
+        if (target != null) HostileTargetManager.markTarget(player, target);
+    }
+
     /**
-     * 从玩家视线方向做射线追踪，排除玩家自己的所有构造体
+     * 从玩家视线方向做射线追踪，排除构造体、驯养生物等友方，遇到实心方块停止。
      * <p>
      * 多体节：体节不注册进 level 实体列表，{@code getEntitiesOfClass(Entity.class)}
      * 只会返回父实体；末影龙父实体 {@code isPickable() == false}（其 16×8 包络不可
      * 选中），重追踪会直接看不到龙。改由 {@link MultipartHitScan} 逐个测体节，
      * 命中体节时返回体节（原版玩家攻击体节正是通过体节 ID 解析、经体节路由伤害）。
      */
-    private static Entity raytraceExcludingOwnConstructs(Player player) {
+    private static Entity raytracePastAllies(Player player) {
         Level level = player.level();
         Vec3 eyePos = player.getEyePosition();
         Vec3 lookVec = player.getLookAngle();
         double reachDistance = player.getEntityReach();
         Vec3 endPos = eyePos.add(lookVec.scale(reachDistance));
 
-        UUID playerUUID = player.getUUID();
+        endPos = level.clip(new ClipContext(eyePos, endPos, ClipContext.Block.COLLIDER,
+                ClipContext.Fluid.NONE, player)).getLocation();
 
         MultipartHitScan.Hit hit = MultipartHitScan.findFirstOnPath(level, eyePos, endPos,
                 MultipartHitScan.DEFAULT_HITBOX_INFLATE,
@@ -137,9 +143,7 @@ public class ConstructPenetrationHandler {
                     if (!entity.isPickable() && (parts == null || parts.length == 0)) {
                         return false;
                     }
-                    // 跳过玩家自己的构造体
-                    return !(isConstruct(entity)
-                            && playerUUID.equals(getConstructOwnerUUID(entity)));
+                    return !entity.isSpectator() && !HostileTargetManager.isFriendlyTo(player, entity);
                 });
         return hit == null ? null : hit.hitbox();
     }

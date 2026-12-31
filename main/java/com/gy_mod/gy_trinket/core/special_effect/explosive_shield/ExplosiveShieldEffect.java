@@ -1,5 +1,6 @@
 package com.gy_mod.gy_trinket.core.special_effect.explosive_shield;
 
+import com.gy_mod.gy_trinket.core.entity.construct.turret.TurretVariantManager;
 import com.gy_mod.gy_trinket.config.Config;
 import com.gy_mod.gy_trinket.core.defs.MechanicValueDefs;
 import com.gy_mod.gy_trinket.core.attribute.AttributeManager;
@@ -63,11 +64,14 @@ public class ExplosiveShieldEffect {
 
             DamageSource damageSource = effectCenter.damageSources().explosion(effectCenter, player);
 
+            var defense = TurretVariantManager.pointDefenseShield(effectCenter);
+            double centerRadius = radius * defense.radius();
+            float centerDamage = (float) (damage * defense.power());
             SimulatedExplosion.execute(
                     effectCenter.level(),
                     effectCenter.position(),
-                    radius,
-                    damage,
+                    centerRadius,
+                    centerDamage,
                     damageSource,
                     entity -> entity instanceof Mob mob && !mob.isDeadOrDying()
                             && HostileTargetManager.shouldAttackPlayer(mob, player),

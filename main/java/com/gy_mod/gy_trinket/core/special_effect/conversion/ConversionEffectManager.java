@@ -77,6 +77,7 @@ public class ConversionEffectManager {
 
     @SubscribeEvent
     public static void onAttributesCalculated(PlayerAttributesCalculatedEvent event) {
+        if (!event.isFullRecalculation() && !needsConversion(event)) return;
         UUID playerUUID = event.getPlayerUUID();
 
         // 转化实例物品：饰品栏优先 → 光点核心存储，同物品去重、排除禁用
@@ -270,5 +271,12 @@ public class ConversionEffectManager {
     public static void clearAllData() {
         PLAYER_TOTALS.clear();
         PLAYER_ACTIVE_NAMESPACES.clear();
+    }
+
+    private static boolean needsConversion(PlayerAttributesCalculatedEvent event) {
+        // 转化只读取未叠加末尾固定值的基数，忽略转化自身写回的 flat/损耗。
+        return event.affects("player_health") || event.affects("player_health_percent")
+                || event.affects("player_health_independent") || event.affects("shield_percent")
+                || event.affects("shield_independent") || event.affects("shield_base");
     }
 }

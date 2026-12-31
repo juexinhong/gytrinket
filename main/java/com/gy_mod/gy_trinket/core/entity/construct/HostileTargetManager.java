@@ -8,6 +8,8 @@ import com.gytrinket.shared.combat.PlayerTargetMarks;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Mob;
+import net.minecraft.world.entity.OwnableEntity;
+import net.minecraft.world.entity.TraceableEntity;
 import net.minecraft.world.entity.MobCategory;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.projectile.AbstractArrow;
@@ -39,11 +41,24 @@ import java.util.function.Predicate;
  *   <li>敌对实体：MONSTER类别的生物（如僵尸、骷髅）</li>
  *   <li>仇恨实体：以玩家为攻击目标的生物</li>
  *   <li>危险实体：配置文件中定义的危险实体（如箭矢、烈焰弹）</li>
- *   <li>玩家标记实体：受到玩家伤害源伤害的实体（斩杀伤害除外）</li>
+ *   <li>玩家标记实体：尝试近战攻击或实际造成伤害的目标（斩杀伤害除外）</li>
  * </ul>
  */
 @Mod.EventBusSubscriber(modid = com.gy_mod.gy_trinket.gytrinket.MODID)
 public class HostileTargetManager {
+
+    public static final double MARKED_FOLLOW_RANGE = 60.0D;
+    public static final double MARKED_TURRET_RANGE = 70.0D;
+
+    public static boolean withinMarkedFollowRange(LivingEntity owner, Entity target) {
+        return owner.level() == target.level()
+                && owner.distanceToSqr(target) <= MARKED_FOLLOW_RANGE * MARKED_FOLLOW_RANGE;
+    }
+
+    public static boolean withinMarkedTurretRange(Entity turret, Entity target) {
+        return turret.level() == target.level()
+                && turret.distanceToSqr(target) <= MARKED_TURRET_RANGE * MARKED_TURRET_RANGE;
+    }
 
     private static final PlayerTargetMarks MARKS = new PlayerTargetMarks();
 
@@ -53,7 +68,7 @@ public class HostileTargetManager {
             return;
         }
         if (event.getSource().getEntity() instanceof Player player) {
-            MARKS.mark(player, event.getEntity(), Config.getHostileTargetMarkDuration());
+            markTarget(player, event.getEntity());
         }
     }
 
@@ -82,6 +97,19 @@ public class HostileTargetManager {
     @SubscribeEvent
     public static void onServerStopped(ServerStoppedEvent event) {
         clearAllData();
+    }
+
+    public static boolean isFriendlyTo(Player player, Entity target) {
+        return target == player || isEntityOwnedByPlayer(target, player)
+                || player.isAlliedTo(target) || isEntityProtectedByPlayer(target, player);
+    }
+
+    public static void markTarget(Player player, LivingEntity target) {
+        if (player.level().isClientSide || player.isSpectator() || target.level() != player.level()
+                || !target.isAlive() || target.isSpectator() || isFriendlyTo(player, target)) return;
+        boolean fresh = !isMarkedBy(player.getUUID(), target);
+        MARKS.mark(player, target, Config.getHostileTargetMarkDuration());
+        if (fresh) ConstructGroupCache.getInstance().invalidateTargetCache(player.getUUID());
     }
 
     public static boolean isMarkedBy(UUID playerId, Entity target) {
@@ -183,8 +211,7 @@ public class HostileTargetManager {
     }
 
     private static boolean isConfiguredDangerous(Entity entity) {
-        var key = net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType());
-        return key != null && Config.isDangerousEntity(key.toString());
+        return ThreatExclusions.configuredDangerous(entity.getType());
     }
 
     /**
@@ -226,20 +253,7 @@ public class HostileTargetManager {
             return isConfiguredDangerous(entity);
         }
         
-        // 玩家自己
-        if (entity == player) {
-            return false;
-        }
-        
-        // 检查是否是玩家自身移植护盾的实体（不应该攻击自己移植的实体）
-        if (isEntityProtectedByPlayer(entity, player)) {
-            return false;
-        }
-
-        // 检查是否是归属玩家的实体（如无人机等构造体）
-        if (isEntityOwnedByPlayer(entity, player)) {
-            return false;
-        }
+        if (isFriendlyTo(player, entity)) return false;
 
         // 玩家（或其构造体）发射的弹射物：即使是配置危险实体也不视为威胁（归属优先于危险物配置）
         if (isFriendlyProjectile(entity, player)) {
@@ -251,26 +265,12 @@ public class HostileTargetManager {
             return false;
         }
         
-        // 对玩家有仇恨的实体（最高优先级）
-        if (isHostileToPlayer(entity, player)) {
-            return true;
+        // 已排除友军与无效目标，优先匹配常见类型，避免每只蜂对同一个怪物反复读取仇恨。
+        if (isHostileEntity(entity) || isConfiguredDangerous(entity)) return true;
+        if (entity instanceof Mob mob) {
+            LivingEntity victim = mob.getTarget();
+            if (victim instanceof Player || (victim != null && isEntityProtectedByPlayer(victim, player))) return true;
         }
-        
-        // 对玩家保护的实体有仇恨（攻击保护对象的敌人也视为威胁）
-        if (isHostileToProtectedEntity(entity, player)) {
-            return true;
-        }
-        
-        // 敌对生物
-        if (isHostileEntity(entity)) {
-            return true;
-        }
-        
-        // 配置中的危险实体
-        if (isConfiguredDangerous(entity)) {
-            return true;
-        }
-        
         return isMarkedBy(player.getUUID(), entity);
     }
 
@@ -319,10 +319,11 @@ public class HostileTargetManager {
             return false;
         }
         if (entity instanceof IConstructEntity construct) {
-            UUID ownerUUID = construct.getOwnerUUID();
-            return ownerUUID != null && ownerUUID.equals(playerUUID);
+            return playerUUID.equals(construct.getOwnerUUID());
         }
-        return false;
+        if (entity instanceof OwnableEntity ownable) return playerUUID.equals(ownable.getOwnerUUID());
+        return entity instanceof LivingEntity && entity instanceof TraceableEntity tracked
+                && tracked.getOwner() instanceof Player owner && playerUUID.equals(owner.getUUID());
     }
 
     /** AbstractArrow.inGround 为 protected 字段，通过反射读取（兼容混淆名）；读取失败时退化为速度判定 */

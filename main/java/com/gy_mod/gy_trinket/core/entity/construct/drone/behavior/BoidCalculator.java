@@ -51,42 +51,46 @@ public final class BoidCalculator {
         return separation;
     }
 
-    // X/Z 轴各用 16 个循环桶。桶碰撞只会增加候选，最后仍以三维距离精确判定。
-    // 每 64 个成员用一个 long，按原 i、j 顺序累加，避免改变重叠时的飞行轨迹。
+    // 每轴用 32 个循环桶。将成员所在格和相邻格提前标记，查询只需取三轴交集。
+    // 按成员序号从低位到高位枚举，仍以真实三维距离判断，累加顺序与逐对遍历一致。
     private static void separateNearby(List<Vec3> positions, Vec3[] slots, double range,
                                        double[] x, double[] y, double[] z) {
         int count = positions.size();
         int words = (count + 63) >>> 6;
-        long[] bins = new long[32 * words];
-        double cellSize = Math.max(1.0D, Math.ceil(range));
+        int radius = count >= 256 ? 4 : 1;
+        // 给世界边界附近的浮点取整留出余量，只扩大候选，不改变实际判定。
+        double scale = radius / (range + 1.0E-7D);
+        double rangeSquared = range * range;
+        long[] bins = new long[96 * words];
         for (int i = 0; i < count; i++) {
             Vec3 p = positions.get(i);
-            int bx = (int) Math.floor(p.x / cellSize) & 15;
-            int bz = (int) Math.floor(p.z / cellSize) & 15;
-            int offset = (i >>> 6) * 32;
-            bins[offset + bx] |= 1L << i;
-            bins[offset + 16 + bz] |= 1L << i;
+            int bx = (int) Math.floor(p.x * scale);
+            int by = (int) Math.floor(p.y * scale);
+            int bz = (int) Math.floor(p.z * scale);
+            int word = i >>> 6;
+            long bit = 1L << i;
+            for (int j = -radius; j <= radius; j++) {
+                bins[((bx + j) & 31) * words + word] |= bit;
+                bins[(32 + ((by + j) & 31)) * words + word] |= bit;
+                bins[(64 + ((bz + j) & 31)) * words + word] |= bit;
+            }
         }
         for (int i = 0; i < count - 1; i++) {
             Vec3 p = positions.get(i);
-            int bx = (int) Math.floor(p.x / cellSize) & 15;
-            int bz = (int) Math.floor(p.z / cellSize) & 15;
+            int bx = ((int) Math.floor(p.x * scale) & 31) * words;
+            int by = (32 + ((int) Math.floor(p.y * scale) & 31)) * words;
+            int bz = (64 + ((int) Math.floor(p.z * scale) & 31)) * words;
             long later = -1L << (i + 1);
             for (int word = (i + 1) >>> 6; word < words; word++) {
-                int offset = word * 32;
-                long candidates = later & adjacent(bins, offset, bx) & adjacent(bins, offset + 16, bz);
+                long candidates = later & bins[bx + word] & bins[by + word] & bins[bz + word];
                 later = -1L;
                 while (candidates != 0) {
                     int j = (word << 6) + Long.numberOfTrailingZeros(candidates);
                     candidates &= candidates - 1;
-                    separatePair(positions, slots, i, j, range, range * range, x, y, z);
+                    separatePair(positions, slots, i, j, range, rangeSquared, x, y, z);
                 }
             }
         }
-    }
-
-    private static long adjacent(long[] bins, int offset, int cell) {
-        return bins[offset + ((cell - 1) & 15)] | bins[offset + cell] | bins[offset + ((cell + 1) & 15)];
     }
 
     private static void separatePair(List<Vec3> positions, Vec3[] slots, int i, int j, double range,

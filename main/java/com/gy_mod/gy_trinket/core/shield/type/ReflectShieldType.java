@@ -1,5 +1,6 @@
 package com.gy_mod.gy_trinket.core.shield.type;
 
+import com.gy_mod.gy_trinket.core.entity.construct.turret.TurretVariantManager;
 import com.gy_mod.gy_trinket.compat.TaczCompat;
 import com.gy_mod.gy_trinket.config.Config;
 import com.gy_mod.gy_trinket.core.defs.ShieldValueDefs;
@@ -83,16 +84,7 @@ public class ReflectShieldType implements IShieldType {
     /**
      * 反射弹射物信息类
      */
-    private static class ReflectedProjectileInfo {
-        final long expireTime;
-        /** 提供该 reflect 实例的物品 ID */
-        final String itemId;
-
-        ReflectedProjectileInfo(String itemId, long expireTime) {
-            this.itemId = itemId;
-            this.expireTime = expireTime;
-        }
-    }
+    private record ReflectedProjectileInfo(String itemId, long expireTime, double anchorPowerMult) {}
 
     @Override
     public String getName() {
@@ -229,7 +221,8 @@ public class ReflectShieldType implements IShieldType {
      * @param info 弹射物信息（包含原始速度、位置等）
      */
     private static void reflectProjectile(Projectile projectile, Player player, LivingEntity attackedEntity, ProjectileDamageInfo info) {
-        double shieldEffect_radius = AttributeManager.getGroupAttribute(player.getUUID(), "shield_effect_radius") - 1;
+        var defense = TurretVariantManager.pointDefenseShield(attackedEntity);
+        double shieldEffect_radius = AttributeManager.getGroupAttribute(player.getUUID(), "shield_effect_radius") * defense.radius() - 1;
         // 数值按提供该 reflect 实例的物品取（每实例独立）
         double speedBaseModifier = DefsManager.resolveShieldTypeValueForItem(player.getServer(), info.getItemId(),
                 "reflect", "speed_base_modifier", ShieldValueDefs.defaultValueOf("reflect", "speed_base_modifier", 1.5));
@@ -276,7 +269,7 @@ public class ReflectShieldType implements IShieldType {
         // 先登记反射记录再加入世界：EntityJoinLevelEvent（点射注册等）在 addFreshEntity 内同步触发，
         // 届时需能通过 ShieldTypeManager.isReflectedProjectile 查到本弹射物
         long expireTime = System.currentTimeMillis() + REFLECTED_PROJECTILE_EXPIRE_TIME;
-        REFLECTED_PROJECTILES.put(reflected.getId(), new ReflectedProjectileInfo(info.getItemId(), expireTime));
+        REFLECTED_PROJECTILES.put(reflected.getId(), new ReflectedProjectileInfo(info.getItemId(), expireTime, defense.power()));
 
         player.level().addFreshEntity(reflected);
     }
@@ -376,7 +369,8 @@ public class ReflectShieldType implements IShieldType {
         LivingEntity target = (LivingEntity) event.getEntity();
 
         float originalDamage = event.getAmount();
-        double shieldEffect = AttributeManager.getGroupAttribute(attacker.getUUID(), "shield_effect") - 1;
+        double anchorPowerMult = reflectedInfo != null ? reflectedInfo.anchorPowerMult : 1.0D;
+        double shieldEffect = AttributeManager.getGroupAttribute(attacker.getUUID(), "shield_effect") * anchorPowerMult - 1;
         // 数值按产生该反射弹射物的实例物品取
         double damageEffectMultiplier = DefsManager.resolveShieldTypeValueForItem(attacker.getServer(),
                 reflectedInfo != null ? reflectedInfo.itemId : null,

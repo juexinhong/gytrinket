@@ -152,7 +152,8 @@ public final class GlaucusVfxVolumetricRenderer {
         }
         int w = source.width;
         int h = source.height;
-        if (sceneColorCopy == null || sceneColorCopy.width != w || sceneColorCopy.height != h) {
+        boolean resize = sceneColorCopy == null || sceneColorCopy.width != w || sceneColorCopy.height != h;
+        if (resize) {
             if (sceneColorCopy != null) {
                 sceneColorCopy.destroyBuffers();
             }
@@ -167,10 +168,12 @@ public final class GlaucusVfxVolumetricRenderer {
         GlStateManager._glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, source.frameBufferId);
         GL11.glBindTexture(GL11.GL_TEXTURE_2D, texId);
         GL11.glCopyTexSubImage2D(GL11.GL_TEXTURE_2D, 0, 0, 0, 0, 0, w, h);
-        GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_LINEAR);
-        GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_LINEAR);
-        GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_S, GL12.GL_CLAMP_TO_EDGE);
-        GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_T, GL12.GL_CLAMP_TO_EDGE);
+        if (resize) {
+            GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_LINEAR);
+            GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_LINEAR);
+            GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_S, GL12.GL_CLAMP_TO_EDGE);
+            GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_T, GL12.GL_CLAMP_TO_EDGE);
+        }
         GL11.glBindTexture(GL11.GL_TEXTURE_2D, prevTex2D);
         GlStateManager._glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, prevReadFbo);
         return texId;
@@ -627,40 +630,61 @@ public final class GlaucusVfxVolumetricRenderer {
         }
     }
 
+    // 32 个体积盒共 48 个 mat4，低于 GLSL 150 最低顶点 uniform 容量。
+    // 前 32 个各存一套局部坐标轴和包围盒，后 16 个每两枚弹共享一个矩阵的四列。
+    private static final int PROJECTILE_BATCH = 32;
+    private static final float[] PROJECTILE_DATA = new float[PROJECTILE_BATCH * 24];
+    // 三位依次为 X、Y、Z 正负号。按外向 CCW 绕序，仍由背面启动光线步进。
+    private static final int[] BOX_CORNERS = {
+            1, 5, 7, 3,  4, 0, 2, 6,  5, 4, 6, 7,
+            0, 1, 3, 2,  3, 7, 6, 2,  0, 4, 5, 1
+    };
+
     private static void drawProjectilesAndCharges(ShaderInstance shader, Vec3 camPos,
                                                   List<ProjectileOrChargeItem> items, int sceneDepth) {
-        for (ProjectileOrChargeItem item : items) {
-            VolumetricBox box = item.box;
-            Vec3 relCenter = box.origin().subtract(camPos);
-            Vec3 right = box.right();
-            Vec3 up = box.up();
-            Vec3 forward = box.forward();
-
-            setUniformSafe(shader, "RightAxis", (float) right.x, (float) right.y, (float) right.z);
-            setUniformSafe(shader, "UpAxis", (float) up.x, (float) up.y, (float) up.z);
-            setUniformSafe(shader, "ForwardAxis", (float) forward.x, (float) forward.y, (float) forward.z);
-            setUniformSafe(shader, "EffectCenter", (float) relCenter.x, (float) relCenter.y, (float) relCenter.z);
-            setUniformSafe(shader, "MaxSpan", box.span());
-            setUniformSafe(shader, "MaxBack", box.back());
-            setUniformSafe(shader, "MaxForward", box.front());
-            setUniformSafe(shader, "Kind", item.kind);
-            setUniformSafe(shader, "Radius", item.radius);
-            setUniformSafe(shader, "FrontLen", item.frontLen);
-            setUniformSafe(shader, "BackLen", item.backLen);
-            setUniformSafe(shader, "Time", item.timeSec);
-            setUniformSafe(shader, "Alpha", item.alpha);
-            setUniformSafe(shader, "HuePhase", item.huePhase);
-            setUniformSafe(shader, "Seed", item.seed);
-            setUniformSafe(shader, "DetailScale", VolumetricRenderGeometry.detailScale(box.bounds(), camPos));
-
+        var data = shader.getUniform("ProjectileData");
+        if (data == null) return;
+        // 保持跨种类的远到近顺序，才不会改变发光层的混合结果。
+        for (int first = 0; first < items.size(); first += PROJECTILE_BATCH) {
+            int count = Math.min(PROJECTILE_BATCH, items.size() - first);
             BufferBuilder buffer = VOLUME_BUFFER;
-            buffer.begin(VertexFormat.Mode.TRIANGLES, DefaultVertexFormat.POSITION_TEX);
-            VolumetricRenderGeometry.emitRightHandedBox(
-                    buffer, relCenter, right, up, forward,
-                    box.span(), box.back(), box.front());
+            buffer.begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_TEX);
+            for (int slot = 0; slot < count; slot++) {
+                ProjectileOrChargeItem item = items.get(first + slot);
+                VolumetricBox box = item.box;
+                int p = slot * 16;
+                putAxis(p, box.right(), box.span());
+                putAxis(p + 4, box.up(), box.back());
+                putAxis(p + 8, box.forward(), box.front());
+                putAxis(p + 12, box.origin().subtract(camPos), item.kind);
 
+                int m = PROJECTILE_BATCH * 16 + slot * 8;
+                PROJECTILE_DATA[m] = item.radius;
+                PROJECTILE_DATA[m + 1] = item.frontLen;
+                PROJECTILE_DATA[m + 2] = item.backLen;
+                PROJECTILE_DATA[m + 3] = item.timeSec;
+                PROJECTILE_DATA[m + 4] = item.alpha;
+                PROJECTILE_DATA[m + 5] = item.huePhase;
+                PROJECTILE_DATA[m + 6] = item.seed;
+                PROJECTILE_DATA[m + 7] = VolumetricRenderGeometry.detailScale(box.bounds(), camPos);
+
+                for (int corner : BOX_CORNERS) {
+                    float x = (corner & 4) != 0 ? box.span() : -box.span();
+                    float y = (corner & 2) != 0 ? box.span() : -box.span();
+                    float z = (corner & 1) != 0 ? box.front() : -box.back();
+                    buffer.vertex(x, y, z).uv(slot, 0).endVertex();
+                }
+            }
+            data.set(PROJECTILE_DATA);
             WorldEffectRender.draw(shader, buffer.end(), true, sceneDepth <= 0);
         }
+    }
+
+    private static void putAxis(int offset, Vec3 axis, float w) {
+        PROJECTILE_DATA[offset] = (float) axis.x;
+        PROJECTILE_DATA[offset + 1] = (float) axis.y;
+        PROJECTILE_DATA[offset + 2] = (float) axis.z;
+        PROJECTILE_DATA[offset + 3] = w;
     }
 
     private static void setUniformSafe(ShaderInstance shader, String name, float v0) {

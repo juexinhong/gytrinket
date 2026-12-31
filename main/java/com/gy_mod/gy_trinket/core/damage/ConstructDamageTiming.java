@@ -1,0 +1,59 @@
+package com.gy_mod.gy_trinket.core.damage;
+
+import com.gy_mod.gy_trinket.config.Config;
+import com.gy_mod.gy_trinket.gytrinket;
+import com.gytrinket.shared.combat.ConstructTickWindow;
+import net.minecraftforge.event.TickEvent;
+import net.minecraftforge.event.server.ServerStoppedEvent;
+import net.minecraftforge.eventbus.api.EventPriority;
+import net.minecraftforge.eventbus.api.SubscribeEvent;
+import net.minecraftforge.fml.common.Mod;
+
+/** 用上一批已完成的服务端刻估计持续负荷。每刻一次采样，所有维度共用。 */
+@Mod.EventBusSubscriber(modid = gytrinket.MODID)
+public final class ConstructDamageTiming {
+    private static final ConstructTickWindow WINDOW = new ConstructTickWindow();
+    private static long start;
+    private static long lastEnd;
+
+    private ConstructDamageTiming() {}
+
+    @SubscribeEvent(priority = EventPriority.HIGHEST)
+    public static void beforeTick(TickEvent.ServerTickEvent event) {
+        if (event.phase != TickEvent.Phase.START) return;
+        if (!Config.CONSTRUCT_LAG_COMPENSATION.get()) {
+            reset();
+            return;
+        }
+        start = System.nanoTime();
+        if (start - lastEnd > 1_000_000_000L) WINDOW.reset();
+        WINDOW.begin(start);
+    }
+
+    @SubscribeEvent(priority = EventPriority.LOWEST)
+    public static void afterTick(TickEvent.ServerTickEvent event) {
+        if (event.phase != TickEvent.Phase.END) return;
+        if (start == 0) return;
+        lastEnd = System.nanoTime();
+        WINDOW.sample(lastEnd - start);
+        start = 0;
+    }
+
+    @SubscribeEvent
+    public static void stopped(ServerStoppedEvent event) {
+        reset();
+    }
+
+    private static void reset() {
+        WINDOW.reset();
+        start = lastEnd = 0;
+    }
+
+    public static double burstMultiplier(int periodTicks) {
+        return WINDOW.burstMultiplier(periodTicks);
+    }
+
+    static double multiplier() {
+        return WINDOW.multiplier();
+    }
+}

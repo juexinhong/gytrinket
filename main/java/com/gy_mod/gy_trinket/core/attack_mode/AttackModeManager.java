@@ -7,15 +7,16 @@ import com.gy_mod.gy_trinket.core.attack_mode.burst_fire.ProjectileBurstManager;
 import com.gy_mod.gy_trinket.core.attack_mode.charged_attack.ChargedAttackManager;
 import com.gy_mod.gy_trinket.core.attack_mode.charged_attack.ChargedAttackSweepHandler;
 import com.gy_mod.gy_trinket.core.attack_mode.electric_discharge.ElectricDischargeManager;
+import com.gy_mod.gy_trinket.event.ConstructPenetrationHandler;
 import com.gy_mod.gy_trinket.gytrinket;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.player.Player;
+import net.minecraftforge.event.TickEvent;
+import net.minecraftforge.event.entity.player.AttackEntityEvent;
+import net.minecraftforge.event.entity.player.PlayerEvent;
 import net.minecraftforge.eventbus.api.EventPriority;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
-import net.minecraftforge.event.entity.player.AttackEntityEvent;
-import net.minecraftforge.event.entity.player.PlayerEvent;
-import net.minecraftforge.event.TickEvent;
 
 import java.util.HashMap;
 import java.util.Map;
@@ -114,10 +115,13 @@ public final class AttackModeManager {
 
     @SubscribeEvent(priority = EventPriority.HIGHEST)
     public static void onAttackLock(AttackEntityEvent event) {
-        if (event.getEntity() instanceof ServerPlayer player && PlayerAttackLockManager.isLocked(player)
-                && ChargedAttackSweepHandler.livingTarget(event.getTarget()) != null) {
-            event.setCanceled(true);
+        if (!(event.getEntity() instanceof ServerPlayer player)) return;
+        var target = ChargedAttackSweepHandler.livingTarget(event.getTarget());
+        if (target == null) return;
+        if (!BurstFireManager.isAutoAttacking(player.getUUID())) {
+            ConstructPenetrationHandler.markMeleeAttempt(player, target);
         }
+        if (PlayerAttackLockManager.isLocked(player)) event.setCanceled(true);
     }
 
     @SubscribeEvent(priority = EventPriority.LOWEST)

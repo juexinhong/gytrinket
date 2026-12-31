@@ -34,6 +34,7 @@ public class MovementSpeedManager {
 
     @SubscribeEvent
     public static void onAttributesCalculated(PlayerAttributesCalculatedEvent event) {
+        if (!event.isFullRecalculation()) return;
         UUID playerUUID = event.getPlayerUUID();
 
         ServerPlayer player = event.getPlayer();
@@ -144,7 +145,6 @@ public class MovementSpeedManager {
         }
         // onPlayerClone 已清空修改器，需同步清除短路缓存以确保重新施加聚合修改器
         LAST_APPLIED_MULTIPLIER.remove(player.getUUID());
-        AttributeManager.recalculateAndCachePlayerAttributes(player);
     }
 
     @SubscribeEvent

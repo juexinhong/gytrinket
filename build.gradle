@@ -1,0 +1,381 @@
+plugins {
+    id 'eclipse'
+    id 'idea'
+    id 'maven-publish'
+    id 'net.minecraftforge.gradle' version '[6.0,6.2)'
+    id 'org.spongepowered.mixin' version '0.7.+'
+    id 'org.parchmentmc.librarian.forgegradle' version '1.+'
+}
+
+version = mod_version
+group = mod_group_id
+
+base {
+    archivesName = mod_id
+}
+
+// Mojang ships Java 17 to end users in 1.18+, so your mod should target Java 17.
+java.toolchain.languageVersion = JavaLanguageVersion.of(17)
+
+println "Java: ${System.getProperty 'java.version'}, JVM: ${System.getProperty 'java.vm.version'} (${System.getProperty 'java.vendor'}), Arch: ${System.getProperty 'os.arch'}"
+sourceSets {
+    expedition {
+        java.srcDirs = ['src/expedition/java']
+        resources.srcDirs = ['src/expedition/resources']
+        compileClasspath += sourceSets.main.output + sourceSets.main.compileClasspath
+        runtimeClasspath += sourceSets.main.output + sourceSets.main.runtimeClasspath
+    }
+}
+
+minecraft {
+    // The mappings can be changed at any time and must be in the following format.
+    // Channel:   Version:
+    // official   MCVersion             Official field/method names from Mojang mapping files
+    // parchment  YYYY.MM.DD-MCVersion  Open community-sourced parameter names and javadocs layered on top of official
+    //
+    // You must be aware of the Mojang license when using the 'official' or 'parchment' mappings.
+    // See more information here: https://github.com/MinecraftForge/MCPConfig/blob/master/Mojang.md
+    //
+    // Parchment is an unofficial project maintained by ParchmentMC, separate from MinecraftForge
+    // Additional setup is needed to use their mappings: https://parchmentmc.org/docs/getting-started
+    //
+    // Use non-default mappings at your own risk. They may not always work.
+    // Simply re-run your setup task after changing the mappings to update your workspace.
+    mappings channel: mapping_channel, version: mapping_version
+
+    // When true, this property will have all Eclipse/IntelliJ IDEA run configurations run the "prepareX" task for the given run configuration before launching the game.
+    // In most cases, it is not necessary to enable.
+    // enableEclipsePrepareRuns = true
+    // enableIdeaPrepareRuns = true
+
+    // This property allows configuring Gradle's ProcessResources task(s) to run on IDE output locations before launching the game.
+    // It is REQUIRED to be set to true for this template to function.
+    // See https://docs.gradle.org/current/dsl/org.gradle.language.jvm.tasks.ProcessResources.html
+    copyIdeResources = true
+
+    // When true, this property will add the folder name of all declared run configurations to generated IDE run configurations.
+    // The folder name can be set on a run configuration using the "folderName" property.
+    // By default, the folder name of a run configuration is the name of the Gradle project containing it.
+    // generateRunFolders = true
+
+    // This property enables access transformers for use in development.
+    // They will be applied to the Minecraft artifact.
+    // The access transformer file can be anywhere in the project.
+    // However, it must be at "META-INF/accesstransformer.cfg" in the final mod jar to be loaded by Forge.
+    // This default location is a best practice to automatically put the file in the right place in the final jar.
+    // See https://docs.minecraftforge.net/en/latest/advanced/accesstransformers/ for more information.
+    // accessTransformer = file('src/main/resources/META-INF/accesstransformer.cfg')
+
+    // Default run configurations.
+    // These can be tweaked, removed, or duplicated as needed.
+    runs {
+        // applies to all the run configs below
+        configureEach {
+            workingDirectory project.file('run')
+
+            // Recommended logging data for a userdev environment
+            // The markers can be added/remove as needed separated by commas.
+            // "SCAN": For mods scan.
+            // "REGISTRIES": For firing of registry events.
+            // "REGISTRYDUMP": For getting the contents of all registries.
+            property 'forge.logging.markers', 'REGISTRIES'
+
+            // Recommended logging level for the console
+            // You can set various levels here.
+            // Please read: https://stackoverflow.com/questions/2031163/when-to-use-the-different-log-levels
+            property 'forge.logging.console.level', 'debug'
+
+            mods {
+                "${mod_id}" {
+                    source sourceSets.main
+                }
+            }
+        }
+
+        client {
+            // Comma-separated list of namespaces to load gametests from. Empty = all namespaces.
+            property 'forge.enabledGameTestNamespaces', mod_id
+        }
+
+        server {
+            property 'forge.enabledGameTestNamespaces', mod_id
+            args '--nogui'
+        }
+
+        // This run config launches GameTestServer and runs all registered gametests, then exits.
+        // By default, the server will crash when no gametests are provided.
+        // The gametest system is also enabled by default for other run configs under the /test command.
+        gameTestServer {
+            property 'forge.enabledGameTestNamespaces', mod_id
+        }
+
+        data {
+            // example of overriding the workingDirectory set in configureEach above
+            workingDirectory project.file('run-data')
+
+            // Specify the modid for data generation, where to output the resulting resource, and where to look for existing resources.
+            args '--mod', mod_id, '--all', '--output', file('src/generated/resources/'), '--existing', file('src/main/resources/')
+        }
+    }
+}
+
+// Include resources generated by data generators.
+sourceSets.main.resources {
+    srcDir 'src/generated/resources'
+    exclude '**/.cache/**', 'assets/gytrinket/models/entity/wingman.java.txt'
+}
+
+repositories {
+    // Curios 饰品栏 API（可选联动，用于 1.21.1 版本已实现的 Curios 兼容）
+    maven {
+        name = 'Curios'
+        url 'https://maven.theillusivec4.top/'
+    }
+    // JEI API（可选联动，编译期依赖，运行时由整合包提供）
+    maven {
+        name = 'BlameJared'
+        url 'https://maven.blamejared.com/'
+    }
+    // Put repositories for dependencies here
+    // ForgeGradle automatically adds the Forge maven and Maven Central for you
+
+    maven {
+        url = uri('https://api.modrinth.com/maven')
+        content { includeModule('maven.modrinth', 'SzzJttH8') }
+    }
+}
+
+dependencies {
+    minecraft "net.minecraftforge:forge:${minecraft_version}-${forge_version}"
+    // Curios 饰品栏（可选）：未安装时静默降级
+    compileOnly fg.deobf("top.theillusivec4.curios:curios-forge:5.14.1+1.20.1")
+    runtimeOnly fg.deobf("top.theillusivec4.curios:curios-forge:5.14.1+1.20.1")
+    // TaCZ 1.1.8-hotfix for Forge 1.20.1
+    def tacz = 'maven.modrinth:SzzJttH8:yOVIzIJR'
+    compileOnly fg.deobf(tacz)
+    runtimeOnly fg.deobf(tacz)
+    annotationProcessor "org.spongepowered:mixin:0.8.5:processor"
+
+    // JEI API（可选联动）：仅编译期使用，运行时若未安装 JEI 则不加载该插件类
+    compileOnly "mezz.jei:jei-1.20.1-common-api:${jei_version}"
+
+    // Example mod dependency using a mod jar from ./libs with a flat dir repository
+    // This maps to ./libs/coolmod-${mc_version}-${coolmod_version}.jar
+    // The group id is ignored when searching -- in this case, it is "blank"
+    // implementation fg.deobf("blank:coolmod-${mc_version}:${coolmod_version}")
+
+    // For more info:
+    // http://www.gradle.org/docs/current/userguide/artifact_dependencies_tutorial.html
+    // http://www.gradle.org/docs/current/userguide/dependency_management.html
+}
+
+// This block of code expands all declared replace properties in the specified resource targets.
+// A missing property will result in an error. Properties are expanded using ${} Groovy notation.
+// When "copyIdeResources" is enabled, this will also run before the game launches in IDE environments.
+// See https://docs.gradle.org/current/dsl/org.gradle.language.jvm.tasks.ProcessResources.html
+tasks.named('processResources', ProcessResources).configure {
+    var replaceProperties = [
+            minecraft_version: minecraft_version, minecraft_version_range: minecraft_version_range,
+            forge_version: forge_version, forge_version_range: forge_version_range,
+            loader_version_range: loader_version_range,
+            mod_id: mod_id, mod_name: mod_name, mod_license: mod_license, mod_version: mod_version,
+            mod_authors: mod_authors, mod_description: mod_description,
+    ]
+    inputs.properties replaceProperties
+
+    filesMatching(['META-INF/mods.toml', 'pack.mcmeta']) {
+        expand replaceProperties + [project: project]
+    }
+}
+
+// Example for how to get properties into the manifest for reading at runtime.
+mixin {
+    add sourceSets.main, 'gytrinket.refmap.json'
+    config 'gytrinket.mixins.json'
+}
+
+tasks.named('jar', Jar).configure {
+    from(tasks.named('compileJava').map { it.temporaryDir }) {
+        include 'compileJava-refmap.json'
+        rename { 'gytrinket.refmap.json' }
+    }
+    manifest {
+        attributes([
+                'Specification-Title'     : mod_id,
+                'Specification-Vendor'    : mod_authors,
+                'Specification-Version'   : '1',
+                'Implementation-Title'    : project.name,
+                'Implementation-Version'  : project.jar.archiveVersion,
+                'Implementation-Vendor'   : mod_authors,
+                'Implementation-Timestamp': new Date().format("yyyy-MM-dd'T'HH:mm:ssZ"),
+                'MixinConfigs'            : 'gytrinket.mixins.json'
+        ])
+    }
+
+    // This is the preferred method to reobfuscate your jar file
+    finalizedBy 'reobfJar'
+}
+
+// ============================================================================
+// observer 独立源集：观察/操控工具模组（独立 modId gytrinket_observer，单独出 jar）
+// 说明：observer 与主源集共享同一个工程，但编译/打包完全分离，
+//       主 jar 里不会出现 observer 的 class 和 [[mods]] 元数据。
+// ============================================================================
+sourceSets {
+    observer {
+        java.srcDirs = ['src/observer/java']
+        resources.srcDirs = ['src/observer/resources']
+        // 继承主源集的 classpath：既包含 MC/Forge/GeckoLib 等依赖，也叠加主源集输出，
+        // 让 observer 能编译到主模组的类（方块、注册表等）
+        compileClasspath += sourceSets.main.output + sourceSets.main.compileClasspath
+        runtimeClasspath += sourceSets.main.output + sourceSets.main.runtimeClasspath
+    }
+}
+
+configurations {
+    // observer 的 implementation/compileOnly/runtimeOnly 继承主源集对应配置
+    observerImplementation.extendsFrom implementation
+    observerCompileOnly.extendsFrom compileOnly
+    observerRuntimeOnly.extendsFrom runtimeOnly
+}
+
+dependencies {
+    observerAnnotationProcessor "org.spongepowered:mixin:0.8.5:processor"
+}
+
+mixin {
+    add sourceSets.observer, "gytrinket_observer.refmap.json"
+    config "gytrinket_observer.mixins.json"
+}
+
+// observer 源集的 mods.toml 同样要展开 ${mod_version} 等占位符
+tasks.named('processObserverResources', ProcessResources).configure {
+    // mods.toml 里有中文注释，固定用 UTF-8 读取，避免平台默认编码把注释写坏
+    filteringCharset = 'UTF-8'
+    var replaceProperties = [
+            minecraft_version      : minecraft_version, minecraft_version_range: minecraft_version_range,
+            forge_version          : forge_version, forge_version_range: forge_version_range,
+            loader_version_range   : loader_version_range,
+            mod_id                 : mod_id, mod_name: mod_name, mod_license: mod_license, mod_version: mod_version,
+            mod_authors            : mod_authors, mod_description: mod_description,
+    ]
+    inputs.properties replaceProperties
+
+    filesMatching(['META-INF/mods.toml', 'META-INF/neoforge.mods.toml']) {
+        expand replaceProperties + [project: project]
+    }
+}
+
+// 独立 jar：build/libs/gytrinket-observer-<version>.jar，只含 observer 源集输出
+tasks.register('observerJar', Jar) {
+    group = 'build'
+    description = 'Assembles the observer tool mod jar (observer source set only).'
+    archiveBaseName = "${mod_id}-observer"
+    archiveVersion = mod_version
+    archiveClassifier = ''
+    from sourceSets.observer.output
+    from(tasks.named('compileObserverJava').map { it.temporaryDir }) {
+        include 'compileObserverJava-refmap.json'
+        rename { 'gytrinket_observer.refmap.json' }
+    }
+    manifest {
+        attributes([
+                'Specification-Title'     : "${mod_id}-observer",
+                'Specification-Vendor'    : mod_authors,
+                'Specification-Version'   : '1',
+                'Implementation-Title'    : "${mod_id}-observer",
+                'Implementation-Version'  : project.jar.archiveVersion,
+                'Implementation-Vendor'   : mod_authors,
+                'MixinConfigs'            : 'gytrinket_observer.mixins.json',
+                'Implementation-Timestamp': new Date().format("yyyy-MM-dd'T'HH:mm:ssZ")
+        ])
+    }
+    // 与主 jar 一致：正式环境要 reobf 到 SRG 名，否则 Forge 1.20.1 运行时找不到方法
+    finalizedBy 'reobfObserverJar'
+}
+
+// 复用 ForgeGradle 的 reobf 机制：为 observerJar 生成 reobfObserverJar 并挂到 assemble
+// MixinGradle otherwise adds every source set's mixins to every Jar task.
+tasks.configureEach {
+    if (name in ['addMixinsToJar', 'addMixinsToObserverJar', 'addMixinsToExpeditionJar']) {
+        enabled = false
+    }
+}
+
+tasks.register('expeditionJar', Jar) {
+    group = "build"
+    description = "Build Lightpoint Expedition pack rules and data"
+    archiveBaseName = "lightpoint-expedition"
+    archiveVersion = "0.2.0"
+    from sourceSets.expedition.output
+    finalizedBy 'reobfExpeditionJar'
+}
+
+reobf {
+    expeditionJar { }
+    observerJar { }
+}
+
+
+// However if you are in a multi-project build, dev time needs unobfed jar files, so you can delay the obfuscation until publishing by doing:
+// tasks.named('publish').configure {
+//     dependsOn 'reobfJar'
+// }
+
+// Example configuration to allow publishing using the maven-publish plugin
+publishing {
+    publications {
+        register('mavenJava', MavenPublication) {
+            artifact jar
+        }
+    }
+    repositories {
+        maven {
+            url "file://${project.projectDir}/mcmodsrepo"
+        }
+    }
+}
+
+
+// Mixin refmaps describe the whole source set and must survive subsequent incremental builds.
+['compileJava', 'compileObserverJava'].each { taskName ->
+    tasks.named(taskName, JavaCompile).configure {
+        options.incremental = false
+        outputs.files(
+                layout.buildDirectory.file("tmp/$taskName/${taskName}-refmap.json"),
+                layout.buildDirectory.file("tmp/$taskName/${taskName}-mappings.tsrg"))
+    }
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8' // Use the UTF-8 charset for Java compilation
+}
+
+sourceSets {
+    mechanicsTest {
+        java.srcDirs = ["src/mechanicsTest/java"]
+        compileClasspath += sourceSets.main.output + sourceSets.main.compileClasspath
+        runtimeClasspath += sourceSets.main.output + sourceSets.main.runtimeClasspath
+    }
+}
+
+tasks.register("mechanicsRegression", JavaExec) {
+    group = "verification"
+    description = "Validate shield mechanics, item attributes and Forge packet codecs"
+    classpath = sourceSets.mechanicsTest.runtimeClasspath
+    mainClass.set("com.gy_mod.gy_trinket.MechanicsRegression")
+}
+
+tasks.register("marksBenchmark", JavaExec) {
+    group = "verification"
+    description = "Measure marked-target selection with 0, small and dense mark sets"
+    dependsOn tasks.named("mechanicsTestClasses")
+    classpath = sourceSets.mechanicsTest.runtimeClasspath
+    mainClass.set("com.gytrinket.shared.combat.PlayerTargetMarksBenchmark")
+}
+
+minecraft.runs.configureEach { run ->
+    if (run.name == "client" || run.name == "server") {
+        mods.create("gytrinket_observer") { source sourceSets.observer }
+    }
+}

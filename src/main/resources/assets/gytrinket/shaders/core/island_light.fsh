@@ -17,15 +17,10 @@ float linearDepth(float depth) {
     return DepthParams.y / min(-1e-7, 2.0 * depth - 1.0 + DepthParams.x);
 }
 
-float deltaZ(vec2 pixel, float z) {
-    return linearDepth(texture(TerrainDepth, clamp(pixel, vec2(0.0), vec2(1.0))).r) - z;
-}
-
-// Choose the derivative which stays on the same face. At a silhouette the
-// opposite neighbour can be hundreds of metres farther from the camera.
-vec3 tangent(vec3 ray, vec3 axis, float z, float a, float b) {
-    float dz = abs(a) < abs(b) ? a : -b;
-    return axis * z + ray * dz;
+// Window depth is affine on a projected plane, unlike eye-space distance.
+// Use the closer neighbour to stay on the face at a real depth discontinuity.
+float faceSlope(float forward, float backward) {
+    return abs(forward) < abs(backward) ? forward : -backward;
 }
 
 // Sample the open spaces along the projection of the incident light.
@@ -132,22 +127,30 @@ void main() {
 
     vec2 texel = 1.0 / vec2(textureSize(TerrainDepth,0));
     vec2 dx = vec2(texel.x, 0.0), dy = vec2(0.0, texel.y);
-    float l = deltaZ(uv - dx, z);
-    float r = deltaZ(uv + dx, z);
-    float b = deltaZ(uv - dy, z);
-    float t = deltaZ(uv + dy, z);
-    vec3 tx = tangent(ray, RightDir * (2.0 * Frustum.x * dx.x), z, r, l);
-    vec3 ty = tangent(ray, UpDir * (2.0 * Frustum.y * dy.y), z, t, b);
+    float l = textureLod(TerrainDepth, uv - dx, 0.0).r - d;
+    float r = textureLod(TerrainDepth, uv + dx, 0.0).r - d;
+    float b = textureLod(TerrainDepth, uv - dy, 0.0).r - d;
+    float t = textureLod(TerrainDepth, uv + dy, 0.0).r - d;
+    vec2 slope = vec2(faceSlope(r, l), faceSlope(t, b));
+    float dz = -2.0 * z * z / DepthParams.y;
+    vec3 tx = RightDir * (2.0 * Frustum.x * texel.x * z) + ray * (slope.x * dz);
+    vec3 ty = UpDir * (2.0 * Frustum.y * texel.y * z) + ray * (slope.y * dz);
     vec3 normal = normalize(cross(tx, ty));
     // Direct light follows the eclipse. A diffuse western fill keeps the
     // opposite stonework readable without casting another set of rays.
     vec3 sun = KEY;
     vec2 east = vec2(dot(RightDir - xy.x * ForwardDir, sun),
                      dot(UpDir - xy.y * ForwardDir, sun));
-    vec2 offset = east * texel / max(0.1, length(east));
+    vec2 offset = east / max(0.1, length(east));
     float unit = max(0.04, z * 2.0 * Frustum.y * dy.y);
-    float ridge = smoothstep(unit * 1.4, unit * 4.5, deltaZ(uv + offset * 1.6, z));
-    float shade = smoothstep(unit * 3.0, unit * 10.0, -deltaZ(uv + offset * 6.0, z));
+    // Subtract the depth of this face at the actual nearest texel. Comparing
+    // to d directly turns every 1-to-2-pixel step into a stripe on flat paving.
+    vec2 nearTap = round(offset * 1.6);
+    vec2 farTap = round(offset * 6.0);
+    float nearDiff = textureLod(TerrainDepth, uv + nearTap * texel, 0.0).r - d;
+    float farDiff = textureLod(TerrainDepth, uv + farTap * texel, 0.0).r - d;
+    float ridge = smoothstep(unit * 1.4, unit * 4.5, (nearDiff - dot(slope, nearTap)) * dz);
+    float shade = smoothstep(unit * 3.0, unit * 10.0, (dot(slope, farTap) - farDiff) * dz);
     float facing = max(0.0, dot(normal, sun));
     float fill = max(0.0, dot(normal, normalize(vec3(0.81, 0.51, -0.325))));
     float sky = mix(0.16, 1.0, smoothstep(0.0, 0.8, DepthParams.z));

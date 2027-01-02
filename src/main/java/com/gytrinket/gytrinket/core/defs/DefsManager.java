@@ -1,5 +1,6 @@
 package com.gytrinket.gytrinket.core.defs;
 
+import com.gytrinket.gytrinket.core.attack_cooldown.EfficiencyEffects;
 import com.gytrinket.gytrinket.compat.CuriosCompat;
 import com.gytrinket.gytrinket.config.Config;
 import com.gytrinket.shared.defs.DefinitionIndex;
@@ -39,6 +40,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Consumer;
 
 /**
  * 定义类数据管理器（datapack 数据驱动）
@@ -61,6 +63,10 @@ import java.util.UUID;
  */
 @EventBusSubscriber(modid = gytrinket.MODID, bus = EventBusSubscriber.Bus.MOD)
 public class DefsManager {
+    public static MechanicNames getServerMechanicNames() {
+        return serverView.overrides().names;
+    }
+
 
     private static final String REGISTRY_NAMESPACE = gytrinket.MODID;
 
@@ -131,8 +137,8 @@ public class DefsManager {
     private static volatile ClientOverrides clientOverrides = ClientOverrides.EMPTY;
 
     private record ClientOverrides(Map<String, SpecialMechanicOverride> mechanics,
-                                   Map<String, ShieldTypeOverride> shields) {
-        private static final ClientOverrides EMPTY = new ClientOverrides(Map.of(), Map.of());
+                                   Map<String, ShieldTypeOverride> shields, MechanicNames names) {
+        private static final ClientOverrides EMPTY = new ClientOverrides(Map.of(), Map.of(), MechanicNames.EMPTY);
     }
 
     // ===== registry 键 =====
@@ -488,10 +494,8 @@ public class DefsManager {
                 base != null ? base.shieldValues() : null,
                 base != null ? base.values() : null,
                 base != null ? base.attributes() : null);
-        serverView.overrides().items.put(itemId, def);
-        serverView.overrides().itemsOwned.add(itemId);
-        DefsOverrideIO.save(serverView.overrides());
-        applyOverrides(server);
+        var names = getServerMechanicNames();
+        saveEdit(server, itemId, def, removed ? names.without(itemId) : names);
     }
 
     /** 服务端：物品当前生效的特殊机制集合（统一 items 覆写优先，其次旧段覆盖，最后数据驱动声明） */
@@ -829,6 +833,12 @@ public class DefsManager {
             }
         }
 
+        /** 原始参数按来源逐件读取，供需先按物品触发条件分组再合并的机制使用。 */
+        public void forEachProvider(Consumer<Map<String, ParamValue>> action) {
+            if (first != null) action.accept(first);
+            if (extra != null) extra.forEach(action);
+        }
+
         public double get(String key, double fallback) {
             if (first == null) return fallback;
             double sum = 0;
@@ -958,15 +968,13 @@ public class DefsManager {
         }
         boolean declared = !remove || !updated.isEmpty();
         // 声明时 mechanic=true + sets 整体覆盖；全部移除时精确撤销 = mechanic:false（不误伤护盾定义）
-        serverView.overrides().items.put(itemId, new ItemDefinition(declared ? Boolean.TRUE : Boolean.FALSE, false,
+        var names = getServerMechanicNames();
+        saveEdit(server, itemId, new ItemDefinition(declared ? Boolean.TRUE : Boolean.FALSE, false,
                 declared ? updated : null,
                 base != null ? base.shieldTypes() : null,
                 base != null ? base.shieldValues() : null,
                 values,
-                base != null ? base.attributes() : null));
-        serverView.overrides().itemsOwned.add(itemId);
-        DefsOverrideIO.save(serverView.overrides());
-        applyOverrides(server);
+                base != null ? base.attributes() : null), remove ? names.with(itemId, mechanicSet, "") : names);
     }
 
     /**
@@ -979,30 +987,46 @@ public class DefsManager {
     public static void updateSpecialMechanicValues(MinecraftServer server, String itemId,
                                                    String mechanicSet, Map<String, Double> params,
                                                    Map<String, Boolean> stackables) {
+        editMechanic(server, itemId, mechanicSet, params == null ? Map.of() : params, stackables, null);
+    }
+
+    /** A name-only edit must not materialize an item definition or reset its parameters. */
+    public static boolean editMechanic(MinecraftServer server, String itemId, String mechanicSet,
+                                       Map<String, Double> params, Map<String, Boolean> stackables, String alias) {
         List<String> current = getEffectiveSpecialMechanicSets(server, itemId);
         if (!current.contains(mechanicSet)) {
-            return;
+            return false;
+        }
+        if (alias != null && !MechanicNames.valid(alias)) return false;
+        var names = getServerMechanicNames().with(itemId, mechanicSet, alias);
+        if (params == null) {
+            if (alias == null || !DefsOverrideIO.save(currentEdits(), names)) return false;
+            serverView.overrides().names = names;
+            return true;
         }
         Map<String, Map<String, ParamValue>> values = copyExistingValues(itemId);
-        if (params == null || params.isEmpty()) {
+        if (params.isEmpty()) {
             values.remove(mechanicSet);
         } else {
             Map<String, ParamValue> paramValues = new LinkedHashMap<>();
             for (var e : params.entrySet()) {
                 boolean stackable = stackables == null || stackables.getOrDefault(e.getKey(), Boolean.TRUE);
+                if (e.getValue() == null || !MechanicValueDefs.validEdit(mechanicSet, e.getKey(), e.getValue())) {
+                    return false;
+                }
+                if (EfficiencyEffects.SET.equals(mechanicSet) && EfficiencyEffects.TRIGGER.equals(e.getKey())) {
+                    stackable = false;
+                }
                 paramValues.put(e.getKey(), new ParamValue(e.getValue(), stackable));
             }
             values.put(mechanicSet, paramValues);
         }
         ItemDefinition base = getEffectiveDefinition(server, itemId);
-        serverView.overrides().items.put(itemId, new ItemDefinition(Boolean.TRUE, false, current,
+        return saveEdit(server, itemId, new ItemDefinition(Boolean.TRUE, false, current,
                 base != null ? base.shieldTypes() : null,
                 base != null ? base.shieldValues() : null,
                 values,
-                base != null ? base.attributes() : null));
-        serverView.overrides().itemsOwned.add(itemId);
-        DefsOverrideIO.save(serverView.overrides());
-        applyOverrides(server);
+                base != null ? base.attributes() : null), names);
     }
 
     /**
@@ -1013,17 +1037,14 @@ public class DefsManager {
     public static void updateShieldTypeOverride(MinecraftServer server, String itemId, List<String> types) {
         ItemDefinition base = getEffectiveDefinition(server, itemId);
         Map<String, ParamValue> shieldValues = base != null ? base.shieldValues() : null;
-        serverView.overrides().items.put(itemId, new ItemDefinition(
+        saveEdit(server, itemId, new ItemDefinition(
                 base != null ? base.mechanic() : null,
                 false,
                 base != null ? base.sets() : null,
                 new ArrayList<>(types),
                 shieldValues,
                 base != null ? base.values() : null,
-                base != null ? base.attributes() : null));
-        serverView.overrides().itemsOwned.add(itemId);
-        DefsOverrideIO.save(serverView.overrides());
-        applyOverrides(server);
+                base != null ? base.attributes() : null), getServerMechanicNames());
     }
 
     /**
@@ -1054,17 +1075,14 @@ public class DefsManager {
                 shieldValues.put(e.getKey(), new ParamValue(e.getValue(), false));
             }
         }
-        serverView.overrides().items.put(itemId, new ItemDefinition(
+        saveEdit(server, itemId, new ItemDefinition(
                 base != null ? base.mechanic() : null,
                 false,
                 base != null ? base.sets() : null,
                 base != null ? base.shieldTypes() : null,
                 shieldValues.isEmpty() ? null : shieldValues,
                 base != null ? base.values() : null,
-                base != null ? base.attributes() : null));
-        serverView.overrides().itemsOwned.add(itemId);
-        DefsOverrideIO.save(serverView.overrides());
-        applyOverrides(server);
+                base != null ? base.attributes() : null), getServerMechanicNames());
     }
 
     // ======================== 物品属性编辑（统一 items 覆写，attributes 整体接管语义） ========================
@@ -1117,17 +1135,30 @@ public class DefsManager {
         if (itemId == null || itemId.isEmpty()) {
             return;
         }
-        ItemDefinition override = serverView.overrides().items.get(itemId);
-        if (override != null && override.removed()) {
-            removeItemOverrideEntry(itemId);
-        } else if (serverView.definitions().itemDataPackIds.contains(itemId)) {
-            serverView.overrides().items.put(itemId, ItemDefinition.removedState());
-            serverView.overrides().itemsOwned.add(itemId);
-        } else {
-            removeItemOverrideEntry(itemId);
-        }
-        DefsOverrideIO.save(serverView.overrides());
+        var override = serverView.overrides().items.get(itemId);
+        boolean disable = (override == null || !override.removed())
+                && serverView.definitions().itemDataPackIds.contains(itemId);
+        saveEdit(server, itemId, disable ? ItemDefinition.removedState() : null, getServerMechanicNames().without(itemId));
+    }
+
+    // Build a draft from the UI layer only. Never mutate published definitions before a successful write.
+    private static Map<String, ItemDefinition> currentEdits() {
+        var state = serverView.overrides();
+        Map<String, ItemDefinition> edits = new LinkedHashMap<>();
+        state.items.forEach((id, def) -> {
+            if (state.itemsOwned.contains(id)) edits.put(id, def);
+        });
+        return edits;
+    }
+
+    private static boolean saveEdit(MinecraftServer server, String itemId, ItemDefinition replacement, MechanicNames names) {
+        var edits = currentEdits();
+        if (replacement == null) edits.remove(itemId);
+        else edits.put(itemId, replacement);
+        if (!DefsOverrideIO.save(edits, names)) return false;
+        var previous = serverView;
         applyOverrides(server);
+        return serverView != previous;
     }
 
     /** 移除物品的全部 UI 覆写痕迹：统一 items 条目 + 旧段遗留覆盖（机制/护盾类型），彻底回退到数据文件或未注册状态 */
@@ -1178,17 +1209,14 @@ public class DefsManager {
     private static void writeItemAttributeOverride(MinecraftServer server, String itemId,
                                                    Map<String, ParamValue> attributes) {
         ItemDefinition base = getEffectiveDefinition(server, itemId);
-        serverView.overrides().items.put(itemId, new ItemDefinition(
+        saveEdit(server, itemId, new ItemDefinition(
                 base != null ? base.mechanic() : null,
                 false,
                 base != null ? base.sets() : null,
                 base != null ? base.shieldTypes() : null,
                 base != null ? base.shieldValues() : null,
                 base != null ? base.values() : null,
-                attributes));
-        serverView.overrides().itemsOwned.add(itemId);
-        DefsOverrideIO.save(serverView.overrides());
-        applyOverrides(server);
+                attributes), getServerMechanicNames());
     }
 
     /** 应用运行时覆盖：读取覆盖文件 -> 重新加载定义（含覆盖合并）-> 触发 Config.applyDefs 及各子系统刷新（编辑后立即调用） */
@@ -1365,13 +1393,16 @@ public class DefsManager {
         return names;
     }
 
-    /** 客户端查询：所有可选的特殊机制集合名（仅 special_mechanics 路径定义声明的集合，覆盖层优先合并） */
+    /** Include data-pack candidates even if the last item using one has a runtime override. */
     public static List<String> clientAllMechanicSets(RegistryAccess access) {
         if (access == null) return List.of();
-        Set<String> sets = new LinkedHashSet<>();
+        var definitions = DefsClientView.forAccess(access).itemDefinitions;
+        Set<String> sets = new LinkedHashSet<>(DefinitionIndex.declaredMechanicSets(definitions.values()));
         Optional<Registry<SpecialMechanicDef>> smReg = access.registry(SPECIAL_MECHANICS_KEY);
         if (smReg.isPresent()) {
             for (Map.Entry<ResourceKey<SpecialMechanicDef>, SpecialMechanicDef> e : smReg.get().entrySet()) {
+                var item = definitions.get(e.getKey().location().toString());
+                if (item != null && (item.removed() || item.mechanic() != null)) continue;
                 if (!e.getValue().removed()) {
                     sets.addAll(e.getValue().sets());
                 }
@@ -1530,6 +1561,22 @@ public class DefsManager {
         return merged;
     }
 
+    /** 单件物品的全部生效参数，包含 UI 对该机制的整组覆写。 */
+    public static Map<String, ParamValue> clientMechanicParamsForItem(RegistryAccess access, String itemId,
+                                                                      String mechanicSet) {
+        if (itemId == null) return Map.of();
+        return clientEffectiveMechanicValues(access, itemId).getOrDefault(mechanicSet, Map.of());
+    }
+
+    /** 单件物品原始的数据包参数，保留叠加标记，供面板重置和编辑使用。 */
+    public static Map<String, ParamValue> clientMechanicParamDefaults(RegistryAccess access, String itemId,
+                                                                     String mechanicSet) {
+        if (access == null || itemId == null) return Map.of();
+        ItemDefinition def = clientMergedItemDefinition(access, itemId);
+        if (def == null || def.removed() || def.values() == null) return Map.of();
+        return def.values().getOrDefault(mechanicSet, Map.of());
+    }
+
     /** 客户端查询：护盾类型名 -> 是否兼容（shield_types 定义） */
     public static Map<String, Boolean> clientShieldTypes(RegistryAccess access) {
         return DefsClientView.forAccess(access).shieldTypes;
@@ -1675,17 +1722,22 @@ public class DefsManager {
      */
     public static double clientMechanicValueDefault(RegistryAccess access, String itemId, String mechanicSet,
                                                     String paramKey, double fallback) {
-        if (itemId == null) return fallback;
-        ItemDefinition def = access == null ? null : clientMergedItemDefinition(access, itemId);
-        if (def == null || def.removed() || def.values() == null) return fallback;
-        Map<String, ParamValue> params = def.values().get(mechanicSet);
-        ParamValue pv = params == null ? null : params.get(paramKey);
+        ParamValue pv = clientMechanicParamDefaults(access, itemId, mechanicSet).get(paramKey);
         return pv != null ? pv.value() : fallback;
     }
 
     /** 客户端：从服务端同步的覆盖数据更新本地覆盖层（面板显示实时生效） */
     public static void setClientOverrides(Map<String, SpecialMechanicOverride> specialMechanics, Map<String, ShieldTypeOverride> shieldTypes) {
-        clientOverrides = new ClientOverrides(Map.copyOf(specialMechanics), Map.copyOf(shieldTypes));
+        setClientOverrides(specialMechanics, shieldTypes, MechanicNames.EMPTY);
+    }
+
+    public static void setClientOverrides(Map<String, SpecialMechanicOverride> specialMechanics,
+                                          Map<String, ShieldTypeOverride> shieldTypes, MechanicNames names) {
+        clientOverrides = new ClientOverrides(Map.copyOf(specialMechanics), Map.copyOf(shieldTypes), names);
+    }
+
+    static MechanicNames getClientMechanicNames() {
+        return clientOverrides.names();
     }
 
     public static void clearClientView() {

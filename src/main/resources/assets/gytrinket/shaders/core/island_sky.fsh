@@ -59,17 +59,17 @@ const int GRID_SIZE = 128;
 const int SLICES_PER_ROW = 8;
 
 ivec2 latticeTexel(ivec3 i) {
-    return i.xy + ivec2(i.z % SLICES_PER_ROW, i.z / SLICES_PER_ROW) * GRID_SIZE;
+    return i.xy + ivec2(i.z & 7, i.z >> 3) * GRID_SIZE;
 }
 
-float vnoise(vec3 p) {
+float vnoiseCore(vec3 p, bool inCache) {
     vec3 i = floor(p);
     vec3 f = p - i;
     f = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
 
     ivec3 index = ivec3(i) + GRID_SIZE / 4;
-    if (NoiseLatticeMode > 0 && all(greaterThanEqual(index, ivec3(0)))
-            && all(lessThan(index, ivec3(GRID_SIZE, GRID_SIZE, GRID_SIZE - 1)))) {
+    if (NoiseLatticeMode > 0 && (inCache || (all(greaterThanEqual(index, ivec3(0)))
+            && all(lessThan(index, ivec3(GRID_SIZE, GRID_SIZE, GRID_SIZE - 1)))))) {
         vec4 lo = texelFetch(NoiseLattice, latticeTexel(index), 0);
         vec4 hi = texelFetch(NoiseLattice, latticeTexel(index + ivec3(0, 0, 1)), 0);
         vec4 nx = mix(vec4(lo.xz, hi.xz), vec4(lo.yw, hi.yw), f.x);
@@ -96,6 +96,16 @@ float vnoise(vec3 p) {
     float nxy0 = mix(nx00, nx10, f.y);
     float nxy1 = mix(nx01, nx11, f.y);
     return mix(nxy0, nxy1, f.z);
+}
+
+float vnoise(vec3 p) {
+    return vnoiseCore(p, false);
+}
+
+// The caller guarantees floor(p) in [-32,95] x [-32,95] x [-32,94].
+// NoiseLatticeMode == 0 still evaluates the original hash fallback.
+float cachedNoise(vec3 p) {
+    return vnoiseCore(p, true);
 }
 
 vec3 tone(vec3 x) {
@@ -263,23 +273,28 @@ vec3 shootingStar(vec3 d, float timeTicks) {
 const vec3 KEY = vec3(0.298368, 0.513285, 0.804683);
 const float LUNAR_RADIUS = 0.0915; // chord on the celestial unit sphere
 
-float fbm(vec3 p) {
-    return 0.54 * vnoise(p)
-         + 0.27 * vnoise(p.yzx * vec3(-2.03, 2.03, 2.03) + 7.8)
-         + 0.13 * vnoise(p.zxy * 4.13 - 3.2)
-         + 0.06 * vnoise(p * 8.29 + 2.8);
+// cachedOctaves is constant for each call. The remaining octaves still
+// need per-cell bounds checks. Keep all amplitudes and phases unchanged.
+float fbm(vec3 p, int cachedOctaves) {
+    return 0.54 * vnoiseCore(p, cachedOctaves >= 1)
+         + 0.27 * vnoiseCore(p.yzx * vec3(-2.03, 2.03, 2.03) + 7.8, cachedOctaves >= 2)
+         + 0.13 * vnoiseCore(p.zxy * 4.13 - 3.2, cachedOctaves >= 3)
+         + 0.06 * vnoiseCore(p * 8.29 + 2.8, cachedOctaves >= 4);
 }
 
 // Two overlapping arms, with a thin dust lane through the near one.
 vec3 galaxy(vec3 d, out float arm, out float knots, out float dust) {
+    // q + each offset lies in [-3.94,4.94], so all four octaves fit.
+    // abs(w) <= .5 and abs(p) <= 1.119. Thus body fits 3, wisps fits 2
+    // and the lace input stays in [-30.507,92.507].
     vec3 q = d * 2.24;
-    vec3 w = vec3(fbm(q + vec3(0.9, 1.6, 1.1)),
-                  fbm(q.zxy - vec3(1.7, 1.3, 0.2)),
-                  fbm(q.yzx + vec3(0.6, 2.7, 0.9))) - 0.5;
+    vec3 w = vec3(fbm(q + vec3(0.9, 1.6, 1.1), 4),
+                  fbm(q.zxy - vec3(1.7, 1.3, 0.2), 4),
+                  fbm(q.yzx + vec3(0.6, 2.7, 0.9), 4)) - 0.5;
     vec3 p = d + 0.238 * w;
-    float body = fbm(p * 5.6 + 0.68);
-    float wisps = fbm(p.zxy * 13.5 + w * 3.2 + 1.8);
-    float lace = vnoise(53.0 * p.yzx + 4.4 * w + 31.0);
+    float body = fbm(p * 5.6 + 0.68, 3);
+    float wisps = fbm(p.zxy * 13.5 + w * 3.2 + 1.8, 2);
+    float lace = cachedNoise(53.0 * p.yzx + 4.4 * w + 31.0);
     float grain = vnoise(128.0 * p + 11.0 * w);
     float tide = sin(SkyTime * (TAU / 2400.0) + d.z * 3.0 + d.x * 2.0);
 
@@ -356,8 +371,8 @@ vec3 totality(vec3 sky, vec3 d, float dist, vec3 space, float dust) {
     float edge = h / LUNAR_RADIUS;
     float px = max(0.0045, aa / LUNAR_RADIUS);
     float t = SkyTime * (TAU / 2400.0);
-    float a1 = vnoise(vec3(a * 3.7, 4.2 + 0.16 * sin(t)));
-    float a2 = vnoise(vec3(a * 8.6, 3.1));
+    float a1 = cachedNoise(vec3(a * 3.7, 4.2 + 0.16 * sin(t)));
+    float a2 = cachedNoise(vec3(a * 8.6, 3.1));
     float strength = smoothstep(0.18, 0.84, a1 * 0.70 + a2 * 0.30);
     vec3 gold = mix(vec3(1.0, 0.544, 0.284), vec3(1.0, 0.921, 0.635), strength);
     vec3 lilac = vec3(0.544, 0.514, 0.998);
@@ -374,7 +389,7 @@ vec3 totality(vec3 sky, vec3 d, float dist, vec3 space, float dust) {
                + stroke(p, vec2(0.993, -0.116), 0.53, 0.044, px) * 0.71;
     float facing = 0.5 + 0.5 * dot(a, vec2(-0.777, -0.629));
     float bend = clamp(facing * 0.76 + strength * 0.24, 0.0, 1.0);
-    float ink = fbm(d * 10.0 + 1.3);
+    float ink = fbm(d * 10.0 + 1.3, 2);
     float flow = p.y * 0.89 - p.x * 0.37 + 0.44 * (ink - 0.45) - 0.22 * dust;
     vec3 moon = mix(vec3(0.052, 0.066, 0.156), vec3(0.188, 0.105, 0.228),
                     1.0 - smoothstep(-1.09, 0.45, flow));
@@ -398,18 +413,20 @@ vec3 totality(vec3 sky, vec3 d, float dist, vec3 space, float dust) {
     color = mix(color, mix(edgeColor, vec3(1.0, 0.932, 0.652), bend), line);
     // Continue the diagonal star river across the outer corona. A cool
     // filament on the left picks up the amber of the sun on the right.
-    float broad = fbm(d * 9.0 + vec3(3.1, 1.41, 1.6));
-    float fine = fbm(d.zxy * 28.0 + broad * 1.06);
-    float film = 0.62 * broad + 0.38 * fine;
-    float shift = p.y - p.x * 0.433 + 0.23 + 1.68 * (film - 0.52);
-    float fall = 1.0 - smoothstep(1.0, 5.5, length(p));
-    float river = exp(-square(shift / 0.47)) * (0.26 + 0.74 * fine);
-    float vein = exp(-abs(shift - 0.035) * 16.0) * smoothstep(0.22, 0.73, fine);
-    float bank = exp(-square((shift + 0.34) / 0.80)) * smoothstep(0.32, 0.72, film);
-    vec3 silk = mix(vec3(0.946, 0.509, 0.366), vec3(0.243, 0.559, 0.936),
-                    smoothstep(-1.3, 1.15, p.x));
-    color += silk * fall * (0.118 * river + 0.068 * bank + 0.06 * vein) * (0.50 + 0.57 * open);
-    color += lilac * exp(-square((shift - 0.82) / 0.324)) * 0.042 * fall * film;
+    if (dot(p, p) < 30.2501) {
+        float broad = fbm(d * 9.0 + vec3(3.1, 1.41, 1.6), 2);
+        float fine = fbm(d.zxy * 28.0 + broad * 1.06, 1);
+        float film = 0.62 * broad + 0.38 * fine;
+        float shift = p.y - p.x * 0.433 + 0.23 + 1.68 * (film - 0.52);
+        float fall = 1.0 - smoothstep(1.0, 5.5, length(p));
+        float river = exp(-square(shift / 0.47)) * (0.26 + 0.74 * fine);
+        float vein = exp(-abs(shift - 0.035) * 16.0) * smoothstep(0.22, 0.73, fine);
+        float bank = exp(-square((shift + 0.34) / 0.80)) * smoothstep(0.32, 0.72, film);
+        vec3 silk = mix(vec3(0.946, 0.509, 0.366), vec3(0.243, 0.559, 0.936),
+                        smoothstep(-1.3, 1.15, p.x));
+        color += silk * fall * (0.118 * river + 0.068 * bank + 0.06 * vein) * (0.50 + 0.57 * open);
+        color += lilac * exp(-square((shift - 0.82) / 0.324)) * 0.042 * fall * film;
+    }
     float gleam = glint(p - vec2(-0.892, -0.454), 0.249);
     color += vec3(1.0, 0.919, 0.674) * gleam * pulse;
     return color;
@@ -443,13 +460,13 @@ vec3 headlands(vec3 sky, vec2 a, float elevation, float night, float warmth, flo
 // The horizontal direction is periodic. Evaluate the folds in world space so
 // a camera turn never reveals a seam at the rear of the island.
 vec3 tideCurtain(vec2 a, float h, float night, float t) {
-    if (night < 0.001 || h > 0.77) return vec3(0.0);
+    if (night < 0.001 || h <= 0.025 || h >= 0.76) return vec3(0.0);
     float phase = t * (TAU / 9600.0);
     vec2 ad = vec2(cos(phase), sin(phase));
     vec2 b = a + vec2(a.y, -a.x) * (0.16 * h - 0.05 * h * h);
-    float arm = vnoise(vec3(2.18 * b + 0.089 * ad, 14.26));
-    float fold = vnoise(vec3(7.63 * b + 0.111 * ad, 1.9 + 1.5 * arm));
-    float fray = vnoise(vec3(17.43 * b + 0.094 * ad, 17.8 + 0.5 * fold));
+    float arm = cachedNoise(vec3(2.18 * b + 0.089 * ad, 14.26));
+    float fold = cachedNoise(vec3(7.63 * b + 0.111 * ad, 1.9 + 1.5 * arm));
+    float fray = cachedNoise(vec3(17.43 * b + 0.094 * ad, 17.8 + 0.5 * fold));
     float harp = vnoise(vec3(61.8 * b - 0.53 * ad, 14.65 + fold));
     float reed = vnoise(vec3(151.1 * b - 0.85 * ad, 14.25 + fold));
     float filament = vnoise(vec3(341.8 * b - ad, 10.8 + fray));
@@ -476,8 +493,8 @@ vec3 outerShore(vec3 sky, vec3 d, float water, float el, float t) {
     float warmth = exp(-square(length(a - key) / 0.538));
     float amber = exp(-square(length(a - key) / 0.195));
     float night = smoothstep(-0.54,0.78,-dot(a,key));
-    float hill = vnoise(vec3(2.79 * a, 17.68));
-    float shoal = vnoise(vec3(9.16 * a, 2.50 + 2.33 * hill));
+    float hill = cachedNoise(vec3(2.79 * a, 17.68));
+    float shoal = cachedNoise(vec3(9.16 * a, 2.50 + 2.33 * hill));
     float colour = smoothstep(0.17,0.91,0.62 * hill + 0.38 * shoal);
     vec3 horizon = mix(vec3(0.395,0.419,0.788),vec3(0.22,0.64,0.825),colour);
     horizon = mix(horizon,vec3(0.777,0.628,0.831), (1.0 - night) * 0.78);
@@ -496,7 +513,7 @@ vec3 outerShore(vec3 sky, vec3 d, float water, float el, float t) {
     float path = exp(-square(length(a-key) / (0.035 + 0.15 * h)));
     vec3 shine = mix(vec3(0.288,0.90,1.0),vec3(1.0,0.67,0.33),warmth);
     sky += shine * ribbon * (0.008 + 0.122 * shoal + 0.045 * amber);
-    if (water > 0.0) {
+    if (water > 0.0 && h > 0.001 && h < 0.69) {
         float s = max(h,0.007);
         float z = 5.0 / (0.075 + s);
         float grain = vnoise(vec3(a * 21.0, z*7.3 - t * 0.032));
@@ -613,17 +630,19 @@ void main() {
     col = mix(col, vec3(1.0, 0.702, 0.418), 0.652 * glow);
     float dustAtten = (1.0 - 0.62 * dust) * (1.0 - 0.58 * glow);
     float starMask = (1.12 + arm) * dustAtten;
-    vec3 stars = starLayer(d, 175.0, 0.176, 0.091, 3.0, 2.20, 0.055, dustAtten);
-    stars += starLayer(d, 103.0, 0.17, 0.105, 29.0, 3.60, 0.048, starMask);
-    stars += starLayer(d, 44.0, 0.11, 0.123, 71.0, 6.40, 0.036, starMask);
-    stars += starLayer(d, 22.0, 0.13, 0.057, 113.0, 9.0, 0.024, starMask);
-    stars += starLayer(d, 129.0, 0.39, 0.107, 311.0, 2.1, 0.045, arm * dustAtten);
-    stars += starLayer(d, 59.0, 0.402, 0.115, 501.0, 3.2, 0.045, (1.8 * knots + 0.3 * arm) * dustAtten);
-    stars += starLayer(d, 35.0, 0.26, 0.13, 601.0, 6.4, 0.038, knots * dustAtten);
-    stars += heroStars(d, dustAtten);
-    stars += starLayer(d, 306.0, 0.54, 0.145, 173.0, 1.25, 0.034, (arm + knots * 0.25) * dustAtten);
-    stars += shootingStar(d, t);
-    col += tone(stars) * (0.07 + visible) * (smoothstep(0.128, 0.249, dist) * (1.0 - glow * 0.73));
+    if (dist > 0.128) {
+        vec3 stars = starLayer(d, 175.0, 0.176, 0.091, 3.0, 2.20, 0.055, dustAtten);
+        stars += starLayer(d, 103.0, 0.17, 0.105, 29.0, 3.60, 0.048, starMask);
+        stars += starLayer(d, 44.0, 0.11, 0.123, 71.0, 6.40, 0.036, starMask);
+        stars += starLayer(d, 22.0, 0.13, 0.057, 113.0, 9.0, 0.024, starMask);
+        stars += starLayer(d, 129.0, 0.39, 0.107, 311.0, 2.1, 0.045, arm * dustAtten);
+        stars += starLayer(d, 59.0, 0.402, 0.115, 501.0, 3.2, 0.045, (1.8 * knots + 0.3 * arm) * dustAtten);
+        stars += starLayer(d, 35.0, 0.26, 0.13, 601.0, 6.4, 0.038, knots * dustAtten);
+        stars += heroStars(d, dustAtten);
+        stars += starLayer(d, 306.0, 0.54, 0.145, 173.0, 1.25, 0.034, (arm + knots * 0.25) * dustAtten);
+        stars += shootingStar(d, t);
+        col += tone(stars) * (0.07 + visible) * (smoothstep(0.128, 0.249, dist) * (1.0 - glow * 0.73));
+    }
     if (dist < 0.75 && mirror < 0.5) {
         col = totality(col, d, dist, space, dust);
     } else if (mirror > 0.5 && dist < 0.8) {

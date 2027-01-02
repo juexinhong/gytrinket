@@ -16,6 +16,11 @@ public final class PortableTurretRepairMath {
 
     private PortableTurretRepairMath() {}
 
+    /** 永恒炮台损毁后每秒修复 1 点加当前最大生命的 0.5%。 */
+    public static float eternalRepairStep(float health, float maxHealth) {
+        return Math.min(maxHealth, health + 1.0F + maxHealth * 0.005F);
+    }
+
     /**
      * 计算炮台最终缩放倍率：便携炮台在普通构造体大小倍率基础上额外放大 50%。
      */

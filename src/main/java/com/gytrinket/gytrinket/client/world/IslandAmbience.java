@@ -1,6 +1,7 @@
 package com.gytrinket.gytrinket.client.world;
 
 import com.gytrinket.gytrinket.core.world.IslandTeleporter;
+import com.gytrinket.gytrinket.core.world.TownTemplatePlacer;
 import com.gytrinket.gytrinket.gytrinket;
 import com.mojang.blaze3d.shaders.FogShape;
 import net.minecraft.client.Minecraft;
@@ -53,14 +54,17 @@ public final class IslandAmbience {
         float renderDistance = minecraft.options.getEffectiveRenderDistance() * 16.0F;
         // 城内高处延后起雾，进入下层街道时渐变为浓雾，城外沿用战场的能见度。
         Vec3 eye = event.getCamera().getPosition();
-        float city = Mth.clamp((float) ((200.0 - Math.hypot(eye.x, eye.z)) / 45.0), 0.0F, 1.0F);
-        float valley = city * Mth.clamp((float) ((24.0 - eye.y) / 32.0), 0.0F, 1.0F);
+        double localY = eye.y - TownTemplatePlacer.LIFT;
+        float city = Mth.clamp((float) ((285.0 - Math.hypot(eye.x, eye.z)) / 45.0), 0.0F, 1.0F);
+        // 雾集中在云带，走到城下地面后重新看得见悬岩和远处的山脊。
+        float valley = city * Mth.clamp((float) ((24.0 - localY) / 32.0), 0.0F, 1.0F)
+                * Mth.clamp((float) ((localY + 40.0) / 32.0), 0.0F, 1.0F);
         float far = Math.max(64.0F, renderDistance - 12.0F + 10.0F * city);
-        far = Mth.lerp(valley, far, Math.min(84.0F, far));
+        far = Mth.lerp(valley, far, Math.min(142.0F, far));
         // 柱形雾也按垂直高差裁切。站在北岸时塔尖比视线高 211 格，需给上方留出
         // 淡出区间。保留起雾位置、谷底浓雾与客户端区块加载范围。
-        float tower = Mth.clamp((float) (258.0 - eye.y + 30.0) - far, 0.0F, 50.0F);
-        float upperCity = city * Mth.clamp((float) ((eye.y - 22.0) / 12.0), 0.0F, 1.0F);
+        float tower = Mth.clamp((float) (258.0 - localY + 30.0) - far, 0.0F, 50.0F);
+        float upperCity = city * Mth.clamp((float) ((localY - 22.0) / 12.0), 0.0F, 1.0F);
         // 短视距时西侧拱桥紧挨区块边界，让最近几跨在开始淡出前保留明暗层次。
         float nearBridges = upperCity * Mth.clamp((renderDistance - 128.0F) / 64.0F, 0.0F, 1.0F)
                 * Mth.clamp((256.0F - renderDistance) / 64.0F, 0.0F, 1.0F);
@@ -84,7 +88,8 @@ public final class IslandAmbience {
         RandomSource random = level.random;
 
         // 金枝下的稀疏光点替代城内黑灰，战场仍使用原来的飘灰。
-        boolean inCity = player.getX() * player.getX() + player.getZ() * player.getZ() < 200 * 200;
+        boolean inCity = player.getY() >= TownTemplatePlacer.LIFT
+                && player.getX() * player.getX() + player.getZ() * player.getZ() < 265 * 265;
         if (inCity) {
             if (random.nextInt(15) == 0) {
                 double angle = random.nextDouble() * Math.PI * 2.0;

@@ -29,6 +29,7 @@ final class DefsOverrideIO {
 
     /** The server thread owns edits. Reloads build a fresh state before publication. */
     static final class State {
+        MechanicNames names = MechanicNames.EMPTY;
         final Map<String, SpecialMechanicOverride> mechanics = new HashMap<>();
         final Map<String, ShieldTypeOverride> shields = new HashMap<>();
         final Map<String, ItemDefinition> items = new HashMap<>();
@@ -87,6 +88,7 @@ final class DefsOverrideIO {
         State state = new State();
         try {
             com.google.gson.JsonObject root = com.google.gson.JsonParser.parseString(Files.readString(file, StandardCharsets.UTF_8)).getAsJsonObject();
+            if (isUiOverrideFile) state.names = MechanicNames.readJson(root);
             // 物品级条目暂存：UI 文件条目（旧段升级 + items 直读，回存 UI 文件）与分层文件 items 条目（仅生效不回存）分开登记
             Map<String, ItemDefinition> upgraded = new LinkedHashMap<>();
             Map<String, ItemDefinition> layeredUpgraded = new LinkedHashMap<>();
@@ -155,6 +157,7 @@ final class DefsOverrideIO {
     }
 
     private static void applyState(State target, State layer) {
+        if (layer.names != MechanicNames.EMPTY) target.names = layer.names;
         target.mechanics.putAll(layer.mechanics);
         target.shields.putAll(layer.shields);
         target.items.putAll(layer.items);
@@ -318,20 +321,18 @@ final class DefsOverrideIO {
         return result;
     }
 
-    /** 将服务端内存中的覆盖数据写入覆盖文件（编辑操作持久化，不触发重载）；仅写 items 段（统一权威结构，仅 UI 拥有条目） */
-    static void save(State state) {
+    /** 只持久化界面编辑的物品与显示名，保留数据包和分层配置的独立性。 */
+    static boolean save(Map<String, ItemDefinition> edits, MechanicNames names) {
         try {
             com.google.gson.JsonObject root = new com.google.gson.JsonObject();
             com.google.gson.JsonObject items = new com.google.gson.JsonObject();
-            for (var e : state.items.entrySet()) {
-                if (!state.itemsOwned.contains(e.getKey())) {
-                    continue;
-                }
+            for (var e : edits.entrySet()) {
                 com.google.gson.JsonObject def = new com.google.gson.JsonObject();
                 writeItemDefinitionToJson(def, e.getValue());
                 items.add(e.getKey(), def);
             }
             root.add("items", items);
+            names.writeJson(root);
             Path file = uiFile();
             Files.createDirectories(file.getParent());
             Path pending = Files.createTempFile(file.getParent(), "gytrinket_ui_overrides-", ".tmp");
@@ -345,8 +346,10 @@ final class DefsOverrideIO {
             } finally {
                 Files.deleteIfExists(pending);
             }
+            return true;
         } catch (Exception e) {
             gytrinket.LOGGER.error("保存定义覆盖文件失败", e);
+            return false;
         }
     }
 

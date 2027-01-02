@@ -1,6 +1,7 @@
 package com.gytrinket.gytrinket.core.shield;
 
 import com.gytrinket.gytrinket.config.Config;
+import com.gytrinket.gytrinket.core.attack_cooldown.AttackCooldownEfficiencyModifier;
 import com.gytrinket.gytrinket.core.attribute.AttributeManager;
 import com.gytrinket.gytrinket.core.modifier.player.health.PlayerHealthManager;
 import com.gytrinket.gytrinket.gytrinket;
@@ -45,18 +46,23 @@ public class NaturalRecoveryManager {
 
     private NaturalRecoveryManager() {}
 
+    /** 换装或重载时也读取本刻的出手记录，不消耗恢复窗口。 */
+    public static boolean isAttacking(ServerPlayer player) {
+        RecoveryWindow window = WINDOWS.get(player.getUUID());
+        boolean onCooldown = player.getAttackStrengthScale(0.0F) < 1.0F;
+        return window == null ? onCooldown : window.isAttacking(onCooldown);
+    }
+
     @SubscribeEvent(priority = EventPriority.LOWEST)
     public static void onAttack(AttackEntityEvent event) {
         if (event.getEntity() instanceof ServerPlayer player) {
             WINDOWS.computeIfAbsent(player.getUUID(), key -> new RecoveryWindow()).onAttack();
+            AttackCooldownEfficiencyModifier.setAttacking(player.getUUID(), true);
         }
     }
 
-    /**
-     * 监听玩家刻事件
-     * 每4刻执行一次自然恢复逻辑
-     */
-    @SubscribeEvent
+    /** 等本刻的自动连击处理完，再统一更新效率，早于护盾冷却推进。 */
+    @SubscribeEvent(priority = EventPriority.LOW)
     public static void onPlayerTick(PlayerTickEvent.Post event) {
         if (!(event.getEntity() instanceof ServerPlayer player)) {
             return;
@@ -66,22 +72,21 @@ public class NaturalRecoveryManager {
 
         if (!player.isAlive()) {
             WINDOWS.remove(playerUUID);
+            AttackCooldownEfficiencyModifier.clear(playerUUID);
             return;
         }
         RecoveryWindow window = WINDOWS.computeIfAbsent(playerUUID, key -> new RecoveryWindow());
-        int penalizedTicks = window.advance(player.getAttackStrengthScale(0.0F));
-        if (penalizedTicks < 0) return;
+        // 原版冷却进度只有回满才算结束。出手事件另由窗口记录，避免漏掉当刻已回满的攻击。
+        boolean attacking = window.beginTick(player.getAttackStrengthScale(0.0F) < 1.0F);
+        AttackCooldownEfficiencyModifier.setAttacking(playerUUID, attacking);
+        var recovery = window.advance(AttributeManager.getGroupAttribute(playerUUID, "recovery_efficiency"),
+                Config.getNaturalRecoveryAttackCooldownPenalty(), Config.NATURAL_RECOVERY_PLAYER_HEALTH_ENABLED.get());
+        if (recovery == null) return;
 
         boolean shieldPresent = ShieldManager.hasAnyShieldValue(playerUUID);
         boolean needsHealing = player.getHealth() > 0 && player.getHealth() < player.getMaxHealth()
                 && player.getHealth() < PlayerHealthManager.getPlayerHealthCap(player);
         if (!needsHealing && !shieldPresent) return;
-
-        double recoveryEfficiency = AttributeManager.getGroupAttribute(playerUUID, "recovery_efficiency");
-        recoveryEfficiency = Math.max(recoveryEfficiency, 0.0);
-
-        double recoveryTime = RecoveryWindow.fractionOfSecond(penalizedTicks,
-                penalizedTicks > 0 ? Config.getNaturalRecoveryAttackCooldownPenalty() : 1.0);
 
         // 有护盾值 = 任一护盾实例池量 > 0；全部实例为 0 视为无护盾值（决定生命/护盾再生效率取哪一组物品级参数）
         boolean hasModule = ShieldNaturalRecoveryHandler.hasShieldNaturalRecovery(playerUUID);
@@ -97,20 +102,10 @@ public class NaturalRecoveryManager {
             shieldModifier = rates.shieldModifier();
         }
 
-        double playerHealthRecovery;
-        if (Config.NATURAL_RECOVERY_PLAYER_HEALTH_ENABLED.get() || recoveryEfficiency > 1.0) {
-            playerHealthRecovery = Config.getNaturalRecoveryPlayerHealth() * recoveryEfficiency * recoveryTime;
-        } else {
-            playerHealthRecovery = 0.0;
-        }
-
-        // 护盾再生速率（每秒）：（全局基础值（默认 0）+ 模块物品级 regen_per_second）
-        // × 恢复效率属性 × 攻击冷却惩罚，再乘“有护盾值时护盾再生效率”
-        double shieldRegenPerSecond = (Config.getNaturalRecoveryShield() + moduleRegenPerSecond)
-                * recoveryEfficiency;
-        double shieldRecovery = shieldRegenPerSecond * shieldModifier * recoveryTime;
-
-        playerHealthRecovery *= healthModifier;
+        double playerHealthRecovery = Config.getNaturalRecoveryPlayerHealth()
+                * recovery.healthSeconds() * healthModifier;
+        double shieldRecovery = (Config.getNaturalRecoveryShield() + moduleRegenPerSecond)
+                * recovery.shieldSeconds() * shieldModifier;
 
         if (needsHealing && playerHealthRecovery > 0) {
             // 有限资源制：恢复基数 = 原版最大生命（限20）叠加本模组生命修改属性，其他模组修饰符不计入

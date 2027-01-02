@@ -1,5 +1,6 @@
 package com.gytrinket.gytrinket.core.damage;
 
+import com.gytrinket.gytrinket.core.attack_mode.electric_discharge.InfuseManager;
 import com.gytrinket.gytrinket.core.attack_mode.GrudgeManager;
 import com.gytrinket.gytrinket.core.shield.ShieldManager;
 import com.gytrinket.gytrinket.core.shield.type.ShieldTypeManager;
@@ -111,14 +112,17 @@ public class DamageManager {
             ShieldTypeManager.recordProjectileForReflect(shieldOwner, projectile);
         }
 
-        // 仅在护盾链内部预览增伤。未拦截时原事件继续结算，转发的 FINAL_DAMAGE 不再增伤。
-        float originalDamage = OutgoingDamage.resolve(attackedEntity, source, event.getAmount());
+        // 同一 Incoming 事件在 HIGHEST 已包含武器专项和灌注。这里只预览 LOWEST 的全局倍率。
+        // 未拦截时不改写事件，过穿转发的 FINAL_DAMAGE 也不会再获得增伤。
+        float originalDamage = OutgoingDamage.global(attackedEntity, source, event.getAmount());
         if (originalDamage <= 0) {
             event.setCanceled(true);
             return;
         }
         DamageContext context = new DamageContext(source, attacker, attackedEntity, shieldOwner, originalDamage);
         DamageHandlerChain.getInstance().process(context);
+        // 完全格挡或过穿转发不会再以原始伤害源进入常规命中事件。
+        if (context.getShieldDamageTaken() > 0) InfuseManager.onHit(attackedEntity, source);
 
         double overflowHealthDamage = 0.0;
         if (context.isCanceled()) {

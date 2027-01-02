@@ -62,6 +62,7 @@ import net.neoforged.neoforge.event.tick.EntityTickEvent;
 import net.neoforged.neoforge.event.tick.PlayerTickEvent;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
+import net.neoforged.neoforge.network.payload.AdvancedOpenScreenPayload;
 import net.neoforged.neoforge.network.registration.ChannelAttributes;
 
 import java.util.LinkedHashMap;
@@ -804,6 +805,7 @@ public final class GyTrinketGameTests {
         Connection connection = new Connection(PacketFlow.SERVERBOUND);
         new EmbeddedChannel(connection);
         Set<ResourceLocation> channels = ChannelAttributes.getOrCreateAdHocChannels(connection);
+        channels.add(AdvancedOpenScreenPayload.TYPE.id());
         for (String id : PAYLOAD_CHANNELS) {
             channels.add(ResourceLocation.fromNamespaceAndPath("gytrinket", id));
         }

@@ -16,6 +16,7 @@ import com.gytrinket.gytrinket.core.shield.ShieldManager;
 import com.gytrinket.gytrinket.core.shield_transfer.ShieldTransferManager;
 import com.gytrinket.gytrinket.network.NetworkHandler;
 import com.gytrinket.gytrinket.storage.PlayerStoreUtils;
+import com.gytrinket.shared.combat.DischargeRange;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.Mth;
 import net.minecraft.world.damagesource.DamageSource;
@@ -27,7 +28,6 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
 import java.util.*;
-import java.util.stream.Collectors;
 
 /**
  * 电能释放管理器（3D 立体还原《Nova Drift》Discharge 机制）
@@ -40,8 +40,8 @@ import java.util.stream.Collectors;
  *       只注入一次灼烧充能，数值为旧版每刻充能的 15 倍。</li>
  *   <li><b>同源刷新点燃</b>：接触灼烧命中时通过 {@link IgniteManager#applyOrRefreshIgnite} 施加/刷新
  *       3 秒（1.2/秒）不可叠加的 {@code electric_discharge} 点燃。</li>
- *   <li><b>3D 前向锥体链式索敌与尺度不变分形树</b>：射程与粗细按原版 {@code 0.775 + 0.00675 * rof60} 随攻速与护盾属性增长，
- *       主干与主分支在 3D 前向锥体内自动弧向邻近敌对目标，并保留 1/3 概率副翼电弧。</li>
+ *   <li><b>电弧射程</b>：按攻击间隔和护盾效果半径逐段衰减求和，再生成三维分形路径。
+ *       普通放电有 1/3 概率生成双弧，灌注弹只生成单弧。两种电弧都带分形分支。</li>
  * </ul>
  */
 public class ElectricDischargeManager {
@@ -99,15 +99,9 @@ public class ElectricDischargeManager {
         return (float) (chargePerTick * CONTACT_BURN_TICKS);
     }
 
-    /**
-     * 计算闪电总射程（格）：按原版 {@code 0.775 + 0.00675 * ROF} 与链段增长叠加，并受护盾效果半径影响。
-     */
+    /** 给定步数随机值时，单弧的标称射程（格）。 */
     public static double computeLightningLength(double baseAttackSpeed, double shieldEffectRadius, double random01) {
-        double rof60 = computeRof60(baseAttackSpeed);
-        double boltScale = 0.775 + 0.00675 * rof60;
-        double chainScale = 0.85 + Math.min(0.95, rof60 * 0.009);
-        double reachFactor = Math.min(2.8, boltScale * chainScale);
-        return (4.8 + Mth.clamp(random01, 0.0, 1.0) * 1.8) * reachFactor * Math.max(0.1, shieldEffectRadius);
+        return DischargeRange.length(computeRof60(baseAttackSpeed), shieldEffectRadius, random01, false);
     }
 
     /**
@@ -136,7 +130,7 @@ public class ElectricDischargeManager {
         }
 
         boolean hasElectricItem = PlayerStoreUtils.hasActiveItem(player, Config::isElectricDischargeItem);
-        if (!hasElectricItem) {
+        if (!hasElectricItem || PlayerStoreUtils.hasActiveItem(player, Config::isInfuseItem)) {
             return;
         }
 
@@ -153,12 +147,19 @@ public class ElectricDischargeManager {
         // 应用护盾自伤（走 ShieldSelfDamageReductionHandler 与 ShieldHandler）
         DamageSource shieldSelfDamageSource = ModDamageTypes.getShieldSelfDamageSource(player.level());
         player.hurt(shieldSelfDamageSource, shieldSelfDamage);
+        discharge(player, baseAttackSpeed, null);
+    }
 
+    record ImpactOrigin(Entity target, Vec3 direction) {}
+
+    private record DischargeStats(double intervalFrames, double radius, double effect,
+                                  float burnCharge, int animationTicks) {}
+
+    /** 灌注已在出手时扣盾。命中时从目标中心发射单弧，不再次自伤或从移植护盾发射。 */
+    static void discharge(Player player, double baseAttackSpeed, ImpactOrigin hit) {
         Random random = new Random();
         double shieldEffectRadius = AttributeManager.getGroupAttribute(player.getUUID(), "shield_effect_radius");
         double shieldEffect = AttributeManager.getGroupAttribute(player.getUUID(), "shield_effect");
-        double lightningLength = computeLightningLength(baseAttackSpeed, shieldEffectRadius, random.nextDouble());
-        float visualMaxWidth = computeVisualMaxWidth(lightningLength, shieldEffect);
 
         int animationDurationTicks = Math.max(1, (int) Math.round(DefsManager.resolveMechanicValue(
                 player.getServer(), player.getUUID(),
@@ -169,8 +170,13 @@ public class ElectricDischargeManager {
                 "electric_discharge_items", "burn_charge",
                 MechanicValueDefs.defaultValueOf("electric_discharge_items", "burn_charge", 1.0)));
         float burnCharge = computeContactBurnCharge(baseAttackSpeed, shieldEffect, burnScale);
+        var stats = new DischargeStats(computeRof60(baseAttackSpeed), shieldEffectRadius, shieldEffect,
+                burnCharge, animationDurationTicks);
 
-        if (ShieldTransferManager.isShieldTransferEnabled(player.getUUID())) {
+        if (hit != null) {
+            // 原版弹射物的命中坐标可能是脚底。近战和弹射物统一从受击时的碰撞箱中心放电。
+            dispatchFromOrigin(player, hit.target().getBoundingBox().getCenter(), hit.direction(), stats, random, hit.target());
+        } else if (ShieldTransferManager.isShieldTransferEnabled(player.getUUID())) {
             // 护盾移植模式：在每个被保护实体位置释放（无受保护实体时玩家自身不触发）
             List<LivingEntity> protectedEntities = ShieldTransferManager.getProtectedEntities(player.getUUID(), player.level());
             for (LivingEntity entity : protectedEntities) {
@@ -181,41 +187,39 @@ public class ElectricDischargeManager {
                 Vec3 fallbackDir = entity.getLookAngle().lengthSqr() > 1e-4
                         ? entity.getLookAngle().normalize()
                         : player.getLookAngle().normalize();
-                dispatchFromOrigin(player, origin, fallbackDir, lightningLength, visualMaxWidth,
-                        burnCharge, animationDurationTicks, random);
+                dispatchFromOrigin(player, origin, fallbackDir, stats, random, null);
             }
         } else {
             Vec3 origin = player.position().add(0, 0.6 * player.getBbHeight(), 0);
             Vec3 fallbackDir = player.getLookAngle().normalize();
-            dispatchFromOrigin(player, origin, fallbackDir, lightningLength, visualMaxWidth,
-                    burnCharge, animationDurationTicks, random);
+            dispatchFromOrigin(player, origin, fallbackDir, stats, random, null);
         }
     }
 
-    /**
-     * 从指定护盾原点发射主闪电（3D 前向锥体链式索敌）及原版风格 1/3 概率副翼电弧。
-     */
+    /** 每个发射点独立决定弧数。两条弧共享一次索敌，各自生成整条路径并按整条弧结算。 */
     private static void dispatchFromOrigin(Player player, Vec3 origin, Vec3 fallbackDir,
-                                           double lightningLength, float visualMaxWidth,
-                                           float burnCharge, int animationDurationTicks, Random random) {
-        List<LivingEntity> targets = findHostileTargets(player, origin, lightningLength * 0.80);
-        List<Vec3> targetCenters = new ArrayList<>(targets.size());
-        for (LivingEntity target : targets) {
-            targetCenters.add(target.position().add(0, target.getBbHeight() * 0.5, 0));
-        }
+                                           DischargeStats stats, Random random, Entity hit) {
+        var range = DischargeRange.roll(stats.intervalFrames(), stats.radius(), hit != null, random);
+        if (range.main() <= 0) return;
+        List<Vec3> targetCenters = findTargetCenters(player, origin, Math.max(range.main(), range.side()), hit);
 
+        // 候选按距离排序。主弧较短时只取射程内的前缀，分形细枝也不会抢占副翼的远处目标。
+        int mainCount = targetCenters.size();
+        while (mainCount > 0 && origin.distanceToSqr(targetCenters.get(mainCount - 1)) > range.main() * range.main()) {
+            mainCount--;
+        }
         Set<Integer> usedTargetIndices = new HashSet<>();
         List<LightningSegment> primarySegments = generateFractalLightningWithTargets(
-                origin, fallbackDir, targetCenters, lightningLength, random, usedTargetIndices);
-        releaseBolt(player, primarySegments, lightningLength, visualMaxWidth,
-                burnCharge, animationDurationTicks);
+                origin, fallbackDir, targetCenters.subList(0, mainCount), range.main(), random, usedTargetIndices);
+        releaseBolt(player, primarySegments, range.main(), computeVisualMaxWidth(range.main(), stats.effect()),
+                stats.burnCharge(), stats.animationTicks());
 
-        // 还原 Nova Drift dischargeSpawn 的 1/3 概率额外副翼电弧（优先弧向主干未覆盖的侧翼目标，避免对单目标随机双倍爆发）
-        if (random.nextInt(3) == 0) {
-            double sideLen = lightningLength * (0.55 + random.nextDouble() * 0.22);
+        // 副翼优先锁定主弧未覆盖的目标，保留原有的侧向分形与较细的视觉核心。
+        double sideLen = range.side();
+        if (sideLen > 0) {
             List<Vec3> flankingTargets = new ArrayList<>();
             for (int i = 0; i < targetCenters.size(); i++) {
-                if (!usedTargetIndices.contains(i) && origin.distanceTo(targetCenters.get(i)) <= sideLen * 0.95) {
+                if (!usedTargetIndices.contains(i) && origin.distanceToSqr(targetCenters.get(i)) <= sideLen * sideLen) {
                     flankingTargets.add(targetCenters.get(i));
                 }
             }
@@ -232,8 +236,8 @@ public class ElectricDischargeManager {
             }
             List<LightningSegment> sideSegments = generateFractalLightningWithTargets(
                     origin, sideDir, flankingTargets, sideLen, random, new HashSet<>());
-            releaseBolt(player, sideSegments, sideLen, visualMaxWidth * 0.78f,
-                    burnCharge, animationDurationTicks);
+            releaseBolt(player, sideSegments, sideLen, computeVisualMaxWidth(sideLen, stats.effect()) * 0.78f,
+                    stats.burnCharge(), stats.animationTicks());
         }
     }
 
@@ -346,7 +350,7 @@ public class ElectricDischargeManager {
     /**
      * 查找附近的敌对目标（按距离升序，上限 MAX_TARGETS）
      */
-    private static List<LivingEntity> findHostileTargets(Player player, Vec3 origin, double searchRadius) {
+    private static List<Vec3> findTargetCenters(Player player, Vec3 origin, double searchRadius, Entity hit) {
         ServerLevel level = (ServerLevel) player.level();
         AABB searchBox = new AABB(
                 origin.x() - searchRadius,
@@ -357,17 +361,21 @@ public class ElectricDischargeManager {
                 origin.z() + searchRadius
         );
 
+        double maxDistSqr = searchRadius * searchRadius;
         return level.getEntitiesOfClass(LivingEntity.class, searchBox, entity -> {
-            if (!isValidTarget(entity, player)) return false;
+            if (entity == hit || entity.getBoundingBox().getCenter().distanceToSqr(origin) > maxDistSqr
+                    || !isValidTarget(entity, player)) return false;
+            if (hit != null) return entity.hasLineOfSight(hit);
             boolean isAttackingPlayer = false;
             if (entity instanceof Mob mob) {
                 isAttackingPlayer = mob.getTarget() == player;
             }
             return isAttackingPlayer || entity.hasLineOfSight(player);
         }).stream()
-                .sorted(Comparator.comparingDouble(e -> e.position().distanceToSqr(origin)))
+                .map(entity -> entity.getBoundingBox().getCenter())
+                .sorted(Comparator.comparingDouble(origin::distanceToSqr))
                 .limit(MAX_TARGETS)
-                .collect(Collectors.toList());
+                .toList();
     }
 
     /**
@@ -400,8 +408,8 @@ public class ElectricDischargeManager {
             Vec3 start, Vec3 fallbackDir, List<Vec3> targetCenters,
             double totalLength, Random random, Set<Integer> usedTargetIndices) {
         List<LightningSegment> segments = new ArrayList<>();
-        double effectiveLength = Math.max(0.8, totalLength);
-        double minSegLen = computeMinSegmentLength(effectiveLength);
+        if (!(totalLength > 0) || !Double.isFinite(totalLength)) return segments;
+        double minSegLen = computeMinSegmentLength(totalLength);
         int maxDepth = 5;
 
         Vec3 dir = fallbackDir.lengthSqr() > 1e-6 ? fallbackDir.normalize() : new Vec3(0, 0, 1);
@@ -409,20 +417,19 @@ public class ElectricDischargeManager {
         double phi = random.nextDouble() * Math.PI * 2.0;
 
         Vec3 cursor = start;
-        double remaining = effectiveLength;
+        double remaining = totalLength;
         Vec3 travelDir = dir;
 
         if (!targetCenters.isEmpty()) {
-            // 第一跳：必定命中最近目标（下标 0）
             Vec3 firstTarget = targetCenters.get(0);
             double firstDist = cursor.distanceTo(firstTarget);
-            if (firstDist > 0.35) {
+            if (firstDist > 0.35 && firstDist <= remaining) {
                 double legMinSeg = Math.min(minSegLen, Math.max(0.22, firstDist / 4.2));
                 List<Vec3> leg = subdivideBolt(cursor, firstTarget, legMinSeg, maxDepth, 1.0, phi, random);
                 mainPath.addAll(leg);
                 travelDir = firstTarget.subtract(cursor).normalize();
                 cursor = firstTarget;
-                remaining = Math.max(0.0, effectiveLength - firstDist);
+                remaining -= firstDist;
                 usedTargetIndices.add(0);
                 phi += Math.PI;
             }
@@ -431,7 +438,7 @@ public class ElectricDischargeManager {
             double cosMainCone = Math.cos(Math.toRadians(55.0));
             for (int hop = 0; hop < 2 && remaining > 0.85; hop++) {
                 int nextIdx = findBestConeTarget(cursor, travelDir, targetCenters, usedTargetIndices,
-                        0.45, remaining * 1.05, cosMainCone);
+                        0.45, remaining, cosMainCone);
                 if (nextIdx < 0) {
                     break;
                 }
@@ -439,7 +446,8 @@ public class ElectricDischargeManager {
                 double hopDist = cursor.distanceTo(nextTarget);
                 double legMinSeg = Math.min(minSegLen, Math.max(0.22, hopDist / 3.8));
                 List<Vec3> leg = subdivideBolt(cursor, nextTarget, legMinSeg, maxDepth, 0.92, phi, random);
-                for (int i = 1; i < leg.size(); i++) {
+                // 首个目标与起点重叠时没有上一段，此时仍须保留起点。
+                for (int i = mainPath.isEmpty() ? 0 : 1; i < leg.size(); i++) {
                     mainPath.add(leg.get(i));
                 }
                 travelDir = nextTarget.subtract(cursor).normalize();
@@ -452,7 +460,7 @@ public class ElectricDischargeManager {
 
         // 若主路径尚未生成（无目标）或穿过目标后仍有剩余长度，沿前向自然延申
         if (mainPath.isEmpty()) {
-            Vec3 endPoint = start.add(travelDir.scale(effectiveLength));
+            Vec3 endPoint = start.add(travelDir.scale(totalLength));
             mainPath.addAll(subdivideBolt(start, endPoint, minSegLen, maxDepth, 1.0, phi, random));
         } else if (remaining > 0.35) {
             Vec3 prev = mainPath.size() >= 2 ? mainPath.get(mainPath.size() - 2) : start;
@@ -479,7 +487,7 @@ public class ElectricDischargeManager {
         }
 
         if (mainPath.size() >= 4) {
-            generateHierarchicalBranches(mainPath, effectiveLength, minSegLen, targetCenters,
+            generateHierarchicalBranches(mainPath, totalLength, minSegLen, targetCenters,
                     usedTargetIndices, segments, random);
         }
 

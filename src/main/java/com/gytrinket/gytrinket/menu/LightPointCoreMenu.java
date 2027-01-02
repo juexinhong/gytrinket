@@ -1,6 +1,7 @@
 package com.gytrinket.gytrinket.menu;
 
 import com.gytrinket.gytrinket.compat.ShieldEquipmentPolicy;
+import com.gytrinket.gytrinket.storage.PlayerStore;
 import net.minecraft.world.Container;
 import net.minecraft.world.SimpleContainer;
 import net.minecraft.world.entity.player.Inventory;
@@ -12,42 +13,66 @@ import net.minecraft.world.item.ItemStack;
 import net.neoforged.neoforge.common.extensions.IMenuTypeExtension;
 
 /**
- * 光点核心容器菜单（3 行 27 槽）
+ * 光点核心容器菜单（每行 9 槽，末行按玩家已解锁容量创建）
  * 槽位 18px 格子、20px 间隔（与玩家面板一致），用于显示禁用物品遮罩
  */
 public class LightPointCoreMenu extends AbstractContainerMenu {
 
     public static final MenuType<LightPointCoreMenu> TYPE = IMenuTypeExtension.create(
-            (containerId, inventory, buf) -> new LightPointCoreMenu(containerId, inventory, new SimpleContainer(27)));
+            (containerId, inventory, buf) -> {
+                int count = buf != null && buf.isReadable() ? buf.readVarInt() : PlayerStore.BASE_SLOTS;
+                return new LightPointCoreMenu(containerId, inventory, new SimpleContainer(checkedCapacity(count)));
+            });
 
+    private static final int COLUMNS = 9;
+    private static final int STEP = 20;
     private final Container container;
+    private final int coreSlotCount;
+
+    private static int checkedCapacity(int count) {
+        if (count < PlayerStore.BASE_SLOTS || count > PlayerStore.BASE_SLOTS + PlayerStore.MAX_EXPANSIONS) {
+            throw new IllegalArgumentException("Invalid light point core capacity: " + count);
+        }
+        return count;
+    }
+
+    public int coreSlotCount() {
+        return coreSlotCount;
+    }
+
+    public int extraHeight() {
+        int rows = (coreSlotCount + COLUMNS - 1) / COLUMNS;
+        int baseRows = (PlayerStore.BASE_SLOTS + COLUMNS - 1) / COLUMNS;
+        return (rows - baseRows) * STEP;
+    }
 
     public LightPointCoreMenu(int containerId, Inventory playerInventory, Container container) {
         super(TYPE, containerId);
         this.container = container;
-        checkContainerSize(container, 27);
+        this.coreSlotCount = checkedCapacity(container.getContainerSize());
         container.startOpen(playerInventory.player);
 
-        // 光点核心物品槽：3 行 9 列，18px 格子 / 20px 间隔
-        for (int row = 0; row < 3; row++) {
-            for (int col = 0; col < 9; col++) {
-                addSlot(new Slot(container, col + row * 9, 8 + col * 20, 18 + row * 20) {
-                    @Override
-                    public boolean mayPlace(ItemStack stack) {
-                        return ShieldEquipmentPolicy.canPlaceInCore(stack) && super.mayPlace(stack);
-                    }
-                });
-            }
+        // 末行不补空槽，背包总是紧接最后一个真实槽号。
+        for (int index = 0; index < coreSlotCount; index++) {
+            int x = 8 + (index % COLUMNS) * STEP;
+            int y = 18 + (index / COLUMNS) * STEP;
+            addSlot(new Slot(container, index, x, y) {
+                @Override
+                public boolean mayPlace(ItemStack stack) {
+                    return ShieldEquipmentPolicy.canPlaceInCore(stack) && super.mayPlace(stack);
+                }
+            });
         }
+        int offsetY = extraHeight();
         // 玩家背包：3 行（与光点核心容器间距 14px，容纳"玩家背包"分割标签）
         for (int row = 0; row < 3; row++) {
             for (int col = 0; col < 9; col++) {
-                addSlot(new Slot(playerInventory, col + row * 9 + 9, 8 + col * 20, 90 + row * 20));
+                addSlot(new Slot(playerInventory, col + row * 9 + 9, 8 + col * STEP, 90 + offsetY + row * STEP));
             }
         }
         // 玩家快捷栏：1 行
         for (int col = 0; col < 9; col++) {
-            addSlot(new Slot(playerInventory, col, 8 + col * 20, 154));
+            addSlot(new Slot(playerInventory, col, 8 + col * STEP, 154 + offsetY));
         }
     }
 
@@ -59,14 +84,14 @@ public class LightPointCoreMenu extends AbstractContainerMenu {
         if (slot != null && slot.hasItem()) {
             ItemStack stack = slot.getItem();
             itemstack = stack.copy();
-            if (index < 27) {
+            if (index < coreSlotCount) {
                 // 容器 -> 玩家背包（优先快捷栏）
-                if (!this.moveItemStackTo(stack, 27, this.slots.size(), true)) {
+                if (!this.moveItemStackTo(stack, coreSlotCount, this.slots.size(), true)) {
                     return ItemStack.EMPTY;
                 }
             } else {
                 // 玩家 -> 容器
-                if (!this.moveItemStackTo(stack, 0, 27, false)) {
+                if (!this.moveItemStackTo(stack, 0, coreSlotCount, false)) {
                     return ItemStack.EMPTY;
                 }
             }
@@ -89,7 +114,7 @@ public class LightPointCoreMenu extends AbstractContainerMenu {
      */
     public void sortContainer() {
         java.util.List<ItemStack> items = new java.util.ArrayList<>();
-        for (int i = 0; i < 27; i++) {
+        for (int i = 0; i < coreSlotCount; i++) {
             ItemStack stack = this.container.getItem(i);
             if (!stack.isEmpty()) {
                 items.add(stack.copy());
@@ -133,7 +158,7 @@ public class LightPointCoreMenu extends AbstractContainerMenu {
             return Integer.compare(b.getCount(), a.getCount());
         });
 
-        for (int i = 0; i < merged.size() && i < 27; i++) {
+        for (int i = 0; i < merged.size() && i < coreSlotCount; i++) {
             this.container.setItem(i, merged.get(i));
         }
     }

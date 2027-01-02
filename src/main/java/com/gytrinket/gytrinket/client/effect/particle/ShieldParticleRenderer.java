@@ -9,6 +9,7 @@ import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.BufferBuilder;
 import com.mojang.blaze3d.vertex.BufferUploader;
 import com.mojang.blaze3d.vertex.DefaultVertexFormat;
+import com.mojang.blaze3d.vertex.MeshData;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.Tesselator;
 import com.mojang.blaze3d.vertex.VertexFormat;
@@ -697,20 +698,16 @@ public class ShieldParticleRenderer {
         if (uMode != null) {
             uMode.set(0.0F);
         }
-        drawBodyPass(normalPoses, matrix, uHeat, 0.0F);
-        if (!breakPoses.isEmpty()) {
-            drawBodyPass(breakPoses, matrix, uHeat, breakHeat);
-        }
+        MeshData normalHighlight = drawBodyPass(normalPoses, matrix, uHeat, 0.0F);
+        MeshData breakHighlight = drawBodyPass(breakPoses, matrix, uHeat, breakHeat);
 
         // ---- Pass 3: 加色高光（切面反射 / 倒角棱线 / 虹彩）----
         RenderSystem.blendFunc(GlStateManager.SourceFactor.SRC_ALPHA, GlStateManager.DestFactor.ONE);
         if (uMode != null) {
             uMode.set(2.0F);
         }
-        drawBodyPass(normalPoses, matrix, uHeat, 0.0F);
-        if (!breakPoses.isEmpty()) {
-            drawBodyPass(breakPoses, matrix, uHeat, breakHeat);
-        }
+        drawHighlightPass(normalHighlight, uHeat, 0.0F);
+        drawHighlightPass(breakHighlight, uHeat, breakHeat);
 
         RenderSystem.depthMask(true);
         RenderSystem.enableCull();
@@ -739,11 +736,12 @@ public class ShieldParticleRenderer {
         BufferUploader.drawWithShader(haloBuffer.buildOrThrow());
     }
 
-    /** 本体 / 高光 Pass：网格相同，只靠 PassMode 在着色器里分叉 */
-    private static void drawBodyPass(java.util.List<Pose> poses, Matrix4f matrix,
-                                     @Nullable Uniform uHeat, float heat) {
+    /** 本体和高光共用同一帧的顶点，但仍按原顺序绘制、分别设置混合和白热。 */
+    @Nullable
+    private static MeshData drawBodyPass(java.util.List<Pose> poses, Matrix4f matrix,
+                                         @Nullable Uniform uHeat, float heat) {
         if (poses.isEmpty()) {
-            return;
+            return null;
         }
         if (uHeat != null) {
             uHeat.set(heat);
@@ -753,7 +751,17 @@ public class ShieldParticleRenderer {
         for (Pose pose : poses) {
             emitShard(buffer, matrix, pose);
         }
-        BufferUploader.drawWithShader(buffer.buildOrThrow());
+        MeshData body = buffer.build();
+        if (body == null) return null;
+        MeshData highlight = ShieldShardMesh.copyForHighlight(body);
+        BufferUploader.drawWithShader(body);
+        return highlight;
+    }
+
+    private static void drawHighlightPass(@Nullable MeshData highlight, @Nullable Uniform uHeat, float heat) {
+        if (highlight == null) return;
+        if (uHeat != null) uHeat.set(heat);
+        BufferUploader.drawWithShader(highlight);
     }
 
     /** 三渲二水晶的 14 面网格（立体宝石走 {@link ShieldParticleTexturedRenderer}，不在这里） */

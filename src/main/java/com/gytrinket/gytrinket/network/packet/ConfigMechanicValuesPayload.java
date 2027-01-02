@@ -21,11 +21,20 @@ import java.util.Map;
  * values 为该物品某机制集合的参数覆盖（paramKey -> value）；stackables 与之平行（paramKey -> 是否可叠加，
  * 缺省视为可叠加）。空 values 表示清除覆盖（回退 Config 默认）。
  * 合并规则：可叠加项求和，不可叠加项各自比对，最终值 = max(可叠加和, 最大的不可叠加项)。
+ * alias 缺省保留原设置，空串恢复原名。单独提交名称时 values 为 null，省略数值写入。
  * 仅对已声明该机制的物品生效；写入运行时覆盖文件后立即重新加载生效。
  */
 public record ConfigMechanicValuesPayload(String itemId, String mechanicSet,
                                           Map<String, Double> values,
-                                          Map<String, Boolean> stackables) implements CustomPacketPayload {
+                                          Map<String, Boolean> stackables, String alias) implements CustomPacketPayload {
+    public ConfigMechanicValuesPayload(String itemId, String mechanicSet, String alias) {
+        this(itemId, mechanicSet, null, null, java.util.Objects.requireNonNull(alias));
+    }
+
+    public ConfigMechanicValuesPayload(String itemId, String mechanicSet, Map<String, Double> values, Map<String, Boolean> stackables) {
+        this(itemId, mechanicSet, values, stackables, null);
+    }
+
     public static final Type<ConfigMechanicValuesPayload> TYPE = new Type<>(
         ResourceLocation.fromNamespaceAndPath("gytrinket", "config_mechanic_values"));
 
@@ -48,7 +57,9 @@ public record ConfigMechanicValuesPayload(String itemId, String mechanicSet,
             for (String key : stackablesTag.getAllKeys()) {
                 stackables.put(key, stackablesTag.getBoolean(key));
             }
-            return new ConfigMechanicValuesPayload(itemId, mechanicSet, values, stackables);
+            String alias = root.contains("alias", net.minecraft.nbt.Tag.TAG_STRING) ? root.getString("alias") : null;
+            if (root.getBoolean("nameOnly")) values = null;
+            return new ConfigMechanicValuesPayload(itemId, mechanicSet, values, stackables, alias);
         }
 
         @Override
@@ -66,6 +77,10 @@ public record ConfigMechanicValuesPayload(String itemId, String mechanicSet,
                 msg.stackables().forEach(stackablesTag::putBoolean);
             }
             root.put("stackables", stackablesTag);
+            if (msg.alias() != null) {
+                root.putString("alias", msg.alias());
+                root.putBoolean("nameOnly", msg.values() == null);
+            }
             buf.writeNbt(root);
         }
     };
@@ -80,12 +95,15 @@ public record ConfigMechanicValuesPayload(String itemId, String mechanicSet,
             if (payload.itemId() == null || ResourceLocation.tryParse(payload.itemId()) == null) return;
             if (payload.mechanicSet() == null || payload.mechanicSet().isEmpty()) return;
 
-            DefsManager.updateSpecialMechanicValues(player.server, payload.itemId(),
-                    payload.mechanicSet(), payload.values(), payload.stackables());
-
-            // 立即重算玩家属性并同步覆盖层到所有客户端（编辑即生效）
-            for (var p : player.server.getPlayerList().getPlayers()) {
-                AttributeManager.recalculateAndCachePlayerAttributes(p);
+            if (!DefsManager.editMechanic(player.server, payload.itemId(), payload.mechanicSet(),
+                    payload.values(), payload.stackables(), payload.alias())) {
+                player.sendSystemMessage(Component.translatable("message.gytrinket.mechanic_save_failed"));
+                return;
+            }
+            if (payload.values() != null) {
+                for (var p : player.server.getPlayerList().getPlayers()) {
+                    AttributeManager.recalculateAndCachePlayerAttributes(p);
+                }
             }
             NetworkHandler.sendDefsOverridesToAllPlayers(player);
             player.sendSystemMessage(Component.translatable("message.gytrinket.defs_applied"));

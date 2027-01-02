@@ -1,7 +1,16 @@
 {
-  "parent": "gytrinket:block/voxel_emitter",
-  "render_type": "minecraft:cutout",
+  "parent": "minecraft:block/block",
+  "loader": "neoforge:composite",
+  "ambientocclusion": false,
   "textures": {
     "particle": "gytrinket:item/light_point_core_block_gy"
+  },
+  "children": {
+    "frame": {
+      "parent": "gytrinket:block/light_point_core/frame"
+    },
+    "circuits": {
+      "parent": "gytrinket:block/light_point_core/circuits"
+    }
   }
 }

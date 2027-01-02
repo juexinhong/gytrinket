@@ -1,0 +1,28 @@
+{
+  "items": {
+    "minecraft:cyan_wool": {
+      "shieldTypes": ["none"],
+      "shieldValues": {"shield_base": 8, "shield_cooldown_time": 4}
+    },
+    "minecraft:lime_wool": {
+      "shieldTypes": ["reflect"],
+      "shieldValues": {"shield_base": 10, "shield_cooldown_time": 9}
+    },
+    "minecraft:yellow_wool": {
+      "shieldTypes": ["none"],
+      "shieldValues": {"shield_base": 5}
+    },
+    "minecraft:green_wool": {
+      "attributes": {"shield_cooldown_time": 1.5}
+    },
+    "minecraft:orange_wool": {
+      "attributes": {"shield_cooldown_time": -0.5}
+    },
+    "minecraft:brown_wool": {
+      "attributes": {
+        "shield_cooldown_reduction_percent": 0.25,
+        "shield_cooldown_reduction_independent": 0.5
+      }
+    }
+  }
+}

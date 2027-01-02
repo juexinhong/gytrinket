@@ -41,8 +41,7 @@ public class SwarmConstructTypes {
                         "swarm_module_items", "build_time", 20.0))
                 .maxHealth(com.gytrinket.gytrinket.core.defs.MechanicValueDefs.defaultValueOf(
                         "swarm_module_items", "base_health", 1.6))
-                .maxCount((int) com.gytrinket.gytrinket.core.defs.MechanicValueDefs.defaultValueOf(
-                        "swarm_module_items", "base_count", 4.0))
+                .maxCount(Config::getSwarmMaxCount)
                 .constructFactory((player, type) -> createSwarmConstruct(player, type, null))
                 .entityRestorer(new SwarmEntityRestorer())
                 .build());

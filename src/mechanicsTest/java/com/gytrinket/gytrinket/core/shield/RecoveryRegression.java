@@ -4,31 +4,51 @@ import com.gytrinket.shared.combat.RecoveryWindow;
 
 public final class RecoveryRegression {
     public static void run() {
+        // 覆盖四刻内的所有攻击排列，确保最后一刻不会改变其他三刻的倍率。
+        for (int mask = 0; mask < 16; mask++) {
+            for (double penalty : new double[]{0, 0.8, 1}) {
+                checkWindow(mask, penalty, 0, true);
+                checkWindow(mask, penalty, 0.15, true);
+                checkWindow(mask, penalty, 0.20, false);
+            }
+        }
         var window = new RecoveryWindow();
         window.onAttack();
-        checkWindow(window, 4, 0, 0.49F, 0.5F, Math.nextDown(1.0F));
-        checkWindow(window, 0, 1, 1, 1, 1);
-        // 极快攻击在同刻回满，重复攻击也只占这一刻。
         window.onAttack();
-        window.onAttack();
-        checkWindow(window, 1, 1, 1, 1, 1);
-        checkWindow(window, 2, 1, 1, 0, 0.9F);
-        checkWindow(window, 1, 0.99F, 1, 1, 1);
-        for (int ticks = 0; ticks <= 4; ticks++) {
-            for (double multiplier : new double[]{0, 0.8, 1}) {
-                double expected = 0.2 - ticks * (1 - multiplier) / 20.0;
-                if (Math.abs(RecoveryWindow.fractionOfSecond(ticks, multiplier) - expected) > 1e-12) {
-                    throw new AssertionError("Incorrect per-tick recovery penalty");
-                }
-            }
+        if (!window.beginTick(false)) throw new AssertionError("Fast attack counted as idle");
+        window.advance(1, 0.8, true);
+        for (float strength : new float[]{0.9F, 0.99F, Math.nextDown(1.0F)}) {
+            if (!window.beginTick(strength < 1.0F)) throw new AssertionError("Cooldown ended early");
+            window.advance(1, 0.8, true);
+        }
+        for (int i = 0; i < 4; i++) {
+            if (window.beginTick(false)) throw new AssertionError("Attack state leaked into idle ticks");
+            var result = window.advance(1.15, 0.8, true);
+            if (i == 3) near(0.23, result.healthSeconds());
         }
     }
 
-    private static void checkWindow(RecoveryWindow window, int expected, float... samples) {
-        for (int i = 0; i < samples.length; i++) {
-            if (window.advance(samples[i]) != (i == samples.length - 1 ? expected : -1)) {
-                throw new AssertionError("Attack penalty did not follow the cooldown");
+    private static void checkWindow(int mask, double penalty, double bonus, boolean healthEnabled) {
+        var window = new RecoveryWindow();
+        int busy = Integer.bitCount(mask);
+        for (int i = 0; i < 4; i++) {
+            boolean expected = (mask & (1 << i)) != 0;
+            if (expected && i % 2 == 0) window.onAttack();
+            boolean attacking = window.beginTick(expected && i % 2 == 1);
+            if (attacking != expected) throw new AssertionError("Incorrect attack state");
+            var result = window.advance(attacking ? 1 : 1 + bonus, penalty, healthEnabled);
+            if (i != 3) {
+                if (result != null) throw new AssertionError("Early recovery payout");
+                continue;
             }
+            double idleSeconds = (4 - busy) * (1 + bonus) / 20;
+            double total = idleSeconds + busy * penalty / 20;
+            near(total, result.shieldSeconds());
+            near(healthEnabled ? total : idleSeconds, result.healthSeconds());
         }
+    }
+
+    private static void near(double expected, double actual) {
+        if (Math.abs(expected - actual) > 1e-12) throw new AssertionError(expected + " != " + actual);
     }
 }

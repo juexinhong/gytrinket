@@ -1,5 +1,6 @@
 package com.gytrinket.gytrinket.config;
 
+import com.gytrinket.gytrinket.storage.PlayerStore;
 import com.gytrinket.shared.network.MessageValidation;
 
 import java.util.ArrayList;
@@ -173,10 +174,6 @@ public final class ConfigValueRegistry {
         // 屏障 / 易爆护盾 / 电能释放 / 武器化护盾：
         // 数值已迁移到 item_definitions 的 values 段，无全局配置项
 
-        // 反射护盾伤害处理器
-        d("reflect_damage.reflectDamageBaseDamage", GROUP_MECHANICS, () -> Config.REFLECT_DAMAGE_BASE_DAMAGE.get(), v -> Config.REFLECT_DAMAGE_BASE_DAMAGE.set(v), 0.0, 10.0);
-        d("reflect_damage.reflectDamageRayLength", GROUP_MECHANICS, () -> Config.REFLECT_DAMAGE_RAY_LENGTH.get(), v -> Config.REFLECT_DAMAGE_RAY_LENGTH.set(v), 1.0, 20.0);
-
         // 镀层
         d("coating_system.coatingReductionPerLayer", GROUP_MECHANICS, () -> Config.COATING_REDUCTION_PER_LAYER.get(), v -> Config.COATING_REDUCTION_PER_LAYER.set(v), 0.0, 10.0);
 
@@ -207,7 +204,13 @@ public final class ConfigValueRegistry {
 
         // 强袭：数值已迁移到 values 段，无全局配置项
 
-        // 远征：数值已迁移到 values 段，无全局配置项
+        // 征途：只填补物品级参数中未定义的项
+        d("journey.attackSpeedPerStack", GROUP_MECHANICS, Config::getJourneyAttackSpeedPerStack, v -> Config.JOURNEY_ATTACK_SPEED_PER_STACK.set(v), 0.001, 0.1);
+        d("journey.movementSpeedPerStack", GROUP_MECHANICS, Config::getJourneyMovementSpeedPerStack, v -> Config.JOURNEY_MOVEMENT_SPEED_PER_STACK.set(v), 0.001, 0.1);
+        i("journey.durationTicks", GROUP_MECHANICS, Config::getJourneyDurationTicks, v -> Config.JOURNEY_DURATION_TICKS.set((int) Math.round(v)), 1, 600);
+        i("journey.maxStacks", GROUP_MECHANICS, Config::getJourneyMaxStacks, v -> Config.JOURNEY_MAX_STACKS.set((int) Math.round(v)), 1, 100);
+        i("journey.decayIntervalTicks", GROUP_MECHANICS, Config::getJourneyDecayIntervalTicks, v -> Config.JOURNEY_DECAY_INTERVAL_TICKS.set((int) Math.round(v)), 1, 100);
+        i("journey.decayPerInterval", GROUP_MECHANICS, Config::getJourneyDecayPerInterval, v -> Config.JOURNEY_DECAY_PER_INTERVAL.set((int) Math.round(v)), 1, 40);
 
         // 蓄能攻击（对齐新星漂移充能曲线）
         d("charged_attack.speedScaleFactor", GROUP_MECHANICS, () -> Config.CHARGED_ATTACK_SPEED_SCALE_FACTOR.get(), v -> Config.CHARGED_ATTACK_SPEED_SCALE_FACTOR.set(v), 0.0, 10.0);
@@ -227,8 +230,8 @@ public final class ConfigValueRegistry {
         d("near_death_explosion.nearDeathExplosionSearchRadius", GROUP_MECHANICS, () -> Config.NEAR_DEATH_EXPLOSION_SEARCH_RADIUS.get(), v -> Config.NEAR_DEATH_EXPLOSION_SEARCH_RADIUS.set(v), 5.0, 100.0);
         d("near_death_explosion.nearDeathExplosionBaseRotSpeed", GROUP_MECHANICS, () -> Config.NEAR_DEATH_EXPLOSION_BASE_ROT_SPEED.get(), v -> Config.NEAR_DEATH_EXPLOSION_BASE_ROT_SPEED.set(v), 0.1, 100.0);
 
-        // 追击阵列/突击无人机：基础属性已迁移到 values 段；仅跟随范围仍为全局
-        d("pursuit_array.droneFollowRange", GROUP_MECHANICS, () -> Config.DRONE_FOLLOW_RANGE.get(), v -> Config.DRONE_FOLLOW_RANGE.set(v), 4.0, 64.0);
+        // 无人机基础数量回退
+        i("pursuit_array.droneMaxCount", GROUP_MECHANICS, Config::getDroneMaxCount, v -> Config.DRONE_MAX_COUNT.set((int) Math.round(v)), 1, 20);
 
         // 无人机处决
         b("drone_execute.droneExecuteEnabled", GROUP_MECHANICS, () -> Config.DRONE_EXECUTE_ENABLED.get() ? 1.0 : 0.0, v -> Config.DRONE_EXECUTE_ENABLED.set(v != 0.0));
@@ -238,10 +241,10 @@ public final class ConfigValueRegistry {
         i("commander.commanderAppointDelay", GROUP_MECHANICS, () -> Config.COMMANDER_APPOINT_DELAY.get(), v -> Config.COMMANDER_APPOINT_DELAY.set((int) Math.round(v)), 10, 200);
         d("commander.commanderVulnerability", GROUP_MECHANICS, () -> Config.COMMANDER_VULNERABILITY.get(), v -> Config.COMMANDER_VULNERABILITY.set(v), 0.001, 1.0);
 
-        // 僚机：基础生命/数量/间隔/范围/爆破弹伤害已迁移到 values 段
+        // 僚机：物品级 base_count 优先
+        i("wingman.wingmanMaxCount", GROUP_MECHANICS, Config::getWingmanMaxCount, v -> Config.WINGMAN_MAX_COUNT.set((int) Math.round(v)), 1, 20);
         i("wingman.wingmanExplosiveCount", GROUP_MECHANICS, () -> Config.WINGMAN_EXPLOSIVE_COUNT.get(), v -> Config.WINGMAN_EXPLOSIVE_COUNT.set((int) Math.round(v)), 1, 20);
         d("wingman.wingmanExplosionDamage", GROUP_MECHANICS, () -> Config.WINGMAN_EXPLOSION_DAMAGE.get(), v -> Config.WINGMAN_EXPLOSION_DAMAGE.set(v), 0.01, 100.0);
-        d("wingman.wingmanExplosionRadius", GROUP_MECHANICS, () -> Config.WINGMAN_EXPLOSION_RADIUS.get(), v -> Config.WINGMAN_EXPLOSION_RADIUS.set(v), 0.1, 10.0);
         i("wingman.wingmanInterceptorChargeDurationTicks", GROUP_MECHANICS, () -> Config.WINGMAN_INTERCEPTOR_CHARGE_DURATION_TICKS.get(), v -> Config.WINGMAN_INTERCEPTOR_CHARGE_DURATION_TICKS.set((int) Math.round(v)), 10, 600);
         i("wingman.wingmanInterceptorMaxChargeDurationTicks", GROUP_MECHANICS, () -> Config.WINGMAN_INTERCEPTOR_MAX_CHARGE_DURATION_TICKS.get(), v -> Config.WINGMAN_INTERCEPTOR_MAX_CHARGE_DURATION_TICKS.set((int) Math.round(v)), 20, 1200);
         d("wingman.wingmanInterceptorChargedSweepBaseRange", GROUP_MECHANICS, () -> Config.WINGMAN_INTERCEPTOR_CHARGED_SWEEP_BASE_RANGE.get(), v -> Config.WINGMAN_INTERCEPTOR_CHARGED_SWEEP_BASE_RANGE.set(v), 0.5, 10.0);
@@ -249,6 +252,7 @@ public final class ConfigValueRegistry {
         d("wingman.wingmanShockwaveSplashLengthMultiplier", GROUP_MECHANICS, () -> Config.WINGMAN_SHOCKWAVE_SPLASH_LENGTH_MULTIPLIER.get(), v -> Config.WINGMAN_SHOCKWAVE_SPLASH_LENGTH_MULTIPLIER.set(v), 1.0, 10.0);
 
         // 蜂群：基础属性/构建时间已迁移到 values 段；数量极限/移速/升阶等仍为全局
+        i("swarm.swarmMaxCount", GROUP_MECHANICS, Config::getSwarmMaxCount, v -> Config.SWARM_MAX_COUNT.set((int) Math.round(v)), 1, 100);
         i("swarm.swarmCountLimit", GROUP_MECHANICS, () -> Config.SWARM_COUNT_LIMIT.get(), v -> Config.SWARM_COUNT_LIMIT.set((int) Math.round(v)), 0, 100);
         d("swarm.swarmMoveSpeed", GROUP_MECHANICS, () -> Config.SWARM_MOVE_SPEED.get(), v -> Config.SWARM_MOVE_SPEED.set(v), 0.01, 10.0);
         d("swarm.swarmTierUpgradeChanceStandard", GROUP_MECHANICS, () -> Config.SWARM_TIER_UPGRADE_CHANCE_STANDARD.get(), v -> Config.SWARM_TIER_UPGRADE_CHANCE_STANDARD.set(v), 0.0, 1.0);
@@ -261,6 +265,7 @@ public final class ConfigValueRegistry {
         // 蓝龙 Boss
         d("glaucus.maxHealth", GROUP_MECHANICS, () -> Config.GLAUCUS_MAX_HEALTH.get(), v -> Config.GLAUCUS_MAX_HEALTH.set(v), 1.0, 100000.0);
         d("glaucus.attackDamage", GROUP_MECHANICS, () -> Config.GLAUCUS_ATTACK_DAMAGE.get(), v -> Config.GLAUCUS_ATTACK_DAMAGE.set(v), 0.0, 100000.0);
+        i("glaucus.lightCondenserMaxUses", GROUP_MECHANICS, () -> Config.LIGHT_CONDENSER_MAX_USES.get(), v -> Config.LIGHT_CONDENSER_MAX_USES.set((int) Math.round(v)), 0, PlayerStore.MAX_EXPANSIONS);
         // 格挡无敌帧
         i("blockInvulnerableTicks", GROUP_MECHANICS, () -> Config.SHIELD_BLOCK_INVULNERABLE_TICKS.get(), v -> Config.SHIELD_BLOCK_INVULNERABLE_TICKS.set((int) Math.round(v)), 0, 100);
 

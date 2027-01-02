@@ -12,12 +12,16 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
 
+import java.util.function.Predicate;
+
 /**
  * 保留弹射物实例作为伤害来源。常规齐射不注册进世界的实体列表，旧存档和指令生成的实体仍能独立更新。
  * 这里只做一次直线扫掠，不运行原版投掷物的方块、流体、传送门、离开射手检测和阻力计算。
  */
 public abstract class ConstructShot extends ConstructProjectile {
     public static final int LIFETIME = 60;
+    // 每发弹只绑定一次方法引用。命中时仍按实时归属、队伍与存活状态判定。
+    private final Predicate<Entity> targetFilter = this::canDamageTarget;
     private float waveLength;
 
     protected ConstructShot(EntityType<? extends ConstructShot> type, Level level) {
@@ -80,7 +84,7 @@ public abstract class ConstructShot extends ConstructProjectile {
     protected final MultipartHitScan.Hit findTargetInPath(Vec3 start, Vec3 end,
                                                          @Nullable MultipartHitScan.PathCandidates cache) {
         return MultipartHitScan.findFirstOnPath(level(), start, end, MultipartHitScan.DEFAULT_HITBOX_INFLATE,
-                this::canDamageTarget, cache);
+                targetFilter, cache);
     }
 
     private boolean canDamageTarget(Entity target) {

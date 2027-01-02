@@ -30,8 +30,7 @@ public class WingmanConstructTypes {
                 .buildTime(500) // 25秒 = 500tick
                 .maxHealth(com.gytrinket.gytrinket.core.defs.MechanicValueDefs.defaultValueOf(
                         "wingman_module_items", "base_health", 24.0))
-                .maxCount((int) com.gytrinket.gytrinket.core.defs.MechanicValueDefs.defaultValueOf(
-                        "wingman_module_items", "base_count", 1.0))
+                .maxCount(Config::getWingmanMaxCount)
                 .constructFactory((player, type) -> createWingmanConstruct(player, type, null))
                 .entityRestorer(new WingmanEntityRestorer())
                 .build());

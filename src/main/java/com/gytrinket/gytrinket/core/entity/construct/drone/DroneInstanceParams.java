@@ -70,8 +70,7 @@ public final class DroneInstanceParams {
                     MECHANIC_SET, KEY_BASE_HEALTH, 5.0);
             case KEY_BASE_DAMAGE -> com.gytrinket.gytrinket.core.defs.MechanicValueDefs.defaultValueOf(
                     MECHANIC_SET, KEY_BASE_DAMAGE, 0.3);
-            case KEY_BASE_COUNT -> com.gytrinket.gytrinket.core.defs.MechanicValueDefs.defaultValueOf(
-                    MECHANIC_SET, KEY_BASE_COUNT, 3.0);
+            case KEY_BASE_COUNT -> Config.getDroneMaxCount();
             case KEY_ATTACK_INTERVAL -> 0.0D;
             case KEY_MOVE_SPEED -> 1.0D;
             case KEY_ATTACK_RANGE -> 0.0D;

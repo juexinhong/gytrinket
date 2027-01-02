@@ -1,5 +1,6 @@
 package com.gytrinket.gytrinket.core.attack_mode;
 
+import com.gytrinket.gytrinket.core.attack_mode.electric_discharge.InfuseManager;
 import com.gytrinket.gytrinket.compat.TaczCombat;
 import com.gytrinket.gytrinket.core.attack_mode.assault.AssaultManager;
 import com.gytrinket.gytrinket.core.attack_mode.burst_fire.BurstFireManager;
@@ -126,12 +127,13 @@ public final class AttackModeManager {
 
     @SubscribeEvent(priority = EventPriority.LOWEST)
     public static void onAttackAccepted(AttackEntityEvent event) {
-        if (!(event.getEntity() instanceof ServerPlayer player)
-                || PlayerAttackLockManager.isLocked(player)
-                || BurstFireManager.isAutoAttacking(player.getUUID())) {
-            return;
-        }
+        if (!(event.getEntity() instanceof ServerPlayer player) || PlayerAttackLockManager.isLocked(player)) return;
         UUID uuid = player.getUUID();
+        if (getPlayerModes(uuid).hasElectricDischarge()) {
+            var living = ChargedAttackSweepHandler.livingTarget(event.getTarget());
+            InfuseManager.beginMelee(player, living != null ? living : event.getTarget());
+        }
+        if (BurstFireManager.isAutoAttacking(uuid)) return;
         if (getPlayerModes(uuid).hasElectricDischarge()) {
             getActivity(uuid).attacked = true;
             triggerElectricDischarge(player);

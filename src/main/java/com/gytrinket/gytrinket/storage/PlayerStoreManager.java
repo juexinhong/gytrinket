@@ -55,13 +55,15 @@ public class PlayerStoreManager {
             return tag;
         }
 
+        tag.putUUID("playerUUID", store.getPlayerUUID());
+        tag.putInt(PlayerStore.EXPANSION_COUNT_TAG, store.getExpansionCount());
         net.minecraft.nbt.ListTag itemsTag = new net.minecraft.nbt.ListTag();
         var handler = store.getItemHandler();
         for (int i = 0; i < handler.getSlots(); i++) {
             net.minecraft.world.item.ItemStack stack = handler.getStackInSlot(i);
             net.minecraft.nbt.CompoundTag itemTag = new net.minecraft.nbt.CompoundTag();
             if (!stack.isEmpty()) {
-                stack.save(player.registryAccess(), itemTag);
+                itemTag = (net.minecraft.nbt.CompoundTag) stack.save(player.registryAccess());
             }
             itemsTag.add(itemTag);
         }
@@ -71,21 +73,10 @@ public class PlayerStoreManager {
     }
 
     public static void loadFromNBT(Player player, net.minecraft.nbt.CompoundTag tag) {
-        if (!tag.contains("Items")) {
-            getOrCreatePlayerStore(player);
-            return;
-        }
-
         PlayerStore store = getOrCreatePlayerStore(player);
-        var handler = store.getItemHandler();
-        net.minecraft.nbt.ListTag itemsTag = tag.getList("Items", 10);
-
-        for (int i = 0; i < handler.getSlots() && i < itemsTag.size(); i++) {
-            net.minecraft.nbt.CompoundTag itemTag = itemsTag.getCompound(i);
-            if (!itemTag.isEmpty()) {
-                net.minecraft.world.item.ItemStack stack = net.minecraft.world.item.ItemStack.parse(player.registryAccess(), itemTag).orElse(net.minecraft.world.item.ItemStack.EMPTY);
-                handler.setStackInSlot(i, stack);
-            }
+        if (tag.contains("Items") || tag.contains(PlayerStore.EXPANSION_COUNT_TAG)) {
+            store.loadFromNBT(tag, player::registryAccess);
+            store.handleContentChange();
         }
     }
 }

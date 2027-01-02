@@ -56,12 +56,12 @@ public class ShieldManager {
     private static final Map<UUID, ShieldRebuildInputs> LAST_REBUILD_INPUTS = new ConcurrentHashMap<>();
 
     /**
-     * 护盾重建输入快照：实例列表与上限只由这些输入决定——
+     * 护盾重建的玩家侧输入快照：
      * 组乘数（shield_percent/shield_independent 静态+动态聚合）、转化固定修正（shield_flat）、
-     * 冷却减免组聚合值、冷却时间回退值、装备物品集合、禁用物品集合。全等则跳过重建。
+     * 冷却速度组聚合值、冷却秒数修正、装备物品集合、禁用物品集合。基础冷却可在装备不变时单独编辑。
      */
     private record ShieldRebuildInputs(double groupMultiplier, double shieldFlat, double shieldConvertLoss,
-                                       double cooldownReduction, double cooldownTimeFallback,
+                                       double cooldownReduction, double cooldownTimeAdjustment,
                                        Set<String> equippedItemIds, Set<String> disabledItemIds) {
         static ShieldRebuildInputs capture(UUID playerUUID) {
             Set<String> disabled = DisableSystem.getDisabledItems(playerUUID);
@@ -108,12 +108,20 @@ public class ShieldManager {
         return false;
     }
 
-    /** 实例冷却上限（tick）＝ shield_cooldown_time × 20 / shield_cooldown_reduction 组值，物品/类型未配置时回退玩家级全局属性 */
+    /**
+     * 每面盾独立读取物品或盾型的基础秒数，再加上玩家全部固定秒数修正，最后应用恢复速度倍率。
+     * 同名的玩家属性不是实例默认值。无基础秒数时用零，避免重复计算修正。
+     */
     public static int computeMaxCooldown(UUID playerUUID, String itemId, String shieldTypeName) {
-        double seconds = DefsManager.resolveShieldParam(ServerLifecycleHooks.getCurrentServer(), itemId, shieldTypeName,
-                "shield_cooldown_time", AttributeManager.getPlayerAttribute(playerUUID, "shield_cooldown_time"));
-        double reduction = Math.max(AttributeManager.getGroupAttribute(playerUUID, "shield_cooldown_reduction"), 0.01);
-        return Math.max(1, (int) (seconds * 20 / reduction));
+        return computeMaxCooldown(itemId, shieldTypeName,
+                AttributeManager.getPlayerAttribute(playerUUID, "shield_cooldown_time"),
+                AttributeManager.getGroupAttribute(playerUUID, "shield_cooldown_reduction"));
+    }
+
+    private static int computeMaxCooldown(String itemId, String shieldTypeName, double adjustment, double speed) {
+        double baseSeconds = DefsManager.resolveShieldParam(ServerLifecycleHooks.getCurrentServer(), itemId,
+                shieldTypeName, "shield_cooldown_time", 0.0);
+        return Math.max(1, (int) ((baseSeconds + adjustment) * 20.0 / Math.max(speed, 0.01)));
     }
 
     /**
@@ -166,14 +174,18 @@ public class ShieldManager {
      * 登录场景无内存实例时改用存档实例快照迁移，实现退出重进恢复池量/破盾/冷却）。
      */
     public static void rebuildInstances(UUID playerUUID) {
-        // 快照自检：护盾相关输入（乘区/冷却聚合值/装备/禁用）未变化时直接跳过——
-        // 非护盾属性（伤害/攻速等）变动引发的全量属性重算不再触碰护盾实例，
-        // 实例对象原样保留，冷却进度与护盾值天然不受干扰
+        // 玩家侧输入未变时复用已有实例，避免重新扫描装备、迁移护盾状态。
         ShieldRebuildInputs inputs = ShieldRebuildInputs.capture(playerUUID);
         boolean hasPendingRestore = PENDING_RESTORE.containsKey(playerUUID);
         if (!hasPendingRestore && inputs.equals(LAST_REBUILD_INPUTS.get(playerUUID))) {
-            // 实例上限无需重建，但护盾值锁定可能单独变化：只刷新锁定分摊并钳制当前值
-            // （调用方会统一落盘/同步）
+            // 物品或盾型的基础冷却可能单独改变。复用已聚合的秒数和倍率，仅给上限变化的实例折算进度。
+            for (ShieldInstance instance : getInstances(playerUUID)) {
+                int max = computeMaxCooldown(instance.getItemId(), instance.getShieldTypeName(),
+                        inputs.cooldownTimeAdjustment(), inputs.cooldownReduction());
+                if (max != instance.getMaxCooldown()) {
+                    instance.updateMaxCooldown(max);
+                }
+            }
             applyShieldLock(playerUUID);
             return;
         }
@@ -255,7 +267,8 @@ public class ShieldManager {
                 if (baseShield <= 0) {
                     continue;
                 }
-                int maxCooldown = computeMaxCooldown(playerUUID, itemId, typeName);
+                int maxCooldown = computeMaxCooldown(itemId, typeName,
+                        inputs.cooldownTimeAdjustment(), inputs.cooldownReduction());
                 String identityKey = itemId + "|" + (typeName == null ? "" : typeName);
                 ShieldInstance instance = new ShieldInstance(itemId, typeName, stack, false, baseShield, maxCooldown);
                 ShieldInstance old = oldByIdentity.remove(identityKey);

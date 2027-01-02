@@ -1,0 +1,25 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "category": "building",
+  "ingredients": [
+    {
+      "item": "gytrinket:cloud_silver"
+    },
+    {
+      "item": "gytrinket:cloud_silver"
+    },
+    {
+      "item": "gytrinket:cloud_silver"
+    },
+    {
+      "item": "gytrinket:cloud_silver"
+    },
+    {
+      "item": "minecraft:gray_dye"
+    }
+  ],
+  "result": {
+    "id": "gytrinket:cloud_shadow",
+    "count": 4
+  }
+}

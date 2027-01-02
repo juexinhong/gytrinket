@@ -66,8 +66,7 @@ public final class WingmanInstanceParams {
                     MECHANIC_SET, KEY_BASE_HEALTH, 24.0);
             case KEY_BASE_DAMAGE -> com.gytrinket.gytrinket.core.defs.MechanicValueDefs.defaultValueOf(
                     MECHANIC_SET, KEY_BASE_DAMAGE, 0.5);
-            case KEY_BASE_COUNT -> com.gytrinket.gytrinket.core.defs.MechanicValueDefs.defaultValueOf(
-                    MECHANIC_SET, KEY_BASE_COUNT, 1.0);
+            case KEY_BASE_COUNT -> Config.getWingmanMaxCount();
             case KEY_ATTACK_INTERVAL -> 0.0D;
             case KEY_ATTACK_RANGE -> 0.0D;
             default -> 0.0D;

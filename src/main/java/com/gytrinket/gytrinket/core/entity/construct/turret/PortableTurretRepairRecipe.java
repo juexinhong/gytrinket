@@ -55,7 +55,7 @@ public class PortableTurretRepairRecipe implements CraftingRecipe {
             if (stack.isEmpty()) {
                 continue;
             }
-            if (stack.is(ModItems.PORTABLE_TURRET_PACK.get())) {
+            if (stack.getItem() instanceof PortableTurretPackItem) {
                 if (!pack.isEmpty()) {
                     return ItemStack.EMPTY;
                 }

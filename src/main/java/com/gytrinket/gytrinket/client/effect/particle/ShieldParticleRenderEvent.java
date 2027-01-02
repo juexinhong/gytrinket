@@ -2,7 +2,6 @@ package com.gytrinket.gytrinket.client.effect.particle;
 
 import com.gytrinket.gytrinket.client.compat.ShaderModCompat;
 import com.mojang.blaze3d.systems.RenderSystem;
-import com.mojang.blaze3d.vertex.PoseStack;
 import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 import net.neoforged.neoforge.common.NeoForge;
 import org.joml.Matrix4f;
@@ -20,42 +19,44 @@ import org.joml.Matrix4f;
  */
 public class ShieldParticleRenderEvent {
 
-    // 在AFTER_PARTICLES时保存的矩阵状态（Iris composite之前的正确值）
-    private static Matrix4f savedProjectionMatrix = null;
-    private static Matrix4f savedModelViewMatrix = null;
-    private static Matrix4f savedPoseStackMatrix = null;
-    /** AFTER_PARTICLES 时保存的插值时间，补画时直接复用，省得再查 API */
-    private static float savedPartialTicks = 0.0F;
+    private record Frame(Matrix4f projection, Matrix4f modelView, Matrix4f pose, float partialTick) {}
+
+    private static Frame deferred;
+
+    static void clear() {
+        deferred = null;
+    }
 
     public static void init() {
         NeoForge.EVENT_BUS.addListener(ShieldParticleRenderEvent::onRenderLevel);
     }
 
     public static void onRenderLevel(RenderLevelStageEvent event) {
-        if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_PARTICLES
-                && event.getStage() != RenderLevelStageEvent.Stage.AFTER_LEVEL) return;
-        if (ShieldParticleRenderManager.getInstance().getParticles().isEmpty() || ShaderModCompat.isRenderingShadows()) return;
-
-        boolean shaderActive = ShaderModCompat.isShaderPackInUse();
-
-        if (shaderActive) {
-            // 光影下三套形象统一走两阶段矩阵保存/恢复（Iris composite 会锁 colorMask）
-            if (event.getStage() == RenderLevelStageEvent.Stage.AFTER_PARTICLES) {
-                // Iris composite之前：保存正确的矩阵状态
-                savedProjectionMatrix = new Matrix4f(RenderSystem.getProjectionMatrix());
-                savedModelViewMatrix = new Matrix4f(RenderSystem.getModelViewStack());
-                savedPoseStackMatrix = new Matrix4f(event.getPoseStack().last().pose());
-                savedPartialTicks = event.getPartialTick().getGameTimeDeltaPartialTick(false);
-            } else if (event.getStage() == RenderLevelStageEvent.Stage.AFTER_LEVEL) {
-                ShieldParticleRenderer.renderWithSavedMatrices(event.getPoseStack(), null, event.getCamera(), savedPartialTicks,
-                        savedProjectionMatrix, savedModelViewMatrix, savedPoseStackMatrix);
-            }
-        } else if (event.getStage() == RenderLevelStageEvent.Stage.AFTER_PARTICLES) {
-            // 无光影：正常渲染
-            float partialTicks = event.getPartialTick().getGameTimeDeltaPartialTick(false);
-            PoseStack poseStack = event.getPoseStack();
-
-            ShieldParticleRenderer.render(poseStack, null, event.getCamera(), partialTicks);
+        if (event.getStage() == RenderLevelStageEvent.Stage.AFTER_LEVEL) {
+            renderDeferred(event);
+            return;
         }
+        if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_PARTICLES || ShaderModCompat.isRenderingShadows()) return;
+        deferred = null;
+        if (ShieldParticleRenderManager.getInstance().getParticles().isEmpty()) return;
+
+        float partialTick = event.getPartialTick().getGameTimeDeltaPartialTick(false);
+        if (ShaderModCompat.isShaderPackInUse()) {
+            // Iris 合成前锁住颜色写入，所有护盾样式都在合成后使用本帧矩阵补画。
+            deferred = new Frame(new Matrix4f(RenderSystem.getProjectionMatrix()),
+                    new Matrix4f(RenderSystem.getModelViewStack()),
+                    new Matrix4f(event.getPoseStack().last().pose()), partialTick);
+        } else {
+            ShieldParticleRenderer.render(event.getPoseStack(), null, event.getCamera(), partialTick);
+        }
+    }
+
+    private static void renderDeferred(RenderLevelStageEvent event) {
+        if (deferred == null || ShaderModCompat.isRenderingShadows()) return;
+        Frame frame = deferred;
+        deferred = null;
+        if (!ShaderModCompat.isShaderPackInUse() || ShieldParticleRenderManager.getInstance().getParticles().isEmpty()) return;
+        ShieldParticleRenderer.renderWithSavedMatrices(event.getPoseStack(), null, event.getCamera(), frame.partialTick(),
+                frame.projection(), frame.modelView(), frame.pose());
     }
 }

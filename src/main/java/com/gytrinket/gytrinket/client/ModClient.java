@@ -1,5 +1,6 @@
 package com.gytrinket.gytrinket.client;
 
+import com.gytrinket.gytrinket.client.screen.SuperModuleColors;
 import com.gytrinket.gytrinket.blocks.ModBlockEntities;
 import com.gytrinket.gytrinket.core.attack_mode.electric_discharge.client.LightningRenderManager;
 import com.gytrinket.gytrinket.core.entity.construct.drone.client.renderer.DroneBulletTrailManager;
@@ -55,6 +56,7 @@ import net.minecraft.client.renderer.ShaderInstance;
 import net.minecraft.resources.ResourceLocation;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.neoforge.client.event.EntityRenderersEvent;
+import net.neoforged.neoforge.client.event.ModelEvent;
 import net.neoforged.neoforge.client.event.RegisterKeyMappingsEvent;
 import net.neoforged.neoforge.client.event.RegisterShadersEvent;
 import net.neoforged.neoforge.client.extensions.common.IClientItemExtensions;
@@ -75,7 +77,10 @@ public class ModClient {
      */
     @SubscribeEvent
     public static void onClientSetup(FMLClientSetupEvent event) {
-        NeoForge.EVENT_BUS.addListener((RenderFrameEvent.Pre frame) -> ConstructDetail.beginFrame());
+        NeoForge.EVENT_BUS.addListener((RenderFrameEvent.Pre frame) -> {
+            ConstructDetail.beginFrame();
+            SuperModuleColors.beginFrame();
+        });
         NeoForge.EVENT_BUS.addListener(LightningRenderManager::onRenderLevelLast);
         NeoForge.EVENT_BUS.addListener(EnergyWaveVisualManager::onRenderLevelLast);
         NeoForge.EVENT_BUS.addListener(ReflectShieldVisualManager::onRenderLevelLast);
@@ -334,10 +339,14 @@ public class ModClient {
         event.registerLayerDefinition(TurretPointDefenseEntityModel.LAYER_LOCATION, TurretPointDefenseEntityModel::createBodyLayer);
         event.registerLayerDefinition(TurretWarMachineEntityModel.LAYER_LOCATION, TurretWarMachineEntityModel::createBodyLayer);
         event.registerLayerDefinition(TurretMaxEntityModel.LAYER_LOCATION, TurretMaxEntityModel::createBodyLayer);
-        event.registerLayerDefinition(LightPointCoreBlockModel.LAYER_LOCATION, LightPointCoreBlockModel::createBodyLayer);
         event.registerLayerDefinition(GlaucusHeadEntityModel.LAYER_LOCATION, GlaucusHeadEntityModel::createBodyLayer);
         event.registerLayerDefinition(GlaucusSegmentEntityModel.LAYER_LOCATION, GlaucusSegmentEntityModel::createBodyLayer);
         event.registerLayerDefinition(GlaucusFinEntityModel.LAYER_LOCATION, GlaucusFinEntityModel::createBodyLayer);
         event.registerLayerDefinition(GlaucusFingerEntityModel.LAYER_LOCATION, GlaucusFingerEntityModel::createBodyLayer);
+    }
+
+    @SubscribeEvent
+    public static void registerAdditionalModels(ModelEvent.RegisterAdditional event) {
+        LightPointCoreBlockModel.registerModels(event);
     }
 }

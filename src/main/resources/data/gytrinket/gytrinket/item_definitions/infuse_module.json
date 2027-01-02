@@ -1,0 +1,16 @@
+{
+  "items": {
+    "gytrinket:infuse_module": {
+      "mechanic": true,
+      "sets": ["infuse_items"],
+      "values": {
+        "infuse_items": {
+          "minimum_shield": { "value": 0.1, "stackable": false },
+          "shield_cost_ratio": { "value": 0.08, "stackable": false },
+          "added_damage_multiplier": { "value": 4.0, "stackable": false },
+          "discharges_per_second": { "value": 12, "stackable": false }
+        }
+      }
+    }
+  }
+}

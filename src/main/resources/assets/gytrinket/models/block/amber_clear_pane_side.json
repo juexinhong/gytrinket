@@ -1,5 +1,5 @@
 {
-  "parent": "minecraft:block/template_glass_pane_side",
+  "parent": "gytrinket:block/template_lancet_pane_side",
   "render_type": "minecraft:translucent",
   "textures": {
     "edge": "gytrinket:block/amber_edge",

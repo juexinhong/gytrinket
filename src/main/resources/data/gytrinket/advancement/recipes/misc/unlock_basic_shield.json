@@ -19,7 +19,6 @@
   ],
   "rewards": {
     "recipes": [
-      "gytrinket:light_point_core",
       "gytrinket:guardian",
       "gytrinket:shield_gy",
       "gytrinket:shield_gy1",
@@ -77,6 +76,8 @@
       "gytrinket:assault_module",
       "gytrinket:charged_attack_module",
       "gytrinket:charged_shield_module",
+      "gytrinket:infuse_module",
+      "gytrinket:infuse_module_expensive",
       "gytrinket:thrust_boost_module",
       "gytrinket:aerodynamic_framework_module",
       "gytrinket:flash_module",

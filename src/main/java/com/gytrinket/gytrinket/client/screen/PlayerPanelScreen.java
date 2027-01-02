@@ -43,6 +43,8 @@ import java.util.Optional;
 public class PlayerPanelScreen extends AbstractPanelScreen {
 
     private static final int MAX_ITEMS_COLUMNS = 5;
+    private static final int MIN_ATTRIBUTE_WIDTH = 96;
+    private static final int PAGE_BUTTON_SIZE = 14;
     private static final int SLOT_SIZE = 18;
     private static final int SLOT_STEP = 20;
     private static final int ATTR_ROW_H = 12;
@@ -118,6 +120,7 @@ public class PlayerPanelScreen extends AbstractPanelScreen {
     private ItemStack[] equippedItems;
     private int[] shownSlots;
     private int shownCount;
+    private int equipmentPage;
     private int[] upgradeReadySlots;
     private final Object2IntOpenHashMap<ResourceLocation> inventoryCounts = new Object2IntOpenHashMap<>();
     private int slotCount;
@@ -185,15 +188,43 @@ public class PlayerPanelScreen extends AbstractPanelScreen {
 
     private int equipGridTop() { return bodyTop() + 14; }
 
-    /** 装备区每列物品数：按显示区域高度自适应（纵向按列排列） */
-    private int itemsPerColumn() {
-        return Math.max(1, (bodyBottom() - equipGridTop() + 2) / SLOT_STEP);
+    /** 窄屏且开启随机构建时，给属性列和随机池留足空间。 */
+    private int maxEquipmentColumns() {
+        int available = attrColRight() - MIN_ATTRIBUTE_WIDTH - 10 - equipColX();
+        return Math.max(2, Math.min(MAX_ITEMS_COLUMNS, available / SLOT_STEP));
     }
 
-    /** 装备实际列数：按非空物品数纵向分列，最多 MAX_ITEMS_COLUMNS 列 */
+    private int itemsPerColumn() {
+        int height = bodyBottom() - equipGridTop() + SLOT_STEP - SLOT_SIZE;
+        if (shownCount > (height / SLOT_STEP) * maxEquipmentColumns()) {
+            height -= PAGE_BUTTON_SIZE + 2;
+        }
+        return Math.max(1, height / SLOT_STEP);
+    }
+
     private int equipColumns() {
-        int perCol = itemsPerColumn();
-        return Math.min((shownCount + perCol - 1) / perCol, MAX_ITEMS_COLUMNS);
+        int rows = itemsPerColumn();
+        return Math.min((shownCount + rows - 1) / rows, maxEquipmentColumns());
+    }
+
+    private int equipmentPages() {
+        int capacity = itemsPerColumn() * maxEquipmentColumns();
+        return Math.max(1, (shownCount + capacity - 1) / capacity);
+    }
+
+    private void turnEquipmentPage(int direction) {
+        equipmentPage = Math.max(0, Math.min(equipmentPage + direction, equipmentPages() - 1));
+        hoveredItem = ItemStack.EMPTY;
+        hoveredItemUpgrades = List.of();
+    }
+
+    private int equipmentPageButtonAt(double mouseX, double mouseY) {
+        if (mouseY < bodyBottom() - PAGE_BUTTON_SIZE || mouseY >= bodyBottom()) return 0;
+        double x = mouseX - equipColX();
+        if (x < 0 || x >= equipColWidth()) return 0;
+        if (x < PAGE_BUTTON_SIZE) return -1;
+        if (x >= equipColWidth() - PAGE_BUTTON_SIZE) return 1;
+        return 0;
     }
 
     private int equipColX() { return panelX + 10; }
@@ -212,7 +243,7 @@ public class PlayerPanelScreen extends AbstractPanelScreen {
 
     private int attrColX() { return equipColX() + equipColWidth() + 10; }
     private int attrColRight() { return hasRightColumn() ? rightColX() - 10 : panelX + panelWidth - 10; }
-    private int attrColWidth() { return Math.max(96, attrColRight() - attrColX()); }
+    private int attrColWidth() { return Math.max(MIN_ATTRIBUTE_WIDTH, attrColRight() - attrColX()); }
     private int attrListTop() { return bodyTop() + 25; }
 
     private int poolX0() { return rightColX() + (rightColWidth() - POOL_GRID_W) / 2; }
@@ -457,6 +488,11 @@ public class PlayerPanelScreen extends AbstractPanelScreen {
 
     @Override
     public boolean mouseScrolled(double mouseX, double mouseY, double horizontalScroll, double verticalScroll) {
+        if (equipmentPages() > 1 && mouseX >= equipColX() && mouseX < equipColX() + equipColWidth()
+                && mouseY >= bodyTop() && mouseY < bodyBottom() && verticalScroll != 0) {
+            turnEquipmentPage(verticalScroll < 0 ? 1 : -1);
+            return true;
+        }
         if (scrollBar.needsScrollbar()) {
             scrollBar.mouseScrolled(verticalScroll);
             return true;
@@ -467,6 +503,13 @@ public class PlayerPanelScreen extends AbstractPanelScreen {
     @Override
     public boolean mouseClicked(double mouseX, double mouseY, int button) {
         if (button != 0) return super.mouseClicked(mouseX, mouseY, button);
+        if (equipmentPages() > 1) {
+            int direction = equipmentPageButtonAt(mouseX, mouseY);
+            if (direction != 0) {
+                turnEquipmentPage(direction);
+                return true;
+            }
+        }
 
         // 左栏已装备物品点击：任意拥有升级项的物品（无论材料是否足够）点击即展开对应升级内容
         if (!hoveredItem.isEmpty() && !hoveredItemUpgrades.isEmpty()) {
@@ -597,17 +640,27 @@ public class PlayerPanelScreen extends AbstractPanelScreen {
         hoveredItemUpgrades = List.of();
         hoveredItemUpgradeReady = false;
 
-        // 栏头：已装备 + X/27
+        // 栏头始终显示当前已装备数量和总容量
         String header = translated("screen.gytrinket.equipped_short");
         String countStr = shownCount + "/" + Math.max(slotCount, shownCount);
         int countW = font.width(countStr);
-        if (colW >= font.width(header) + countW + 4) {
-            drawText(g, header, x, top, activeTheme.accent);
-            drawText(g, countStr, x + colW - countW, top, renderer.getHintColor());
-        } else {
-            drawFittedText(g, header, x, top, colW, activeTheme.accent);
-        }
+        drawFittedText(g, header, x, top, Math.max(0, colW - countW - 4), activeTheme.accent);
+        drawText(g, countStr, x + colW - countW, top, renderer.getHintColor());
         renderer.drawTitleUnderline(g, x, top + 10, colW);
+
+        int pages = equipmentPages();
+        equipmentPage = Math.min(equipmentPage, pages - 1);
+        if (pages > 1) {
+            int y = bodyBottom() - PAGE_BUTTON_SIZE;
+            int hovered = equipmentPageButtonAt(mouseX, mouseY);
+            int nextX = x + colW - PAGE_BUTTON_SIZE;
+            renderer.drawSlot(g, x, y, PAGE_BUTTON_SIZE, PAGE_BUTTON_SIZE, hovered == -1 && equipmentPage > 0);
+            renderer.drawSlot(g, nextX, y, PAGE_BUTTON_SIZE, PAGE_BUTTON_SIZE, hovered == 1 && equipmentPage + 1 < pages);
+            drawText(g, "<", x + 4, y + 3, equipmentPage > 0 ? activeTheme.accent : renderer.getHintColor());
+            drawText(g, ">", nextX + 4, y + 3, equipmentPage + 1 < pages ? activeTheme.accent : renderer.getHintColor());
+            String page = (equipmentPage + 1) + "/" + pages;
+            drawText(g, page, x + (colW - font.width(page)) / 2, y + 3, activeTheme.valueColor);
+        }
 
         int gridTop = equipGridTop();
         if (shownCount == 0) {
@@ -617,8 +670,9 @@ public class PlayerPanelScreen extends AbstractPanelScreen {
         }
 
         int perColumn = itemsPerColumn();
-        int displayLimit = perColumn * MAX_ITEMS_COLUMNS;
-        int limit = Math.min(shownCount, displayLimit);
+        int displayLimit = perColumn * maxEquipmentColumns();
+        int first = equipmentPage * displayLimit;
+        int limit = Math.min(shownCount - first, displayLimit);
         int readyCount = 0;
         boolean inventoryRead = false;
 
@@ -628,7 +682,7 @@ public class PlayerPanelScreen extends AbstractPanelScreen {
             int sx = x + col * SLOT_STEP;
             int sy = gridTop + row * SLOT_STEP;
 
-            int realSlot = shownSlots[j];
+            int realSlot = shownSlots[first + j];
             ItemStack stack = equippedItems[realSlot];
             boolean hovered = mouseX >= sx && mouseX < sx + SLOT_SIZE && mouseY >= sy && mouseY < sy + SLOT_SIZE;
 
@@ -653,7 +707,7 @@ public class PlayerPanelScreen extends AbstractPanelScreen {
                 renderer.drawSlot(g, sx, sy, SLOT_SIZE, SLOT_SIZE, hovered);
             }
 
-            g.renderItem(stack, sx + 1, sy + 1);
+            SuperModuleColors.listItem(g, stack, sx + 1, sy + 1, realSlot);
 
             String reason = realSlot >= 0 && realSlot < disabledReasons.length ? disabledReasons[realSlot] : null;
             if (reason != null && !reason.isEmpty()) {
@@ -805,7 +859,7 @@ public class PlayerPanelScreen extends AbstractPanelScreen {
                 }
 
                 ItemStack icon = itemIcon(randomPool.get(idx));
-                if (!icon.isEmpty()) g.renderItem(icon, sx + 1, sy + 1);
+                if (!icon.isEmpty()) SuperModuleColors.choice(g, icon, sx + 1, sy + 1, idx);
                 if (hovered) hoveredPoolIndex = idx;
                 idx++;
             }

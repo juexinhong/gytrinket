@@ -1,5 +1,6 @@
 package com.gytrinket.gytrinket.registry;
 
+import com.gytrinket.gytrinket.core.entity.construct.turret.EternalTurretUpgradeRecipe;
 import com.gytrinket.gytrinket.core.entity.construct.turret.PortableTurretRepairRecipe;
 import com.gytrinket.gytrinket.core.random_build.PoolRefundRecipe;
 import com.gytrinket.gytrinket.gytrinket;
@@ -22,6 +23,9 @@ public class ModRecipes {
     /** 便携炮台包装工作台修复配方（受损便携炮台包装 + 炮台零件 → 恢复生命） */
     public static final Supplier<PortableTurretRepairRecipe.Serializer> PORTABLE_TURRET_REPAIR =
             SERIALIZERS.register("portable_turret_repair", PortableTurretRepairRecipe.Serializer::new);
+
+    public static final Supplier<EternalTurretUpgradeRecipe.Serializer> ETERNAL_TURRET_UPGRADE =
+            SERIALIZERS.register("eternal_turret_upgrade", EternalTurretUpgradeRecipe.Serializer::new);
 
     private ModRecipes() {}
 }

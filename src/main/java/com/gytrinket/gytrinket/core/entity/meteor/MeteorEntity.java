@@ -1,5 +1,6 @@
 package com.gytrinket.gytrinket.core.entity.meteor;
 
+import com.gytrinket.gytrinket.core.attack_mode.electric_discharge.InfuseManager;
 import com.gytrinket.gytrinket.core.damage.OutgoingDamage;
 
 import com.gytrinket.gytrinket.core.damage.ModDamageTypes;
@@ -581,6 +582,7 @@ public class MeteorEntity extends Entity {
         // 陨石不是 LivingEntity，不会经过生物伤害事件。
         amount = OutgoingDamage.resolve(this, source, amount);
         if (!(amount > 0)) return false;
+        InfuseManager.onHit(this, source);
         this.hurtCooldown = HURT_COOLDOWN_TICKS;
         this.setHealth(this.getHealth() - amount);
 

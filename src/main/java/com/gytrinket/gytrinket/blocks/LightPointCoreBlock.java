@@ -1,7 +1,11 @@
 package com.gytrinket.gytrinket.blocks;
 
+import com.gytrinket.gytrinket.core.world.IslandTeleporter;
+import com.gytrinket.gytrinket.storage.PlayerStoreManager;
+import com.mojang.serialization.MapCodec;
 import net.minecraft.core.BlockPos;
-import net.minecraft.world.InteractionHand;
+import net.minecraft.network.chat.Component;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.MenuProvider;
 import net.minecraft.world.entity.player.Player;
@@ -11,12 +15,11 @@ import net.minecraft.world.level.block.BaseEntityBlock;
 import net.minecraft.world.level.block.RenderShape;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
-import com.mojang.serialization.MapCodec;
+import net.minecraft.world.level.material.FluidState;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.shapes.CollisionContext;
 import net.minecraft.world.phys.shapes.Shapes;
 import net.minecraft.world.phys.shapes.VoxelShape;
-import com.gytrinket.gytrinket.core.world.IslandTeleporter;
 import org.jetbrains.annotations.Nullable;
 
 /**
@@ -59,8 +62,30 @@ public class LightPointCoreBlock extends BaseEntityBlock {
     }
 
     @Override
+    public void attack(BlockState state, Level level, BlockPos pos, Player player) {
+        if (!level.isClientSide && !player.isCreative() && !state.canHarvestBlock(level, pos, player)) {
+            player.displayClientMessage(Component.translatable("message.gytrinket.light_point_core.requires_netherite"), true);
+        }
+    }
+
+    @Override
+    public float getDestroyProgress(BlockState state, Player player, BlockGetter level, BlockPos pos) {
+        if (!player.isCreative() && !state.canHarvestBlock(level, pos, player)) return 0.0F;
+        return super.getDestroyProgress(state, player, level, pos);
+    }
+
+    @Override
+    public boolean onDestroyedByPlayer(BlockState state, Level level, BlockPos pos, Player player,
+                                       boolean willHarvest, FluidState fluid) {
+        // 服务端已在消耗耐久前判定能否采收。防止中途换工具误毁，也允许用完最后一点耐久。
+        if (!level.isClientSide && !willHarvest && player != null && !player.isCreative()) return false;
+        return super.onDestroyedByPlayer(state, level, pos, player, willHarvest, fluid);
+    }
+
+    @Override
     public RenderShape getRenderShape(BlockState state) {
-        return ShaderLightMaterials.coreShape();
+        // 底座与灯带随区块烘焙，方块实体只绘制旋转金芯与透明舱壁。
+        return RenderShape.MODEL;
     }
 
     /**
@@ -82,7 +107,6 @@ public class LightPointCoreBlock extends BaseEntityBlock {
      * @param level 世界
      * @param pos 方块位置
      * @param player 玩家
-     * @param hand 手持物品的手
      * @param hit 点击结果
      * @return 交互结果
      */
@@ -96,13 +120,11 @@ public class LightPointCoreBlock extends BaseEntityBlock {
             return InteractionResult.sidedSuccess(level.isClientSide);
         }
         // 只在服务端打开菜单
-        if (!level.isClientSide) {
-            BlockEntity blockEntity = level.getBlockEntity(pos);
-            // 如果方块实体是菜单提供者，则打开菜单
-            if (blockEntity instanceof MenuProvider) {
-                player.openMenu((MenuProvider) blockEntity);
-                return InteractionResult.SUCCESS;
-            }
+        if (player instanceof ServerPlayer serverPlayer && level.getBlockEntity(pos) instanceof MenuProvider provider) {
+            // 打开包先传实际容量，确保双方从第一帧起使用同一套槽号。
+            int slots = PlayerStoreManager.getOrCreatePlayerStore(serverPlayer).getItemHandler().getSlots();
+            serverPlayer.openMenu(provider, buf -> buf.writeVarInt(slots));
+            return InteractionResult.SUCCESS;
         }
         // 客户端显示成功交互
         return InteractionResult.sidedSuccess(level.isClientSide);

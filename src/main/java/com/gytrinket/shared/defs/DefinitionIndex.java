@@ -44,6 +44,18 @@ public final class DefinitionIndex {
                  Map<String, P> shieldValues, Map<String, Map<String, P>> values, Map<String, P> attributes);
     }
 
+    /** Collect candidates before item overrides so removing the final user does not hide a mechanic. */
+    public static List<String> declaredMechanicSets(Iterable<? extends Definition<?, ?>> definitions) {
+        Set<String> sets = new LinkedHashSet<>();
+        for (var def : definitions) {
+            if (def.removed() || !Boolean.TRUE.equals(def.mechanic()) || def.sets() == null) continue;
+            for (String set : def.sets()) {
+                if (set != null && !set.isBlank()) sets.add(set);
+            }
+        }
+        return List.copyOf(sets);
+    }
+
     public static <K, V, T> Map<K, T> freeze(Map<K, V> source, Function<V, T> copyValue) {
         Map<K, T> result = new LinkedHashMap<>();
         source.forEach((key, value) -> result.put(key, copyValue.apply(value)));

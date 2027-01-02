@@ -12,6 +12,9 @@ public class ModItems {
     public static final DeferredRegister.Items ITEMS = DeferredRegister.createItems(com.gytrinket.gytrinket.gytrinket.MODID);
 
     // 建材也可在创造模式中选取和摆放。
+    public static final DeferredItem<BlockItem> INLAID_SLATE = ITEMS.registerSimpleBlockItem(ModBlocks.INLAID_SLATE);
+    public static final DeferredItem<BlockItem> GOLDEN_LEAVES = ITEMS.registerSimpleBlockItem(ModBlocks.GOLDEN_LEAVES);
+    public static final DeferredItem<BlockItem> ARCHIVE_STANDARD = ITEMS.registerSimpleBlockItem(ModBlocks.ARCHIVE_STANDARD);
     public static final DeferredItem<BlockItem> CLOUD_SILVER = ITEMS.registerSimpleBlockItem(ModBlocks.CLOUD_SILVER);
     public static final DeferredItem<BlockItem> CLOUD_LILAC = ITEMS.registerSimpleBlockItem(ModBlocks.CLOUD_LILAC);
     public static final DeferredItem<BlockItem> CLOUD_SHADOW = ITEMS.registerSimpleBlockItem(ModBlocks.CLOUD_SHADOW);
@@ -187,6 +190,8 @@ public class ModItems {
     public static final DeferredItem<Item> TURRET_COUNTER_ARTILLERY_MODULE = ITEMS.registerSimpleItem("turret_counter_artillery_module", new Item.Properties()); // 炮火反制模块
     public static final DeferredItem<Item> PORTABLE_TURRET_PACK = ITEMS.register("portable_turret_pack",
             () -> new PortableTurretPackItem(new Item.Properties().stacksTo(1))); // 便携炮台包装
+    public static final DeferredItem<Item> ETERNAL_TURRET = ITEMS.register("eternal_turret",
+            () -> new PortableTurretPackItem(new Item.Properties().stacksTo(1))); // 永恒炮台
     public static final DeferredItem<Item> EMPTY_PORTABLE_TURRET_PACK = ITEMS.register("empty_portable_turret_pack",
             () -> new EmptyPortableTurretPackItem(new Item.Properties().stacksTo(16))); // 空便携炮台包装
 
@@ -195,6 +200,7 @@ public class ModItems {
     public static final DeferredItem<Item> GRUDGE_MODULE = ITEMS.registerSimpleItem("grudge_module", new Item.Properties()); // 积怨模块
     public static final DeferredItem<Item> APEX_APPARATUS_MODULE = ITEMS.registerSimpleItem("apex_apparatus_module", new Item.Properties()); // 尖端器械模块
     public static final DeferredItem<Item> FURNACE_CORE_MODULE = ITEMS.registerSimpleItem("furnace_core_module", new Item.Properties()); // 炉心融解模块
+    public static final DeferredItem<Item> INFUSE_MODULE = ITEMS.registerSimpleItem("infuse_module", new Item.Properties()); // 灌注弹模块
 
     // 零件
     public static final DeferredItem<Item> BEAM = ITEMS.registerSimpleItem("beam", new Item.Properties()); // 光束
@@ -253,6 +259,10 @@ public class ModItems {
 
     // 代币（随机构建代币机制，默认代币；不可合成、无战利品掉落）
     public static final DeferredItem<Item> TOKEN = ITEMS.register("token", () -> new TokenItem(new Item.Properties().fireResistant())); // 代币（掉落物免疫常规销毁+头顶遮挡时穿透上浮）
+
+    // 蓝龙掉落的光点核心扩容物品
+    public static final DeferredItem<Item> LIGHT_CONDENSER = ITEMS.register("light_condenser",
+            () -> new LightCondenserItem(new Item.Properties()));
 
     // 蓝龙 Boss 刷怪蛋
     public static final DeferredItem<Item> GLAUCUS_SPAWN_EGG = ITEMS.register("glaucus_spawn_egg",

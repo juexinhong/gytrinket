@@ -10,17 +10,21 @@ import com.gytrinket.gytrinket.core.entity.construct.swarm.SwarmConstruct;
 import com.gytrinket.gytrinket.core.entity.construct.turret.TurretConstruct;
 import com.gytrinket.gytrinket.core.entity.construct.wingman.WingmanConstruct;
 import com.mojang.authlib.GameProfile;
+import io.netty.channel.embedded.EmbeddedChannel;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.phys.Vec3;
+import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.common.util.FakePlayer;
+import net.neoforged.neoforge.event.tick.EntityTickEvent;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 
 import java.util.List;
 import java.util.UUID;
+import java.util.function.Consumer;
 
 @GameTestHolder(GyTrinketGameTests.MODID)
 @PrefixGameTestTemplate(false)
@@ -75,6 +79,43 @@ public final class ConstructRecallTests {
             if (forced) level.setChunkForced(source.x, source.z, false);
         }
         test.succeed();
+    }
+
+    @GameTest(template = "empty", batch = "construct_recall")
+    public static void serverTickRecallsFrozenWingman(GameTestHelper test) {
+        var level = test.getLevel();
+        var owner = GyTrinketGameTests.newPlayer(test);
+        var channel = (EmbeddedChannel) owner.connection.getConnection().channel();
+        var destination = test.absoluteVec(new Vec3(2, 2, 2));
+        owner.teleportTo(destination.x + 256, destination.y, destination.z);
+        var source = owner.chunkPosition();
+        boolean forced = level.setChunkForced(source.x, source.z, true);
+        var wingman = deploy(owner, new WingmanConstruct("wingman", owner, 20));
+        // NeoForge 在 Pre 事件前已递增 tickCount，取消更新不能阻止远距离消失检查。
+        wingman.setPersistenceRequired();
+        Consumer<EntityTickEvent.Pre> freeze = event -> {
+            if (event.getEntity() == wingman) event.setCanceled(true);
+        };
+        NeoForge.EVENT_BUS.addListener(EntityTickEvent.Pre.class, freeze);
+
+        // 等注册引起的首次清理完成再传送，之后只靠玩家侧的周期检查召回。
+        test.runAfterDelay(2, () -> owner.teleportTo(destination.x, destination.y, destination.z));
+        test.runAfterDelay(24, () -> {
+            try {
+                test.assertTrue(wingman.isAlive() && wingman.distanceToSqr(owner) < 64
+                        && level.getEntity(wingman.getUUID()) == wingman
+                        && MANAGER.activeEntityView(owner.getUUID(), "wingman").get(wingman.getUUID()) == wingman,
+                        "Server left the frozen wingman behind or replaced it");
+            } finally {
+                NeoForge.EVENT_BUS.unregister(freeze);
+                MANAGER.destroyAllConstructEntities(owner);
+                MANAGER.clearPlayerData(owner);
+                level.getServer().getPlayerList().remove(owner);
+                channel.finishAndReleaseAll();
+                if (forced) level.setChunkForced(source.x, source.z, false);
+            }
+            test.succeed();
+        });
     }
 
     @GameTest(template = "empty", batch = "construct_recall")

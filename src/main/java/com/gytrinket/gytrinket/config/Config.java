@@ -1,6 +1,7 @@
 package com.gytrinket.gytrinket.config;
 
 import com.gytrinket.gytrinket.gytrinket;
+import com.gytrinket.gytrinket.storage.PlayerStore;
 import com.gytrinket.gytrinket.core.attribute.AttributeManager;
 import com.gytrinket.gytrinket.core.attribute.AttributeType;
 import com.gytrinket.gytrinket.core.defs.DefsManager;
@@ -83,11 +84,6 @@ public class Config {
     // ===== 6/8/9/10. 屏障 / 易爆护盾 / 电能释放 / 武器化护盾 =====
     // 数值已迁移到 item_definitions 的 values 段；回退见 MechanicValueDefs。
 
-    // ===== 7. 反射护盾 (reflect_damage) =====
-
-    public static final ModConfigSpec.DoubleValue REFLECT_DAMAGE_BASE_DAMAGE;
-    public static final ModConfigSpec.DoubleValue REFLECT_DAMAGE_RAY_LENGTH;
-
     // ===== 11. 镀层 (coating_system) =====
 
     public static final ModConfigSpec.DoubleValue COATING_REDUCTION_PER_LAYER;
@@ -128,8 +124,13 @@ public class Config {
     /** 弹射物来源追溯：弹射物加入世界时调用栈命中这些 Java 包名前缀则视为饰品/被动生成，不触发点射 */
     public static final ModConfigSpec.ConfigValue<List<? extends String>> PROJECTILE_SOURCE_TRACE_PACKAGES;
 
-    // ===== 17.5 征途 (journey) =====
-    // 数值已迁移到 item_definitions 的 values 段；回退见 MechanicValueDefs。
+    // ===== 17.5 征途 (journey)，仅在物品未声明相应参数时使用 =====
+    public static final ModConfigSpec.DoubleValue JOURNEY_ATTACK_SPEED_PER_STACK;
+    public static final ModConfigSpec.DoubleValue JOURNEY_MOVEMENT_SPEED_PER_STACK;
+    public static final ModConfigSpec.IntValue JOURNEY_DURATION_TICKS;
+    public static final ModConfigSpec.IntValue JOURNEY_MAX_STACKS;
+    public static final ModConfigSpec.IntValue JOURNEY_DECAY_INTERVAL_TICKS;
+    public static final ModConfigSpec.IntValue JOURNEY_DECAY_PER_INTERVAL;
 
     // ===== 19. 精密构造 (precision_construct) =====
     // 数值已迁移到 item_definitions 的 values 段；回退见 MechanicValueDefs。
@@ -137,20 +138,17 @@ public class Config {
     // ===== 20. 护盾移植 (shield_transfer) =====
     // 数值已迁移到 item_definitions 的 values 段；回退见 MechanicValueDefs。
 
-    // ===== 21. 追击阵列/突击无人机 (pursuit_array) =====
-    // 无人机基础属性已迁移到 item_definitions 的 values 段；仅跟随范围仍为全局
-
-    public static final ModConfigSpec.DoubleValue DRONE_FOLLOW_RANGE;
+    // ===== 21. 无人机 (pursuit_array) =====
+    public static final ModConfigSpec.IntValue DRONE_MAX_COUNT;
 
     // ===== 21.5 无人机斩杀机制 (drone_execute) =====
     public static final ModConfigSpec.BooleanValue DRONE_EXECUTE_ENABLED;
 
     // ===== 21.6 僚机 (wingman) =====
-    // 基础生命/数量/攻击间隔/范围/爆破弹伤害已迁移到 item_definitions 的 values 段
-
+    // 物品级 base_count 优先，基础生命/攻击间隔/范围/爆破弹伤害见 item_definitions。
+    public static final ModConfigSpec.IntValue WINGMAN_MAX_COUNT;
     public static final ModConfigSpec.IntValue WINGMAN_EXPLOSIVE_COUNT;
     public static final ModConfigSpec.DoubleValue WINGMAN_EXPLOSION_DAMAGE;
-    public static final ModConfigSpec.DoubleValue WINGMAN_EXPLOSION_RADIUS;
 
     // ===== 拦截机/进化/纳米再生/震撼弹模块 =====
 
@@ -166,9 +164,9 @@ public class Config {
     // ===== 21.7 蜂群 (swarm) =====
     // 基础属性/构建时间已迁移到 item_definitions 的 values 段；数量极限/移速/升阶概率等仍为全局
 
+    public static final ModConfigSpec.IntValue SWARM_MAX_COUNT;
     public static final ModConfigSpec.IntValue SWARM_COUNT_LIMIT;
     public static final ModConfigSpec.DoubleValue SWARM_MOVE_SPEED;
-    public static final ModConfigSpec.IntValue SWARM_BUILD_TIME;
     public static final ModConfigSpec.DoubleValue SWARM_TIER_UPGRADE_CHANCE_STANDARD;
     public static final ModConfigSpec.DoubleValue SWARM_TIER_UPGRADE_CHANCE_ADVANCED;
     public static final ModConfigSpec.DoubleValue SWARM_VULNERABILITY_VALUE;
@@ -262,6 +260,7 @@ public class Config {
     // ===== 蓝龙 Boss 配置 =====
     public static final ModConfigSpec.DoubleValue GLAUCUS_MAX_HEALTH;
     public static final ModConfigSpec.DoubleValue GLAUCUS_ATTACK_DAMAGE;
+    public static final ModConfigSpec.IntValue LIGHT_CONDENSER_MAX_USES;
 
     public static final ModConfigSpec SPEC;
 
@@ -343,23 +342,6 @@ public class Config {
         // ===== 6/8/9/10. 屏障 / 易爆护盾 / 电能释放 / 武器化护盾 =====
         // 数值已迁移到 item_definitions 的 values 段，此处不再创建全局配置项。
 
-        // ===== 7. 反射护盾 =====
-        BUILDER.comment("反射护盾伤害处理器配置").push("reflect_damage");
-
-        REFLECT_DAMAGE_BASE_DAMAGE = BUILDER.comment(
-            "反射护盾基础伤害值",
-            "该伤害会受护盾效果属性影响",
-            "示例：1.0"
-        ).defineInRange("reflectDamageBaseDamage", 0.7, 0.0, 10.0);
-
-        REFLECT_DAMAGE_RAY_LENGTH = BUILDER.comment(
-            "反射护盾射线基础长度（格）",
-            "该长度会受护盾效果半径属性影响",
-            "示例：5.0"
-        ).defineInRange("reflectDamageRayLength", 2.0, 1.0, 20.0);
-
-        BUILDER.pop();
-
         // ===== 11. 镀层 =====
         BUILDER.comment("镀层系统配置").push("coating_system");
 
@@ -404,7 +386,20 @@ public class Config {
         // 数值已迁移到 item_definitions 的 values 段，此处不再创建全局配置项。
 
         // ===== 17.5 征途 =====
-        // 数值已迁移到 item_definitions 的 values 段，此处不再创建全局配置项。
+        BUILDER.comment("征途系统配置，仅在物品未定义对应参数时生效").push("journey");
+        JOURNEY_ATTACK_SPEED_PER_STACK = BUILDER.comment("每层战意的攻击速度加成")
+                .defineInRange("attackSpeedPerStack", 0.0075, 0.001, 0.1);
+        JOURNEY_MOVEMENT_SPEED_PER_STACK = BUILDER.comment("每层战意的移动速度加成")
+                .defineInRange("movementSpeedPerStack", 0.0075, 0.001, 0.1);
+        JOURNEY_DURATION_TICKS = BUILDER.comment("每次击杀后保持当前战意层数的时间（刻）")
+                .defineInRange("durationTicks", 100, 1, 600);
+        JOURNEY_MAX_STACKS = BUILDER.comment("战意最大层数")
+                .defineInRange("maxStacks", 40, 1, 100);
+        JOURNEY_DECAY_INTERVAL_TICKS = BUILDER.comment("战意持续时间结束后的消退间隔（刻）")
+                .defineInRange("decayIntervalTicks", 3, 1, 100);
+        JOURNEY_DECAY_PER_INTERVAL = BUILDER.comment("每次消退的战意层数")
+                .defineInRange("decayPerInterval", 2, 1, 40);
+        BUILDER.pop();
 
         // ===== 18. 充能攻击 =====
         BUILDER.comment("充能攻击系统配置（对齐新星漂移 Charged Shot 充能曲线）").push("charged_attack");
@@ -479,13 +474,10 @@ public class Config {
         // ===== 20. 护盾移植 =====
         // 数值已迁移到 item_definitions 的 values 段，此处不再创建全局配置项。
 
-        // ===== 21. 追击阵列/突击无人机 =====
-        BUILDER.comment("追击阵列/突击无人机配置").push("pursuit_array");
-
-        DRONE_FOLLOW_RANGE = BUILDER.comment(
-            "无人机跟随范围（格）"
-        ).defineInRange("droneFollowRange", 16.0, 4.0, 64.0);
-
+        // ===== 21. 无人机 =====
+        BUILDER.comment("无人机构造体配置").push("pursuit_array");
+        DRONE_MAX_COUNT = BUILDER.comment("物品未定义 base_count 时的无人机基础数量上限")
+                .defineInRange("droneMaxCount", 3, 1, 20);
         BUILDER.pop();
 
         // ===== 21.5 斩杀机制 =====
@@ -502,6 +494,9 @@ public class Config {
         // ===== 21.6 僚机 =====
         BUILDER.comment("僚机构造体配置").push("wingman");
 
+        WINGMAN_MAX_COUNT = BUILDER.comment("物品未定义 base_count 时的僚机基础数量上限")
+                .defineInRange("wingmanMaxCount", 1, 1, 20);
+
         WINGMAN_EXPLOSIVE_COUNT = BUILDER.comment(
             "每次攻击发射的爆破弹数量"
         ).defineInRange("wingmanExplosiveCount", 3, 1, 20);
@@ -509,10 +504,6 @@ public class Config {
         WINGMAN_EXPLOSION_DAMAGE = BUILDER.comment(
             "爆破弹销毁时爆炸伤害"
         ).defineInRange("wingmanExplosionDamage", 0.5, 0.01, 100.0);
-
-        WINGMAN_EXPLOSION_RADIUS = BUILDER.comment(
-            "爆破弹销毁时爆炸半径（格）"
-        ).defineInRange("wingmanExplosionRadius", 2.0, 0.1, 10.0);
 
         WINGMAN_INTERCEPTOR_CHARGE_DURATION_TICKS = BUILDER.comment(
             "拦截机充能攻击基础充能时间（tick）",
@@ -545,6 +536,9 @@ public class Config {
         // ===== 21.7 蜂群 (swarm) =====
         BUILDER.comment("蜂群构造体配置").push("swarm");
 
+        SWARM_MAX_COUNT = BUILDER.comment("物品未定义 base_count 时的蜂群基础数量上限，仍受 swarmCountLimit 限制")
+                .defineInRange("swarmMaxCount", 4, 1, 100);
+
         SWARM_COUNT_LIMIT = BUILDER.comment(
             "蜂群数量极限值",
             "当蜂群数量超过此值时，",
@@ -556,10 +550,6 @@ public class Config {
         SWARM_MOVE_SPEED = BUILDER.comment(
             "蜂群移动速度（格/刻）"
         ).defineInRange("swarmMoveSpeed", 0.25, 0.01, 10.0);
-
-        SWARM_BUILD_TIME = BUILDER.comment(
-            "蜂群构建时间（tick），20tick=1秒"
-        ).defineInRange("swarmBuildTime", 20, 1, 6000);
 
         SWARM_TIER_UPGRADE_CHANCE_STANDARD = BUILDER.comment(
             "蜂群构建时升阶为标准的概率（0~1）"
@@ -885,6 +875,11 @@ public class Config {
             "范围：0.0 ~ 100000.0"
         ).defineInRange("attackDamage", 30.0, 0.0, 100000.0);
 
+        LIGHT_CONDENSER_MAX_USES = BUILDER.comment(
+            "每名玩家可累计使用凝光器的次数，默认 3。设为 0 可禁止继续扩容。",
+            "调低上限不会移除已解锁的槽位。"
+        ).defineInRange("lightCondenserMaxUses", 3, 0, PlayerStore.MAX_EXPANSIONS);
+
         BUILDER.pop();
 
         SPEC = BUILDER.build();
@@ -912,6 +907,7 @@ public class Config {
     private static final Set<Item> EXPLOSIVE_SHIELD_ITEM_SET = new HashSet<>();
     private static final Set<Item> REFLECT_DAMAGE_ITEM_SET = new HashSet<>();
     private static final Set<Item> ELECTRIC_DISCHARGE_ITEM_SET = new HashSet<>();
+    private static final Set<Item> INFUSE_ITEM_SET = new HashSet<>();
     private static final Set<Item> SHIELD_TRANSFER_ITEM_SET = new HashSet<>();
     private static final Set<Item> ATTACK_COOLDOWN_EFFICIENCY_ITEM_SET = new HashSet<>();
     private static final Set<Item> SHIELD_NATURAL_RECOVERY_ITEM_SET = new HashSet<>();
@@ -1275,6 +1271,7 @@ public class Config {
         loadItemSetFromDefs(ADAPTIVE_ARMOR_ITEM_SET, "adaptive_armor_items", "适应性装甲启用");
         loadItemSetFromDefs(ADAPTIVE_ARMOR_SHIELD_EFFECT_ITEM_SET, "adaptive_armor_shield_effect_items", "适应性装甲护盾效果");
         loadItemSetFromDefs(ELECTRIC_DISCHARGE_ITEM_SET, "electric_discharge_items", "闪电释放模块");
+        loadItemSetFromDefs(INFUSE_ITEM_SET, "infuse_items", "灌注弹模块");
         loadItemSetFromDefs(ATTACK_COOLDOWN_EFFICIENCY_ITEM_SET, "attack_cooldown_efficiency_items", "攻击冷却效率");
         loadItemSetFromDefs(BARRIER_ITEM_SET, "barrier_items", "屏障处理器启用");
         loadItemSetFromDefs(SHIELD_NATURAL_RECOVERY_ITEM_SET, "shield_natural_recovery_items", "护盾自然恢复");
@@ -1370,6 +1367,15 @@ public class Config {
             case "reshapingDamageReductionDuration" -> RESHAPING_DAMAGE_REDUCTION_DURATION.get();
             case "commanderMaxCount" -> COMMANDER_MAX_COUNT.get();
             case "commanderAppointDelay" -> COMMANDER_APPOINT_DELAY.get();
+            case "journeyAttackSpeedPerStack" -> getJourneyAttackSpeedPerStack();
+            case "journeyMovementSpeedPerStack" -> getJourneyMovementSpeedPerStack();
+            case "journeyDurationTicks" -> getJourneyDurationTicks();
+            case "journeyMaxStacks" -> getJourneyMaxStacks();
+            case "journeyDecayIntervalTicks" -> getJourneyDecayIntervalTicks();
+            case "journeyDecayPerInterval" -> getJourneyDecayPerInterval();
+            case "droneMaxCount" -> getDroneMaxCount();
+            case "wingmanMaxCount" -> getWingmanMaxCount();
+            case "swarmMaxCount" -> getSwarmMaxCount();
             case "wingmanShockwaveDamageMultiplier" -> getWingmanShockwaveDamageMultiplier();
             case "wingmanShockwaveSplashLengthMultiplier" -> getWingmanShockwaveSplashLengthMultiplier();
             case "glaucusMaxHealth" -> GLAUCUS_MAX_HEALTH.get();
@@ -1414,10 +1420,6 @@ public class Config {
         return ASSAULT_DRONE_MODULE_ITEM_SET.contains(item);
     }
 
-    public static double getDroneFollowRange() {
-        return DRONE_FOLLOW_RANGE.get();
-    }
-
     public static boolean isDefenseDroneModuleItem(Item item) {
         return DEFENSE_DRONE_MODULE_ITEM_SET.contains(item);
     }
@@ -1428,16 +1430,29 @@ public class Config {
         return WINGMAN_MODULE_ITEM_SET.contains(item);
     }
 
+    // 机制默认值也可在 NeoForge 加载 COMMON 之前查询，此时沿用同一份配置规格中的默认值。
+    private static <T> T mechanicDefault(ModConfigSpec.ConfigValue<T> value) {
+        return SPEC.isLoaded() ? value.get() : value.getDefault();
+    }
+
+    public static int getDroneMaxCount() {
+        return mechanicDefault(DRONE_MAX_COUNT);
+    }
+
+    public static int getWingmanMaxCount() {
+        return mechanicDefault(WINGMAN_MAX_COUNT);
+    }
+
+    public static int getSwarmMaxCount() {
+        return mechanicDefault(SWARM_MAX_COUNT);
+    }
+
     public static int getWingmanExplosiveCount() {
         return WINGMAN_EXPLOSIVE_COUNT.get();
     }
 
     public static double getWingmanExplosionDamage() {
         return WINGMAN_EXPLOSION_DAMAGE.get();
-    }
-
-    public static double getWingmanExplosionRadius() {
-        return WINGMAN_EXPLOSION_RADIUS.get();
     }
 
     public static boolean isInterceptorModuleItem(Item item) {
@@ -1588,6 +1603,10 @@ public class Config {
         return ELECTRIC_DISCHARGE_ITEM_SET.contains(item);
     }
 
+    public static boolean isInfuseItem(Item item) {
+        return INFUSE_ITEM_SET.contains(item);
+    }
+
     public static boolean isAttackCooldownEfficiencyItem(Item item) {
         return ATTACK_COOLDOWN_EFFICIENCY_ITEM_SET.contains(item);
     }
@@ -1647,6 +1666,30 @@ public class Config {
 
     public static boolean isJourneyModuleItem(Item item) {
         return JOURNEY_MODULE_ITEM_SET.contains(item);
+    }
+
+    public static double getJourneyAttackSpeedPerStack() {
+        return mechanicDefault(JOURNEY_ATTACK_SPEED_PER_STACK);
+    }
+
+    public static double getJourneyMovementSpeedPerStack() {
+        return mechanicDefault(JOURNEY_MOVEMENT_SPEED_PER_STACK);
+    }
+
+    public static int getJourneyDurationTicks() {
+        return mechanicDefault(JOURNEY_DURATION_TICKS);
+    }
+
+    public static int getJourneyMaxStacks() {
+        return mechanicDefault(JOURNEY_MAX_STACKS);
+    }
+
+    public static int getJourneyDecayIntervalTicks() {
+        return mechanicDefault(JOURNEY_DECAY_INTERVAL_TICKS);
+    }
+
+    public static int getJourneyDecayPerInterval() {
+        return mechanicDefault(JOURNEY_DECAY_PER_INTERVAL);
     }
 
     /** 物品是否声明为特殊机制（special_mechanics 文件夹声明） */

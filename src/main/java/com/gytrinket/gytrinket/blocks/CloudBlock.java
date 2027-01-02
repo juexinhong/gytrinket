@@ -7,11 +7,11 @@ import net.minecraft.world.level.block.state.BlockBehaviour;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.material.MapColor;
 
-/** 实体凝云。沿用玻璃的天光传播与完整碰撞，跨颜色也只画外壳。 */
+/** 凝云保留玻璃的透光和完整选框。无碰撞使陆地和飞行寻路都能穿过云层。 */
 public final class CloudBlock extends TransparentBlock {
     public CloudBlock(int light) {
         super(BlockBehaviour.Properties.of().mapColor(MapColor.SNOW)
-                .sound(SoundType.WOOL).strength(0.3F).noOcclusion()
+                .sound(SoundType.WOOL).strength(0.3F).noCollission().noLootTable()
                 .isSuffocating((state, level, pos) -> false)
                 .isViewBlocking((state, level, pos) -> false)
                 .isValidSpawn((state, level, pos, type) -> false)

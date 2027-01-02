@@ -4,6 +4,7 @@ import com.gytrinket.gytrinket.client.compat.ShaderModCompat;
 import com.gytrinket.gytrinket.client.shader.ModShaders;
 import com.gytrinket.gytrinket.client.effect.VolumetricDepthHelper;
 import com.gytrinket.gytrinket.core.world.IslandTeleporter;
+import com.gytrinket.gytrinket.core.world.TownTemplatePlacer;
 import com.gytrinket.gytrinket.gytrinket;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.BufferBuilder;
@@ -246,7 +247,7 @@ public final class IslandSky {
                 : VolumetricDepthHelper.getSceneDepth(event, target);
         if (depth <= 0) return;
         float sky = mc.level.getBrightness(LightLayer.SKY, cam.getBlockPosition()) / 15.0F;
-        setUniform(light, "Eye", (float) eye.x, (float) eye.y, (float) eye.z);
+        setUniform(light, "Eye", (float) eye.x, (float) (eye.y - TownTemplatePlacer.LIFT), (float) eye.z);
         setUniform(light, "RightDir", view.m00(), view.m10(), view.m20());
         setUniform(light, "UpDir", view.m01(), view.m11(), view.m21());
         setUniform(light, "ForwardDir", -view.m02(), -view.m12(), -view.m22());

@@ -1,5 +1,6 @@
 package com.gytrinket.gytrinket.core.attack_mode.charged_attack;
 
+import com.gytrinket.gytrinket.core.attack_mode.electric_discharge.InfuseManager;
 import com.gytrinket.gytrinket.core.attack_mode.AttackModeManager;
 import com.gytrinket.gytrinket.core.attack_mode.burst_fire.BurstFireManager;
 import com.gytrinket.gytrinket.core.entity.construct.IConstructEntity;
@@ -117,6 +118,7 @@ public class ChargedAttackSweepHandler {
     }
 
     private static boolean applySweep(ServerPlayer player, Entity primaryTarget, LivingEntity primaryLiving, double chargeValue) {
+        InfuseManager.beginMelee(player, primaryLiving != null ? primaryLiving : primaryTarget);
         // 对主要目标施加全额充能伤害
         float baseDamage = (float) player.getAttributeValue(net.minecraft.world.entity.ai.attributes.Attributes.ATTACK_DAMAGE);
         float chargedDamage = baseDamage * (1.0F + (float) chargeValue);

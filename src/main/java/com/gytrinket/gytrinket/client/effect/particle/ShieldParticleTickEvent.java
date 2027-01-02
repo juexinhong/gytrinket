@@ -25,6 +25,7 @@ public class ShieldParticleTickEvent {
 
     private static void unload(net.neoforged.neoforge.event.level.LevelEvent.Unload event) {
         if (!event.getLevel().isClientSide()) return;
+        ShieldParticleRenderEvent.clear();
         ShieldParticleRenderManager.getInstance().clear();
         com.gytrinket.gytrinket.core.ghost_fuselage.GhostFuselageClientData.clearAll();
         com.gytrinket.gytrinket.client.effect.energywave.EnergyWaveVisualManager.clear();

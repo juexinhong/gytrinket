@@ -2,7 +2,7 @@
   "parent": "minecraft:block/template_glass_pane_post",
   "render_type": "minecraft:translucent",
   "textures": {
-    "edge": "gytrinket:block/amber_edge",
+    "edge": "gytrinket:block/amber_cap",
     "pane": "gytrinket:block/amber_glass"
   }
 }

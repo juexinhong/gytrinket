@@ -10,7 +10,7 @@ import net.neoforged.neoforge.registries.DeferredRegister;
 import java.util.function.Supplier;
 
 /**
- * 战场维度的世界生成注册：残塔结构类型与结构片段类型。
+ * 注册战场、孤岛与主世界的结构类型和结构片段类型。
  */
 public final class ModWorldgen {
 
@@ -55,6 +55,14 @@ public final class ModWorldgen {
     public static final Supplier<StructurePieceType> GLAUCUS_LAIR_PIECE =
             STRUCTURE_PIECE_TYPES.register("glaucus_lair",
                     () -> (StructurePieceType) (context, tag) -> new GlaucusLairPiece(tag));
+
+    /** 主世界海洋中的云中城遗迹。 */
+    public static final Supplier<StructureType<CloudCityRuinStructure>> CLOUD_CITY_RUIN =
+            STRUCTURE_TYPES.register("cloud_city_ruin", () -> () -> CloudCityRuinStructure.CODEC);
+
+    public static final Supplier<StructurePieceType> CLOUD_CITY_RUIN_PIECE =
+            STRUCTURE_PIECE_TYPES.register("cloud_city_ruin",
+                    () -> (StructurePieceType) (context, tag) -> new CloudCityRuinPiece(tag));
 
     private ModWorldgen() {
     }

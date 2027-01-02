@@ -1,6 +1,7 @@
 package com.gytrinket.gytrinket.network.packet;
 
 import com.gytrinket.gytrinket.core.defs.DefsManager;
+import com.gytrinket.gytrinket.core.defs.MechanicNames;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.network.RegistryFriendlyByteBuf;
@@ -27,18 +28,19 @@ import java.util.Map;
  */
 public record ConfigDefsSyncPayload(Map<String, DefsManager.SpecialMechanicOverride> specialMechanics,
                                     Map<String, DefsManager.ShieldTypeOverride> shieldTypes,
-                                    Map<String, Map<String, Double>> attributes, boolean hasAttributes) implements CustomPacketPayload {
+                                    Map<String, Map<String, Double>> attributes, boolean hasAttributes,
+                                    MechanicNames names) implements CustomPacketPayload {
 
     /** 兼容旧调用点：不带物品属性表的构造（attributes 为空表，客户端不清空静态属性表） */
     public ConfigDefsSyncPayload(Map<String, DefsManager.SpecialMechanicOverride> specialMechanics,
                                  Map<String, DefsManager.ShieldTypeOverride> shieldTypes) {
-        this(specialMechanics, shieldTypes, Map.of(), false);
+        this(specialMechanics, shieldTypes, Map.of(), false, DefsManager.getServerMechanicNames());
     }
 
     public ConfigDefsSyncPayload(Map<String, DefsManager.SpecialMechanicOverride> specialMechanics,
                                  Map<String, DefsManager.ShieldTypeOverride> shieldTypes,
                                  Map<String, Map<String, Double>> attributes) {
-        this(specialMechanics, shieldTypes, attributes, true);
+        this(specialMechanics, shieldTypes, attributes, true, DefsManager.getServerMechanicNames());
     }
     public static final Type<ConfigDefsSyncPayload> TYPE = new Type<>(
         ResourceLocation.fromNamespaceAndPath("gytrinket", "config_defs_sync"));
@@ -118,7 +120,8 @@ public record ConfigDefsSyncPayload(Map<String, DefsManager.SpecialMechanicOverr
                     }
                 }
             }
-            return new ConfigDefsSyncPayload(sm, st, attrsMap, !attrsMap.isEmpty() || (root != null && root.getBoolean("fullAttributes")));
+            return new ConfigDefsSyncPayload(sm, st, attrsMap, !attrsMap.isEmpty() || (root != null && root.getBoolean("fullAttributes")),
+                    root == null ? MechanicNames.EMPTY : MechanicNames.fromTag(root.getCompound("mechanicNames")));
         }
 
         @Override
@@ -186,6 +189,7 @@ public record ConfigDefsSyncPayload(Map<String, DefsManager.SpecialMechanicOverr
             }
             root.put("attributes", attrsTag);
             if (msg.hasAttributes) root.putBoolean("fullAttributes", true);
+            root.put("mechanicNames", msg.names().toTag());
             buf.writeNbt(root);
         }
     };
@@ -193,9 +197,13 @@ public record ConfigDefsSyncPayload(Map<String, DefsManager.SpecialMechanicOverr
     @Override
     public Type<? extends CustomPacketPayload> type() { return TYPE; }
 
+    public void applyDefinitions() {
+        DefsManager.setClientOverrides(specialMechanics, shieldTypes, names);
+    }
+
     public static void handle(ConfigDefsSyncPayload payload, IPayloadContext context) {
         context.enqueueWork(() -> {
-            DefsManager.setClientOverrides(payload.specialMechanics(), payload.shieldTypes());
+            payload.applyDefinitions();
             if (payload.hasAttributes) {
                 com.gytrinket.gytrinket.client.ClientItemAttributes.replace(payload.attributes);
             }

@@ -3,7 +3,6 @@ package com.gytrinket.gytrinket.core.journey;
 import com.gytrinket.gytrinket.config.Config;
 import com.gytrinket.gytrinket.core.attribute.AttributeManager;
 import com.gytrinket.gytrinket.core.defs.DefsManager;
-import com.gytrinket.gytrinket.core.defs.MechanicValueDefs;
 import com.gytrinket.gytrinket.event.PlayerAttributesCalculatedEvent;
 import com.gytrinket.gytrinket.gytrinket;
 import com.gytrinket.gytrinket.storage.PlayerStoreUtils;
@@ -118,9 +117,9 @@ public class JourneyManager {
         } else {
             // 持续时间已耗尽：快速消退战意层数
             int decayTicker = PLAYER_DECAY_TICKER.getOrDefault(uuid, 0) + 1;
-            if (decayTicker >= Math.max(1, (int) param(player, "decay_interval_ticks", 3.0))) {
+            if (decayTicker >= Math.max(1, (int) param(player, "decay_interval_ticks", Config.getJourneyDecayIntervalTicks()))) {
                 PLAYER_DECAY_TICKER.remove(uuid);
-                count = Math.max(0, count - Math.max(1, (int) param(player, "decay_per_interval", 2.0)));
+                count = Math.max(0, count - Math.max(1, (int) param(player, "decay_per_interval", Config.getJourneyDecayPerInterval())));
                 if (count <= 0) {
                     PLAYER_STACK_COUNT.remove(uuid);
                     PLAYER_STACK_TIMER.remove(uuid);
@@ -142,10 +141,10 @@ public class JourneyManager {
     private static void addStack(ServerPlayer player) {
         UUID uuid = player.getUUID();
         int count = PLAYER_STACK_COUNT.getOrDefault(uuid, 0);
-        count = Math.min(count + 1, Math.max(1, (int) param(player, "max_stacks", 40.0)));
+        count = Math.min(count + 1, Math.max(1, (int) param(player, "max_stacks", Config.getJourneyMaxStacks())));
         PLAYER_STACK_COUNT.put(uuid, count);
         // 叠加时刷新持续时间，并停止消退
-        PLAYER_STACK_TIMER.put(uuid, Math.max(1, (int) param(player, "duration_ticks", 100.0)));
+        PLAYER_STACK_TIMER.put(uuid, Math.max(1, (int) param(player, "duration_ticks", Config.getJourneyDurationTicks())));
         PLAYER_DECAY_TICKER.remove(uuid);
         applyAttributes(player, count);
     }
@@ -159,14 +158,14 @@ public class JourneyManager {
         }
         PLAYER_APPLIED_STACKS.put(uuid, stacks);
 
-        double attackSpeedBonus = stacks * param(player, "attack_speed_per_stack", 0.0075);
+        double attackSpeedBonus = stacks * param(player, "attack_speed_per_stack", Config.getJourneyAttackSpeedPerStack());
         if (attackSpeedBonus > 0) {
             AttributeManager.setDynamicAttribute(uuid, NAMESPACE, ATTR_ATTACK_SPEED, attackSpeedBonus);
         } else {
             AttributeManager.removeDynamicAttribute(uuid, NAMESPACE, ATTR_ATTACK_SPEED);
         }
 
-        double movementSpeedBonus = stacks * param(player, "movement_speed_per_stack", 0.0075);
+        double movementSpeedBonus = stacks * param(player, "movement_speed_per_stack", Config.getJourneyMovementSpeedPerStack());
         if (movementSpeedBonus > 0) {
             AttributeManager.setDynamicAttribute(uuid, NAMESPACE, ATTR_MOVEMENT_SPEED, movementSpeedBonus);
         } else {
@@ -174,7 +173,7 @@ public class JourneyManager {
         }
     }
 
-    /** 物品级参数解析：取玩家装备的征途模块数值，未声明回退静态默认 */
+    /** 物品级参数解析：取玩家装备的征途模块数值，未声明的参数回退全局配置。 */
     private static double param(Player player, String key, double fallback) {
         return DefsManager.resolveMechanicValue(player.getServer(), player.getUUID(),
                 "journey_module_items", key, fallback);

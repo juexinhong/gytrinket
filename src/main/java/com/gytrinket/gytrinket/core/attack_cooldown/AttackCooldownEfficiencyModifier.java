@@ -1,101 +1,93 @@
 package com.gytrinket.gytrinket.core.attack_cooldown;
 
-import com.gytrinket.gytrinket.config.Config;
 import com.gytrinket.gytrinket.core.attribute.AttributeManager;
-import com.gytrinket.gytrinket.core.shield.DisableSystem;
+import com.gytrinket.gytrinket.core.defs.DefsManager;
+import com.gytrinket.gytrinket.core.shield.NaturalRecoveryManager;
 import com.gytrinket.gytrinket.event.PlayerAttributesCalculatedEvent;
-import com.gytrinket.gytrinket.storage.PlayerStoreUtils;
-import net.minecraft.world.entity.player.Player;
-import net.neoforged.neoforge.event.entity.player.PlayerEvent;
-import net.minecraft.world.item.ItemStack;
-
+import com.gytrinket.gytrinket.gytrinket;
+import net.minecraft.server.level.ServerPlayer;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
-import net.neoforged.neoforge.event.tick.PlayerTickEvent;
+import net.neoforged.neoforge.event.entity.player.PlayerEvent;
+import net.neoforged.neoforge.event.server.ServerStoppedEvent;
+import net.neoforged.neoforge.server.ServerLifecycleHooks;
 
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.Map;
-import java.util.Set;
 import java.util.UUID;
 
-@EventBusSubscriber(modid = com.gytrinket.gytrinket.gytrinket.MODID)
-public class AttackCooldownEfficiencyModifier {
-
+/** 换装时按触发时机分组合并。自然恢复系统负责统一判定出手和攻击冷却。 */
+@EventBusSubscriber(modid = gytrinket.MODID)
+public final class AttackCooldownEfficiencyModifier {
     private static final String NAMESPACE = "attack_cooldown_efficiency";
+    private static final Map<UUID, AttackCooldownEfficiencyModifier> EQUIPPED = new HashMap<>();
+    private final EfficiencyEffects.Phases phases;
+    private Map<String, Double> active = Map.of();
 
-    private static final String SHIELD_COOLDOWN_ATTR = "shield_cooldown_reduction_independent";
-
-    private static final String RECOVERY_EFFICIENCY_ATTR = "recovery_efficiency_independent";
-
-    private static final double EFFICIENCY_BONUS = 0.2;
-
-    private static final float ATTACK_COOLDOWN_THRESHOLD = 0.9f;
-
-    private static final Set<UUID> PLAYER_HAS_EFFICIENCY_ITEM = new HashSet<>();
-
-    private static final Map<UUID, Boolean> PLAYER_ATTACK_COOLDOWN_STATE = new HashMap<>();
+    private AttackCooldownEfficiencyModifier(EfficiencyEffects.Phases phases) {
+        this.phases = phases;
+    }
 
     @SubscribeEvent
     public static void onAttributesCalculated(PlayerAttributesCalculatedEvent event) {
         if (!event.isFullRecalculation()) return;
-        UUID playerUUID = event.getPlayerUUID();
-
-        boolean hasEfficiencyItem = false;
-        // 已装备物品 = 光点核心存储 + Curios 饰品栏（光点核心内容扩展）
-        for (ItemStack stack : PlayerStoreUtils.getEquippedStacks(playerUUID)) {
-            if (!DisableSystem.isItemDisabled(playerUUID, stack) && Config.isAttackCooldownEfficiencyItem(stack.getItem())) {
-                hasEfficiencyItem = true;
-                break;
-            }
+        UUID id = event.getPlayerUUID();
+        ServerPlayer player = event.getPlayer();
+        if (player == null || !player.isAlive()) {
+            clear(id);
+            return;
         }
-
-        if (hasEfficiencyItem) {
-            PLAYER_HAS_EFFICIENCY_ITEM.add(playerUUID);
-        } else {
-            PLAYER_HAS_EFFICIENCY_ITEM.remove(playerUUID);
-            PLAYER_ATTACK_COOLDOWN_STATE.remove(playerUUID);
-            AttributeManager.removeDynamicAttribute(playerUUID, NAMESPACE, SHIELD_COOLDOWN_ATTR);
-            AttributeManager.removeDynamicAttribute(playerUUID, NAMESPACE, RECOVERY_EFFICIENCY_ATTR);
+        var values = DefsManager.mechanicValues(ServerLifecycleHooks.getCurrentServer(), id, EfficiencyEffects.SET);
+        if (values.isEmpty()) {
+            clear(id);
+            return;
         }
+        var next = new AttackCooldownEfficiencyModifier(EfficiencyEffects.resolve(values));
+        var previous = EQUIPPED.put(id, next);
+        if (previous != null) next.active = previous.active;
+        next.apply(id, next.phases.forState(NaturalRecoveryManager.isAttacking(player)));
     }
 
-    @SubscribeEvent
-    public static void onPlayerTick(PlayerTickEvent.Post event) {
-        Player player = event.getEntity();
-        if (!(player instanceof net.minecraft.server.level.ServerPlayer)) {
-            return;
+    public static void setAttacking(UUID id, boolean attacking) {
+        var modifier = EQUIPPED.get(id);
+        if (modifier != null) modifier.apply(id, modifier.phases.forState(attacking));
+    }
+
+    /** 装备易伤不写入随时间衰减的状态表，也不刷新或覆盖其它来源。 */
+    public static float vulnerability(UUID id) {
+        var modifier = EQUIPPED.get(id);
+        if (modifier == null) return 0;
+        return modifier.active.getOrDefault(EfficiencyEffects.VULNERABILITY, 0.0).floatValue();
+    }
+
+    private void apply(UUID id, Map<String, Double> effects) {
+        if (active == effects) return;
+        var old = active;
+        active = effects;
+        for (String key : old.keySet()) {
+            if (!key.equals(EfficiencyEffects.VULNERABILITY) && !effects.containsKey(key)) {
+                AttributeManager.removeDynamicAttribute(id, NAMESPACE, key);
+            }
         }
+        effects.forEach((key, value) -> {
+            if (!key.equals(EfficiencyEffects.VULNERABILITY) && AttributeManager.isAttributeRegistered(key)) {
+                AttributeManager.setDynamicAttribute(id, NAMESPACE, key, value);
+            }
+        });
+    }
 
-        UUID playerUUID = player.getUUID();
-
-        if (!PLAYER_HAS_EFFICIENCY_ITEM.contains(playerUUID)) {
-            return;
-        }
-
-        float attackStrength = player.getAttackStrengthScale(0.0f);
-        boolean isInAttackCooldown = attackStrength < ATTACK_COOLDOWN_THRESHOLD;
-
-        Boolean previousState = PLAYER_ATTACK_COOLDOWN_STATE.get(playerUUID);
-        if (previousState != null && previousState.equals(isInAttackCooldown)) {
-            return;
-        }
-
-        PLAYER_ATTACK_COOLDOWN_STATE.put(playerUUID, isInAttackCooldown);
-
-        if (!isInAttackCooldown) {
-            AttributeManager.setDynamicAttribute(playerUUID, NAMESPACE, SHIELD_COOLDOWN_ATTR, EFFICIENCY_BONUS);
-            AttributeManager.setDynamicAttribute(playerUUID, NAMESPACE, RECOVERY_EFFICIENCY_ATTR, EFFICIENCY_BONUS);
-        } else {
-            AttributeManager.removeDynamicAttribute(playerUUID, NAMESPACE, SHIELD_COOLDOWN_ATTR);
-            AttributeManager.removeDynamicAttribute(playerUUID, NAMESPACE, RECOVERY_EFFICIENCY_ATTR);
-        }
+    public static void clear(UUID id) {
+        var previous = EQUIPPED.remove(id);
+        if (previous != null) previous.apply(id, Map.of());
     }
 
     @SubscribeEvent
     public static void onPlayerLoggedOut(PlayerEvent.PlayerLoggedOutEvent event) {
-        if (!(event.getEntity() instanceof net.minecraft.server.level.ServerPlayer player)) return;
-        PLAYER_HAS_EFFICIENCY_ITEM.remove(player.getUUID());
-        PLAYER_ATTACK_COOLDOWN_STATE.remove(player.getUUID());
+        if (!event.getEntity().level().isClientSide()) clear(event.getEntity().getUUID());
+    }
+
+    @SubscribeEvent
+    public static void onServerStopped(ServerStoppedEvent event) {
+        EQUIPPED.clear();
     }
 }

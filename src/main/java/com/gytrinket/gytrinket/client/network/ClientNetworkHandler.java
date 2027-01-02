@@ -22,6 +22,7 @@ public class ClientNetworkHandler {
         ClientPlayerStoreManager.ClientPlayerStore store = ClientPlayerStoreManager.getOrCreateClientStore(minecraft.player);
         CompoundTag tag = new CompoundTag();
         tag.put("items", itemList);
+        tag.putInt("slotCount", slotCount);
         store.loadFromNBT(tag);
     }
 

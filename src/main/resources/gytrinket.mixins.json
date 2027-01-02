@@ -7,6 +7,8 @@
   "client": [
     "CloudLayerMixin",
     "CloudProgramMixin",
+    "IslandTerrainMixin",
+    "IslandVertexBufferAccess",
     "ConstructBufferMixin",
     "FovSpeedCacheMixin",
     "compat.CloudChunkRendererMixin",

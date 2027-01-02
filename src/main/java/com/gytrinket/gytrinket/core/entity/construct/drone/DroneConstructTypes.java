@@ -31,8 +31,7 @@ public class DroneConstructTypes {
                 .buildTime(100)
                 .maxHealth(com.gytrinket.gytrinket.core.defs.MechanicValueDefs.defaultValueOf(
                         "drone_module_items", "base_health", 5.0))
-                .maxCount((int) com.gytrinket.gytrinket.core.defs.MechanicValueDefs.defaultValueOf(
-                        "drone_module_items", "base_count", 3.0))
+                .maxCount(Config::getDroneMaxCount)
                 .constructFactory((player, type) -> createDroneConstruct(player, null))
                 .entityRestorer(new DroneEntityRestorer())
                 .build());

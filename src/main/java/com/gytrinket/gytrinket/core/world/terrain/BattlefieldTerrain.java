@@ -5,8 +5,7 @@ package com.gytrinket.gytrinket.core.world.terrain;
  * <p>
  * 保留原「孤岛三区」布局，但把地表换成被反复轰炸后的灰白死寂世界：
  * <ol>
- *   <li><b>中心孤岛（r &lt; 256）</b>：抬高的灰白高原，只有浅坑与风化沟壑，
- *       是残塔唯一会生成的地方；</li>
+ *   <li><b>中心孤岛（r &lt; 256）</b>：云城下的风蚀丘陵、沟谷和弹坑；</li>
  *   <li><b>环带（256 ≤ r &lt; 640）</b>：整体塌陷的轰炸盆地，中/大弹坑最密集；</li>
  *   <li><b>外围（r ≥ 640）</b>：常规战场，多层次弹坑 + 长条轰炸带。</li>
  * </ol>
@@ -19,7 +18,7 @@ public final class BattlefieldTerrain {
     /** 世界最低高度（与维度 min_y 一致） */
     public static final int MIN_Y = -64;
     /** 中心孤岛基准高度 */
-    public static final double ISLAND_HEIGHT = 30.0;
+    public static final double ISLAND_HEIGHT = 6.0;
     /** 环带（轰炸盆地）基准高度 */
     public static final double RING_HEIGHT = -20.0;
     /** 外围基准高度 */
@@ -30,13 +29,8 @@ public final class BattlefieldTerrain {
     public static final double RING_OUTER = 640.0;
     /** 断崖过渡总宽 */
     private static final double CLIFF_WIDTH = 44.0;
-    /** 原点落脚地半径（覆盖整座城镇，减少地基周围的起伏） */
-    private static final double PAD_RADIUS = 200.0;
-    /** 落脚地台面高度（城镇 1 模板的地面层对齐到这里） */
+    /** 仅供旧城镇 1 的结构坐标使用，地形不再生成台面。 */
     public static final int PAD_TOP = 32;
-    /** 落脚地高度 */
-    private static final double PAD_HEIGHT = PAD_TOP;
-    private static final double PAD_FADE = 30.0;
 
     /** 残塔只允许生成在这个半径内（留出断崖余量） */
     public static final double TOWER_RADIUS = 145.0;
@@ -84,7 +78,6 @@ public final class BattlefieldTerrain {
     public record Sample(double height, double crater, double rim, double ejecta, double zone) {
     }
 
-    private static final Sample PAD_SAMPLE = new Sample(PAD_HEIGHT, 0.0, 0.0, 0.0, 1.0);
     private final HashNoise noise;
 
     public BattlefieldTerrain(long seed) {
@@ -93,8 +86,6 @@ public final class BattlefieldTerrain {
 
     public Sample sample(double x, double z) {
         double r = Math.sqrt(x * x + z * z);
-        // The entire pad lies inside the island, even at maximum cliff perturbation.
-        if (r < PAD_RADIUS) return PAD_SAMPLE;
         double angle = Math.atan2(z, x);
 
         // ---- 1. 三区权重：崖线随角度抖动，过渡带内平滑混合 ----
@@ -116,11 +107,17 @@ public final class BattlefieldTerrain {
                 + (noise.ridged2(wx * 0.011, wz * 0.011, 3) - 0.45) * 5.0
                 + noise.fbm2(wx * 0.045, wz * 0.045, 3, 2.0, 0.5) * 0.8;
 
-        // 孤岛起伏收敛（高原），环带进一步压低，外围保留大部分起伏
+        // 城下按种子塑造起伏，用连续的噪声等值线刻出分叉沟谷。
+        // 沟底与两侧的岩脊一起淡入环带，形状不依赖任何建筑的轮廓。
         double baseHeight = ISLAND_HEIGHT * islandWeight
                 + RING_HEIGHT * ringWeight
                 + OUTER_HEIGHT * outerWeight;
-        double relief = hills * (0.02 * islandWeight + 0.20 * ringWeight + 0.30 * outerWeight);
+        double relief = hills * (0.20 * ringWeight + 0.30 * outerWeight);
+        if (islandWeight > 0) {
+            double channel = Math.abs(noise.fbm2(wx * 0.009 + 11.3, wz * 0.009 - 4.8, 3, 2.0, 0.45));
+            double cut = 1.0 - smoothstep((channel - 0.025) / 0.19);
+            relief += islandWeight * (Math.min(12.0, hills * 2.75) - 15.0 * cut);
+        }
 
         // ---- 3. 弹坑：按区域缩放（孤岛浅、环带重、外围全开） ----
         double bowl = 0.0;
@@ -224,17 +221,9 @@ public final class BattlefieldTerrain {
             h += noise.ridged2(x * 0.12, z * 0.12, 2) * 2.0 * cliffWeight;
         }
 
-        // 落脚地：孤岛中心一块绝对平整的石台，正好托住城镇 1 的 291×291 地基
-        if (r < PAD_RADIUS + PAD_FADE) {
-            double w = 1.0 - smoothstep((r - PAD_RADIUS) / PAD_FADE);
-            h += (PAD_HEIGHT - h) * w;
-            craterness *= (1.0 - w * 0.7);
-            rim *= (1.0 - w * 0.6);
-        }
-
         h = Math.max(-60.0, Math.min(200.0, h));
         return new Sample(h, clamp01(craterness), clamp01(rim * 0.5), clamp01(ejecta * 1.4),
-                islandWeight * 1.0 + ringWeight * 2.0);
+                ringWeight + outerWeight * 2.0);
     }
 
     public double height(double x, double z) {
@@ -249,10 +238,10 @@ public final class BattlefieldTerrain {
     /** 各弹坑层在不同区域的强度 */
     private static double layerScale(CraterLayer layer, double islandW, double ringW, double outerW) {
         if (layer == SMALL) {
-            return 0.10 * islandW + 0.75 * ringW + 0.75 * outerW;
+            return 0.52 * islandW + 0.75 * ringW + 0.75 * outerW;
         }
         if (layer == MEDIUM) {
-            return 0.02 * islandW + 0.75 * ringW + 0.65 * outerW;
+            return 0.64 * islandW + 0.75 * ringW + 0.65 * outerW;
         }
         if (layer == LARGE) {
             return 0.0 * islandW + 0.0 * ringW + 0.0 * outerW;

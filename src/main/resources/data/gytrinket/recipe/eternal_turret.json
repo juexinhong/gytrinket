@@ -1,0 +1,12 @@
+{
+  "type": "gytrinket:eternal_turret_upgrade",
+  "category": "misc",
+  "ingredients": [
+    { "item": "gytrinket:portable_turret_pack" },
+    { "item": "minecraft:nether_star" }
+  ],
+  "result": {
+    "id": "gytrinket:eternal_turret",
+    "count": 1
+  }
+}

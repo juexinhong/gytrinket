@@ -45,7 +45,7 @@ import java.util.stream.Collectors;
  * 战场维度区块生成器。
  * <p>
  * 地形由 {@link BattlefieldTerrain} 计算：一片被反复轰炸的焦土，遍布多尺度弹坑、
- * 翻起的坑缘与罕见的巨型弹坑。古城区域改用与建筑同源的峡谷高程。
+ * 翻起的坑缘和侵蚀沟谷。云城仅在装饰阶段悬空放置，不改变任何地表高程。
  * <p>
  * 本类只负责把地形数学「翻译」成方块：
  * <ul>
@@ -92,8 +92,7 @@ public class IslandChunkGenerator extends ChunkGenerator {
     }
 
     private int surfaceHeight(int x, int z, RandomState random) {
-        int city = TownTemplatePlacer.ground(x, z);
-        return city == TownTemplatePlacer.OUTSIDE ? (int) Math.floor(terrain(random).height(x, z)) : city;
+        return (int) Math.floor(terrain(random).height(x, z));
     }
 
     @Override
@@ -112,8 +111,7 @@ public class IslandChunkGenerator extends ChunkGenerator {
             for (int z = 0; z < 16; z++) {
                 BattlefieldTerrain.Sample sample = terrain.sample(minX + x, minZ + z);
                 samples[x * 16 + z] = sample;
-                int city = TownTemplatePlacer.ground(minX + x, minZ + z);
-                int top = city == TownTemplatePlacer.OUTSIDE ? (int) Math.floor(sample.height()) : city;
+                int top = (int) Math.floor(sample.height());
                 for (int y = getMinY(); y <= top; y++) {
                     pos.set(minX + x, y, minZ + z);
                     chunk.setBlockState(pos, y == getMinY() ? bedrock : stone, false);
@@ -141,8 +139,7 @@ public class IslandChunkGenerator extends ChunkGenerator {
                 int wx = minX + x;
                 int wz = minZ + z;
                 BattlefieldTerrain.Sample sample = samples == null ? terrain.sample(wx, wz) : samples[x * 16 + z];
-                int city = TownTemplatePlacer.ground(wx, wz);
-                int top = city == TownTemplatePlacer.OUTSIDE ? (int) Math.floor(sample.height()) : city;
+                int top = (int) Math.floor(sample.height());
                 if (top <= getMinY() + 1 || top >= getGenDepth() + getMinY() - 1) {
                     continue;
                 }
@@ -151,7 +148,7 @@ public class IslandChunkGenerator extends ChunkGenerator {
                 RandomSource colRandom = columnRandom.at(wx, 0, wz);
                 int depth = 3 + colRandom.nextInt(3);
 
-                BlockState surface = surfaceBlock(sample, colRandom);
+                BlockState surface = surfaceBlock(sample, colRandom, wx, wz);
                 BlockState sub = subSurfaceBlock(sample, colRandom);
 
                 for (int y = top; y > top - depth && y > getMinY(); y--) {
@@ -161,8 +158,10 @@ public class IslandChunkGenerator extends ChunkGenerator {
                     }
                 }
 
-                // 散落的碎石块，让地表更"战场"
-                if (city == TownTemplatePlacer.OUTSIDE && colRandom.nextDouble() < 0.06) {
+                // 沟底保持畅通，碎石集中在弹坑边沿和抛射带。
+                double debris = sample.zone() < 0.6
+                        ? 0.007 + sample.rim() * 0.15 + sample.ejecta() * 0.12 : 0.06;
+                if (colRandom.nextDouble() < debris) {
                     pos.set(wx, top + 1, wz);
                     if (chunk.getBlockState(pos).isAir()) {
                         chunk.setBlockState(pos, colRandom.nextBoolean()
@@ -178,7 +177,7 @@ public class IslandChunkGenerator extends ChunkGenerator {
      * 地表方块：整片世界是灰白的死寂石质，只在弹坑处露出焦黑的坑底。
      * 全部由石头类方块构成，没有泥土与草。
      */
-    private BlockState surfaceBlock(BattlefieldTerrain.Sample sample, RandomSource random) {
+    private BlockState surfaceBlock(BattlefieldTerrain.Sample sample, RandomSource random, int x, int z) {
         double crater = sample.crater();
         double rim = sample.rim();
         double zone = sample.zone();
@@ -217,26 +216,20 @@ public class IslandChunkGenerator extends ChunkGenerator {
             if (roll < 0.55) {
                 return Blocks.COBBLESTONE.defaultBlockState();
             }
-            if (roll < 0.55) {
+            if (roll < 0.78) {
                 return Blocks.CALCITE.defaultBlockState();
             }
             return Blocks.COBBLESTONE.defaultBlockState();
         }
         if (island) {
-            // 孤岛高原：惨白的石灰岩与闪长岩
-            if (roll < 0.30) {
-                return Blocks.CALCITE.defaultBlockState();
-            }
-            if (roll < 0.60) {
-                return Blocks.DIORITE.defaultBlockState();
-            }
-            if (roll < 0.72) {
-                return Blocks.POLISHED_DIORITE.defaultBlockState();
-            }
-            if (roll < 0.84) {
-                return Blocks.STONE.defaultBlockState();
-            }
-            return Blocks.CRACKED_STONE_BRICKS.defaultBlockState();
+            // 微倾的岩层横穿沟壁。高处露白，低处以凝灰岩和玄武岩为主。
+            double bed = sample.height() + 2.3 * Math.sin(x * 0.043 + z * 0.025)
+                    + 1.7 * Math.cos(z * 0.058 - x * 0.022) + roll * 1.5;
+            if (bed < -7) return (roll < 0.16 ? Blocks.TUFF : Blocks.SMOOTH_BASALT).defaultBlockState();
+            if (bed < -2) return (roll < 0.18 ? Blocks.ANDESITE : Blocks.TUFF).defaultBlockState();
+            if (bed < 4) return (roll < 0.25 ? Blocks.STONE : Blocks.ANDESITE).defaultBlockState();
+            if (bed < 8) return (roll < 0.22 ? Blocks.ANDESITE : Blocks.DIORITE).defaultBlockState();
+            return (roll < 0.23 ? Blocks.DIORITE : Blocks.CALCITE).defaultBlockState();
         }
         if (ring) {
             // 环带盆地：积灰的深色石
@@ -328,7 +321,7 @@ public class IslandChunkGenerator extends ChunkGenerator {
                 index++;
             }
         }
-        // 只写入当前区块内的建筑，峡谷已在填充地形时形成。
+        // 城与云均为显式方块，空隙保持原样。
         TownTemplatePlacer.placeChunk(level, chunkPos);
     }
 

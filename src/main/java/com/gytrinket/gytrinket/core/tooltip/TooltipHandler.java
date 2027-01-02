@@ -1,14 +1,24 @@
 package com.gytrinket.gytrinket.core.tooltip;
 
 import com.gytrinket.gytrinket.client.ClientItemAttributes;
+import com.gytrinket.gytrinket.client.datacenter.ClientDataCenter;
 import com.gytrinket.gytrinket.config.Config;
+import com.gytrinket.gytrinket.core.attack_cooldown.EfficiencyEffects;
 import com.gytrinket.gytrinket.core.attribute.AttributeDefinition;
 import com.gytrinket.gytrinket.core.attribute.AttributeManager;
 import com.gytrinket.gytrinket.core.attribute.AttributeType;
 import com.gytrinket.gytrinket.core.defs.DefsManager;
+import com.gytrinket.gytrinket.core.defs.MechanicNames;
 import com.gytrinket.gytrinket.core.defs.MechanicValueDefs;
 import com.gytrinket.gytrinket.core.defs.ShieldValueDefs;
 import com.gytrinket.gytrinket.gytrinket;
+import com.gytrinket.gytrinket.core.damage.AdaptiveArmorManager;
+import com.gytrinket.gytrinket.core.engineering_fuselage.EngineeringFuselageManager;
+import com.gytrinket.gytrinket.core.entity.construct.drone.DroneInstanceParams;
+import com.gytrinket.gytrinket.core.entity.construct.swarm.SwarmInstanceParams;
+import com.gytrinket.gytrinket.core.entity.construct.turret.TurretAimMath;
+import com.gytrinket.gytrinket.core.entity.construct.turret.TurretInstanceParams;
+import com.gytrinket.gytrinket.core.entity.construct.wingman.WingmanInstanceParams;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
@@ -19,8 +29,11 @@ import net.neoforged.neoforge.event.entity.player.ItemTooltipEvent;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.ConcurrentHashMap;
+
+import static com.gytrinket.gytrinket.core.tooltip.TooltipConfig.formatDecimal;
 
 /**
  * 物品 tooltip 处理器（纯客户端：引用 Screen/Minecraft 客户端类，专用服务器不加载）
@@ -31,7 +44,10 @@ public class TooltipHandler {
     private static final String TOOLTIP_PREFIX = "tooltip.gytrinket.";
 
     // 配方搜索索引会在多个工作线程上读取 tooltip，发布完整的不可变规则列表。
-    private record Matches(DefsManager.SpecialMechanicOverride override, List<TooltipConfig> rules) {}
+    private record Matches(DefsManager.SpecialMechanicOverride override, List<TooltipConfig> rules,
+                           TooltipConfig.EfficiencyDescription efficiency) {
+        private static final Matches EMPTY = new Matches(null, List.of(), null);
+    }
 
     private static final class TooltipRules {
         final List<DefsManager.TooltipRuleDef> definitions;
@@ -46,10 +62,10 @@ public class TooltipHandler {
 
     private static volatile TooltipRules tooltipRules;
 
-    private static List<TooltipConfig> matchedRules(String itemId) {
+    private static Matches matchedRules(String itemId) {
         var access = getClientRegistryAccess();
         var definitions = DefsManager.clientTooltipRules(access);
-        if (definitions.isEmpty()) return List.of();
+        if (definitions.isEmpty()) return Matches.EMPTY;
         TooltipRules snapshot = tooltipRules;
         if (snapshot == null || snapshot.definitions != definitions) {
             snapshot = new TooltipRules(definitions);
@@ -57,12 +73,24 @@ public class TooltipHandler {
         }
         var override = DefsManager.getClientSpecialMechanicOverride(itemId);
         Matches cached = snapshot.byItem.get(itemId);
-        if (cached != null && cached.override() == override) return cached.rules();
-        var matches = snapshot.rules.stream()
-                .filter(rule -> DefsManager.itemSetContains(access, rule.getItemSetName(), itemId))
-                .toList();
-        snapshot.byItem.put(itemId, new Matches(override, matches));
-        return matches;
+        if (cached != null && cached.override() == override) return cached;
+        List<TooltipConfig> matches = new ArrayList<>();
+        TooltipConfig.EfficiencyDescription efficiency = null;
+        for (var rule : snapshot.rules) {
+            if (!DefsManager.itemSetContains(access, rule.getItemSetName(), itemId)) continue;
+            if (rule.isEfficiencyRule()) {
+                if (efficiency != null) continue;
+                var params = DefsManager.clientMechanicParamsForItem(access, itemId, EfficiencyEffects.SET);
+                efficiency = TooltipConfig.EfficiencyDescription.from(params, name ->
+                        AttributeManager.isAttributeRegistered(name) || DefsManager.clientAttributeType(access, name) != null);
+                // 全部为零时既不显示标题，也不影响其它机制是否折叠。
+                if (efficiency.effects().isEmpty()) continue;
+            }
+            matches.add(rule);
+        }
+        var result = new Matches(override, List.copyOf(matches), efficiency);
+        snapshot.byItem.put(itemId, result);
+        return result;
     }
 
     @SubscribeEvent
@@ -78,23 +106,29 @@ public class TooltipHandler {
         // 特殊工具提示（逻辑独特，保持原有方法）
         addItemAttributesTooltip(event, itemId);
         addShieldTypesTooltip(event, itemId);
-        addAdaptiveArmorTooltip(event, itemId);
-
-        // 机制折叠决策：统计 tooltip_rules 匹配项 + 模块硬编码机制命中数，超过 1 个机制时折叠只剩标题
-        List<TooltipConfig> matchedRules = matchedRules(itemId);
-        boolean collapse = (matchedRules.size() + countModuleMechanicHits(itemId)) > 1
-                && !net.minecraft.client.gui.screens.Screen.hasShiftDown();
-
-        addModuleTooltips(event, itemId, collapse);
-        for (TooltipConfig config : matchedRules) {
-            addConfiguredTooltip(event, itemId, config, collapse);
+        if (itemId.equals("gytrinket:engineering_fuselage")) {
+            addTooltip(event, "engineering_fuselage_desc", ChatFormatting.GRAY,
+                    EngineeringFuselageManager.BUILD_SPEED_PER_UNDEPLOYED * 100);
         }
 
-        // 环绕阵列特殊机制效果句（无 datapack tooltip rule，配置面板可给任意物品添加；与其他阵列一样用一句描述）
-        addOrbitArrayEffectTooltip(event, itemId, collapse);
+        var access = getClientRegistryAccess();
+        Matches matched = matchedRules(itemId);
+        List<String> mechanicSets = DefsManager.clientSpecialMechanicSets(access, itemId);
+        MechanicTooltips mechanics = new MechanicTooltips(itemId, MechanicNames::clientAlias);
+        mechanics.addBuiltins(set -> DefsManager.itemSetContains(access, set, itemId),
+                type -> addBuiltinDescription(event, itemId, type));
+        for (TooltipConfig config : matched.rules()) {
+            mechanics.addConfigured(config, () -> addConfiguredDescription(event, itemId, config, matched.efficiency()));
+        }
+        if (hasSpecialMechanicSet(itemId, mechanicSets, MechanicTooltips.ORBIT)) {
+            mechanics.addOrbit(() -> addOrbitArrayEffectTooltip(event, itemId));
+        }
+        mechanics.addOptionalAliases(mechanicSets, matched.efficiency());
+        mechanics.appendTo(event.getToolTip(), () -> net.minecraft.client.gui.screens.Screen.hasShiftDown());
 
         // 代币物品自定义描述（config 随机构建的 tokenItemDescription 附属配置项）
         addTokenItemDescriptionTooltip(event, itemId);
+        TooltipConfig.appendConstructStandbyHint(event.getToolTip(), mechanicSets);
     }
 
     /**
@@ -123,36 +157,26 @@ public class TooltipHandler {
      * 环绕阵列特殊机制描述：像其他阵列特殊机制一样，用带动态倍率的一句话描述。
      * 覆盖值来自该物品自己的定义（clientResolveMechanicValueForItem），未覆盖时回退 MechanicValueDefs 默认（1.0）。
      */
-    private static void addOrbitArrayEffectTooltip(ItemTooltipEvent event, String itemId, boolean collapse) {
-        if (!hasSpecialMechanicSet(itemId, "orbit_array_required_items")) {
-            return;
-        }
-        if (collapse) {
-            addTooltip(event, "orbit_array_required", ChatFormatting.GOLD);
-            return;
-        }
-        event.getToolTip().add(Component.literal("").withStyle(ChatFormatting.GRAY));
-        addTooltip(event, "orbit_array_required", ChatFormatting.GOLD);
+    private static void addOrbitArrayEffectTooltip(ItemTooltipEvent event, String itemId) {
         var access = getClientRegistryAccess();
         addFormattedTooltip(event, itemId, "orbit_array_effect", ChatFormatting.GRAY,
             (id) -> new Object[]{
-                formatDecimal(DefsManager.clientResolveMechanicValueForItem(access, id, "orbit_array_required_items",
-                    "attack_speed_multiplier", 1.0D)),
-                formatDecimal(DefsManager.clientResolveMechanicValueForItem(access, id, "orbit_array_required_items",
-                    "orbit_speed_multiplier", 1.0D)),
-                formatDecimal(DefsManager.clientResolveMechanicValueForItem(access, id, "orbit_array_required_items",
-                    "damage_multiplier", 1.0D)),
-                formatDecimal(DefsManager.clientResolveMechanicValueForItem(access, id, "orbit_array_required_items",
-                    "attack_range_multiplier", 1.0D)),
-                formatDecimal(DefsManager.clientResolveMechanicValueForItem(access, id, "orbit_array_required_items",
-                    "target_range_multiplier", 1.0D))
+                DefsManager.clientResolveMechanicValueForItem(access, id, "orbit_array_required_items",
+                    "attack_speed_multiplier", 1.0D),
+                DefsManager.clientResolveMechanicValueForItem(access, id, "orbit_array_required_items",
+                    "orbit_speed_multiplier", 1.0D),
+                DefsManager.clientResolveMechanicValueForItem(access, id, "orbit_array_required_items",
+                    "damage_multiplier", 1.0D),
+                DefsManager.clientResolveMechanicValueForItem(access, id, "orbit_array_required_items",
+                    "attack_range_multiplier", 1.0D),
+                DefsManager.clientResolveMechanicValueForItem(access, id, "orbit_array_required_items",
+                    "target_range_multiplier", 1.0D)
             }
         );
     }
 
     /** 判断物品是否声明了指定特殊机制集合（数据包声明或配置面板物品级覆盖均计入） */
-    private static boolean hasSpecialMechanicSet(String itemId, String mechanicSet) {
-        List<String> sets = DefsManager.clientSpecialMechanicSets(getClientRegistryAccess(), itemId);
+    private static boolean hasSpecialMechanicSet(String itemId, List<String> sets, String mechanicSet) {
         if (sets.contains(mechanicSet)) {
             return true;
         }
@@ -161,46 +185,13 @@ public class TooltipHandler {
         return ov != null && !ov.removed() && ov.values() != null && ov.values().containsKey(mechanicSet);
     }
 
-    /**
-     * 统计模块硬编码机制命中数（与 {@link #addModuleTooltips} 的判定一致，用于折叠决策）
-     */
-    private static int countModuleMechanicHits(String itemId) {
-        int count = 0;
-        var access = getClientRegistryAccess();
-        if (DefsManager.itemSetContains(access, "drone_module_items", itemId)) count++;
-        if (DefsManager.itemSetContains(access, "assault_drone_module_items", itemId)) count++;
-        if (DefsManager.itemSetContains(access, "defense_drone_module_items", itemId)) count++;
-        if (DefsManager.itemSetContains(access, "wingman_module_items", itemId)) count++;
-        if (DefsManager.itemSetContains(access, "wingman_interceptor_module_items", itemId)) count++;
-        if (DefsManager.itemSetContains(access, "wingman_nano_regen_module_items", itemId)) count++;
-        if (DefsManager.itemSetContains(access, "swarm_module_items", itemId)) count++;
-        if (DefsManager.itemSetContains(access, "turret_module_items", itemId)) count++;
-        if (DefsManager.itemSetContains(access, "turret_point_defense_items", itemId)) count++;
-        if (DefsManager.itemSetContains(access, "turret_war_machine_items", itemId)) count++;
-        if (DefsManager.itemSetContains(access, "turret_counter_artillery_items", itemId)) count++;
-        if (DefsManager.itemSetContains(access, "barrier_items", itemId)) count++;
-        if (DefsManager.itemSetContains(access, "journey_module_items", itemId)) count++;
-        if (itemId.equals("gytrinket:quick_reconstruction_module")) count++;
-        return count;
-    }
-
-    /**
-     * 通用的配置驱动工具提示处理方法
-     * 替代所有重复的 add*Tooltip 方法
-     * @param collapse 多个特殊机制时折叠：只显示标题行（详细描述在按住 Shift 时展开）
-     */
-    private static void addConfiguredTooltip(ItemTooltipEvent event, String itemId, TooltipConfig config, boolean collapse) {
-        if (collapse) {
-            if (config.hasTitle()) {
-                addTooltip(event, config.getTitleKey(), config.getTitleColor());
-            }
+    private static void addConfiguredDescription(ItemTooltipEvent event, String itemId, TooltipConfig config,
+                                                  TooltipConfig.EfficiencyDescription efficiency) {
+        if (config.isEfficiencyRule() && efficiency != null && efficiency.conditionKey() != null) {
+            addTooltip(event, efficiency.conditionKey(), ChatFormatting.GRAY);
+            efficiency.effects().forEach((name, value) ->
+                    event.getToolTip().add(attributeLine(name, value.value())));
             return;
-        }
-
-        event.getToolTip().add(Component.literal("").withStyle(ChatFormatting.GRAY));
-
-        if (config.hasTitle()) {
-            addTooltip(event, config.getTitleKey(), config.getTitleColor());
         }
 
         String descKey = config.selectDescriptionKey(itemId);
@@ -222,63 +213,29 @@ public class TooltipHandler {
         event.getToolTip().add(Component.literal("属性:").withStyle(ChatFormatting.GOLD));
 
         for (var entry : attributes) {
-            String attrName = entry.getKey();
-            double attrValue = entry.getValue();
+            event.getToolTip().add(attributeLine(entry.getKey(), entry.getValue()));
+        }
+    }
 
-            // 玩家伤害减免为正数时实际是易伤（受到伤害提高），物品描述切换显示名
-            String attrKey = TOOLTIP_PREFIX + "attr." + attrName;
-            if (attrName.equals("player_damage_reduction") && attrValue > 0) {
-                attrKey = TOOLTIP_PREFIX + "attr.player_damage_reduction_vulnerable";
-            }
+    private static Component attributeLine(String attrName, double attrValue) {
+        // 效率的易伤与其它易伤加算，区别于玩家承伤倍率。
+        boolean vulnerability = EfficiencyEffects.VULNERABILITY.equals(attrName);
+        String attrKey = TOOLTIP_PREFIX + "attr." + attrName;
+        if (vulnerability) {
+            attrKey = TOOLTIP_PREFIX + "efficiency_vulnerability";
+        } else if (attrName.equals("player_damage_reduction") && attrValue > 0) {
+            attrKey = TOOLTIP_PREFIX + "attr.player_damage_reduction_vulnerable";
+        }
 
-            Component attrTooltip = Component.translatable(attrKey)
-                .withStyle(ChatFormatting.WHITE);
-
-            if (isDefaultTranslation(attrTooltip, attrKey)) {
-                attrTooltip = Component.literal(attrName).withStyle(ChatFormatting.WHITE);
-            }
-
-            event.getToolTip().add(Component.literal("  +").withStyle(ChatFormatting.GREEN)
-                .append(attrTooltip)
+        var attrTooltip = Component.translatableWithFallback(attrKey, attrName).withStyle(ChatFormatting.WHITE);
+        AttributeType type = vulnerability ? AttributeType.PERCENT : getAttributeType(attrName);
+        String value = TooltipConfig.formatAttribute(attrName, attrValue,
+                type == AttributeType.PERCENT || type == AttributeType.INDEPENDENT_MULTIPLY);
+        return Component.literal("  ").append(attrTooltip)
                 .append(Component.literal(" ").withStyle(ChatFormatting.GRAY))
-                .append(Component.literal(formatAttributeValue(attrName, attrValue)).withStyle(ChatFormatting.YELLOW)));
-        }
+                .append(Component.literal(value).withStyle(ChatFormatting.YELLOW));
     }
 
-    /**
-     * 格式化属性值显示
-     * - 百分比/独立乘区属性：值×100，显示为百分数（最多保留两位小数，四舍五入）
-     * - 常规属性（BASE）：最多保留两位小数，四舍五入
-     */
-    private static String formatAttributeValue(String attrName, double rawValue) {
-        double value = rawValue;
-        AttributeType type = getAttributeType(attrName);
-
-        if (type == AttributeType.PERCENT || type == AttributeType.INDEPENDENT_MULTIPLY) {
-            // 百分比显示：值×100，最多保留两位小数
-            return formatDecimal(value * 100) + "%";
-        } else {
-            // 常规小数：最多保留两位小数
-            return formatDecimal(value);
-        }
-    }
-
-    /**
-     * 四舍五入到两位小数，并去掉末尾多余的0和小数点
-     * 示例：8.00->"8", 8.50->"8.5", 16.6666->"16.67", 20.01->"20.01"
-     */
-    private static String formatDecimal(double value) {
-        String formatted = String.format("%.2f", value);
-        if (formatted.contains(".")) {
-            formatted = formatted.replaceAll("0+$", "").replaceAll("\\.$", "");
-        }
-        return formatted;
-    }
-
-    /**
-     * 查询属性类型
-     * 优先从AttributeManager查询，后备从属性名后缀推断
-     */
     private static AttributeType getAttributeType(String attrName) {
         AttributeDefinition def = AttributeManager.getAttributeDefinition(attrName);
         if (def != null) {
@@ -367,138 +324,65 @@ public class TooltipHandler {
     }
 
     private static void addShieldTypeDescriptionTooltip(ItemTooltipEvent event, String type, String itemId) {
-        String descKey = TOOLTIP_PREFIX + "shield_type." + type + "_desc";
-        Component descTooltip = Component.translatable(descKey);
-
-        if (!isDefaultTranslation(descTooltip, descKey)) {
-            String formattedDesc = descTooltip.getString();
-            var access = getClientRegistryAccess();
-            try {
-                // 数值来源与运行时 resolveShieldTypeValueForItem 一致：
-                // 物品级定义（item_definitions 数据包 / UI 覆写）优先，未声明回退静态默认，
-                // 保证描述与实际生效数值相同。光环的全局 Config 项已迁移到物品定义。
-                if (type.equals("aura")) {
-                    formattedDesc = String.format(descTooltip.getString(),
-                        (int) DefsManager.clientShieldTypeValueForItem(access, itemId, type, "trigger_frequency",
-                            ShieldValueDefs.defaultValueOf("aura", "trigger_frequency", 5.0)),
-                        DefsManager.clientShieldTypeValueForItem(access, itemId, type, "radius",
-                            ShieldValueDefs.defaultValueOf("aura", "radius", 3.5)),
-                        DefsManager.clientShieldTypeValueForItem(access, itemId, type, "damage",
-                            ShieldValueDefs.defaultValueOf("aura", "damage", 0.75)),
-                        DefsManager.clientShieldTypeValueForItem(access, itemId, type, "shield_cost",
-                            ShieldValueDefs.defaultValueOf("aura", "shield_cost", 0.042)),
-                        Config.getIgniteDefaultDamage(),
-                        Config.getIgniteDefaultDuration());
-                } else if (type.equals("reflect")) {
-                    formattedDesc = String.format(descTooltip.getString(),
-                        (int)(DefsManager.clientShieldTypeValueForItem(access, itemId, type, "speed_base_modifier",
-                            ShieldValueDefs.defaultValueOf("reflect", "speed_base_modifier", 1.5)) * 100),
-                        DefsManager.clientShieldTypeValueForItem(access, itemId, type, "damage_effect_multiplier",
-                            ShieldValueDefs.defaultValueOf("reflect", "damage_effect_multiplier", 1.0)));
-                } else if (type.equals("amplification")) {
-                    formattedDesc = String.format(descTooltip.getString(),
-                        (int)(DefsManager.clientShieldTypeValueForItem(access, itemId, type, "base_amplification",
-                            ShieldValueDefs.defaultValueOf("amplification", "base_amplification", 0.2)) * 100),
-                        (int)(DefsManager.clientShieldTypeValueForItem(access, itemId, type, "max_amplification",
-                            ShieldValueDefs.defaultValueOf("amplification", "max_amplification", 1.0)) * 100),
-                        (int)(DefsManager.clientShieldTypeValueForItem(access, itemId, type, "movement_speed_bonus",
-                            ShieldValueDefs.defaultValueOf("amplification", "movement_speed_bonus", 0.2)) * 100));
-                } else if (type.equals("warp")) {
-                    formattedDesc = String.format(descTooltip.getString(),
-                        DefsManager.clientShieldTypeValueForItem(access, itemId, type, "explosion_damage",
-                            ShieldValueDefs.defaultValueOf("warp", "explosion_damage", 7.5)));
-                } else if (type.equals("siphon")) {
-                    formattedDesc = String.format(descTooltip.getString(),
-                        DefsManager.clientShieldTypeValueForItem(access, itemId, type, "tick_interval",
-                            ShieldValueDefs.defaultValueOf("siphon", "tick_interval", 5.0)),
-                        DefsManager.clientShieldTypeValueForItem(access, itemId, type, "damage",
-                            ShieldValueDefs.defaultValueOf("siphon", "damage", 0.3)),
-                        (int)(DefsManager.clientShieldTypeValueForItem(access, itemId, type, "heal_ratio",
-                            ShieldValueDefs.defaultValueOf("siphon", "heal_ratio", 0.3)) * 100),
-                        (int)(DefsManager.clientShieldTypeValueForItem(access, itemId, type, "max_effect",
-                            ShieldValueDefs.defaultValueOf("siphon", "max_effect", 0.4)) * 100));
-                }
-                event.getToolTip().add(Component.literal("    ").append(Component.literal(formattedDesc).withStyle(ChatFormatting.GRAY)));
-            } catch (Exception e) {
-                event.getToolTip().add(Component.literal("    ").append(descTooltip.copy().withStyle(ChatFormatting.GRAY)));
-            }
+        String key = TOOLTIP_PREFIX + "shield_type." + type + "_desc";
+        var access = getClientRegistryAccess();
+        java.util.function.ToDoubleFunction<String> value = param ->
+                DefsManager.clientShieldTypeValueForItem(access, itemId, type, param,
+                        ShieldValueDefs.defaultValueOf(type, param, 0.0D));
+        Object[] args = switch (type) {
+            case "aura" -> new Object[]{
+                    Math.max(1, (int) value.applyAsDouble("trigger_frequency")),
+                    Math.max(0, value.applyAsDouble("radius")), Math.max(0, value.applyAsDouble("damage")),
+                    Math.max(0, value.applyAsDouble("shield_cost")), Config.getIgniteDefaultDamage(),
+                    Config.getIgniteDefaultDuration()};
+            case "reflect" -> new Object[]{value.applyAsDouble("speed_base_modifier")};
+            case "amplification" -> new Object[]{
+                    value.applyAsDouble("base_amplification") * 100, value.applyAsDouble("max_amplification") * 100,
+                    value.applyAsDouble("movement_speed_bonus") * 100};
+            case "warp" -> new Object[]{value.applyAsDouble("explosion_damage")};
+            case "siphon" -> new Object[]{
+                    Math.max(1, (int) value.applyAsDouble("tick_interval")), Math.max(0, value.applyAsDouble("damage")),
+                    value.applyAsDouble("heal_ratio") * 100, Math.max(0, value.applyAsDouble("max_effect")) * 100};
+            default -> new Object[0];
+        };
+        MutableComponent desc = translated(key, args);
+        if (!isDefaultTranslation(desc, key)) {
+            event.getToolTip().add(Component.literal("    ").append(desc.withStyle(ChatFormatting.GRAY)));
         }
     }
 
-    /** 模块硬编码机制 tooltip：折叠时只显示机制标题（描述按 Shift 展开） */
-    private static void addModuleTooltips(ItemTooltipEvent event, String itemId, boolean collapse) {
-        if (DefsManager.itemSetContains(getClientRegistryAccess(), "drone_module_items", itemId)) {
-            addTooltip(event, "drone_module", ChatFormatting.GRAY);
-            if (!collapse) addDroneModuleDescTooltip(event, itemId);
-        }
-
-        if (DefsManager.itemSetContains(getClientRegistryAccess(), "assault_drone_module_items", itemId)) {
-            addTooltip(event, "assault_drone_module", ChatFormatting.GOLD);
-            if (!collapse) addTooltip(event, "assault_drone_module_desc", ChatFormatting.RED);
-        }
-
-        if (DefsManager.itemSetContains(getClientRegistryAccess(), "defense_drone_module_items", itemId)) {
-            addTooltip(event, "defense_drone_module", ChatFormatting.BLUE);
-            if (!collapse) addTooltip(event, "defense_drone_module_desc", ChatFormatting.RED);
-        }
-
-        if (itemId.equals("gytrinket:quick_reconstruction_module")) {
-            addTooltip(event, "quick_reconstruction_module", ChatFormatting.GREEN);
-            if (!collapse) addTooltip(event, "quick_reconstruction_module_desc", ChatFormatting.RED);
-        }
-
-        if (DefsManager.itemSetContains(getClientRegistryAccess(), "wingman_module_items", itemId)) {
-            addTooltip(event, "wingman_module", ChatFormatting.GRAY);
-            if (!collapse) addWingmanModuleDescTooltip(event, itemId);
-        }
-
-        if (DefsManager.itemSetContains(getClientRegistryAccess(), "wingman_interceptor_module_items", itemId)) {
-            addTooltip(event, "wingman_interceptor_module", ChatFormatting.GRAY);
-            if (!collapse) addInterceptorModuleDescTooltip(event);
-        }
-
-        if (DefsManager.itemSetContains(getClientRegistryAccess(), "wingman_nano_regen_module_items", itemId)) {
-            addTooltip(event, "wingman_nano_regen_module", ChatFormatting.GREEN);
-            if (!collapse) addNanoRegenModuleDescTooltip(event, itemId);
-        }
-
-        if (DefsManager.itemSetContains(getClientRegistryAccess(), "swarm_module_items", itemId)) {
-            addTooltip(event, "swarm_module", ChatFormatting.GRAY);
-            if (!collapse) addMothershipBodyDescTooltip(event, itemId);
-        }
-
-        if (DefsManager.itemSetContains(getClientRegistryAccess(), "turret_module_items", itemId)) {
-            addTooltip(event, "turret_module", ChatFormatting.GRAY);
-            if (!collapse) addTurretModuleDescTooltip(event, itemId);
-        }
-
-        if (DefsManager.itemSetContains(getClientRegistryAccess(), "turret_point_defense_items", itemId)) {
-            addTooltip(event, "turret_point_defense_module", ChatFormatting.AQUA);
-            if (!collapse) addTurretPointDefenseDescTooltip(event, itemId);
-        }
-
-        if (DefsManager.itemSetContains(getClientRegistryAccess(), "turret_war_machine_items", itemId)) {
-            addTooltip(event, "turret_war_machine_module", ChatFormatting.GOLD);
-            if (!collapse) addTurretWarMachineDescTooltip(event, itemId);
-        }
-
-        if (DefsManager.itemSetContains(getClientRegistryAccess(), "turret_counter_artillery_items", itemId)) {
-            addTooltip(event, "turret_counter_artillery_module", ChatFormatting.LIGHT_PURPLE);
-            if (!collapse) addTurretCounterArtilleryDescTooltip(event, itemId);
-        }
-
-        if (DefsManager.itemSetContains(getClientRegistryAccess(), "barrier_items", itemId)) {
-            addTooltip(event, "barrier", ChatFormatting.DARK_PURPLE);
-            if (!collapse) addFormattedTooltip(event, itemId, "barrier_effect", ChatFormatting.DARK_PURPLE,
-                (id) -> {
-                    double maxDamage = TooltipConfig.mechanicValue(id, "barrierMaxDamage", 5);
-                    return new Object[]{(int) maxDamage, (int) maxDamage};
-                });
-        }
-
-        if (DefsManager.itemSetContains(getClientRegistryAccess(), "journey_module_items", itemId)) {
-            addTooltip(event, "journey_module", ChatFormatting.GOLD);
-            if (!collapse) addJourneyModuleDescTooltip(event, itemId);
+    private static void addBuiltinDescription(ItemTooltipEvent event, String itemId, MechanicTooltips.Builtin type) {
+        switch (type) {
+            case ARMOR -> {
+                int maxStacks = Config.getAdaptiveArmorMaxStacks();
+                addTooltip(event, "adaptive_armor_effect", ChatFormatting.GRAY,
+                        Config.getAdaptiveArmorLayersPerDamage(), maxStacks, Config.getAdaptiveArmorDuration() / 20.0D,
+                        AdaptiveArmorManager.ND_RESISTANCE_PER_STACK * 100,
+                        AdaptiveArmorManager.computeDamageReduction(maxStacks) * 100);
+            }
+            case BOND -> {
+                double perStack = AdaptiveArmorManager.ND_BOND_BONUS_PER_STACK * 100;
+                addTooltip(event, "adaptive_armor_bond_effect", ChatFormatting.GRAY, perStack, perStack,
+                        AdaptiveArmorManager.computeBondBonus(Config.getAdaptiveArmorMaxStacks()) * 100);
+            }
+            case DRONE -> addDroneModuleDescTooltip(event, itemId);
+            case ASSAULT -> addTooltip(event, "assault_drone_module_desc", ChatFormatting.RED);
+            case DEFENSE -> addTooltip(event, "defense_drone_module_desc", ChatFormatting.RED);
+            case QUICK -> addTooltip(event, "quick_reconstruction_module_desc", ChatFormatting.RED);
+            case WINGMAN -> addWingmanModuleDescTooltip(event, itemId);
+            case INTERCEPTOR -> addInterceptorModuleDescTooltip(event);
+            case NANO_REGEN -> addNanoRegenModuleDescTooltip(event, itemId);
+            case SWARM -> addMothershipBodyDescTooltip(event, itemId);
+            case TURRET -> addTurretModuleDescTooltip(event, itemId);
+            case POINT_DEFENSE -> addTurretPointDefenseDescTooltip(event, itemId);
+            case WAR_MACHINE -> addTurretWarMachineDescTooltip(event, itemId);
+            case COUNTER_ARTILLERY -> addTurretCounterArtilleryDescTooltip(event, itemId);
+            case BARRIER -> addFormattedTooltip(event, itemId, "barrier_effect", ChatFormatting.DARK_PURPLE,
+                    id -> {
+                        double maxDamage = TooltipConfig.mechanicValue(id, "barrierMaxDamage", 5);
+                        return new Object[]{maxDamage, maxDamage};
+                    });
+            case JOURNEY -> addJourneyModuleDescTooltip(event, itemId);
         }
     }
 
@@ -510,18 +394,18 @@ public class TooltipHandler {
         var access = getClientRegistryAccess();
         addFormattedTooltip(event, itemId, "journey_module_desc", ChatFormatting.GRAY,
             (id) -> new Object[]{
-                (int) DefsManager.clientResolveMechanicValueForItem(access, id, "journey_module_items",
-                        "max_stacks", 40.0),
-                DefsManager.clientResolveMechanicValueForItem(access, id, "journey_module_items",
-                        "duration_ticks", 100.0) / 20.0,
-                (int) DefsManager.clientResolveMechanicValueForItem(access, id, "journey_module_items",
-                        "decay_interval_ticks", 3.0),
-                (int) DefsManager.clientResolveMechanicValueForItem(access, id, "journey_module_items",
-                        "decay_per_interval", 2.0),
-                DefsManager.clientResolveMechanicValueForItem(access, id, "journey_module_items",
-                        "attack_speed_per_stack", 0.0075) * 100,
-                DefsManager.clientResolveMechanicValueForItem(access, id, "journey_module_items",
-                        "movement_speed_per_stack", 0.0075) * 100
+                Math.max(1, (int) DefsManager.clientResolveMechanicValueForItem(access, id, "journey_module_items",
+                        "max_stacks", Config.getJourneyMaxStacks())),
+                Math.max(1, (int) DefsManager.clientResolveMechanicValueForItem(access, id, "journey_module_items",
+                        "duration_ticks", Config.getJourneyDurationTicks())) / 20.0,
+                Math.max(1, (int) DefsManager.clientResolveMechanicValueForItem(access, id, "journey_module_items",
+                        "decay_interval_ticks", Config.getJourneyDecayIntervalTicks())),
+                Math.max(1, (int) DefsManager.clientResolveMechanicValueForItem(access, id, "journey_module_items",
+                        "decay_per_interval", Config.getJourneyDecayPerInterval())),
+                Math.max(0.0D, DefsManager.clientResolveMechanicValueForItem(access, id, "journey_module_items",
+                        "attack_speed_per_stack", Config.getJourneyAttackSpeedPerStack())) * 100,
+                Math.max(0.0D, DefsManager.clientResolveMechanicValueForItem(access, id, "journey_module_items",
+                        "movement_speed_per_stack", Config.getJourneyMovementSpeedPerStack())) * 100
             }
         );
     }
@@ -532,76 +416,31 @@ public class TooltipHandler {
      * 保证描述显示与实际生效数值相同（参考护盾类型描述实现方式）。
      */
     private static void addDroneModuleDescTooltip(ItemTooltipEvent event, String itemId) {
-        String translationKey = TOOLTIP_PREFIX + "drone_module_desc";
-        MutableComponent tooltip = Component.translatable(translationKey);
-
-        if (!isDefaultTranslation(tooltip, translationKey)) {
-            String formattedText = tooltip.getString();
-            try {
-                // 未覆盖回退值需与运行时实例参数解析一致：MechanicValueDefs 静态默认
-                double fallbackCount = 3.0;
-                double fallbackHealth = 5.0;
-                double fallbackDamage = 0.3;
-                double fallbackInterval = 0.5;
-                double fallbackBuildTime = MechanicValueDefs.defaultValueOf("drone_module_items", "build_time", 100);
-                // 物品级覆盖值优先（item_definitions 数据包 + client 覆盖层），未覆盖回退上述默认（与运行时实例参数解析一致）
-                var access = getClientRegistryAccess();
-                double maxCount = DefsManager.clientResolveMechanicValueForItem(access,
-                        itemId, "drone_module_items", "base_count", fallbackCount);
-                double maxHealth = DefsManager.clientResolveMechanicValueForItem(access,
-                        itemId, "drone_module_items", "base_health", fallbackHealth);
-                double damage = DefsManager.clientResolveMechanicValueForItem(access,
-                        itemId, "drone_module_items", "base_damage", fallbackDamage);
-                double interval = DefsManager.clientResolveMechanicValueForItem(access,
-                        itemId, "drone_module_items", "attack_interval", fallbackInterval);
-                double buildTicks = DefsManager.clientResolveMechanicValueForItem(access,
-                        itemId, "drone_module_items", "build_time", fallbackBuildTime);
-                if (interval <= 0.0D) interval = fallbackInterval;
-                double attackSpeed = 1.0 / interval;
-                formattedText = String.format(formattedText,
-                    (int) maxCount, (int) maxHealth, damage, formatDecimal(attackSpeed),
-                    formatDecimal(Math.max(1.0D, buildTicks) / 20.0D));
-                event.getToolTip().add(Component.literal(formattedText).withStyle(ChatFormatting.GRAY));
-            } catch (Exception e) {
-                event.getToolTip().add(tooltip.withStyle(ChatFormatting.GRAY));
-            }
-        }
+        var access = getClientRegistryAccess();
+        int count = Math.max(0, (int) DroneInstanceParams.resolveClient(access, itemId, DroneInstanceParams.KEY_BASE_COUNT));
+        double health = DroneInstanceParams.resolveClient(access, itemId, DroneInstanceParams.KEY_BASE_HEALTH);
+        double damage = DroneInstanceParams.resolveClient(access, itemId, DroneInstanceParams.KEY_BASE_DAMAGE);
+        double interval = DroneInstanceParams.resolveClient(access, itemId, DroneInstanceParams.KEY_ATTACK_INTERVAL);
+        if (interval <= 0.0D) interval = MechanicValueDefs.defaultValueOf(DroneInstanceParams.MECHANIC_SET, "attack_interval", 0.5);
+        int ticks = Math.max(1, (int) DroneInstanceParams.resolveClient(access, itemId, DroneInstanceParams.KEY_BUILD_TIME));
+        addTooltip(event, "drone_module_desc", ChatFormatting.GRAY,
+                count, health, damage, 1.0D / interval, ticks / 20.0D);
     }
 
     /**
      * 僚机模块描述工具提示（需要特殊的动态参数计算）
      */
     private static void addWingmanModuleDescTooltip(ItemTooltipEvent event, String itemId) {
-        String translationKey = TOOLTIP_PREFIX + "wingman_module_desc";
-        MutableComponent tooltip = Component.translatable(translationKey);
-
-        if (!isDefaultTranslation(tooltip, translationKey)) {
-            String formattedText = tooltip.getString();
-            try {
-                var access = getClientRegistryAccess();
-                int explosiveCount = Config.getWingmanExplosiveCount();
-                double explosionDamage = Config.getWingmanExplosionDamage();
-                double explosionRadius = Config.getWingmanExplosionRadius();
-                int maxCount = (int) DefsManager.clientResolveMechanicValueForItem(access, itemId,
-                        "wingman_module_items", "base_count", 1.0);
-                double maxHealth = DefsManager.clientResolveMechanicValueForItem(access, itemId,
-                        "wingman_module_items", "base_health", 24.0);
-                double explosiveDamage = DefsManager.clientResolveMechanicValueForItem(access, itemId,
-                        "wingman_module_items", "base_damage", 0.5);
-                double attackSpeed = 1.0 / Math.max(0.01, DefsManager.clientResolveMechanicValueForItem(access,
-                        itemId, "wingman_module_items", "attack_interval", 1.0));
-                double fallbackBuildTime = MechanicValueDefs.defaultValueOf("wingman_module_items", "build_time", 500);
-                double buildTicks = DefsManager.clientResolveMechanicValueForItem(access, itemId,
-                        "wingman_module_items", "build_time", fallbackBuildTime);
-                formattedText = String.format(formattedText,
-                    maxCount, (int) maxHealth, explosiveCount, explosiveDamage,
-                    explosionDamage, explosionRadius, formatDecimal(attackSpeed),
-                    formatDecimal(Math.max(1.0D, buildTicks) / 20.0D));
-                event.getToolTip().add(Component.literal(formattedText).withStyle(ChatFormatting.GRAY));
-            } catch (Exception e) {
-                event.getToolTip().add(tooltip.withStyle(ChatFormatting.GRAY));
-            }
-        }
+        var access = getClientRegistryAccess();
+        int count = Math.max(0, (int) WingmanInstanceParams.resolveClient(access, itemId, WingmanInstanceParams.KEY_BASE_COUNT));
+        double health = WingmanInstanceParams.resolveClient(access, itemId, WingmanInstanceParams.KEY_BASE_HEALTH);
+        double damage = WingmanInstanceParams.resolveClient(access, itemId, WingmanInstanceParams.KEY_BASE_DAMAGE);
+        double interval = WingmanInstanceParams.resolveClient(access, itemId, WingmanInstanceParams.KEY_ATTACK_INTERVAL);
+        if (interval <= 0.0D) interval = MechanicValueDefs.defaultValueOf(WingmanInstanceParams.MECHANIC_SET, "attack_interval", 1.0);
+        int ticks = Math.max(1, (int) WingmanInstanceParams.resolveClient(access, itemId, WingmanInstanceParams.KEY_BUILD_TIME));
+        addTooltip(event, "wingman_module_desc", ChatFormatting.GRAY,
+                count, health, Config.getWingmanExplosiveCount(), damage, Config.getWingmanExplosionDamage(),
+                ClientDataCenter.getSnapshot().wingmanSplashLength(), 1.0D / interval, ticks / 20.0D);
     }
 
     /**
@@ -624,34 +463,17 @@ public class TooltipHandler {
      * 母舰机身描述工具提示（需要特殊的动态参数计算）
      */
     private static void addMothershipBodyDescTooltip(ItemTooltipEvent event, String itemId) {
-        String translationKey = TOOLTIP_PREFIX + "mothership_body_desc";
-        MutableComponent tooltip = Component.translatable(translationKey);
-
-        if (!isDefaultTranslation(tooltip, translationKey)) {
-            String formattedText = tooltip.getString();
-            try {
-                var access = getClientRegistryAccess();
-                int maxCount = (int) DefsManager.clientResolveMechanicValueForItem(access, itemId,
-                        "swarm_module_items", "base_count", 4.0);
-                double maxHealth = DefsManager.clientResolveMechanicValueForItem(access, itemId,
-                        "swarm_module_items", "base_health", 1.6);
-                double damage = DefsManager.clientResolveMechanicValueForItem(access, itemId,
-                        "swarm_module_items", "base_damage", 0.08);
-                double attackSpeed = 1.0 / Math.max(0.01, DefsManager.clientResolveMechanicValueForItem(access,
-                        itemId, "swarm_module_items", "attack_interval", 1.5));
-                double attackRange = DefsManager.clientResolveMechanicValueForItem(access, itemId,
-                        "swarm_module_items", "attack_range", 4.0);
-                double fallbackBuildTime = MechanicValueDefs.defaultValueOf("swarm_module_items", "build_time", 20);
-                double buildTicks = DefsManager.clientResolveMechanicValueForItem(access, itemId,
-                        "swarm_module_items", "build_time", fallbackBuildTime);
-                formattedText = String.format(formattedText,
-                    maxCount, maxHealth, damage, formatDecimal(attackSpeed), attackRange,
-                    formatDecimal(Math.max(1.0D, buildTicks) / 20.0D));
-                event.getToolTip().add(Component.literal(formattedText).withStyle(ChatFormatting.GRAY));
-            } catch (Exception e) {
-                event.getToolTip().add(tooltip.withStyle(ChatFormatting.GRAY));
-            }
-        }
+        var access = getClientRegistryAccess();
+        int count = Math.max(0, (int) SwarmInstanceParams.resolveClient(access, itemId, SwarmInstanceParams.KEY_BASE_COUNT));
+        double health = SwarmInstanceParams.resolveClient(access, itemId, SwarmInstanceParams.KEY_BASE_HEALTH);
+        double damage = SwarmInstanceParams.resolveClient(access, itemId, SwarmInstanceParams.KEY_BASE_DAMAGE);
+        double interval = SwarmInstanceParams.resolveClient(access, itemId, SwarmInstanceParams.KEY_ATTACK_INTERVAL);
+        if (interval <= 0.0D) interval = MechanicValueDefs.defaultValueOf(SwarmInstanceParams.MECHANIC_SET, "attack_interval", 1.5);
+        int ticks = Math.max(1, (int) SwarmInstanceParams.resolveClient(access, itemId, SwarmInstanceParams.KEY_BUILD_TIME));
+        double range = SwarmInstanceParams.resolveClient(access, itemId, SwarmInstanceParams.KEY_ATTACK_RANGE);
+        if (range <= 0.0D) range = MechanicValueDefs.defaultValueOf(SwarmInstanceParams.MECHANIC_SET, "attack_range", 4);
+        addTooltip(event, "mothership_body_desc", ChatFormatting.GRAY,
+                count, health, damage, 1.0D / interval, range, ticks / 20.0D);
     }
 
     /**
@@ -659,31 +481,18 @@ public class TooltipHandler {
      */
     private static void addTurretModuleDescTooltip(ItemTooltipEvent event, String itemId) {
         var access = getClientRegistryAccess();
-        double fallbackInterval = MechanicValueDefs.defaultValueOf("turret_module_items", "attack_interval", 1.0 / 6.5);
-        double fallbackBuildTime = MechanicValueDefs.defaultValueOf("turret_module_items", "build_time", 600.0);
-        int maxCount = (int) DefsManager.clientResolveMechanicValueForItem(access, itemId,
-                "turret_module_items", "base_count", 1.0);
-        double maxHealth = DefsManager.clientResolveMechanicValueForItem(access, itemId,
-                "turret_module_items", "base_health", 30.0);
-        double damage = DefsManager.clientResolveMechanicValueForItem(access, itemId,
-                "turret_module_items", "base_damage", 0.35);
-        double interval = DefsManager.clientResolveMechanicValueForItem(access, itemId,
-                "turret_module_items", "attack_interval", fallbackInterval);
-        if (interval <= 0.0D) interval = fallbackInterval;
-        double attackSpeed = 1.0 / interval;
-        double degen = DefsManager.clientResolveMechanicValueForItem(access, itemId,
-                "turret_module_items", "degen_per_second", 1.0);
-        double buildTicks = DefsManager.clientResolveMechanicValueForItem(access, itemId,
-                "turret_module_items", "build_time", fallbackBuildTime);
-        int shotsPerBurst = Math.max(1, (int) Math.round(DefsManager.clientResolveMechanicValueForItem(access, itemId,
-                "turret_module_items", "shots_per_burst", 64.0)));
-        double reloadSec = Math.max(0.0D, DefsManager.clientResolveMechanicValueForItem(access, itemId,
-                "turret_module_items", "reload_duration_seconds", 1.5));
+        int count = Math.max(0, (int) TurretInstanceParams.resolveClient(access, itemId, TurretInstanceParams.KEY_BASE_COUNT));
+        double health = TurretInstanceParams.resolveClient(access, itemId, TurretInstanceParams.KEY_BASE_HEALTH);
+        double damage = TurretInstanceParams.resolveClient(access, itemId, TurretInstanceParams.KEY_BASE_DAMAGE);
+        double interval = TurretInstanceParams.resolveClient(access, itemId, TurretInstanceParams.KEY_ATTACK_INTERVAL);
+        if (interval <= 0.0D) interval = TurretInstanceParams.DEFAULT_ATTACK_INTERVAL;
+        int ticks = Math.max(1, (int) Math.round(TurretInstanceParams.resolveClient(access, itemId, TurretInstanceParams.KEY_BUILD_TIME)));
+        double degen = Math.max(0.0D, TurretInstanceParams.resolveClient(access, itemId, TurretInstanceParams.KEY_DEGEN_PER_SECOND));
+        int burst = Math.max(1, (int) Math.round(TurretInstanceParams.resolveClient(access, itemId, TurretInstanceParams.KEY_SHOTS_PER_BURST)));
+        double reload = TurretInstanceParams.resolveClient(access, itemId, TurretInstanceParams.KEY_RELOAD_DURATION_SECONDS);
         addTooltip(event, "turret_module_desc", ChatFormatting.GRAY,
-            maxCount, formatDecimal(maxHealth), formatDecimal(damage),
-            formatDecimal(attackSpeed), formatDecimal(degen),
-            formatDecimal(Math.max(1.0D, buildTicks) / 20.0D),
-            shotsPerBurst, formatDecimal(reloadSec));
+                count, health, damage, 1.0D / interval, degen, ticks / 20.0D, burst,
+                TurretAimMath.computeReloadDurationTicks(reload, 1.0D) / 20.0D);
     }
 
     /**
@@ -691,40 +500,37 @@ public class TooltipHandler {
      */
     private static void addTurretPointDefenseDescTooltip(ItemTooltipEvent event, String itemId) {
         var access = getClientRegistryAccess();
-        double hpPerLvl = DefsManager.clientResolveMechanicValueForItem(access, itemId,
-                "turret_point_defense_items", "health_per_level", 0.02) * 100.0;
-        double radius = DefsManager.clientResolveMechanicValueForItem(access, itemId,
-                "turret_point_defense_items", "heal_radius", 5.0);
-        double hpRegen = DefsManager.clientResolveMechanicValueForItem(access, itemId,
-                "turret_point_defense_items", "health_regen_per_second", 0.6);
-        double shieldRegen = DefsManager.clientResolveMechanicValueForItem(access, itemId,
-                "turret_point_defense_items", "shield_regen_per_second", 0.6);
-        double shieldPower = DefsManager.clientResolveMechanicValueForItem(access, itemId,
-                "turret_point_defense_items", "shield_power_bonus", 0.30) * 100.0;
-        double shieldRadius = DefsManager.clientResolveMechanicValueForItem(access, itemId,
-                "turret_point_defense_items", "shield_radius_bonus", 0.30) * 100.0;
+        double hpPerLvl = Math.max(0.0D, DefsManager.clientResolveMechanicValueForItem(access, itemId,
+                "turret_point_defense_items", "health_per_level", 0.02)) * 100.0;
+        double radius = Math.max(0.0D, DefsManager.clientResolveMechanicValueForItem(access, itemId,
+                "turret_point_defense_items", "heal_radius", 5.0));
+        double hpRegen = Math.max(0.0D, DefsManager.clientResolveMechanicValueForItem(access, itemId,
+                "turret_point_defense_items", "health_regen_per_second", 0.6));
+        double shieldRegen = Math.max(0.0D, DefsManager.clientResolveMechanicValueForItem(access, itemId,
+                "turret_point_defense_items", "shield_regen_per_second", 0.6));
+        double shieldPower = Math.max(0.0D, DefsManager.clientResolveMechanicValueForItem(access, itemId,
+                "turret_point_defense_items", "shield_power_bonus", 0.30)) * 100.0;
+        double shieldRadius = Math.max(0.0D, DefsManager.clientResolveMechanicValueForItem(access, itemId,
+                "turret_point_defense_items", "shield_radius_bonus", 0.30)) * 100.0;
         addTooltip(event, "turret_point_defense_desc", ChatFormatting.GRAY,
-                formatDecimal(hpPerLvl), formatDecimal(radius),
-                formatDecimal(hpRegen), formatDecimal(shieldRegen),
-                formatDecimal(shieldPower), formatDecimal(shieldRadius));
+                hpPerLvl, radius,
+                hpRegen, shieldRegen,
+                shieldPower, shieldRadius);
     }
 
     /**
-     * 战争机器模块描述工具提示（动态参数：每级射速%、转向%、基础对数、导弹基础伤害、导弹伤害倍率%、爆炸半径、每N级+1对、上限对数）
+     * 战争机器模块描述工具提示（动态参数：每级射速%、转向%、基础对数、导弹伤害倍率%、爆炸半径、每N级+1对、上限对数）
      */
     private static void addTurretWarMachineDescTooltip(ItemTooltipEvent event, String itemId) {
         var access = getClientRegistryAccess();
-        double firePerLvl = DefsManager.clientResolveMechanicValueForItem(access, itemId,
-                "turret_war_machine_items", "fire_rate_per_level", 0.02) * 100.0;
-        double rotPerLvl = DefsManager.clientResolveMechanicValueForItem(access, itemId,
-                "turret_war_machine_items", "rotation_speed_per_level", 0.02) * 100.0;
-        int basePairs = (int) Math.round(DefsManager.clientResolveMechanicValueForItem(access, itemId,
-                "turret_war_machine_items", "missile_base_pairs", 1.0));
+        double firePerLvl = Math.max(0.0D, DefsManager.clientResolveMechanicValueForItem(access, itemId,
+                "turret_war_machine_items", "fire_rate_per_level", 0.02)) * 100.0;
+        double rotPerLvl = Math.max(0.0D, DefsManager.clientResolveMechanicValueForItem(access, itemId,
+                "turret_war_machine_items", "rotation_speed_per_level", 0.02)) * 100.0;
+        int basePairs = Math.max(0, (int) Math.round(DefsManager.clientResolveMechanicValueForItem(access, itemId,
+                "turret_war_machine_items", "missile_base_pairs", 1.0)));
         double damageRatio = Math.max(0.0, DefsManager.clientResolveMechanicValueForItem(access, itemId,
                 "turret_war_machine_items", "missile_damage_ratio", 1.0));
-        double turretBaseDamage = DefsManager.clientResolveMechanicValueForItem(access,
-                "gytrinket:turret_module", "turret_module_items", "base_damage", 0.35);
-        double missileBaseDamage = turretBaseDamage * damageRatio;
         double blastRadius = Math.max(0.5, DefsManager.clientResolveMechanicValueForItem(access, itemId,
                 "turret_war_machine_items", "missile_blast_radius", 2.2));
         int levelsPerPair = Math.max(1, (int) Math.round(DefsManager.clientResolveMechanicValueForItem(access, itemId,
@@ -732,9 +538,9 @@ public class TooltipHandler {
         int maxPairs = Math.max(1, (int) Math.round(DefsManager.clientResolveMechanicValueForItem(access, itemId,
                 "turret_war_machine_items", "missile_max_pairs", 15.0)));
         addTooltip(event, "turret_war_machine_desc", ChatFormatting.GRAY,
-                formatDecimal(firePerLvl), formatDecimal(rotPerLvl),
-                basePairs, formatDecimal(missileBaseDamage),
-                formatDecimal(damageRatio * 100.0), formatDecimal(blastRadius),
+                firePerLvl, rotPerLvl,
+                basePairs,
+                damageRatio * 100.0, blastRadius,
                 levelsPerPair, maxPairs);
     }
 
@@ -743,29 +549,12 @@ public class TooltipHandler {
      */
     private static void addTurretCounterArtilleryDescTooltip(ItemTooltipEvent event, String itemId) {
         var access = getClientRegistryAccess();
-        double efficiency = DefsManager.clientResolveMechanicValueForItem(access, itemId,
-                "turret_counter_artillery_items", "intercept_efficiency", 3.0);
-        double priorityRange = DefsManager.clientResolveMechanicValueForItem(access, itemId,
-                "turret_counter_artillery_items", "intercept_priority_range", 16.0);
+        double efficiency = Math.max(0.05D, DefsManager.clientResolveMechanicValueForItem(access, itemId,
+                "turret_counter_artillery_items", "intercept_efficiency", 3.0));
+        double priorityRange = Math.max(4.0D, DefsManager.clientResolveMechanicValueForItem(access, itemId,
+                "turret_counter_artillery_items", "intercept_priority_range", 16.0));
         addTooltip(event, "turret_counter_artillery_desc", ChatFormatting.GRAY,
-                formatDecimal(efficiency), formatDecimal(priorityRange));
-    }
-
-    private static void addAdaptiveArmorTooltip(ItemTooltipEvent event, String itemId) {
-        boolean isAdaptiveArmorItem = DefsManager.itemSetContains(getClientRegistryAccess(), "adaptive_armor_items", itemId);
-        boolean isBondItem = DefsManager.itemSetContains(getClientRegistryAccess(), "adaptive_armor_shield_effect_items", itemId);
-
-        if (isAdaptiveArmorItem) {
-            event.getToolTip().add(Component.literal("").withStyle(ChatFormatting.GRAY));
-            addTooltip(event, "adaptive_armor_enabled", ChatFormatting.GREEN);
-            addTooltip(event, "adaptive_armor_effect", ChatFormatting.GRAY);
-        }
-
-        if (isBondItem) {
-            event.getToolTip().add(Component.literal("").withStyle(ChatFormatting.GRAY));
-            addTooltip(event, "adaptive_armor_shield_effect", ChatFormatting.LIGHT_PURPLE);
-            addTooltip(event, "adaptive_armor_bond_effect", ChatFormatting.GRAY);
-        }
+                efficiency, priorityRange);
     }
 
     /**
@@ -773,23 +562,20 @@ public class TooltipHandler {
      */
     private static void addFormattedTooltip(ItemTooltipEvent event, String itemId, String key, ChatFormatting color,
                                             TooltipFormatter formatter) {
-        String translationKey = TOOLTIP_PREFIX + key;
-        MutableComponent tooltip = Component.translatable(translationKey);
+        addTooltip(event, key, color, formatter.formatParameters(itemId));
+    }
 
-        if (!isDefaultTranslation(tooltip, translationKey)) {
-            String formattedText = tooltip.getString();
-            try {
-                formattedText = String.format(formattedText, formatter.formatParameters(itemId));
-                event.getToolTip().add(Component.literal(formattedText).withStyle(color));
-            } catch (Exception e) {
-                event.getToolTip().add(tooltip.withStyle(color));
-            }
+    // Minecraft 加载语言时将数值占位符转换为 %s，先在这里统一控制精度。
+    private static MutableComponent translated(String key, Object... args) {
+        for (int i = 0; i < args.length; i++) {
+            if (args[i] instanceof Double value) args[i] = formatDecimal(value);
         }
+        return Component.translatable(key, args);
     }
 
     private static void addTooltip(ItemTooltipEvent event, String key, ChatFormatting color, Object... args) {
         String translationKey = TOOLTIP_PREFIX + key;
-        MutableComponent tooltip = Component.translatable(translationKey, args);
+        MutableComponent tooltip = translated(translationKey, args);
 
         if (!isDefaultTranslation(tooltip, translationKey)) {
             event.getToolTip().add(tooltip.withStyle(color));

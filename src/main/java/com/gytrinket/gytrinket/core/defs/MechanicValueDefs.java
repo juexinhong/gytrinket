@@ -1,5 +1,7 @@
 package com.gytrinket.gytrinket.core.defs;
 
+import com.gytrinket.gytrinket.core.attack_cooldown.EfficiencyEffects;
+import com.gytrinket.gytrinket.config.Config;
 import com.gytrinket.gytrinket.core.damage.ReflectDamageHandler;
 
 import java.util.LinkedHashMap;
@@ -11,7 +13,7 @@ import java.util.function.DoubleSupplier;
  * 特殊机制数值参数注册表（编译期静态定义）。
  * <p>
  * 定义配置面板可为每个机制集合编辑的物品级数值参数：参数键（存储/网络传输用）、
- * 显示翻译键、静态默认值提供者。
+ * 显示翻译键、默认值提供者。
  * 阵列类机制（orbit/pursuit/formation/guard）同样在此注册。
  * <p>
  * 覆盖值由 UI 产生，存储在 {@link DefsManager.SpecialMechanicOverride} 的 values 段；
@@ -19,8 +21,24 @@ import java.util.function.DoubleSupplier;
  * {@link DefsManager#clientResolveMechanicValue}（客户端），未覆盖回退此处默认值。
  */
 public final class MechanicValueDefs {
+    /** Shared by the editor and the server. Runtime aggregation still applies its own bounds. */
+    public static boolean validEdit(String set, String key, double value) {
+        if (key == null || key.isBlank() || !Double.isFinite(value)) return false;
+        if (EfficiencyEffects.SET.equals(set)) {
+            if (EfficiencyEffects.TRIGGER.equals(key)) return EfficiencyEffects.validTrigger(value);
+            if (EfficiencyEffects.VULNERABILITY.equals(key)) return value >= 0 && value <= Float.MAX_VALUE;
+        }
+        if (!"infuse_items".equals(set)) return true;
+        return switch (key) {
+            case "shield_cost_ratio" -> value >= 0 && value <= 1;
+            case "minimum_shield", "added_damage_multiplier" -> value >= 0;
+            case "discharges_per_second" -> value >= 1 && value <= 20 && value == Math.rint(value);
+            default -> false;
+        };
+    }
 
-    /** 单个机制参数：参数键 + 显示翻译键 + 静态默认值提供者 */
+
+    /** 单个机制参数：参数键 + 显示翻译键 + 默认值提供者 */
     public record ParamDef(String key, String nameKey, DoubleSupplier defaultSupplier) {
         public double defaultValue() { return defaultSupplier.getAsDouble(); }
     }
@@ -36,6 +54,10 @@ public final class MechanicValueDefs {
     private static final double WEAPONIZED_VULNERABILITY = 0.2;
     private static final double ELECTRIC_BURN_DURATION = 5.0;
     private static final double ELECTRIC_BURN_CHARGE = 1.0;
+    private static final double INFUSE_MINIMUM_SHIELD = 0.1;
+    private static final double INFUSE_SHIELD_COST_RATIO = 0.08;
+    private static final double INFUSE_ADDED_DAMAGE_MULTIPLIER = 4.0;
+    private static final double INFUSE_DISCHARGES_PER_SECOND = 12.0;
 
     /** 以下机制的行为参数已迁移到 item_definitions 的 values 段（Config 全局项已移除） */
     private static final double NEAR_DEATH_INVINCIBLE_DURATION = 20.0;
@@ -56,12 +78,6 @@ public final class MechanicValueDefs {
     private static final double ASSAULT_BURN_RAMP_PER_FRAME60 = 1.006;
     private static final double ASSAULT_OVERFLOW_EFFICIENCY = 1.0;
     private static final double ASSAULT_MOVE_SPEED_PENALTY = -0.6;
-    private static final double JOURNEY_ATTACK_SPEED_PER_STACK = 0.0075;
-    private static final double JOURNEY_MOVE_SPEED_PER_STACK = 0.0075;
-    private static final double JOURNEY_DURATION_TICKS = 100.0;
-    private static final double JOURNEY_MAX_STACKS = 40.0;
-    private static final double JOURNEY_DECAY_INTERVAL_TICKS = 3.0;
-    private static final double JOURNEY_DECAY_PER_INTERVAL = 2.0;
     private static final double CHARGED_SHIELD_CHARGE_RATIO = 0.1;
     private static final double CHARGED_SHIELD_MAX_BONUS = 0.8;
     private static final double CHARGED_SHIELD_DECAY_RATE = 0.08;
@@ -95,7 +111,6 @@ public final class MechanicValueDefs {
     private static final double DRONE_BUILD_TIME = 100.0;
     private static final double DRONE_BASE_HEALTH = 5.0;
     private static final double DRONE_BASE_DAMAGE = 0.3;
-    private static final double DRONE_BASE_COUNT = 3.0;
     private static final double DRONE_ATTACK_INTERVAL = 0.5;
     private static final double DRONE_ATTACK_RANGE = 8.0;
     private static final double DRONE_TARGET_RANGE = 8.0;
@@ -103,7 +118,6 @@ public final class MechanicValueDefs {
     private static final double SWARM_BUILD_TIME = 20.0;
     private static final double SWARM_BASE_HEALTH = 1.6;
     private static final double SWARM_BASE_DAMAGE = 0.08;
-    private static final double SWARM_BASE_COUNT = 4.0;
     private static final double SWARM_ATTACK_INTERVAL = 1.5;
     private static final double SWARM_ATTACK_RANGE = 4.0;
     private static final double SWARM_SEARCH_RANGE = 20.0;
@@ -111,7 +125,6 @@ public final class MechanicValueDefs {
     private static final double WINGMAN_BUILD_TIME = 500.0;
     private static final double WINGMAN_BASE_HEALTH = 24.0;
     private static final double WINGMAN_BASE_DAMAGE = 0.5;
-    private static final double WINGMAN_BASE_COUNT = 1.0;
     private static final double WINGMAN_ATTACK_INTERVAL = 1.0;
     private static final double WINGMAN_ATTACK_RANGE = 20.0;
 
@@ -137,6 +150,17 @@ public final class MechanicValueDefs {
     }
 
     static {
+        // 效率按来源物品先选时机再合并。旧定义沿用两项各 20%，扩展定义只启用显式配置项。
+        register("attack_cooldown_efficiency_items",
+                new ParamDef("trigger", nameKey("attack_cooldown_efficiency_items", "trigger"),
+                        () -> 0.0),
+                new ParamDef("vulnerability", nameKey("attack_cooldown_efficiency_items", "vulnerability"),
+                        () -> 0.0),
+                new ParamDef("recovery_efficiency", nameKey("attack_cooldown_efficiency_items", "recovery_efficiency"),
+                        () -> 0.2),
+                new ParamDef("shield_cooldown_reduction", nameKey("attack_cooldown_efficiency_items", "shield_cooldown_reduction"),
+                        () -> 0.2));
+
         // ===== 再生护盾 (shield_natural_recovery) =====
         // 装备后启用护盾自然恢复：每秒按各护盾实例自身上限的 regen_per_second 回复（不回复已归零的实例）；
         // 是否“有护盾值”决定生命/护盾再生效率取哪一组。
@@ -244,6 +268,18 @@ public final class MechanicValueDefs {
                         () -> ELECTRIC_BURN_CHARGE)
         );
 
+        // ===== 灌注弹 (infuse) =====
+        register("infuse_items",
+                new ParamDef("minimum_shield", nameKey("infuse_items", "minimum_shield"),
+                        () -> INFUSE_MINIMUM_SHIELD),
+                new ParamDef("shield_cost_ratio", nameKey("infuse_items", "shield_cost_ratio"),
+                        () -> INFUSE_SHIELD_COST_RATIO),
+                new ParamDef("added_damage_multiplier", nameKey("infuse_items", "added_damage_multiplier"),
+                        () -> INFUSE_ADDED_DAMAGE_MULTIPLIER),
+                new ParamDef("discharges_per_second", nameKey("infuse_items", "discharges_per_second"),
+                        () -> INFUSE_DISCHARGES_PER_SECOND)
+        );
+
         // ===== 强袭 (assault，非实例化：对齐新星漂移 Siege Weaponry 时间曲线与指数自伤) =====
         register("assault_items",
                 new ParamDef("speed_scale", nameKey("assault_items", "speed_scale"),
@@ -261,17 +297,17 @@ public final class MechanicValueDefs {
         // ===== 征途 (journey_module，非实例化：叠层参数按物品解析) =====
         register("journey_module_items",
                 new ParamDef("attack_speed_per_stack", nameKey("journey_module_items", "attack_speed_per_stack"),
-                        () -> JOURNEY_ATTACK_SPEED_PER_STACK),
+                        Config::getJourneyAttackSpeedPerStack),
                 new ParamDef("movement_speed_per_stack", nameKey("journey_module_items", "movement_speed_per_stack"),
-                        () -> JOURNEY_MOVE_SPEED_PER_STACK),
+                        Config::getJourneyMovementSpeedPerStack),
                 new ParamDef("duration_ticks", nameKey("journey_module_items", "duration_ticks"),
-                        () -> JOURNEY_DURATION_TICKS),
+                        Config::getJourneyDurationTicks),
                 new ParamDef("max_stacks", nameKey("journey_module_items", "max_stacks"),
-                        () -> JOURNEY_MAX_STACKS),
+                        Config::getJourneyMaxStacks),
                 new ParamDef("decay_interval_ticks", nameKey("journey_module_items", "decay_interval_ticks"),
-                        () -> JOURNEY_DECAY_INTERVAL_TICKS),
+                        Config::getJourneyDecayIntervalTicks),
                 new ParamDef("decay_per_interval", nameKey("journey_module_items", "decay_per_interval"),
-                        () -> JOURNEY_DECAY_PER_INTERVAL)
+                        Config::getJourneyDecayPerInterval)
         );
 
         // ===== 湮灭护盾 (explosive_shield) =====
@@ -363,7 +399,7 @@ public final class MechanicValueDefs {
                 new ParamDef("base_damage", nameKey("drone_module_items", "base_damage"),
                         () -> DRONE_BASE_DAMAGE),
                 new ParamDef("base_count", nameKey("drone_module_items", "base_count"),
-                        () -> DRONE_BASE_COUNT),
+                        Config::getDroneMaxCount),
                 new ParamDef("attack_interval", nameKey("drone_module_items", "attack_interval"),
                         () -> DRONE_ATTACK_INTERVAL),
                 new ParamDef("move_speed_multiplier", nameKey("drone_module_items", "move_speed_multiplier"),
@@ -383,7 +419,7 @@ public final class MechanicValueDefs {
                 new ParamDef("base_damage", nameKey("swarm_module_items", "base_damage"),
                         () -> SWARM_BASE_DAMAGE),
                 new ParamDef("base_count", nameKey("swarm_module_items", "base_count"),
-                        () -> SWARM_BASE_COUNT),
+                        Config::getSwarmMaxCount),
                 new ParamDef("attack_interval", nameKey("swarm_module_items", "attack_interval"),
                         () -> SWARM_ATTACK_INTERVAL),
                 new ParamDef("attack_range", nameKey("swarm_module_items", "attack_range"),
@@ -403,7 +439,7 @@ public final class MechanicValueDefs {
                 new ParamDef("base_damage", nameKey("wingman_module_items", "base_damage"),
                         () -> WINGMAN_BASE_DAMAGE),
                 new ParamDef("base_count", nameKey("wingman_module_items", "base_count"),
-                        () -> WINGMAN_BASE_COUNT),
+                        Config::getWingmanMaxCount),
                 new ParamDef("attack_interval", nameKey("wingman_module_items", "attack_interval"),
                         () -> WINGMAN_ATTACK_INTERVAL),
                 new ParamDef("attack_range", nameKey("wingman_module_items", "attack_range"),

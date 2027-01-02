@@ -11,6 +11,7 @@ import com.gytrinket.gytrinket.gytrinket;
 import com.gytrinket.gytrinket.network.NetworkHandler;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.player.Player;
+import net.neoforged.bus.api.EventPriority;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.common.NeoForge;
@@ -65,7 +66,8 @@ public class ShieldCooldownManager {
         SPEED_FACTOR.put(playerUUID, Math.max(0, speedFactor));
     }
 
-    @SubscribeEvent
+    // 效率在 LOW 阶段按本刻攻击状态更新冷却上限。
+    @SubscribeEvent(priority = EventPriority.LOWEST)
     public static void onPlayerTick(PlayerTickEvent.Post event) {
         Player player = event.getEntity();
         if (!(player instanceof ServerPlayer)) {

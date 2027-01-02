@@ -5,6 +5,7 @@ import net.minecraft.world.entity.player.Player;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.Set;
+import java.util.function.IntSupplier;
 
 public class ConstructType {
     private final String id;
@@ -13,7 +14,7 @@ public class ConstructType {
     private final Set<String> tags;
     private final int buildTime;
     private final double maxHealth;
-    private final int maxCount;
+    private final IntSupplier maxCount;
     private final IConstructFactory constructFactory;
     private final IEntityRestorer entityRestorer;
 
@@ -71,7 +72,7 @@ public class ConstructType {
 
     /** 获取玩家持有数量上限 */
     public int getMaxCount() {
-        return maxCount;
+        return maxCount.getAsInt();
     }
 
     /** 获取构造体工厂 */
@@ -124,7 +125,7 @@ public class ConstructType {
         private Set<String> tags;
         private int buildTime = 20;
         private double maxHealth = 20.0;
-        private int maxCount = 3;
+        private IntSupplier maxCount = () -> 3;
         private IConstructFactory constructFactory;
         private IEntityRestorer entityRestorer;
 
@@ -167,6 +168,11 @@ public class ConstructType {
         }
 
         public Builder maxCount(int maxCount) {
+            return maxCount(() -> maxCount);
+        }
+
+        /** 配置项支持在线调整，注册构造体类型时不固定其初始值。 */
+        public Builder maxCount(IntSupplier maxCount) {
             this.maxCount = maxCount;
             return this;
         }

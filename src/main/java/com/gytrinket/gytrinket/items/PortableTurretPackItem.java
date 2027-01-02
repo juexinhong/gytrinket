@@ -96,10 +96,16 @@ public class PortableTurretPackItem extends Item {
             return null;
         }
         CompoundTag tag = data.copyTag();
-        float current = tag.getFloat(TAG_HEALTH);
+        if (!tag.contains(TAG_HEALTH) || !tag.contains(TAG_MAX_HEALTH)) return null;
         float max = tag.getFloat(TAG_MAX_HEALTH);
-        return PortableTurretRepairMath.isDamaged(tag.contains(TAG_HEALTH) && tag.contains(TAG_MAX_HEALTH), current, max)
-                ? new RepairHealth(current, max) : null;
+        float current = normalizePackHealth(stack, tag.getFloat(TAG_HEALTH), max);
+        return current < max ? new RepairHealth(current, max) : null;
+    }
+
+    private static float normalizePackHealth(ItemStack stack, float health, float max) {
+        // 永恒炮台收起时连小数生命也原样保留，不套用普通包装的 0.5 下限和满血容差。
+        if (stack.is(ModItems.ETERNAL_TURRET.get()) && health > 0 && health < max) return health;
+        return PortableTurretRepairMath.computeDeployHealth(true, health, max, max);
     }
 
     public static boolean canFurnaceRepair(ItemStack stack) {
@@ -108,8 +114,8 @@ public class PortableTurretPackItem extends Item {
 
     public static void setHealthData(ItemStack stack, float health, float maxHealth) {
         float safeMax = Math.max(1.0F, maxHealth);
-        float safeHealth = Math.max(0.5F, Math.min(safeMax, health));
-        if (!PortableTurretRepairMath.isDamaged(true, safeHealth, safeMax)) {
+        float safeHealth = normalizePackHealth(stack, health, safeMax);
+        if (safeHealth >= safeMax) {
             setFullHealth(stack);
             return;
         }
@@ -135,11 +141,21 @@ public class PortableTurretPackItem extends Item {
         }
     }
 
+    public static void copyStoredState(ItemStack pack, ItemStack result) {
+        CustomData data = pack.get(DataComponents.CUSTOM_DATA);
+        if (data == null) return;
+        CompoundTag stored = data.copyTag();
+        CustomData.update(DataComponents.CUSTOM_DATA, result, tag -> {
+            for (String key : List.of(TAG_HEALTH, TAG_MAX_HEALTH, TAG_REDSTONE_ENERGY)) {
+                if (stored.contains(key)) tag.put(key, stored.get(key).copy());
+            }
+        });
+    }
+
     public static ItemStack createFromTurret(TurretConstructEntity turret) {
-        ItemStack stack = new ItemStack(ModItems.PORTABLE_TURRET_PACK.get());
-        float maxHealth = Math.max(1.0F, turret.getMaxHealth());
-        float currentHealth = Math.max(0.5F, Math.min(maxHealth, turret.getHealth()));
-        setHealthData(stack, currentHealth, maxHealth);
+        ItemStack stack = new ItemStack(turret.isEternal()
+                ? ModItems.ETERNAL_TURRET.get() : ModItems.PORTABLE_TURRET_PACK.get());
+        setHealthData(stack, turret.getHealth(), turret.getMaxHealth());
         if (turret.getRedstoneEnergy() > 0.0D) {
             CustomData.update(DataComponents.CUSTOM_DATA, stack,
                     tag -> tag.putDouble(TAG_REDSTONE_ENERGY, turret.getRedstoneEnergy()));
@@ -173,6 +189,7 @@ public class PortableTurretPackItem extends Item {
         turret.setOwnerUUID(player.getUUID());
         turret.setInstanceKey(TURRET_INSTANCE_KEY);
         turret.setPortable(true);
+        turret.setEternal(stack.is(ModItems.ETERNAL_TURRET.get()));
         CustomData packData = stack.get(DataComponents.CUSTOM_DATA);
         if (packData != null) {
             turret.setRedstoneEnergy(packData.copyTag().getDouble(TAG_REDSTONE_ENERGY));
@@ -193,12 +210,8 @@ public class PortableTurretPackItem extends Item {
         turret.refreshConstructAttributes();
 
         // 恢复包装记录的生命值（全新或满血时按最新最大生命值满血部署）
-        boolean hasStored = hasStoredHealth(stack);
-        float deployHealth = PortableTurretRepairMath.computeDeployHealth(
-                hasStored,
-                hasStored ? getStoredHealth(stack) : 0.0F,
-                hasStored ? getStoredMaxHealth(stack) : 0.0F,
-                turret.getMaxHealth());
+        RepairHealth stored = getRepairHealth(stack);
+        float deployHealth = stored == null ? turret.getMaxHealth() : Math.min(stored.current(), turret.getMaxHealth());
         turret.setHealth(deployHealth);
 
         turret.startDeploymentFall();
@@ -230,6 +243,11 @@ public class PortableTurretPackItem extends Item {
                 true);
 
         return InteractionResult.CONSUME;
+    }
+
+    @Override
+    public boolean isFoil(ItemStack stack) {
+        return stack.is(ModItems.ETERNAL_TURRET.get()) || super.isFoil(stack);
     }
 
     // ===== 生命值进度条显示（背包与熔炉内实时可见） =====
@@ -269,6 +287,11 @@ public class PortableTurretPackItem extends Item {
             tooltip.add(Component.translatable("tooltip.gytrinket.portable_turret_pack.health_full")
                     .withStyle(ChatFormatting.GREEN));
         }
+        if (stack.is(ModItems.ETERNAL_TURRET.get())) {
+            tooltip.add(Component.translatable("tooltip.gytrinket.eternal_turret.wrecked").withStyle(ChatFormatting.GOLD));
+            tooltip.add(Component.translatable("tooltip.gytrinket.eternal_turret.repair").withStyle(ChatFormatting.AQUA));
+            tooltip.add(Component.translatable("tooltip.gytrinket.eternal_turret.retrieve").withStyle(ChatFormatting.GRAY));
+        }
         tooltip.add(Component.translatable("tooltip.gytrinket.portable_turret_pack.usage")
                 .withStyle(ChatFormatting.GRAY));
         tooltip.add(Component.translatable("tooltip.gytrinket.portable_turret_pack.traits")
@@ -276,6 +299,6 @@ public class PortableTurretPackItem extends Item {
     }
 
     public static String formatHp(float value) {
-        return String.format(Locale.ROOT, "%.1f", Math.max(0.0F, value));
+        return String.format(Locale.ROOT, "%.2f", Math.max(0.0F, value));
     }
 }

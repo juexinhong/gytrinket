@@ -40,7 +40,7 @@ public class NetworkHandler {
     // ======================== Registration ========================
 
     public static void registerMessages(RegisterPayloadHandlersEvent event) {
-        PayloadRegistrar registrar = event.registrar("1");
+        PayloadRegistrar registrar = event.registrar("2");
 
         // C->S: empty packets
         registrar.playToServer(RequestAttributesPayload.TYPE, RequestAttributesPayload.STREAM_CODEC, RequestAttributesPayload::handle);
@@ -435,7 +435,7 @@ public class NetworkHandler {
     }
 
     /**
-     * 计算玩家光点核心各槽位禁用原因（27 槽，空串=未禁用）
+     * 计算玩家光点核心各槽位禁用原因（按当前容量，空串表示未禁用）
      * 玩家面板（ResponsePanelDataPayload）与容器界面（SyncDisabledReasonsPayload）共用此入口
      */
     public static java.util.List<String> buildDisabledReasons(ServerPlayer player) {

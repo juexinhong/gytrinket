@@ -1,5 +1,6 @@
 package com.gytrinket.gytrinket.event;
 
+import com.gytrinket.gytrinket.core.attack_mode.electric_discharge.InfuseManager;
 import com.gytrinket.gytrinket.core.damage.OutgoingDamage;
 import com.gytrinket.gytrinket.gytrinket;
 import net.neoforged.bus.api.EventPriority;
@@ -12,10 +13,11 @@ import net.neoforged.neoforge.event.entity.living.LivingIncomingDamageEvent;
 public final class IndirectDamageHandler {
     private IndirectDamageHandler() {}
 
-    @SubscribeEvent
+    // 一次写回原伤害事件。后续模组仍能按原伤害源识别近战或弹射物，并增幅整次命中。
+    @SubscribeEvent(priority = EventPriority.HIGHEST)
     public static void onLivingIncomingDamage(LivingIncomingDamageEvent event) {
         float amount = event.getAmount();
-        float modified = OutgoingDamage.specialize(event.getSource(), amount);
+        float modified = OutgoingDamage.specialize(event.getEntity(), event.getSource(), amount);
         if (modified != amount) event.setAmount(modified);
     }
 
@@ -23,6 +25,7 @@ public final class IndirectDamageHandler {
     public static void onGlobalDamage(LivingIncomingDamageEvent event) {
         float amount = event.getAmount();
         float modified = OutgoingDamage.global(event.getEntity(), event.getSource(), amount);
+        if (modified > 0) InfuseManager.onHit(event.getEntity(), event.getSource());
         if (modified != amount) event.setAmount(modified);
     }
 }

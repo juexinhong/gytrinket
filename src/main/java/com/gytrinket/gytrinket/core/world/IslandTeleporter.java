@@ -1,23 +1,29 @@
 package com.gytrinket.gytrinket.core.world;
 
-import com.gytrinket.gytrinket.core.world.terrain.BattlefieldTerrain;
+import com.gytrinket.gytrinket.blocks.ModBlocks;
 import com.gytrinket.gytrinket.gytrinket;
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.Mth;
+import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
 import net.minecraft.world.level.dimension.LevelStem;
 import net.minecraft.world.level.levelgen.Heightmap;
+import net.neoforged.bus.api.EventPriority;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.common.util.TriState;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
+import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
 import net.neoforged.neoforge.event.tick.PlayerTickEvent;
 
 import java.util.HashMap;
@@ -52,12 +58,16 @@ public final class IslandTeleporter {
     public static final ResourceKey<LevelStem> ISLAND_LEVEL_STEM =
             ResourceKey.create(Registries.LEVEL_STEM, ResourceLocation.fromNamespaceAndPath(gytrinket.MODID, "island"));
 
+    /** 西塔底厅吊灯正下方。客户端判断回程交互时无需解码整座城。 */
+    public static final BlockPos TOWER_CORE = new BlockPos(-76, TownTemplatePlacer.LIFT + 33, 2);
+    private static final BlockPos RETURN_PEDESTAL = TOWER_CORE.below();
+
     /** 进入孤岛前的位置（返回点）。 */
     private static final String RETURN_KEY = "gytrinket:island_return";
     /** 上次离开孤岛时的位置（重进点）。 */
     private static final String LAST_ISLAND_KEY = "gytrinket:island_last";
 
-    /** 古城北岸观景台，脚下高度由世界实际地表决定。 */
+    /** 北门前院。用实际铺面高度，兼容已生成旧城的存档。 */
     private static final double TOWN_ARRIVAL_X = -8.5;
     private static final double TOWN_ARRIVAL_Z = -158.5;
     private static final float TOWN_ARRIVAL_YAW = -5F;
@@ -103,13 +113,27 @@ public final class IslandTeleporter {
         savePosition(player, RETURN_KEY, snapshot(player));
 
         SavedPos last = loadPosition(player, LAST_ISLAND_KEY);
-        SavedPos destination;
-        if (last != null && last.dimension().equals(ISLAND_DIMENSION) && isValid(last)) {
-            destination = last;
-        } else {
-            destination = townArrival(island);
+        boolean returning = last != null && last.dimension().equals(ISLAND_DIMENSION) && isValid(last);
+        teleport(player, island, returning ? last : townArrival(island));
+        if (!returning && player.level() == island) {
+            player.sendSystemMessage(Component.translatable("message.gytrinket.island.return_route",
+                    TOWER_CORE.getX(), TOWER_CORE.getY(), TOWER_CORE.getZ()));
         }
-        teleport(player, island, destination);
+    }
+
+    // 同一台座兼容已生成的旧塔和被取走的核心。只允许从孤岛原址离开，不再生成物品。
+    @SubscribeEvent(priority = EventPriority.LOWEST)
+    public static void onReturnPedestal(PlayerInteractEvent.RightClickBlock event) {
+        Level level = event.getLevel();
+        if (!level.dimension().equals(ISLAND_DIMENSION) || !event.getPos().equals(RETURN_PEDESTAL)) return;
+        Player player = event.getEntity();
+        if (player.isSpectator() || !player.isShiftKeyDown() || event.getUseBlock() == TriState.FALSE
+                || !player.getMainHandItem().isEmpty() || !player.getOffhandItem().isEmpty()
+                || !level.getBlockState(event.getPos()).is(ModBlocks.STAR_GLASS.get())
+                || level.getBlockState(TOWER_CORE).is(ModBlocks.LIGHT_POINT_CORE.get())) return;
+        event.setCanceled(true);
+        event.setCancellationResult(InteractionResult.sidedSuccess(level.isClientSide));
+        if (!level.isClientSide) toggleDimension(player);
     }
 
     private static void leaveIsland(ServerPlayer player, MinecraftServer server) {
@@ -145,7 +169,7 @@ public final class IslandTeleporter {
         island.getChunk(x >> 4, z >> 4, ChunkStatus.FULL, true);
         double y = island.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z);
         if (y <= island.getMinBuildHeight()) {
-            y = BattlefieldTerrain.PAD_TOP + 1;
+            y = TownTemplatePlacer.LIFT + 46;
         }
         return new SavedPos(ISLAND_DIMENSION, TOWN_ARRIVAL_X, y, TOWN_ARRIVAL_Z,
                 TOWN_ARRIVAL_YAW, TOWN_ARRIVAL_PITCH);

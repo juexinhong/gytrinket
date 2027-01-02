@@ -1,7 +1,13 @@
 package com.gytrinket.gytrinket.client.world;
 
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import com.gytrinket.gytrinket.client.GoldenLeavesColor.CloudTint;
 import com.gytrinket.gytrinket.client.compat.ShaderModCompat;
 
+import java.io.IOException;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
@@ -12,6 +18,7 @@ public final class CloudRenderingRegression {
 
     public static void run() {
         checkTessellation();
+        checkCloudTints();
         String fragment = "#version 150\nout vec4 outputColor; void main(void) { outputColor = vec4(1.0); }";
         String result = CloudShader.extend(fragment, false, false);
         if (!result.contains("gyCloudHidden()") || !result.contains("outputColor = vec4(1.0)")
@@ -49,6 +56,58 @@ public final class CloudRenderingRegression {
         }
         ShaderModCompat.updateDepthViewport("");
         if (ShaderModCompat.depthViewportScale() != 1.0F) throw new AssertionError("Viewport reset failed");
+    }
+
+    private static void checkCloudTints() {
+        JsonObject model = json("/assets/gytrinket/models/block/cloud.json");
+        JsonObject cube = model.getAsJsonArray("elements").get(0).getAsJsonObject();
+        if (!"minecraft:translucent".equals(model.get("render_type").getAsString())
+                || model.get("ambientocclusion").getAsBoolean() || cube.get("shade").getAsBoolean()) {
+            throw new AssertionError("Cloud faces need translucent rendering without extra directional shading");
+        }
+        for (String face : new String[]{"up", "down", "north", "south", "east", "west"}) {
+            int index = face.equals("up") ? 0 : face.equals("down") ? 2 : 1;
+            var side = cube.getAsJsonObject("faces").getAsJsonObject(face);
+            if (side.get("tintindex").getAsInt() != index || !face.equals(side.get("cullface").getAsString())) {
+                throw new AssertionError("Cloud tint or culling changed on " + face);
+            }
+        }
+        CloudTint[] variants = CloudTint.values();
+        for (int y = -64; y < 320; y++) {
+            for (int face = 0; face < 3; face++) {
+                for (CloudTint tint : variants) {
+                    int rgb = tint.color(y, face);
+                    // Texture alpha is authoritative. The tint must not introduce a hard altitude band.
+                    if ((rgb >>> 24) != 255 || channelGap(rgb, tint.color(y + 1, face)) > 1
+                            || channelGap(rgb, tint.color(y, 0)) > 32) {
+                        throw new AssertionError("Cloud shading discontinuity for " + tint + " at Y=" + y);
+                    }
+                    for (int i = 0; i < tint.ordinal(); i++) {
+                        int gap = channelGap(rgb, variants[i].color(y, face));
+                        if (gap == 0 || gap > 60) {
+                            throw new AssertionError("Cloud palette contrast for " + variants[i] + " and " + tint);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private static int channelGap(int a, int b) {
+        int difference = 0;
+        for (int shift = 0; shift <= 16; shift += 8) {
+            difference = Math.max(difference, Math.abs(((a >> shift) & 255) - ((b >> shift) & 255)));
+        }
+        return difference;
+    }
+
+    private static JsonObject json(String path) {
+        try (var input = CloudRenderingRegression.class.getResourceAsStream(path)) {
+            if (input == null) throw new AssertionError("Missing resource " + path);
+            return JsonParser.parseReader(new InputStreamReader(input, StandardCharsets.UTF_8)).getAsJsonObject();
+        } catch (IOException ex) {
+            throw new AssertionError("Cannot read " + path, ex);
+        }
     }
 
     private enum Stage { VERTEX, TESS_CONTROL, TESS_EVAL, GEOMETRY, FRAGMENT }

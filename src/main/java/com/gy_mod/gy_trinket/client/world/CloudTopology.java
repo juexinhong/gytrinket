@@ -14,12 +14,14 @@ public final class CloudTopology {
     private static final int[] DELTA = {1, -1, 16, -16, 256, -256};
 
     // 与 cloud_visibility.glsl 的 texelFetch 地址对应。按整行分配，上传时不再复制整张表。
-    static final int TEXTURE_WIDTH = 1 << 11;
+    static final int TEXTURE_WIDTH = 1 << 9;
+    static final int ROW_FLOATS = 4 * TEXTURE_WIDTH;
 
     /** 采用原版区段顺序 x + z*16 + y*256。 */
     public static final class Section {
         private final int x, y, z;
         private final short[] labels = new short[4096];
+        private final byte[] bounds;
         private int count;
         private int base;
         private final int[] tiles;
@@ -29,14 +31,19 @@ public final class CloudTopology {
             this.y = y;
             this.z = z;
             int[] queue = new int[4096];
+            byte[] boxes = new byte[6];
             for (int i = 0; i < 4096; i++) {
                 if (labels[i] != 0 || (rows[i >> 4] & (1 << (i & 15))) == 0) continue;
                 short label = (short) ++count;
                 labels[i] = label;
                 queue[0] = i;
                 int end = 1;
+                int xs = 0, ys = 0, zs = 0;
                 for (int k = 0; k < end; k++) {
                     int pos = queue[k];
+                    xs |= 1 << (pos & 15);
+                    ys |= 1 << (pos >> 8);
+                    zs |= 1 << ((pos >> 4) & 15);
                     for (int step : DELTA) {
                         int n = pos + step;
                         // 进位跨越一行或一层时，必须由相邻区段决定是否相连。
@@ -47,28 +54,47 @@ public final class CloudTopology {
                         queue[end++] = n;
                     }
                 }
+                // 薄云常常只占区段中的几层。每个局部分量记录实际占用的半开区间，
+                // 合并后朝外看的片元可以越过云团边界立即停止，省去空层中的步进。
+                if (count * 6 > boxes.length) boxes = Arrays.copyOf(boxes, boxes.length * 2);
+                int b = (count - 1) * 6;
+                boxes[b] = (byte) Integer.numberOfTrailingZeros(xs);
+                boxes[b + 1] = (byte) Integer.numberOfTrailingZeros(ys);
+                boxes[b + 2] = (byte) Integer.numberOfTrailingZeros(zs);
+                boxes[b + 3] = (byte) (32 - Integer.numberOfLeadingZeros(xs));
+                boxes[b + 4] = (byte) (32 - Integer.numberOfLeadingZeros(ys));
+                boxes[b + 5] = (byte) (32 - Integer.numberOfLeadingZeros(zs));
             }
+            bounds = boxes;
             tiles = pack();
         }
 
-        // 4³ 粗格若全空或属于同一团云只存一个编号，射线可一次跨过整格。
-        // 混合格追加 64 个精确体素，负地址在拼接总表时转成绝对地址。
+        // 4³ 粗格占一个 RGBA32F 纹素。R 保存编号，GBA 按 24/24/16 位保存
+        // 64 个体素的占用。混有多个局部分量时才追加逐格编号，由 R 的负地址指向。
         private int[] pack() {
-            int[] result = new int[64 + 4096];
-            int size = 64;
+            int[] result = new int[64 * 4];
+            int size = result.length;
             for (int tile = 0; tile < 64; tile++) {
                 int origin = index(tile) << 2;
-                int first = labels[origin];
-                boolean mixed = false;
+                int channel = 4 * tile;
+                int group = 0, occupied = 0;
                 for (int i = 0; i < 64; i++) {
                     int value = labels[origin + index(i)];
-                    result[size + i] = value;
-                    if (value != first) mixed = true;
+                    if (value == 0) continue;
+                    if (group != 0 && group != value) {
+                        group = -size;
+                        if (size == result.length) result = Arrays.copyOf(result, size * 2);
+                        for (int j = 0; j < 64; j++) result[size++] = labels[origin + index(j)];
+                        break;
+                    }
+                    group = value;
+                    occupied++;
+                    result[channel + 1 + i / 24] |= 1 << (i % 24);
                 }
-                result[tile] = mixed ? -size : first;
-                if (mixed) size += 64;
+                result[channel] = group;
+                if (occupied == 64) result[channel + 1] = -1;
             }
-            return Arrays.copyOf(result, size);
+            return size == result.length ? result : Arrays.copyOf(result, size);
         }
 
         private static int index(int i) {
@@ -99,7 +125,7 @@ public final class CloudTopology {
         return i;
     }
 
-    // 紧密排列的区段索引、云团边界、4³ 粗格和混合格明细。使用 R32F 精确保存 24 位整数。
+    // 紧密排列的区段索引、云团边界、4³ 粗格和混合格明细。每个浮点通道精确保存 24 位整数。
     public record Grid(int x, int y, int z, int width, int height, int depth, int groups, float[] data) {
         /** 与片元着色器相同的解码，供离线回归逐格核对。 */
         public int groupAt(int wx, int wy, int wz) {
@@ -107,8 +133,12 @@ public final class CloudTopology {
             if ((dx | dy | dz) < 0 || dx >= width * 16 || dz >= depth * 16 || dy >= height * 16) return 0;
             int section = (int) data[(dx >> 4) + width * ((dz >> 4) + depth * (dy >> 4))];
             if (section == 0) return 0;
-            int tile = (int) data[section + sub(dx >> 2, dy >> 2, dz >> 2)];
-            return tile < 0 ? (int) data[sub(dx, dy, dz) - tile] : tile;
+            int tile = section + 4 * sub(dx >> 2, dy >> 2, dz >> 2);
+            int group = (int) data[tile];
+            if (group == 0 || (group > 0 && data[tile + 1] < 0)) return group;
+            int i = sub(dx, dy, dz);
+            if (group < 0) return (int) data[i - group];
+            return ((int) data[tile + 1 + i / 24] & (1 << (i % 24))) != 0 ? group : 0;
         }
 
         private static int sub(int dx, int dy, int dz) {
@@ -136,7 +166,8 @@ public final class CloudTopology {
         int w = maxX - minX + 1, h = maxY - minY + 1, d = maxZ - minZ + 1;
         // 维度切换或其他模组同时展示相隔很远的区块时，宁可临时保留原始半透明。
         long volume = (long) w * h * d;
-        if (volume + cells + 6L * nodes > 1 << 24) return null;
+        long aligned = (volume + 3) & ~3L;
+        if (aligned + cells + 8L * nodes > 1 << 24) return null;
         Section[] grid = new Section[(int) volume];
         int[] roots = new int[nodes];
         Arrays.setAll(roots, i -> i);
@@ -156,13 +187,13 @@ public final class CloudTopology {
         for (int i = 1; i < nodes; i++) {
             int root = root(roots, i);
             // 合并时总是指向较小编号，根的地址此时已经确定。
-            address[i] = root == i ? grid.length + 6 * groups++ : address[root];
+            address[i] = root == i ? (int) aligned + 8 * groups++ : address[root];
         }
-        int cursor = grid.length + 6 * groups;
+        int cursor = (int) aligned + 8 * groups;
         int length = cursor + (int) cells;
-        float[] data = new float[(length + TEXTURE_WIDTH - 1) & -TEXTURE_WIDTH];
+        float[] data = new float[(length + ROW_FLOATS - 1) & -ROW_FLOATS];
         for (int i = 0; i < groups; i++) {
-            int k = grid.length + 6 * i;
+            int k = (int) aligned + 8 * i;
             data[k] = w * 16;
             data[k + 1] = h * 16;
             data[k + 2] = d * 16;
@@ -173,18 +204,29 @@ public final class CloudTopology {
             int ox = (s.x - minX) * 16, oy = (s.y - minY) * 16, oz = (s.z - minZ) * 16;
             for (int n = 1; n <= s.count; n++) {
                 int g = address[s.base + n];
-                data[g] = Math.min(data[g], ox);
-                data[g + 1] = Math.min(data[g + 1], oy);
-                data[g + 2] = Math.min(data[g + 2], oz);
-                data[g + 3] = Math.max(data[g + 3], ox + 16);
-                data[g + 4] = Math.max(data[g + 4], oy + 16);
-                data[g + 5] = Math.max(data[g + 5], oz + 16);
+                int b = (n - 1) * 6;
+                data[g] = Math.min(data[g], ox + s.bounds[b]);
+                data[g + 1] = Math.min(data[g + 1], oy + s.bounds[b + 1]);
+                data[g + 2] = Math.min(data[g + 2], oz + s.bounds[b + 2]);
+                data[g + 3] = Math.max(data[g + 3], ox + s.bounds[b + 3]);
+                data[g + 4] = Math.max(data[g + 4], oy + s.bounds[b + 4]);
+                data[g + 5] = Math.max(data[g + 5], oz + s.bounds[b + 5]);
             }
             data[k] = cursor;
             int offset = cursor;
-            for (int value : s.tiles) {
-                data[cursor++] = value == 0 ? 0 : value < 0 ? value - offset : address[s.base + value];
+            for (int j = 0; j < 64 * 4; j += 4) {
+                int value = s.tiles[j];
+                if (value == 0) continue;
+                data[offset + j] = value < 0 ? value - offset : address[s.base + value];
+                data[offset + j + 1] = s.tiles[j + 1];
+                data[offset + j + 2] = s.tiles[j + 2];
+                data[offset + j + 3] = s.tiles[j + 3];
             }
+            for (int j = 64 * 4; j < s.tiles.length; j++) {
+                int value = s.tiles[j];
+                if (value != 0) data[offset + j] = address[s.base + value];
+            }
+            cursor += s.tiles.length;
         }
         return new Grid(minX * 16, minY * 16, minZ * 16, w, h, d, groups, data);
     }

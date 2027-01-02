@@ -1,5 +1,6 @@
 package com.gy_mod.gy_trinket.client;
 
+import com.gy_mod.gy_trinket.client.screen.SuperModuleColors;
 import com.gy_mod.gy_trinket.core.entity.boss.glaucus.GlaucusBossBarHudEvent;
 import com.gy_mod.gy_trinket.core.entity.boss.glaucus.GlaucusBossRenderer;
 import com.gy_mod.gy_trinket.core.entity.boss.glaucus.GlaucusFinEntityModel;
@@ -50,6 +51,7 @@ import net.minecraft.client.renderer.ShaderInstance;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.client.event.EntityRenderersEvent;
+import net.minecraftforge.client.event.ModelEvent;
 import net.minecraftforge.client.event.RegisterKeyMappingsEvent;
 import net.minecraftforge.client.event.RegisterShadersEvent;
 import net.minecraftforge.client.extensions.common.IClientItemExtensions;
@@ -71,7 +73,10 @@ public class ModClient {
     @SubscribeEvent
     public static void onClientSetup(FMLClientSetupEvent event) {
         MinecraftForge.EVENT_BUS.addListener((TickEvent.RenderTickEvent frame) -> {
-            if (frame.phase == TickEvent.Phase.START) ConstructDetail.beginFrame();
+            if (frame.phase == TickEvent.Phase.START) {
+                ConstructDetail.beginFrame();
+                SuperModuleColors.beginFrame();
+            }
         });
         event.enqueueWork(() -> {
             net.minecraft.client.gui.screens.MenuScreens.register(
@@ -352,6 +357,10 @@ public class ModClient {
         event.registerLayerDefinition(TurretWarMachineEntityModel.LAYER_LOCATION, TurretWarMachineEntityModel::createBodyLayer);
         event.registerLayerDefinition(DroneBeamEntityModel.LAYER_LOCATION, DroneBeamEntityModel::createBodyLayer);
         event.registerLayerDefinition(SwarmEntityModel.LAYER_LOCATION, SwarmEntityModel::createBodyLayer);
-        event.registerLayerDefinition(LightPointCoreBlockModel.LAYER_LOCATION, LightPointCoreBlockModel::createBodyLayer);
+    }
+
+    @SubscribeEvent
+    public static void registerAdditionalModels(ModelEvent.RegisterAdditional event) {
+        LightPointCoreBlockModel.registerModels(event);
     }
 }

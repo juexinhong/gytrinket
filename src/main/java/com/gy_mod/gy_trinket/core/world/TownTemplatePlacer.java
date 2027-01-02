@@ -1,5 +1,6 @@
 package com.gy_mod.gy_trinket.core.world;
 
+import com.gy_mod.gy_trinket.blocks.ModBlocks;
 import net.minecraft.commands.arguments.blocks.BlockStateParser;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.Registries;
@@ -14,8 +15,8 @@ import java.io.InputStream;
 import java.util.zip.GZIPInputStream;
 
 /**
- * 读取 tools/golden_island 生成的古城。高程与建筑共享区块索引，按 Z、X 排列。
- * 类初始化一次性发布只读数据，地形线程不接触方块注册表。
+ * 读取 tools/golden_island 生成的云城。GIS3 只保存各区块内的建筑和云，
+ * 不再携带任何覆盖维度地表的高程。类初始化一次性发布只读数据。
  */
 public final class TownTemplatePlacer {
     private static final String RESOURCE = "/data/gytrinket/structure/golden_island.bin";
@@ -23,37 +24,34 @@ public final class TownTemplatePlacer {
     private static final int WIDTH = RADIUS * 2;
     private static final int LAYERS = 384;
     private static final int STATE_MASK = 0x7FFF;
-    static final int OUTSIDE = 255;
-    private static final Tile[] TILES = new Tile[WIDTH * WIDTH];
+    /** 模板使用建筑局部标高。放置、流光和云色共用同一偏移。 */
+    public static final int LIFT = 56;
+    private static final int[][] TILES = new int[WIDTH * WIDTH][];
     private static final String[] NAMES;
     private static volatile BlockState[] palette;
-
-    private record Tile(byte[] heights, int[] blocks) {}
 
     static {
         try (InputStream raw = TownTemplatePlacer.class.getResourceAsStream(RESOURCE)) {
             if (raw == null) throw new IOException("Missing " + RESOURCE);
             try (var in = new DataInputStream(new BufferedInputStream(new GZIPInputStream(raw)))) {
-                if (in.readInt() != 0x47495332 || in.readUnsignedShort() != WIDTH) {
+                if (in.readInt() != 0x47495333 || in.readUnsignedShort() != WIDTH) {
                     throw new IOException("Invalid city header");
                 }
                 NAMES = new String[in.readUnsignedShort()];
                 if (NAMES.length == 0 || NAMES.length > STATE_MASK + 1) throw new IOException("Invalid palette size");
                 for (int i = 0; i < NAMES.length; i++) NAMES[i] = in.readUTF();
                 for (int i = 0; i < TILES.length; i++) {
-                    byte[] heights = new byte[256];
-                    in.readFully(heights);
                     int count = in.readInt();
                     if (count < 0 || count > 256 * LAYERS) throw new IOException("Invalid tile size");
                     int[] blocks = new int[count];
                     for (int j = 0; j < count; j++) {
                         int b = in.readInt();
-                        if ((b >>> 23) >= LAYERS || (b & STATE_MASK) >= NAMES.length) {
+                        if ((b >>> 23) + LIFT >= LAYERS || (b & STATE_MASK) >= NAMES.length) {
                             throw new IOException("Invalid city block in tile " + i);
                         }
                         blocks[j] = b;
                     }
-                    TILES[i] = new Tile(heights, blocks);
+                    TILES[i] = blocks;
                 }
                 if (in.read() != -1) throw new IOException("Trailing city data");
             }
@@ -64,16 +62,9 @@ public final class TownTemplatePlacer {
 
     private TownTemplatePlacer() {}
 
-    private static Tile tile(int cx, int cz) {
+    private static int[] tile(int cx, int cz) {
         if (cx < -RADIUS || cx >= RADIUS || cz < -RADIUS || cz >= RADIUS) return null;
         return TILES[(cz + RADIUS) * WIDTH + cx + RADIUS];
-    }
-
-    static int ground(int x, int z) {
-        Tile t = tile(x >> 4, z >> 4);
-        if (t == null) return OUTSIDE;
-        int h = t.heights[(z & 15) * 16 + (x & 15)] & 255;
-        return h == OUTSIDE ? OUTSIDE : h - 64;
     }
 
     @FunctionalInterface
@@ -85,24 +76,29 @@ public final class TownTemplatePlacer {
         return NAMES[id];
     }
 
-    // GIS2 的 Y 偏移占 9 位。使用无符号右移，避免 Y192 以上的塔冠被解释为负数。
+    // 局部 Y 偏移占 9 位。无符号右移后再平移，避免塔冠的符号位溢出。
     static void visitChunk(int cx, int cz, BlockVisitor visitor) {
-        Tile t = tile(cx, cz);
+        int[] t = tile(cx, cz);
         if (t == null) return;
         int x = cx << 4;
         int z = cz << 4;
-        for (int b : t.blocks) {
-            visitor.visit(x + ((b >>> 15) & 15), (b >>> 23) - 64, z + ((b >>> 19) & 15), b & STATE_MASK);
+        for (int b : t) {
+            visitor.visit(x + ((b >>> 15) & 15), (b >>> 23) - 64 + LIFT, z + ((b >>> 19) & 15), b & STATE_MASK);
         }
     }
 
     public static void placeChunk(WorldGenLevel level, ChunkPos chunk) {
-        Tile t = tile(chunk.x, chunk.z);
-        if (t == null || t.blocks.length == 0) return;
+        int[] t = tile(chunk.x, chunk.z);
+        if (t == null || t.length == 0) return;
         BlockState[] cached = palette;
         BlockState[] states = cached != null ? cached : resolvePalette(level);
         var pos = new BlockPos.MutableBlockPos();
         visitChunk(chunk.x, chunk.z, (x, y, z, state) -> level.setBlock(pos.set(x, y, z), states[state], 2));
+        // 只在塔心所在区块生成一次，保留原来的玻璃台座。
+        BlockPos core = IslandTeleporter.TOWER_CORE;
+        if (chunk.x == core.getX() >> 4 && chunk.z == core.getZ() >> 4) {
+            level.setBlock(core, ModBlocks.LIGHT_POINT_CORE.get().defaultBlockState(), 2);
+        }
     }
 
     private static synchronized BlockState[] resolvePalette(WorldGenLevel level) {

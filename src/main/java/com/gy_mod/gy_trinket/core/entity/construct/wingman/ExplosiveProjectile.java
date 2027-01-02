@@ -26,10 +26,12 @@ import org.jetbrains.annotations.Nullable;
  * 爆破弹实体
  * <p>
  * 僚机发射的弹射物，命中实体造成伤害。
- * 销毁时产生模拟爆炸（半径1格，0.5爆炸伤害）。
+ * 销毁时沿飞行方向产生能量波。
  * 无物理模式：穿墙，自行实现碰撞检测。
  */
 public class ExplosiveProjectile extends ConstructShot {
+
+    private static final double BASE_SPLASH_LENGTH = 1.5D;
 
     private float damage;
     private double overflowDamageMultiplier = 1.0D;
@@ -53,6 +55,16 @@ public class ExplosiveProjectile extends ConstructShot {
     @Override
     protected Item getDefaultItem() {
         return net.minecraft.world.item.Items.FIRE_CHARGE;
+    }
+
+    public static boolean hasShockwave(@Nullable Player owner) {
+        return owner != null && PlayerStoreUtils.hasActiveItem(owner, Config::isShockwaveModuleItem);
+    }
+
+    /** 能量波应用玩家爆炸范围属性前的溅射长度，物品提示共用此计算。 */
+    public static double splashLength(boolean shockwave) {
+        return shockwave ? BASE_SPLASH_LENGTH * Config.getWingmanShockwaveSplashLengthMultiplier()
+                : BASE_SPLASH_LENGTH;
     }
 
     public float getDamage() {
@@ -115,16 +127,15 @@ public class ExplosiveProjectile extends ConstructShot {
         if (!this.level().isClientSide) {
             Vec3 explosionCenter = this.position();
             double explosionDamage = Config.getWingmanExplosionDamage() * overflowDamageMultiplier;
-            double splashLength = 1.5;
             Vec3 splashDirection = this.getDeltaMovement();
 
             Player ownerPlayer = getOwnerPlayer();
 
-            // 震撼弹模块加成
-            if (ownerPlayer != null && PlayerStoreUtils.hasActiveItem(ownerPlayer, Config::isShockwaveModuleItem)) {
+            boolean shockwave = hasShockwave(ownerPlayer);
+            if (shockwave) {
                 explosionDamage *= Config.getWingmanShockwaveDamageMultiplier();
-                splashLength *= Config.getWingmanShockwaveSplashLengthMultiplier();
             }
+            double splashLength = splashLength(shockwave);
 
             // 爆炸伤害归属僚机（非斩杀时）；斩杀时由 EnergyWaveExplosion 内部切换为玩家归属
             Entity owner = this.getOwner();

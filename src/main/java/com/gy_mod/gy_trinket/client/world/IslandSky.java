@@ -4,6 +4,7 @@ import com.gy_mod.gy_trinket.client.compat.ShaderModCompat;
 import com.gy_mod.gy_trinket.client.shader.ModShaders;
 import com.gy_mod.gy_trinket.client.effect.VolumetricDepthHelper;
 import com.gy_mod.gy_trinket.core.world.IslandTeleporter;
+import com.gy_mod.gy_trinket.core.world.TownTemplatePlacer;
 import com.gy_mod.gy_trinket.gytrinket;
 import com.mojang.blaze3d.platform.GlStateManager;
 import com.mojang.blaze3d.systems.RenderSystem;
@@ -278,6 +279,9 @@ public final class IslandSky {
         // 防止地形阶段遗留的区块裁剪截断噪声表或天空。
         RenderSystem.disableScissor();
         RenderSystem.disableCull();
+        // 天空和噪声表在这里关闭混合，JSON 保持原版核心着色器的混合声明。
+        // 1.20.1 的 BlendMode 仅在 opaque 切换时更新全局缓存。声明 ONE/ZERO 会让
+        // 后续城市光照占用缓存，原版暗角的混合因子随即被覆盖，换存档也会黑屏。
         RenderSystem.disableBlend();
         // 首次构建噪声表会重设深度测试和采样器，必须先于下列状态设置。
         VertexBuffer buffer = quadBuffer();
@@ -380,7 +384,7 @@ public final class IslandSky {
                 : VolumetricDepthHelper.copySceneDepth(target, target);
         if (depth <= 0) return;
         float sky = mc.level.getBrightness(LightLayer.SKY, cam.getBlockPosition()) / 15.0F;
-        setUniform(light, "Eye", (float) eye.x, (float) eye.y, (float) eye.z);
+        setUniform(light, "Eye", (float) eye.x, (float) (eye.y - TownTemplatePlacer.LIFT), (float) eye.z);
         setUniform(light, "RightDir", view.m00(), view.m10(), view.m20());
         setUniform(light, "UpDir", view.m01(), view.m11(), view.m21());
         setUniform(light, "ForwardDir", -view.m02(), -view.m12(), -view.m22());

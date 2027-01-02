@@ -27,7 +27,18 @@ public final class DefsSnapshotRegression {
         var overlay = new ItemDefinition(null, false, null, List.of(), Map.of("power", ParamValue.of(4)),
                 Map.of("set", Map.of("power", ParamValue.of(4))), null);
         data.itemDefinitions.put("example", ItemDefinition.merge(base, overlay));
+        data.legacyDataPackSets.put("legacy", List.of("old", "set"));
+        data.legacyDataPackSets.put("example", List.of("replaced"));
+        data.legacyDataPackSets.put("deleted", List.of("deleted"));
+        data.legacyDataPackSets.put("disabled", List.of("disabled"));
+        data.itemDataPackDefinitions.put("example", base);
+        data.itemDataPackDefinitions.put("deleted", ItemDefinition.removedState());
+        data.itemDataPackDefinitions.put("disabled", new ItemDefinition(false, false, null, null, null, null, null));
+        data.itemDefinitions.put("legacy", ItemDefinition.removedState());
         DefsSnapshot loaded = data.build();
+        data.legacyDataPackSets.clear();
+        check(loaded.dataPackMechanicSets.equals(List.of("set", "old")),
+                "only unclaimed legacy sets survive, even after their last runtime association is removed");
         sourceMembers.add("unexpected");
         lastTier.clear();
         values.clear();

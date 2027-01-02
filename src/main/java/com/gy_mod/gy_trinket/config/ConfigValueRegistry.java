@@ -1,5 +1,6 @@
 package com.gy_mod.gy_trinket.config;
 
+import com.gy_mod.gy_trinket.storage.PlayerStore;
 import com.gytrinket.shared.network.MessageValidation;
 
 import java.util.ArrayList;
@@ -183,9 +184,6 @@ public final class ConfigValueRegistry {
 
         // 易爆护盾
 
-        // 电能释放
-        i("electric_discharge.electricDischargeBurnDuration", GROUP_MECHANICS, () -> Config.ELECTRIC_DISCHARGE_BURN_DURATION.get(), v -> Config.ELECTRIC_DISCHARGE_BURN_DURATION.set((int) Math.round(v)), 1, 200);
-
         // 武器化护盾
 
         // 镀层
@@ -211,9 +209,6 @@ public final class ConfigValueRegistry {
         d("self_destruct.selfDestructRadiusScale", GROUP_MECHANICS, () -> Config.SELF_DESTRUCT_RADIUS_SCALE.get(), v -> Config.SELF_DESTRUCT_RADIUS_SCALE.set(v), 0.0, 10.0);
 
         // 积怨
-
-        // 幽灵机身
-        i("ghost_fuselage.fullStealthTicks", GROUP_MECHANICS, () -> Config.GHOST_FUSELAGE_FULL_STEALTH_TICKS.get(), v -> Config.GHOST_FUSELAGE_FULL_STEALTH_TICKS.set((int) Math.round(v)), 1, 600);
 
         // 充能护盾
 
@@ -245,7 +240,6 @@ public final class ConfigValueRegistry {
 
         // 追击阵列/突击无人机
         i("pursuit_array.droneMaxCount", GROUP_MECHANICS, () -> Config.DRONE_MAX_COUNT.get(), v -> Config.DRONE_MAX_COUNT.set((int) Math.round(v)), 1, 20);
-        d("pursuit_array.droneFollowRange", GROUP_MECHANICS, () -> Config.DRONE_FOLLOW_RANGE.get(), v -> Config.DRONE_FOLLOW_RANGE.set(v), 4.0, 64.0);
 
         // 无人机处决
         b("drone_execute.droneExecuteEnabled", GROUP_MECHANICS, () -> Config.DRONE_EXECUTE_ENABLED.get() ? 1.0 : 0.0, v -> Config.DRONE_EXECUTE_ENABLED.set(v != 0.0));
@@ -259,7 +253,6 @@ public final class ConfigValueRegistry {
         i("wingman.wingmanMaxCount", GROUP_MECHANICS, () -> Config.WINGMAN_MAX_COUNT.get(), v -> Config.WINGMAN_MAX_COUNT.set((int) Math.round(v)), 1, 20);
         i("wingman.wingmanExplosiveCount", GROUP_MECHANICS, () -> Config.WINGMAN_EXPLOSIVE_COUNT.get(), v -> Config.WINGMAN_EXPLOSIVE_COUNT.set((int) Math.round(v)), 1, 20);
         d("wingman.wingmanExplosionDamage", GROUP_MECHANICS, () -> Config.WINGMAN_EXPLOSION_DAMAGE.get(), v -> Config.WINGMAN_EXPLOSION_DAMAGE.set(v), 0.01, 100.0);
-        d("wingman.wingmanExplosionRadius", GROUP_MECHANICS, () -> Config.WINGMAN_EXPLOSION_RADIUS.get(), v -> Config.WINGMAN_EXPLOSION_RADIUS.set(v), 0.1, 10.0);
         i("wingman.wingmanInterceptorChargeDurationTicks", GROUP_MECHANICS, () -> Config.WINGMAN_INTERCEPTOR_CHARGE_DURATION_TICKS.get(), v -> Config.WINGMAN_INTERCEPTOR_CHARGE_DURATION_TICKS.set((int) Math.round(v)), 10, 600);
         i("wingman.wingmanInterceptorMaxChargeDurationTicks", GROUP_MECHANICS, () -> Config.WINGMAN_INTERCEPTOR_MAX_CHARGE_DURATION_TICKS.get(), v -> Config.WINGMAN_INTERCEPTOR_MAX_CHARGE_DURATION_TICKS.set((int) Math.round(v)), 20, 1200);
         d("wingman.wingmanInterceptorChargedSweepBaseRange", GROUP_MECHANICS, () -> Config.WINGMAN_INTERCEPTOR_CHARGED_SWEEP_BASE_RANGE.get(), v -> Config.WINGMAN_INTERCEPTOR_CHARGED_SWEEP_BASE_RANGE.set(v), 0.5, 10.0);
@@ -281,6 +274,7 @@ public final class ConfigValueRegistry {
         // 蓝龙 Boss
         d("glaucus.maxHealth", GROUP_MECHANICS, () -> Config.GLAUCUS_MAX_HEALTH.get(), v -> Config.GLAUCUS_MAX_HEALTH.set(v), 1.0, 100000.0);
         d("glaucus.attackDamage", GROUP_MECHANICS, () -> Config.GLAUCUS_ATTACK_DAMAGE.get(), v -> Config.GLAUCUS_ATTACK_DAMAGE.set(v), 0.0, 100000.0);
+        i("glaucus.lightCondenserMaxUses", GROUP_MECHANICS, () -> Config.LIGHT_CONDENSER_MAX_USES.get(), v -> Config.LIGHT_CONDENSER_MAX_USES.set((int) Math.round(v)), 0, PlayerStore.MAX_EXPANSIONS);
         // 格挡无敌帧
         i("blockInvulnerableTicks", GROUP_MECHANICS, () -> Config.SHIELD_BLOCK_INVULNERABLE_TICKS.get(), v -> Config.SHIELD_BLOCK_INVULNERABLE_TICKS.set((int) Math.round(v)), 0, 100);
 

@@ -14,6 +14,9 @@ public class ModItems {
     public static final DeferredRegister<Item> ITEMS = DeferredRegister.create(ForgeRegistries.ITEMS, com.gy_mod.gy_trinket.gytrinket.MODID);
 
     // 建材也可在创造模式中选取和摆放。
+    public static final RegistryObject<Item> INLAID_SLATE = buildingBlock(ModBlocks.INLAID_SLATE);
+    public static final RegistryObject<Item> GOLDEN_LEAVES = buildingBlock(ModBlocks.GOLDEN_LEAVES);
+    public static final RegistryObject<Item> ARCHIVE_STANDARD = buildingBlock(ModBlocks.ARCHIVE_STANDARD);
     public static final RegistryObject<Item> CLOUD_SILVER = buildingBlock(ModBlocks.CLOUD_SILVER);
     public static final RegistryObject<Item> CLOUD_LILAC = buildingBlock(ModBlocks.CLOUD_LILAC);
     public static final RegistryObject<Item> CLOUD_SHADOW = buildingBlock(ModBlocks.CLOUD_SHADOW);
@@ -43,6 +46,8 @@ public class ModItems {
     public static final RegistryObject<Item> TURRET_COUNTER_ARTILLERY_MODULE = ITEMS.register("turret_counter_artillery_module", () -> new Item(new Item.Properties())); // 炮火反制模块
     public static final RegistryObject<Item> PORTABLE_TURRET_PACK = ITEMS.register("portable_turret_pack",
             () -> new PortableTurretPackItem(new Item.Properties().stacksTo(1))); // 便携炮台包装
+    public static final RegistryObject<Item> ETERNAL_TURRET = ITEMS.register("eternal_turret",
+            () -> new PortableTurretPackItem(new Item.Properties().stacksTo(1))); // 永恒炮台
     public static final RegistryObject<Item> EMPTY_PORTABLE_TURRET_PACK = ITEMS.register("empty_portable_turret_pack",
             () -> new EmptyPortableTurretPackItem(new Item.Properties().stacksTo(16))); // 空便携炮台包装
     public static final RegistryObject<Item> TURRET_PART = ITEMS.register("turret_part", () -> new Item(new Item.Properties())); // 炮台零件
@@ -198,6 +203,7 @@ public class ModItems {
     public static final RegistryObject<Item> GRUDGE_MODULE = ITEMS.register("grudge_module", () -> new Item(new Item.Properties())); // 积怨模块
     public static final RegistryObject<Item> APEX_APPARATUS_MODULE = ITEMS.register("apex_apparatus_module", () -> new Item(new Item.Properties())); // 尖端器械模块
     public static final RegistryObject<Item> FURNACE_CORE_MODULE = ITEMS.register("furnace_core_module", () -> new Item(new Item.Properties())); // 炉心融解模块
+    public static final RegistryObject<Item> INFUSE_MODULE = ITEMS.register("infuse_module", () -> new Item(new Item.Properties())); // 灌注弹模块
     
     // 零件
     public static final RegistryObject<Item> BEAM = ITEMS.register("beam", () -> new Item(new Item.Properties())); // 光束
@@ -253,6 +259,8 @@ public class ModItems {
     // 战魂（独立物品，暂无装备逻辑，保留数据驱动兼容）
     public static final RegistryObject<Item> WAR_SOUL = ITEMS.register("war_soul", () -> new Item(new Item.Properties())); // 战魂
 
+    public static final RegistryObject<Item> LIGHT_CONDENSER = ITEMS.register("light_condenser",
+            () -> new LightCondenserItem(new Item.Properties()));
     public static final RegistryObject<Item> GLAUCUS_SUMMON_BEACON = ITEMS.register("glaucus_summon_beacon",
             () -> new BlockItem(ModBlocks.GLAUCUS_SUMMON_BEACON.get(), new Item.Properties()));
     public static final RegistryObject<Item> GLAUCUS_SPAWN_EGG = ITEMS.register("glaucus_spawn_egg",

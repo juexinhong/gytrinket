@@ -15,7 +15,6 @@ import java.io.Reader;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -34,6 +33,7 @@ final class DefsLoader {
             ItemSetDef def = parseResource(e.getKey(), e.getValue(), ItemSetDef.CODEC);
 
             if (!def.items().isEmpty()) {
+                data.explicitItemSets.put(id, java.util.Set.copyOf(def.items()));
                 data.itemSets.put(id, new HashSet<>(def.items()));
             }
             if (!def.entities().isEmpty()) {
@@ -74,6 +74,7 @@ final class DefsLoader {
 
             // 必须带命名空间前缀（如 gytrinket:journey_module），否则与物品注册名/覆盖 key 不匹配
             String itemId = e.getKey().getNamespace() + ":" + fileId(e.getKey());
+            if (!def.removed()) data.legacyDataPackSets.put(itemId, def.sets());
             // 统一 items 覆写显式接管机制声明时（removed / mechanic 非 null）跳过数据文件声明
             if (itemOverrideOwnsMechanic(itemOverrides.get(itemId))) {
                 continue;
@@ -161,13 +162,12 @@ final class DefsLoader {
         List<Map.Entry<ResourceLocation, Resource>> itemDefEntries = DefinitionIndex.sortedEntries(
                 resourceManager.listResources("gytrinket/item_definitions", p -> p.getPath().endsWith(".json")),
                 Comparator.naturalOrder());
-        Map<String, ItemDefinition> fileDefinitions = new LinkedHashMap<>();
+        Map<String, ItemDefinition> fileDefinitions = data.itemDataPackDefinitions;
         for (var e : itemDefEntries) {
             ItemDefinitionsFile file = parseResource(e.getKey(), e.getValue(), ItemDefinitionsFile.CODEC);
 
             for (var item : file.items().entrySet()) {
                 String id = normalizeItemId(item.getKey());
-                data.itemDataPackIds.add(id);
                 fileDefinitions.merge(id, item.getValue(), ItemDefinition::merge);
             }
         }

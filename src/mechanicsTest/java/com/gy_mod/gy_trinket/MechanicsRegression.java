@@ -45,7 +45,6 @@ import com.gy_mod.gy_trinket.core.attribute.AttributeType;
 import com.gy_mod.gy_trinket.core.entity.construct.ConstructAttributeApplier;
 import com.gy_mod.gy_trinket.core.entity.construct.ConstructType;
 import com.gy_mod.gy_trinket.core.entity.construct.IdleFade;
-import com.gy_mod.gy_trinket.core.world.terrain.BattlefieldTerrain;
 import net.minecraft.world.phys.Vec3;
 import com.gy_mod.gy_trinket.network.packet.*;
 
@@ -271,8 +270,12 @@ public final class MechanicsRegression {
         com.gy_mod.gy_trinket.core.entity.construct.drone.DroneLayoutRegression.run();
         com.gy_mod.gy_trinket.core.entity.construct.drone.behavior.BoidSeparationRegression.run();
         com.gytrinket.shared.client.EmissiveModelRegression.run();
+        com.gytrinket.shared.display.SuperModulePaletteRegression.run();
 
         LightningRegression.run();
+        com.gy_mod.gy_trinket.core.attack_mode.electric_discharge.client.LightningVisibilityRegression.run();
+        com.gy_mod.gy_trinket.core.attack_mode.electric_discharge.InfuseRegression.run();
+        com.gy_mod.gy_trinket.client.effect.particle.ShieldShardMeshRegression.run();
         com.gy_mod.gy_trinket.core.modifier.player.knockback.KnockbackRegression.run();
         com.gy_mod.gy_trinket.client.FovRegression.run();
         com.gytrinket.shared.client.SharedFrameworkRegression.run();
@@ -325,10 +328,6 @@ public final class MechanicsRegression {
         constructDefinitions();
         com.gy_mod.gy_trinket.core.world.GoldenIslandRegression.run();
         com.gy_mod.gy_trinket.client.world.CloudRenderingRegression.run();
-        BattlefieldTerrain terrain = new BattlefieldTerrain(42);
-        if (!terrain.sample(-132, 110).equals(new BattlefieldTerrain.Sample(32, 0, 0, 0, 1))) {
-            throw new AssertionError("central town platform changed");
-        }
     }
 
     private static void chargedAttackNovaDrift() {
@@ -862,6 +861,10 @@ public final class MechanicsRegression {
         }
     }
     private static void portableTurretPackMath() {
+        equal(2.15, PortableTurretRepairMath.eternalRepairStep(1.0F, 30.0F));
+        equal(12.0, PortableTurretRepairMath.eternalRepairStep(10.0F, 200.0F));
+        equal(30.0, PortableTurretRepairMath.eternalRepairStep(29.5F, 30.0F));
+
         // Portable turret +50% scale stacks multiplicatively with construct size modifiers
         equal(1.0, PortableTurretRepairMath.computeEffectiveScale(1.0, false));
         equal(1.5, PortableTurretRepairMath.computeEffectiveScale(1.0, true));

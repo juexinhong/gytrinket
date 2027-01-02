@@ -14,8 +14,7 @@ import java.util.Optional;
  * <p>
  * 只在孤岛维度原点区块 (0,0) 生成一次，把 {@code data/gytrinket/structure/town1.nbt}
  * 的整座城镇（含四门、城墙、住宅、中央高塔）粘贴到 {@link #ORIGIN}。
- * 结构 NBT 已剔除空气块，因此不会清除孤岛地形；地形由 {@code gytrinket:island}
- * 维度生成器铺到 {@link BattlefieldTerrain#PAD_TOP}，与模板的地面层对齐。
+ * 保留旧结构坐标。当前孤岛生成器跳过此结构，独立放置悬空的云城。
  */
 public class Town1Structure extends Structure {
 

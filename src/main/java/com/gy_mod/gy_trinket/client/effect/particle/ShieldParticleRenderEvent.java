@@ -19,42 +19,44 @@ import org.joml.Matrix4f;
  */
 public class ShieldParticleRenderEvent {
 
-    // 在AFTER_PARTICLES时保存的矩阵状态（Iris composite之前的正确值）
-    private static Matrix4f savedProjectionMatrix = null;
-    private static Matrix4f savedModelViewMatrix = null;
-    private static Matrix4f savedPoseStackMatrix = null;
-    /** AFTER_PARTICLES 时保存的插值时间，补画时直接复用 */
-    private static float savedPartialTicks = 0.0F;
+    private record Frame(Matrix4f projection, Matrix4f modelView, Matrix4f pose, float partialTick) {}
+
+    private static Frame deferred;
+
+    static void clear() {
+        deferred = null;
+    }
 
     public static void init() {
         MinecraftForge.EVENT_BUS.addListener(ShieldParticleRenderEvent::onRenderLevel);
     }
 
     public static void onRenderLevel(RenderLevelStageEvent event) {
-        if (ShieldParticleRenderManager.getInstance().getParticles().isEmpty()) return;
-        if (ShaderModCompat.isRenderingShadows()) return;
-
-        boolean shaderActive = ShaderModCompat.isShaderPackInUse();
-
-        if (shaderActive) {
-            // 光影：composite 之前只保存矩阵，等 AFTER_LEVEL（composite 之后）再画。
-            // 不能只看“体积渲染开关”：平面四边形回退（style 2）用的也是原版 ShaderInstance，
-            // 同样会在 Iris 的 depth/color lock 下不可见。
-            if (event.getStage() == RenderLevelStageEvent.Stage.AFTER_PARTICLES) {
-                // Iris composite之前：保存正确的矩阵状态
-                savedProjectionMatrix = new Matrix4f(RenderSystem.getProjectionMatrix());
-                savedModelViewMatrix = new Matrix4f(RenderSystem.getModelViewStack().last().pose());
-                savedPoseStackMatrix = new Matrix4f(event.getPoseStack().last().pose());
-                savedPartialTicks = event.getPartialTick();
-            } else if (event.getStage() == RenderLevelStageEvent.Stage.AFTER_LEVEL) {
-                // Iris composite之后：使用保存的矩阵渲染
-                ShieldParticleRenderer.renderWithSavedMatrices(event.getPoseStack(), null, null, savedPartialTicks,
-                        savedProjectionMatrix, savedModelViewMatrix, savedPoseStackMatrix);
-            }
-        } else if (event.getStage() == RenderLevelStageEvent.Stage.AFTER_PARTICLES) {
-            // 无光影 或 非体积渲染：正常渲染
-            float partialTicks = event.getPartialTick();
-            ShieldParticleRenderer.render(event.getPoseStack(), null, null, partialTicks);
+        if (event.getStage() == RenderLevelStageEvent.Stage.AFTER_LEVEL) {
+            renderDeferred(event);
+            return;
         }
+        if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_PARTICLES || ShaderModCompat.isRenderingShadows()) return;
+        deferred = null;
+        if (ShieldParticleRenderManager.getInstance().getParticles().isEmpty()) return;
+
+        float partialTick = event.getPartialTick();
+        if (ShaderModCompat.isShaderPackInUse()) {
+            // Iris 合成前锁住颜色写入，所有护盾样式都在合成后使用本帧矩阵补画。
+            deferred = new Frame(new Matrix4f(RenderSystem.getProjectionMatrix()),
+                    new Matrix4f(RenderSystem.getModelViewStack().last().pose()),
+                    new Matrix4f(event.getPoseStack().last().pose()), partialTick);
+        } else {
+            ShieldParticleRenderer.render(event.getPoseStack(), null, null, partialTick);
+        }
+    }
+
+    private static void renderDeferred(RenderLevelStageEvent event) {
+        if (deferred == null || ShaderModCompat.isRenderingShadows()) return;
+        Frame frame = deferred;
+        deferred = null;
+        if (!ShaderModCompat.isShaderPackInUse() || ShieldParticleRenderManager.getInstance().getParticles().isEmpty()) return;
+        ShieldParticleRenderer.renderWithSavedMatrices(event.getPoseStack(), null, null, frame.partialTick(),
+                frame.projection(), frame.modelView(), frame.pose());
     }
 }

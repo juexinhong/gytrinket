@@ -1,11 +1,13 @@
 package com.gy_mod.gy_trinket.client.storage;
 
+import com.gy_mod.gy_trinket.storage.PlayerStore;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.Tag;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
@@ -43,16 +45,31 @@ public class ClientPlayerStoreManager {
         CLIENT_STORES.clear();
     }
 
+    /** 核心同步包与属性快照共用同一种稀疏格式。空的扩展槽也要保留，旧数据默认三行。 */
+    public static ItemStack[] readCoreItems(CompoundTag tag) {
+        int slots = Math.max(PlayerStore.BASE_SLOTS,
+                Math.min(PlayerStore.BASE_SLOTS + PlayerStore.MAX_EXPANSIONS, tag.getInt("slotCount")));
+        ItemStack[] items = new ItemStack[slots];
+        Arrays.fill(items, ItemStack.EMPTY);
+        ListTag itemList = tag.getList("items", Tag.TAG_COMPOUND);
+        for (int i = 0; i < itemList.size(); i++) {
+            CompoundTag itemTag = itemList.getCompound(i);
+            int slot = itemTag.contains("Slot") ? itemTag.getByte("Slot") : i;
+            if (slot >= 0 && slot < slots) {
+                items[slot] = ItemStack.of(itemTag);
+            }
+        }
+        return items;
+    }
+
     public static class ClientPlayerStore {
         private final UUID playerUUID;
-        private final ItemStack[] items;
+        private ItemStack[] items;
 
         public ClientPlayerStore(UUID playerUUID) {
             this.playerUUID = playerUUID;
-            this.items = new ItemStack[27];
-            for (int i = 0; i < 27; i++) {
-                items[i] = ItemStack.EMPTY;
-            }
+            this.items = new ItemStack[PlayerStore.BASE_SLOTS];
+            Arrays.fill(items, ItemStack.EMPTY);
         }
 
         public UUID getPlayerUUID() {
@@ -60,20 +77,20 @@ public class ClientPlayerStoreManager {
         }
 
         public ItemStack getStackInSlot(int slot) {
-            if (slot < 0 || slot >= 27) {
+            if (slot < 0 || slot >= items.length) {
                 return ItemStack.EMPTY;
             }
             return items[slot];
         }
 
         public void setStackInSlot(int slot, ItemStack stack) {
-            if (slot >= 0 && slot < 27) {
+            if (slot >= 0 && slot < items.length) {
                 this.items[slot] = stack;
             }
         }
 
         public int getSlotCount() {
-            return 27;
+            return items.length;
         }
 
         public boolean hasItem(ItemStack stack) {
@@ -102,7 +119,7 @@ public class ClientPlayerStoreManager {
 
         public void saveToNBT(CompoundTag tag) {
             ListTag itemList = new ListTag();
-            for (int i = 0; i < 27; i++) {
+            for (int i = 0; i < items.length; i++) {
                 if (!items[i].isEmpty()) {
                     CompoundTag itemTag = items[i].save(new CompoundTag());
                     itemTag.putByte("Slot", (byte) i);
@@ -110,20 +127,11 @@ public class ClientPlayerStoreManager {
                 }
             }
             tag.put("items", itemList);
+            tag.putInt("slotCount", items.length);
         }
 
         public void loadFromNBT(CompoundTag tag) {
-            for (int i = 0; i < 27; i++) {
-                items[i] = ItemStack.EMPTY;
-            }
-            ListTag itemList = tag.getList("items", Tag.TAG_COMPOUND);
-            for (int i = 0; i < itemList.size(); i++) {
-                CompoundTag itemTag = itemList.getCompound(i);
-                int slot = itemTag.contains("Slot") ? itemTag.getByte("Slot") : i;
-                if (slot >= 0 && slot < 27) {
-                    items[slot] = ItemStack.of(itemTag);
-                }
-            }
+            items = readCoreItems(tag);
         }
     }
 }

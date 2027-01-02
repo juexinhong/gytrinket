@@ -49,6 +49,7 @@ import java.util.UUID;
 public class DataCenterLifecycleHandler {
 
     private static final double MAX_SAVE_DISTANCE = 40.0;
+    private static final LightPointStoreSlot LIGHT_POINT_STORE = new LightPointStoreSlot();
     private static boolean initialized = false;
 
     public static void init() {
@@ -57,7 +58,7 @@ public class DataCenterLifecycleHandler {
         }
         initialized = true;
 
-        PlayerDataCenter.registerSlot(new LightPointStoreSlot());
+        PlayerDataCenter.registerSlot(LIGHT_POINT_STORE);
         PlayerDataCenter.registerSlot(new UpgradeDataSlot());
         PlayerDataCenter.registerSlot(new ShieldTypeSlot());
         PlayerDataCenter.registerSlot(new ShieldDataSlot());
@@ -118,6 +119,25 @@ public class DataCenterLifecycleHandler {
 
         com.gy_mod.gy_trinket.event.LightPointStoreSyncHandler.sendDataSnapshotToClient(serverPlayer);
 
+    }
+
+    @SubscribeEvent
+    public static void onPlayerSave(PlayerEvent.SaveToFile event) {
+        if (!(event.getEntity() instanceof ServerPlayer player)) return;
+        UUID uuid = player.getUUID();
+        // 登出清理后原版还会保存一次玩家，跳过以免重新创建已移除的玩家锁。
+        if (!PlayerDataCenter.isPlayerLoaded(uuid)) return;
+        PlayerStore store = PlayerStoreManager.getPlayerStore(uuid);
+        if (store == null || store.getExpansionCount() <= 0) return;
+
+        // 原版先保存玩家背包再保存世界，让扩容次数、核心内容和已消耗的凝光器一起落盘。
+        PlayerDataStorage storage = PlayerDataStorage.get(player.getServer());
+        CompoundTag previous = storage.getPlayerData(uuid);
+        CompoundTag data = previous == null ? new CompoundTag() : previous.copy();
+        CompoundTag core = data.getCompound(LIGHT_POINT_STORE.getKey());
+        LIGHT_POINT_STORE.saveToNBT(core, store);
+        data.put(LIGHT_POINT_STORE.getKey(), core);
+        storage.putPlayerData(uuid, data);
     }
 
     @SubscribeEvent
@@ -454,7 +474,9 @@ public class DataCenterLifecycleHandler {
         }
 
         if (persistentData.contains("gy_trinket:light_point_store")) {
-            existingData.put("light_point_store", persistentData.getCompound("gy_trinket:light_point_store"));
+            CompoundTag core = persistentData.getCompound("gy_trinket:light_point_store");
+            core.putUUID("playerUUID", uuid);
+            existingData.put("light_point_store", core);
             persistentData.remove("gy_trinket:light_point_store");
             migrated = true;
         }

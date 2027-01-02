@@ -1,16 +1,9 @@
 package com.gy_mod.gy_trinket.core.attack_mode.charged_attack;
 
 import com.gy_mod.gy_trinket.core.damage.ModDamageTypes;
-import com.gy_mod.gy_trinket.gytrinket;
 import net.minecraft.tags.DamageTypeTags;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.player.Player;
-import net.minecraftforge.event.entity.living.LivingHurtEvent;
-import net.minecraftforge.eventbus.api.EventPriority;
-import net.minecraftforge.eventbus.api.SubscribeEvent;
-import net.minecraftforge.fml.common.Mod;
-
-import java.util.UUID;
 
 /**
  * 充能攻击伤害处理
@@ -24,8 +17,7 @@ import java.util.UUID;
  * 注意：剑类物品的充能横扫已由 ChargedAttackSweepHandler.executeChargedSweepAttack 处理，
  * 此处仅处理非剑类物品的充能加成。
  */
-@Mod.EventBusSubscriber(modid = gytrinket.MODID)
-public class ChargedAttackDamageHandler {
+public final class ChargedAttackDamageHandler {
 
     private ChargedAttackDamageHandler() {}
 
@@ -51,42 +43,15 @@ public class ChargedAttackDamageHandler {
                 && !source.is(DamageTypeTags.IS_PROJECTILE);
     }
 
-    /**
-     * 处理充能攻击的伤害加成
-     * 释放后每次直接近战攻击按当前消退中的充能值获得乘算加成
-     */
-    @SubscribeEvent(priority = EventPriority.HIGH)
-    public static void onLivingHurt(LivingHurtEvent event) {
-        DamageSource source = event.getSource();
-        if (!(source.getEntity() instanceof Player player)) {
-            return;
+    /** 只增幅直接近战的武器伤害，剑类已由充能横扫处理。 */
+    public static float apply(DamageSource source, float amount) {
+        if (!(source.getEntity() instanceof Player player)
+                || !isEligibleDirectMelee(source, player)
+                || ChargedAttackSweepHandler.isSwordItem(player.getMainHandItem())
+                || !ChargedAttackManager.hasChargedAttack(player)) {
+            return amount;
         }
-
-        // 仅作用于玩家直接近战攻击（自动排除箭矢、模组次级伤害、爆炸/火焰/魔法等）
-        if (!isEligibleDirectMelee(source, player)) {
-            return;
-        }
-
-        // 剑类的充能伤害由 executeChargedSweepAttack 全额处理，此处跳过以避免双重乘算
-        if (ChargedAttackSweepHandler.isSwordItem(player.getMainHandItem())) {
-            return;
-        }
-
-        UUID playerUUID = player.getUUID();
-
-        if (!ChargedAttackManager.hasChargedAttack(player)) {
-            return;
-        }
-
-        double chargeValue = ChargedAttackDamageTracker.getChargeValue(playerUUID);
-
-        if (chargeValue <= 0) {
-            return;
-        }
-
-        // 充能值乘算加成：最终伤害 = 原始伤害 * (1 + 充能值)
-        // 注意：剑类的充能横扫已由executeChargedSweepAttack处理，此处仅处理非剑类充能加成；
-        // 非剑类释放走原版攻击，原版自带成功命中扣1点耐久
-        event.setAmount(event.getAmount() * (float) ChargedAttackManager.computeDamageMultiplier(chargeValue));
+        double charge = ChargedAttackDamageTracker.getChargeValue(player.getUUID());
+        return charge > 0 ? amount * (float) ChargedAttackManager.computeDamageMultiplier(charge) : amount;
     }
 }

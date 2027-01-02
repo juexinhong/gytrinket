@@ -1,0 +1,17 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "building",
+  "pattern": [
+    "GGG",
+    "GGG"
+  ],
+  "key": {
+    "G": {
+      "item": "gytrinket:amber_glass"
+    }
+  },
+  "result": {
+    "item": "gytrinket:amber_glass_pane",
+    "count": 16
+  }
+}

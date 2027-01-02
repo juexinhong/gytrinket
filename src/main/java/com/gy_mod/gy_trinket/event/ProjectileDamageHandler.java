@@ -1,5 +1,6 @@
 package com.gy_mod.gy_trinket.event;
 
+import com.gy_mod.gy_trinket.core.attack_mode.electric_discharge.InfuseManager;
 import com.gy_mod.gy_trinket.core.damage.OutgoingDamage;
 import com.gy_mod.gy_trinket.config.Config;
 import com.gy_mod.gy_trinket.core.attack_mode.charged_attack.ChargedAttackManager;
@@ -8,8 +9,10 @@ import com.gy_mod.gy_trinket.gytrinket;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.projectile.AbstractArrow;
+import net.minecraft.world.entity.projectile.Projectile;
 import net.minecraft.world.entity.projectile.ThrownTrident;
 import net.minecraftforge.event.entity.EntityJoinLevelEvent;
+import net.minecraftforge.eventbus.api.EventPriority;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 
@@ -21,6 +24,15 @@ import java.util.UUID;
  */
 @Mod.EventBusSubscriber(modid = gytrinket.MODID)
 public class ProjectileDamageHandler {
+
+    // 点射先取原始快照，灌注再按实际加入世界的这一刻归组。读档不重复扣盾。
+    @SubscribeEvent(priority = EventPriority.LOWEST)
+    public static void onProjectileLaunch(EntityJoinLevelEvent event) {
+        if (!event.getLevel().isClientSide() && !event.loadedFromDisk()
+                && event.getEntity() instanceof Projectile projectile) {
+            InfuseManager.launch(projectile);
+        }
+    }
 
     @SubscribeEvent
     public static void onEntityJoinLevel(EntityJoinLevelEvent event) {

@@ -114,9 +114,9 @@ public class UpgradeSelectScreen extends AbstractPanelScreen {
         ItemStack baseStack = itemIcon(baseItemKey);
         ItemStack upgradedStack = itemIcon(upgradedItemKey);
         if (!baseStack.isEmpty() && !upgradedStack.isEmpty()) {
-            g.renderItem(baseStack, panelX + 10, panelY + 7);
+            SuperModuleColors.choice(g, baseStack, panelX + 10, panelY + 7, 0);
             ScreenUtils.drawArrowRight(g, panelX + 29, panelY + 15, panelX + 41, accent);
-            g.renderItem(upgradedStack, panelX + 44, panelY + 7);
+            SuperModuleColors.choice(g, upgradedStack, panelX + 44, panelY + 7, 1);
             int titleX = panelX + 64;
             Component boldName = Component.literal(ScreenUtils.fitText(font,
                     upgradedStack.getHoverName().getString(),
@@ -232,7 +232,7 @@ public class UpgradeSelectScreen extends AbstractPanelScreen {
         }
 
         if (!stack.isEmpty()) {
-            g.renderItem(stack, x + 1, y + 1);
+            SuperModuleColors.listItem(g, stack, x + 1, y + 1, slot);
             g.renderItemDecorations(font, stack, x + 1, y + 1);
             if (hovered) {
                 hoveredItem = stack;

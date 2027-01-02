@@ -1,29 +1,41 @@
 package com.gytrinket.shared.combat;
 
-/** 逐刻记录自然恢复的攻击惩罚，每四刻一次性结算生命和护盾。 */
+/** 每刻判定一次攻击状态，四刻合并一次生命与护盾恢复。 */
 public final class RecoveryWindow {
     private static final int INTERVAL = 4;
     private int ticks;
-    private int penalized;
     private boolean attacked;
+    private boolean attacking;
+    private double healthSeconds;
+    private double shieldSeconds;
 
-    /** 即使攻速很高，出手当刻已回满攻击强度，也应计入一次。 */
     public void onAttack() {
         attacked = true;
     }
 
-    /** 返回本轮应惩罚的刻数，尚未到结算刻时返回 -1。同刻多次攻击只计一刻。 */
-    public int advance(float attackStrength) {
-        if (attacked || attackStrength < 1.0F) penalized++;
-        attacked = false;
-        if (++ticks < INTERVAL) return -1;
-        int result = penalized;
-        ticks = penalized = 0;
-        return result;
+    /** 同刻出手多次只算一刻，即使冷却在本刻内已经结束也算攻击。 */
+    public boolean isAttacking(boolean onCooldown) {
+        return attacked || onCooldown;
     }
 
-    /** 将每秒恢复率折成这一轮的恢复比例。完全冷却后的刻数按原速计算。 */
-    public static double fractionOfSecond(int penalizedTicks, double multiplier) {
-        return ((INTERVAL - penalizedTicks) + penalizedTicks * multiplier) / 20.0;
+    public boolean beginTick(boolean onCooldown) {
+        attacking = isAttacking(onCooldown);
+        attacked = false;
+        return attacking;
+    }
+
+    /** 含本刻实际恢复效率和攻击惩罚的等效恢复秒数。 */
+    public record Recovery(double healthSeconds, double shieldSeconds) {}
+
+    /** 效率可能在窗口中途开关，不能用结算那一刻的倍率覆盖前面三刻。 */
+    public Recovery advance(double efficiency, double attackPenalty, boolean healthEnabled) {
+        double seconds = Math.max(0.0, efficiency) * (attacking ? attackPenalty : 1.0) / 20.0;
+        if (healthEnabled || efficiency > 1.0) healthSeconds += seconds;
+        shieldSeconds += seconds;
+        if (++ticks < INTERVAL) return null;
+        Recovery result = new Recovery(healthSeconds, shieldSeconds);
+        ticks = 0;
+        healthSeconds = shieldSeconds = 0.0;
+        return result;
     }
 }

@@ -15,6 +15,7 @@ import net.minecraft.util.Mth;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.client.event.RenderLevelStageEvent;
 import org.joml.Matrix4f;
+import org.joml.Vector3d;
 import org.lwjgl.opengl.GL13;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.opengl.GL11;
@@ -43,7 +44,7 @@ import java.util.List;
  * </ol>
  */
 public class LightningRenderManager {
-    private static final List<LightningRenderData> lightningDataList = new ArrayList<>();
+    private static final List<LightningBolt> lightningDataList = new ArrayList<>();
     private static final int DEFAULT_DURATION_TICKS = 6;
     private static final int INITIAL_SEG_CAPACITY = 256;
 
@@ -93,7 +94,8 @@ public class LightningRenderManager {
             totalDuration = Math.max(2, duration);
         }
 
-        lightningDataList.add(new LightningRenderData(segments, currentTime, totalDuration, totalLength, maxWidth));
+        lightningDataList.add(new LightningBolt(
+                new LightningRenderData(segments, currentTime, totalDuration, totalLength, maxWidth)));
     }
 
     public static void clear() {
@@ -134,7 +136,7 @@ public class LightningRenderManager {
         if (mc.level == null || lightningDataList.isEmpty()) return;
 
         long time = mc.level.getGameTime();
-        lightningDataList.removeIf(data -> data.isExpired(time));
+        lightningDataList.removeIf(bolt -> bolt.data.isExpired(time));
         if (lightningDataList.isEmpty()) return;
 
         // 两个 Forge 版本都在事件 PoseStack 内提供相机旋转。顶点已减去相机位置。
@@ -159,13 +161,18 @@ public class LightningRenderManager {
     }
 
     private static final BufferBuilder BUFFER = new BufferBuilder(8192);
+    // 与 BUFFER 同属渲染线程，每段写完 36 个顶点后即可覆盖这 8 个角。
+    private static final Vector3d[] CORNERS = new Vector3d[8];
+    static {
+        for (int i = 0; i < CORNERS.length; i++) CORNERS[i] = new Vector3d();
+    }
 
     private static void renderFieldAndComposite(RenderTarget scene, int sceneDepth, Frame frame) {
         ShaderInstance fieldShader = ModShaders.getLightningVolShader();
         ShaderInstance compositeShader = ModShaders.getLightningCompositeShader();
         if (fieldShader == null || compositeShader == null || scene.viewWidth <= 0 || scene.viewHeight <= 0) return;
 
-        List<SegmentGpuData> segments = collectVisibleSegments(frame.camera(), frame.time());
+        List<SegmentGpuData> segments = collectVisibleSegments(frame);
         if (segments.isEmpty()) return;
 
         int readFramebuffer = GL11.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING);
@@ -281,31 +288,25 @@ public class LightningRenderManager {
      * 收集当前帧所有可见闪电段并计算生命周期动力学参数：
      * 梯级先导延申 -> 主通道完成瞬间的回击爆闪 -> 高频复击闪烁与冷却收细消散。
      */
-    private static List<SegmentGpuData> collectVisibleSegments(Vec3 camPos, double currentTime) {
+    private static List<SegmentGpuData> collectVisibleSegments(Frame frame) {
+        // 与体积场顶点着色器使用同一帧的矩阵，光影延迟合成时也不重新读取相机。
+        Matrix4f clip = new Matrix4f(frame.projection()).mul(frame.view());
+        Vec3 camPos = frame.camera();
+        double currentTime = frame.time();
         List<SegmentGpuData> batch = new ArrayList<>(64);
 
-        for (LightningRenderData data : lightningDataList) {
+        for (LightningBolt bolt : lightningDataList) {
+            LightningRenderData data = bolt.data;
             List<LightningRenderData.Stroke> strokes = data.getStrokes();
-            if (strokes.isEmpty()) continue;
+            if (strokes.isEmpty() || !bolt.visible(clip, camPos)) continue;
 
             double age = currentTime - data.getStartTime();
             float extendTicks = data.getExtendDuration();
             float fadeTicks = data.getFadeDuration();
             float seed = data.getBoltSeed();
-            double mainReach = Math.max(data.getMainReach(), 2.0);
-            float lengthScale = (float) Math.pow(mainReach / 6.0, 0.34);
-
-            float maxRadius;
-            float minRadius;
-            float maxWidthOverride = data.getMaxWidthOverride();
-            if (maxWidthOverride > 0.0f) {
-                maxRadius = maxWidthOverride;
-                minRadius = maxRadius * 0.08f;
-            } else {
-                // 更锐利的高压白炽细芯，避免粗塑料管感
-                maxRadius = 0.038f * lengthScale;
-                minRadius = 0.0040f * lengthScale;
-            }
+            float lengthScale = bolt.lengthScale;
+            float maxRadius = bolt.maxRadius;
+            float minRadius = bolt.minRadius;
 
             // 主通道延申完毕瞬间触发全局回击爆闪（Return Stroke Surge）
             float postExtend = (float) ((age - extendTicks) / Math.max(1.0f, fadeTicks));
@@ -314,6 +315,7 @@ public class LightningRenderManager {
                     : 0.0f;
 
             float restrikeCenter = 0.36f + seed * 0.18f;
+            float microBuzz = 0.92f + 0.08f * (float) Math.sin(age * 5.2 + seed * 43.0);
 
             // 还原 Nova Drift dischargeHalo：释放瞬间在护盾原点激发短促电离光晕，随后迅速散去
             float flashWindow = Math.max(1.2f, extendTicks * 1.35f);
@@ -360,7 +362,6 @@ public class LightningRenderManager {
 
                 // 高压复击脉动 + 细微电离颤动
                 float restrike = (float) Math.exp(-Math.pow((localFade - restrikeCenter) / 0.07f, 2.0));
-                float microBuzz = 0.92f + 0.08f * (float) Math.sin(age * 5.2 + seed * 43.0);
                 float surge = globalReturnSurge * surgeWeight;
                 float flicker = Mth.clamp((0.88f + 0.24f * restrike) * microBuzz + 0.26f * surge, 0.0f, 1.35f);
 
@@ -463,8 +464,7 @@ public class LightningRenderManager {
         Vec3 up = axis.cross(right).normalize();
 
         float maxRad = Math.max(seg.rStart, seg.rEnd);
-        float cracklePad = Math.min(len * 0.05f, Math.max(maxRad * 1.6f, 0.09f));
-        float boxRad = maxRad + seg.glowRange * 1.10f + cracklePad + 0.04f;
+        float boxRad = LightningBolt.boxRadius(maxRad, seg.glowRange, len);
         float halfLen = len * 0.5f + boxRad + 0.04f;
         Vec3 center = a.add(b).scale(0.5);
 
@@ -472,14 +472,14 @@ public class LightningRenderManager {
         Vec3 vP = up.scale(boxRad), vN = up.scale(-boxRad);
         Vec3 wP = axis.scale(halfLen), wN = axis.scale(-halfLen);
 
-        Vec3 v000 = center.add(uN).add(vN).add(wN);
-        Vec3 v001 = center.add(uN).add(vN).add(wP);
-        Vec3 v010 = center.add(uN).add(vP).add(wN);
-        Vec3 v011 = center.add(uN).add(vP).add(wP);
-        Vec3 v100 = center.add(uP).add(vN).add(wN);
-        Vec3 v101 = center.add(uP).add(vN).add(wP);
-        Vec3 v110 = center.add(uP).add(vP).add(wN);
-        Vec3 v111 = center.add(uP).add(vP).add(wP);
+        Vector3d v000 = corner(CORNERS[0], center, uN, vN, wN);
+        Vector3d v001 = corner(CORNERS[1], center, uN, vN, wP);
+        Vector3d v010 = corner(CORNERS[2], center, uN, vP, wN);
+        Vector3d v011 = corner(CORNERS[3], center, uN, vP, wP);
+        Vector3d v100 = corner(CORNERS[4], center, uP, vN, wN);
+        Vector3d v101 = corner(CORNERS[5], center, uP, vN, wP);
+        Vector3d v110 = corner(CORNERS[6], center, uP, vP, wN);
+        Vector3d v111 = corner(CORNERS[7], center, uP, vP, wP);
 
         // 全部 6 个面均为严格逆时针外朝向（配合 GL_FRONT 剔除仅绘制背面）
         quad(buffer, v001, v101, v111, v011, segIndexUv); // +axis
@@ -490,7 +490,11 @@ public class LightningRenderManager {
         quad(buffer, v000, v100, v101, v001, segIndexUv); // -up
     }
 
-    private static void quad(BufferBuilder buffer, Vec3 a, Vec3 b, Vec3 c, Vec3 d, float segIndexUv) {
+    private static Vector3d corner(Vector3d out, Vec3 center, Vec3 u, Vec3 v, Vec3 w) {
+        return out.set(center.x + u.x + v.x + w.x, center.y + u.y + v.y + w.y, center.z + u.z + v.z + w.z);
+    }
+
+    private static void quad(BufferBuilder buffer, Vector3d a, Vector3d b, Vector3d c, Vector3d d, float segIndexUv) {
         vertex(buffer, a, segIndexUv);
         vertex(buffer, b, segIndexUv);
         vertex(buffer, c, segIndexUv);
@@ -499,7 +503,7 @@ public class LightningRenderManager {
         vertex(buffer, d, segIndexUv);
     }
 
-    private static void vertex(BufferBuilder buffer, Vec3 pos, float segIndexUv) {
+    private static void vertex(BufferBuilder buffer, Vector3d pos, float segIndexUv) {
         buffer.vertex(pos.x, pos.y, pos.z).uv(segIndexUv, 0.0f).endVertex();
     }
 

@@ -188,6 +188,24 @@ public final class MultipartHitScan {
     }
 
     /**
+     * 已锁定的单个目标沿用范围伤害判定，保留父实体碰撞箱。
+     * 直接测实时体节，首个命中即返回，无需查询世界或分配候选和命中列表。
+     */
+    public static boolean intersectsTarget(AABB region, LivingEntity target) {
+        if (region.intersects(target.getBoundingBox())) return true;
+        Entity[] parts = target.getParts();
+        if (parts == null) return false;
+        for (Entity part : parts) {
+            if (isHittablePart(part) && region.intersects(part.getBoundingBox())) return true;
+        }
+        return false;
+    }
+
+    private static boolean isHittablePart(@Nullable Entity part) {
+        return part != null && part.isAlive() && part.isPickable();
+    }
+
+    /**
      * 区域命中（爆炸/能量波/电弧/近战横扫/蛇形火焰等范围伤害用）：每个父实体只返回一个命中箱。
      * <p>
      * 与弹道路径不同，区域伤害是「体积波及」：父实体 AABB 恒参与判定（与原版爆炸
@@ -268,7 +286,7 @@ public final class MultipartHitScan {
             if (hasParts) {
                 double nearest = best == null ? Double.POSITIVE_INFINITY : distanceSquared(parentBox, reference);
                 for (Entity part : parts) {
-                    if (part == null || !part.isAlive() || !part.isPickable()) continue;
+                    if (!isHittablePart(part)) continue;
                     AABB box = part.getBoundingBox();
                     if (!hitboxTest.test(box)) continue;
                     double distance = distanceSquared(box, reference);
@@ -286,7 +304,7 @@ public final class MultipartHitScan {
         if (registeredParts.isEmpty()) return hits;
         // 父实体即便在查询框外，注册体节仍可能命中。维持原顺序，等距优先保留先命中的碰撞箱。
         for (PartEntity<?> part : registeredParts) {
-            if (part == null || !part.isAlive() || !part.isPickable()) continue;
+            if (!isHittablePart(part)) continue;
             AABB box = part.getBoundingBox();
             if (!region.intersects(box) || !hitboxTest.test(box)
                     || !(part.getParent() instanceof LivingEntity target) || !canHit.test(target)) continue;
@@ -339,7 +357,7 @@ public final class MultipartHitScan {
             }
             if (hasParts) {
                 for (Entity part : parts) {
-                    if (part == null || !part.isAlive() || !part.isPickable()) {
+                    if (!isHittablePart(part)) {
                         continue;
                     }
                     AABB partBox = part.getBoundingBox();
@@ -351,7 +369,7 @@ public final class MultipartHitScan {
         }
 
         for (PartEntity<?> part : level.getPartEntities()) {
-            if (part == null || !part.isAlive() || !part.isPickable()) {
+            if (!isHittablePart(part)) {
                 continue;
             }
             AABB partBox = part.getBoundingBox();
@@ -386,7 +404,7 @@ public final class MultipartHitScan {
             bestDistSqr = from.distanceToSqr(center);
         }
         for (Entity part : parts) {
-            if (part == null || !part.isAlive() || !part.isPickable()) {
+            if (!isHittablePart(part)) {
                 continue;
             }
             Vec3 center = part.getBoundingBox().getCenter();

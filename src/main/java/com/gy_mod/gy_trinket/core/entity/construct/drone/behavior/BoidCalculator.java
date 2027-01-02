@@ -2,6 +2,7 @@ package com.gy_mod.gy_trinket.core.entity.construct.drone.behavior;
 
 import net.minecraft.world.phys.Vec3;
 
+import java.util.Arrays;
 import java.util.List;
 
 /**
@@ -18,85 +19,193 @@ public final class BoidCalculator {
 
     private BoidCalculator() {}
 
+    // 仅复用数值工作区，不留实体、位置或结果快照。每线程最多保留约 38 KiB。
+    private static final ThreadLocal<Scratch> SCRATCH = new ThreadLocal<>();
+    private static final class Scratch {
+        final double[] x, y, z;
+        final long[] bins;
+        DenseBuffers dense;
+        boolean busy;
+
+        Scratch(int size) {
+            x = new double[size];
+            y = new double[size];
+            z = new double[size];
+            bins = new long[size < 32 ? 0 : 96 * ((size + 63) >>> 6)];
+        }
+
+        static Scratch acquire(int count) {
+            Scratch work = SCRATCH.get();
+            if (count > 512 || (work != null && work.busy)) return new Scratch(count);
+            if (work == null || work.x.length < count) {
+                work = new Scratch(Integer.highestOneBit(count - 1) << 1);
+                SCRATCH.set(work);
+            }
+            work.busy = true;
+            return work;
+        }
+    }
+
     /**
      * 为全组计算近邻避让，每对构造体只比较一次。完全重叠时沿它们各自的编队位置分开。
      */
     public static Vec3[] groupSeparation(List<Vec3> positions, Vec3[] slots, double range) {
         int count = positions.size();
+        if (count < 2) return count == 0 ? new Vec3[0] : new Vec3[]{Vec3.ZERO};
+        Scratch work = Scratch.acquire(count);
+        try {
+            return groupSeparation(positions, slots, range, work);
+        } finally {
+            work.busy = false;
+        }
+    }
+
+    private static Vec3[] groupSeparation(List<Vec3> positions, Vec3[] slots, double range, Scratch work) {
+        int count = positions.size();
         double rangeSquared = range * range;
-        double[] separationX = new double[count];
-        double[] separationY = new double[count];
-        double[] separationZ = new double[count];
 
         if (count < 32 || range <= 0) {
-            for (int i = 0; i < count; i++) {
-                for (int j = i + 1; j < count; j++) {
-                    separatePair(positions, slots, i, j, range, rangeSquared, separationX, separationY, separationZ);
+            for (int j = 0; j < count; j++) {
+                Vec3 p = positions.get(j);
+                work.x[j] = work.y[j] = work.z[j] = 0.0D;
+                for (int i = 0; i < j; i++) {
+                    separatePair(positions.get(i), p, slots, i, j, range, rangeSquared, work);
                 }
             }
+        } else if (count >= 64 && isDense(positions, rangeSquared)) {
+            separateDense(positions, slots, range, work);
         } else {
-            separateNearby(positions, slots, range, separationX, separationY, separationZ);
+            separateNearby(positions, slots, range, work);
         }
 
         Vec3[] separation = new Vec3[count];
         for (int i = 0; i < count; i++) {
-            if (separationX[i] == 0 && separationY[i] == 0 && separationZ[i] == 0) {
+            double x = work.x[i], y = work.y[i], z = work.z[i];
+            if (x == 0 && y == 0 && z == 0) {
                 separation[i] = Vec3.ZERO;
                 continue;
             }
-            Vec3 force = new Vec3(separationX[i], separationY[i], separationZ[i]);
-            double squared = force.lengthSqr();
-            separation[i] = squared > 1.0D ? force.scale(1.0D / Math.sqrt(squared)) : force;
+            double squared = x * x + y * y + z * z;
+            if (squared > 1.0D) {
+                double scale = 1.0D / Math.sqrt(squared);
+                x *= scale;
+                y *= scale;
+                z *= scale;
+            }
+            separation[i] = new Vec3(x, y, z);
         }
         return separation;
     }
 
-    // 每轴用 32 个循环桶。将成员所在格和相邻格提前标记，查询只需取三轴交集。
-    // 按成员序号从低位到高位枚举，仍以真实三维距离判断，累加顺序与逐对遍历一致。
-    private static void separateNearby(List<Vec3> positions, Vec3[] slots, double range,
-                                       double[] x, double[] y, double[] z) {
+    // 大群体聚在一起时，位集几乎无法排除候选。均匀抽取 16 对只用于选择遍历方式，
+    // 两条路径都按编号从小到大累加，每一对仍按原始距离平方判断是否参与避让。
+    private static boolean isDense(List<Vec3> positions, double rangeSquared) {
+        int count = positions.size();
+        int stride = count / 32;
+        int hits = 0;
+        for (int k = 0; k < 16; k++) {
+            int i = stride * k + stride / 2;
+            if (positions.get(i).distanceToSqr(positions.get(count - 1 - i)) < rangeSquared) hits++;
+        }
+        return hits >= 9;
+    }
+
+    private static final class DenseBuffers {
+        final double[] px, py, pz, squared, lengths;
+
+        DenseBuffers(int size) {
+            px = new double[size];
+            py = new double[size];
+            pz = new double[size];
+            squared = new double[size];
+            lengths = new double[size];
+        }
+    }
+
+    private static void separateDense(List<Vec3> positions, Vec3[] slots, double range, Scratch work) {
+        if (work.dense == null) work.dense = new DenseBuffers(work.x.length);
+        double[] px = work.dense.px, py = work.dense.py, pz = work.dense.pz;
+        double[] squared = work.dense.squared, lengths = work.dense.lengths;
+        double[] x = work.x, y = work.y, z = work.z;
+        double rangeSquared = range * range;
+        int count = positions.size();
+        for (int j = 0; j < count; j++) {
+            Vec3 p = positions.get(j);
+            px[j] = p.x;
+            py[j] = p.y;
+            pz[j] = p.z;
+            // 连续计算距离，避免在同一个循环内穿插分支和有顺序依赖的累加。
+            for (int i = 0; i < j; i++) {
+                double dx = px[i] - p.x, dy = py[i] - p.y, dz = pz[i] - p.z;
+                squared[i] = dx * dx + dy * dy + dz * dz;
+                lengths[i] = Math.sqrt(squared[i]);
+            }
+            double sx = 0, sy = 0, sz = 0;
+            for (int i = 0; i < j; i++) {
+                if (squared[i] >= rangeSquared) continue;
+                double dx = px[i] - p.x, dy = py[i] - p.y, dz = pz[i] - p.z;
+                double distance = lengths[i];
+                double weight = 1.0D - distance / range;
+                if (distance < 1.0E-4D) {
+                    dx = slots[i].x - slots[j].x;
+                    dy = slots[i].y - slots[j].y;
+                    dz = slots[i].z - slots[j].z;
+                    distance = Math.sqrt(dx * dx + dy * dy + dz * dz);
+                    if (distance < 1.0E-4D) continue;
+                }
+                double scale = weight * weight / distance;
+                x[i] += dx * scale;
+                y[i] += dy * scale;
+                z[i] += dz * scale;
+                sx -= dx * scale;
+                sy -= dy * scale;
+                sz -= dz * scale;
+            }
+            x[j] = sx;
+            y[j] = sy;
+            z[j] = sz;
+        }
+    }
+
+    // 每轴用 32 个循环桶。先查后写，桶内只有编号小于 j 的成员。
+    // 每个成员先按序与先前的成员比较，再按序参与后续计算，逐项浮点累加顺序不变。
+    private static void separateNearby(List<Vec3> positions, Vec3[] slots, double range, Scratch work) {
         int count = positions.size();
         int words = (count + 63) >>> 6;
         int radius = count >= 256 ? 4 : 1;
         // 给世界边界附近的浮点取整留出余量，只扩大候选，不改变实际判定。
         double scale = radius / (range + 1.0E-7D);
         double rangeSquared = range * range;
-        long[] bins = new long[96 * words];
-        for (int i = 0; i < count; i++) {
-            Vec3 p = positions.get(i);
+        long[] bins = work.bins;
+        Arrays.fill(bins, 0, 96 * words, 0L);
+        for (int j = 0; j < count; j++) {
+            Vec3 p = positions.get(j);
+            work.x[j] = work.y[j] = work.z[j] = 0.0D;
             int bx = (int) Math.floor(p.x * scale);
             int by = (int) Math.floor(p.y * scale);
             int bz = (int) Math.floor(p.z * scale);
-            int word = i >>> 6;
-            long bit = 1L << i;
-            for (int j = -radius; j <= radius; j++) {
-                bins[((bx + j) & 31) * words + word] |= bit;
-                bins[(32 + ((by + j) & 31)) * words + word] |= bit;
-                bins[(64 + ((bz + j) & 31)) * words + word] |= bit;
-            }
-        }
-        for (int i = 0; i < count - 1; i++) {
-            Vec3 p = positions.get(i);
-            int bx = ((int) Math.floor(p.x * scale) & 31) * words;
-            int by = (32 + ((int) Math.floor(p.y * scale) & 31)) * words;
-            int bz = (64 + ((int) Math.floor(p.z * scale) & 31)) * words;
-            long later = -1L << (i + 1);
-            for (int word = (i + 1) >>> 6; word < words; word++) {
-                long candidates = later & bins[bx + word] & bins[by + word] & bins[bz + word];
-                later = -1L;
+            int at = j >>> 6;
+            for (int word = 0; word <= at; word++) {
+                long candidates = bins[(bx & 31) * words + word]
+                        & bins[(32 + (by & 31)) * words + word]
+                        & bins[(64 + (bz & 31)) * words + word];
                 while (candidates != 0) {
-                    int j = (word << 6) + Long.numberOfTrailingZeros(candidates);
+                    int i = (word << 6) + Long.numberOfTrailingZeros(candidates);
                     candidates &= candidates - 1;
-                    separatePair(positions, slots, i, j, range, rangeSquared, x, y, z);
+                    separatePair(positions.get(i), p, slots, i, j, range, rangeSquared, work);
                 }
+            }
+            long bit = 1L << j;
+            for (int k = -radius; k <= radius; k++) {
+                bins[((bx + k) & 31) * words + at] |= bit;
+                bins[(32 + ((by + k) & 31)) * words + at] |= bit;
+                bins[(64 + ((bz + k) & 31)) * words + at] |= bit;
             }
         }
     }
 
-    private static void separatePair(List<Vec3> positions, Vec3[] slots, int i, int j, double range,
-                                     double rangeSquared, double[] x, double[] y, double[] z) {
-        Vec3 position = positions.get(i);
-        Vec3 other = positions.get(j);
+    private static void separatePair(Vec3 position, Vec3 other, Vec3[] slots, int i, int j, double range,
+                                     double rangeSquared, Scratch work) {
         double dx = position.x - other.x;
         double dy = position.y - other.y;
         double dz = position.z - other.z;
@@ -117,12 +226,12 @@ public final class BoidCalculator {
             }
         }
         double scale = weight * weight / distance;
-        x[i] += dx * scale;
-        y[i] += dy * scale;
-        z[i] += dz * scale;
-        x[j] -= dx * scale;
-        y[j] -= dy * scale;
-        z[j] -= dz * scale;
+        work.x[i] += dx * scale;
+        work.y[i] += dy * scale;
+        work.z[i] += dz * scale;
+        work.x[j] -= dx * scale;
+        work.y[j] -= dy * scale;
+        work.z[j] -= dz * scale;
     }
 
     /**

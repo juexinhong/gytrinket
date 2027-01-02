@@ -3,7 +3,8 @@ gradle.projectsEvaluated {
     // Only include the fixtures for the isolated GameTest launch.
     if (!gradle.startParameter.taskNames.contains('runGameTestServer')) return
     proj.tasks.named('jar') {
-        exclude '**/gametest/**', 'data/gytrinket/structures/verify_empty.nbt'
+        exclude '**/gametest/**', '**/core/world/CloudCityRuinTests.class',
+                'data/gytrinket/structures/verify_empty.nbt', 'data/gytrinket_gametest/**'
     }
     proj.sourceSets.main.java.srcDir(proj.file('src/gameTest/java'))
     proj.sourceSets.main.resources.srcDir(proj.file('src/gameTest/resources'))

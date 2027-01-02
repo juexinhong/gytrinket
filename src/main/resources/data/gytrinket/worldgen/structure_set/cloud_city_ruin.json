@@ -1,0 +1,19 @@
+{
+  "structures": [
+    {
+      "structure": "gytrinket:cloud_city_ruin",
+      "weight": 1
+    }
+  ],
+  "placement": {
+    "type": "minecraft:random_spread",
+    "spacing": 48,
+    "separation": 24,
+    "salt": 29745163,
+    "locate_offset": [8, 0, 8],
+    "exclusion_zone": {
+      "other_set": "minecraft:ocean_monuments",
+      "chunk_count": 5
+    }
+  }
+}

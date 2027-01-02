@@ -1,5 +1,6 @@
 package com.gy_mod.gy_trinket.core.damage;
 
+import com.gy_mod.gy_trinket.core.attack_mode.electric_discharge.InfuseManager;
 import com.gy_mod.gy_trinket.core.attack_mode.GrudgeManager;
 import com.gy_mod.gy_trinket.core.shield.ShieldManager;
 import com.gy_mod.gy_trinket.core.shield.type.ShieldTypeManager;
@@ -118,6 +119,8 @@ public class DamageManager {
         }
         DamageContext context = new DamageContext(source, attacker, attackedEntity, shieldOwner, originalDamage);
         DamageHandlerChain.getInstance().process(context);
+        // 完全格挡或过穿转发不会再以原始伤害源进入常规命中事件。
+        if (context.getShieldDamageTaken() > 0) InfuseManager.onHit(attackedEntity, source);
 
         double overflowHealthDamage = 0.0;
         if (context.isCanceled()) {

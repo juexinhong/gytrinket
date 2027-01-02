@@ -704,15 +704,15 @@ public class ShieldParticleRenderer {
                 GlStateManager.DestFactor.ONE_MINUS_SRC_ALPHA,
                 GlStateManager.SourceFactor.SRC_ALPHA,
                 GlStateManager.DestFactor.ONE_MINUS_SRC_ALPHA);
-        drawBodyPass(normalPoses, bodyShader, matrix, 0.0F);
-        drawBodyPass(breakPoses, bodyShader, matrix, breakHeat);
+        BufferBuilder.RenderedBuffer normalHighlight = drawBodyPass(normalPoses, bodyShader, matrix, 0.0F);
+        BufferBuilder.RenderedBuffer breakHighlight = drawBodyPass(breakPoses, bodyShader, matrix, breakHeat);
 
         // ---- Pass 3: 加色高光（切面反射 / 倒角棱线 / 虹彩）----
         setPassMode(hiShader, 2.0F);
         RenderSystem.setShader(() -> hiShader);
         RenderSystem.blendFunc(GlStateManager.SourceFactor.SRC_ALPHA, GlStateManager.DestFactor.ONE);
-        drawBodyPass(normalPoses, hiShader, matrix, 0.0F);
-        drawBodyPass(breakPoses, hiShader, matrix, breakHeat);
+        drawHighlightPass(normalHighlight, hiShader, 0.0F);
+        drawHighlightPass(breakHighlight, hiShader, breakHeat);
 
         RenderSystem.depthMask(true);
         RenderSystem.enableCull();
@@ -790,10 +790,11 @@ public class ShieldParticleRenderer {
         BufferUploader.drawWithShader(haloBuffer.end());
     }
 
-    /** 本体 / 高光 Pass：网格相同，只靠各自的 ShaderInstance 分叉 */
-    private static void drawBodyPass(java.util.List<Pose> poses, ShaderInstance shader, Matrix4f matrix, float heat) {
+    /** 本体和高光共用同一帧的顶点，但仍按原顺序绘制、分别设置混合和白热。 */
+    private static BufferBuilder.RenderedBuffer drawBodyPass(java.util.List<Pose> poses, ShaderInstance shader,
+                                                            Matrix4f matrix, float heat) {
         if (poses.isEmpty()) {
-            return;
+            return null;
         }
         setBreakHeat(shader, heat);
         BufferBuilder buffer = Tesselator.getInstance().getBuilder();
@@ -801,7 +802,16 @@ public class ShieldParticleRenderer {
         for (Pose pose : poses) {
             emitShard(buffer, matrix, pose);
         }
-        BufferUploader.drawWithShader(buffer.end());
+        BufferBuilder.RenderedBuffer body = buffer.end();
+        BufferBuilder.RenderedBuffer highlight = ShieldShardMesh.copyForHighlight(body);
+        BufferUploader.drawWithShader(body);
+        return highlight;
+    }
+
+    private static void drawHighlightPass(BufferBuilder.RenderedBuffer highlight, ShaderInstance shader, float heat) {
+        if (highlight == null) return;
+        setBreakHeat(shader, heat);
+        BufferUploader.drawWithShader(highlight);
     }
 
     /** 三渲二水晶的 14 面网格（立体宝石走 ShieldParticleTexturedRenderer，不在这里） */

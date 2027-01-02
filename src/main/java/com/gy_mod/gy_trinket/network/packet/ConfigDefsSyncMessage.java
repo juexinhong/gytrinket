@@ -2,6 +2,7 @@ package com.gy_mod.gy_trinket.network.packet;
 
 import com.gy_mod.gy_trinket.core.attribute.AttributeManager;
 import com.gy_mod.gy_trinket.core.defs.DefsManager;
+import com.gy_mod.gy_trinket.core.defs.MechanicNames;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraftforge.network.NetworkEvent;
 
@@ -24,6 +25,9 @@ public class ConfigDefsSyncMessage {
     /** 物品机制数值生效快照：itemId -> 机制集合 -> 参数 -> 值（含 stackable），供专用服客户端 tooltip/模拟使用 */
     private final Map<String, Map<String, Map<String, DefsManager.ParamValue>>> itemMechanicValues;
 
+    private final List<String> dataPackSets;
+    private final MechanicNames names;
+
     public ConfigDefsSyncMessage(Map<String, Boolean> shieldTypes,
                                  List<String> specialMechanicItems,
                                  Map<String, List<String>> itemToSets,
@@ -42,6 +46,14 @@ public class ConfigDefsSyncMessage {
         this.shieldTypeParamDefaults = shieldTypeParamDefaults;
         this.attributes = attributes;
         this.itemMechanicValues = itemMechanicValues;
+        this.dataPackSets = DefsManager.getServerDataPackMechanicSets();
+        this.names = DefsManager.getServerMechanicNames();
+    }
+
+    public void applyDefinitions() {
+        DefsManager.applyClientSync(shieldTypes, specialMechanicItems, itemToSets, tooltipRules,
+                specialMechanicOverrides, shieldTypeOverrides, shieldTypeParamDefaults,
+                itemMechanicValues, dataPackSets, names);
     }
 
     public void toBytes(FriendlyByteBuf buf) {
@@ -174,6 +186,8 @@ public class ConfigDefsSyncMessage {
         }
         // itemMechanicValues：物品 id -> 机制集合 -> (参数键 -> 值 + 是否可叠加)
         writeItemMechanicValues(buf, itemMechanicValues);
+        buf.writeNbt(names.toTag());
+        buf.writeCollection(dataPackSets, FriendlyByteBuf::writeUtf);
     }
 
     /** 编码 itemId -> 机制集合 -> 参数 -> ParamValue 的三层映射 */
@@ -353,14 +367,15 @@ public class ConfigDefsSyncMessage {
             this.attributes.put(itemId, attrs);
         }
         this.itemMechanicValues = readItemMechanicValues(buf);
+        this.names = MechanicNames.fromTag(buf.readNbt());
+        this.dataPackSets = List.copyOf(buf.readList(FriendlyByteBuf::readUtf));
     }
 
     public void handle(Supplier<NetworkEvent.Context> contextSupplier) {
         NetworkEvent.Context context = contextSupplier.get();
         if (context.getSender() == null) {
             context.enqueueWork(() -> {
-                DefsManager.applyClientSync(shieldTypes, specialMechanicItems, itemToSets, tooltipRules,
-                        specialMechanicOverrides, shieldTypeOverrides, shieldTypeParamDefaults, itemMechanicValues);
+                applyDefinitions();
                 com.gy_mod.gy_trinket.client.ClientItemAttributes.replace(attributes);
                 com.gy_mod.gy_trinket.client.ClientRecipeDisplayHandler.refreshAll();
             });

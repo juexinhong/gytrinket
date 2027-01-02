@@ -209,10 +209,12 @@ public final class ConstructCombatTests {
     public static void firstHitAndBlast(GameTestHelper test) {
         var owner = test.makeMockPlayer();
         var level = test.getLevel();
-        Vec3 origin = test.absoluteVec(new Vec3(1, 2, 2.5));
+        // 复用测试世界时，地面可能留有其他批次的实体。整条弹道和两个靶子一起上移。
+        int targetY = 25;
+        Vec3 origin = test.absoluteVec(new Vec3(1, targetY + 1, 2.5));
         owner.setPos(origin.add(-1, -1, 0));
-        var direct = test.spawn(EntityType.CREEPER, 3, 1, 2);
-        var splash = test.spawn(EntityType.CREEPER, 4, 1, 2);
+        var direct = test.spawn(EntityType.CREEPER, 3, targetY, 2);
+        var splash = test.spawn(EntityType.CREEPER, 4, targetY, 2);
         for (var mob : List.of(direct, splash)) {
             mob.setNoAi(true);
             mob.setNoGravity(true);
@@ -225,11 +227,16 @@ public final class ConstructCombatTests {
             shot.launch();
         }
         test.runAfterDelay(16, () -> {
-            test.assertTrue(shell.isRemoved() && bullet.isRemoved() && shell.tickCount == 1 && bullet.tickCount == 1,
-                    "Did not stop on first hit");
-            test.assertTrue(shell.position().equals(bullet.position()) && shell.getX() < direct.getX(), "Wrong impact");
-            test.assertTrue(direct.getHealth() <= 18 && splash.getHealth() < 20 && splash.getHealth() > direct.getHealth(),
-                    "Lost direct damage or wave " + direct.getHealth() + " / " + splash.getHealth());
+            try {
+                test.assertTrue(shell.isRemoved() && bullet.isRemoved() && shell.tickCount == 1 && bullet.tickCount == 1,
+                        "Did not stop on first hit");
+                test.assertTrue(shell.position().equals(bullet.position()) && shell.getX() < direct.getX(), "Wrong impact");
+                test.assertTrue(direct.getHealth() <= 18 && splash.getHealth() < 20 && splash.getHealth() > direct.getHealth(),
+                        "Lost direct damage or wave " + direct.getHealth() + " / " + splash.getHealth());
+            } finally {
+                direct.discard();
+                splash.discard();
+            }
             test.succeed();
         });
     }

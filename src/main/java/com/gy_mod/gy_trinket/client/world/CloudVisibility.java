@@ -44,7 +44,7 @@ public final class CloudVisibility {
     private static final Set<ChunkPos> DIRTY = new HashSet<>();
     private static final ResourceLocation[] SPRITES = java.util.stream.Stream.of("cloud", "cloud_tuft", "cloud_veil", "cloud_wisp")
             .map(name -> new ResourceLocation(gytrinket.MODID, "block/" + name)).toArray(ResourceLocation[]::new);
-    private static final int ROW = CloudTopology.TEXTURE_WIDTH;
+    private static final int ROW = CloudTopology.ROW_FLOATS;
 
     private static CloudTopology.Grid grid;
     private static boolean changed;
@@ -175,7 +175,8 @@ public final class CloudVisibility {
             glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
             glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
             glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);
-            glTexImage2D(GL_TEXTURE_2D, 0, GL_R32F, ROW, height, 0, GL_RED, GL_FLOAT, data);
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA32F, CloudTopology.TEXTURE_WIDTH, height,
+                    0, GL_RGBA, GL_FLOAT, data);
         } finally {
             if (swap != 0) glPixelStorei(GL_UNPACK_SWAP_BYTES, swap);
             if (skipY != 0) glPixelStorei(GL_UNPACK_SKIP_ROWS, skipY);

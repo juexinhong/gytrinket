@@ -35,6 +35,8 @@ public class IgniteManager {
 
     /** 实体点燃数据映射（目标UUID -> 点燃数据列表） */
     private static final Map<UUID, List<IgniteData>> ENTITY_IGNITE_DATA = new HashMap<>();
+    /** 复用原 HashSet 的结算顺序。伤害回调可能增删目标，只失效引用，不修改正在遍历的快照。 */
+    private static Set<UUID> tickTargets;
     /** 点燃伤害施加中窗口（目标UUID -> 施加中的点燃数据），供斩杀解析归属 */
     private static final Map<UUID, IgniteData> IGNITE_APPLYING = new HashMap<>();
     /** 上次处理的游戏刻（用于防止同一刻重复处理） */
@@ -92,10 +94,8 @@ public class IgniteManager {
 
         // 不可叠加时，检查是否已有同名点燃，有则不再创建
         if (!stackable) {
-            boolean hasExisting = igniteDataList.stream()
-                .anyMatch(data -> data.getIgniteName().equals(igniteName));
-            if (hasExisting) {
-                return;
+            for (IgniteData existing : igniteDataList) {
+                if (existing.getIgniteName().equals(igniteName)) return;
             }
         }
 
@@ -139,10 +139,12 @@ public class IgniteManager {
      * @return 点燃数据列表
      */
     private static List<IgniteData> getOrCreateIgniteDataList(UUID targetUUID) {
-        return ENTITY_IGNITE_DATA.computeIfAbsent(
-            targetUUID,
-            uuid -> new ArrayList<>()
-        );
+        tickTargets = null;
+        return ENTITY_IGNITE_DATA.computeIfAbsent(targetUUID, uuid -> new ArrayList<>());
+    }
+
+    private static void removeTarget(UUID targetUUID) {
+        if (ENTITY_IGNITE_DATA.remove(targetUUID) != null) tickTargets = null;
     }
 
     /**
@@ -189,7 +191,7 @@ public class IgniteManager {
      */
     public static void clearIgnite(LivingEntity target) {
         if (target != null) {
-            ENTITY_IGNITE_DATA.remove(target.getUUID());
+            removeTarget(target.getUUID());
         }
     }
 
@@ -206,7 +208,7 @@ public class IgniteManager {
         if (list != null) {
             list.removeIf(data -> data.getIgniteName().equals(igniteName));
             if (list.isEmpty()) {
-                ENTITY_IGNITE_DATA.remove(target.getUUID());
+                removeTarget(target.getUUID());
             }
         }
     }
@@ -229,7 +231,9 @@ public class IgniteManager {
         }
         lastProcessedTick = currentTick;
 
-        for (UUID uuid : new HashSet<>(ENTITY_IGNITE_DATA.keySet())) {
+        if (ENTITY_IGNITE_DATA.isEmpty()) return;
+        if (tickTargets == null) tickTargets = new HashSet<>(ENTITY_IGNITE_DATA.keySet());
+        for (UUID uuid : tickTargets) {
             processIgniteTick(uuid, currentTick);
         }
     }
@@ -247,24 +251,26 @@ public class IgniteManager {
 
         // 获取目标实体
         LivingEntity target = null;
-        for (IgniteData data : igniteDataList) {
-            if (data.getTarget() != null && data.getTarget().isAlive()) {
-                target = data.getTarget();
+        for (int i = 0; i < igniteDataList.size(); i++) {
+            LivingEntity candidate = igniteDataList.get(i).getTarget();
+            if (candidate != null && candidate.isAlive()) {
+                target = candidate;
                 break;
             }
         }
 
         if (target == null || !target.isAlive()) {
-            ENTITY_IGNITE_DATA.remove(targetUUID);
+            removeTarget(targetUUID);
             return;
         }
 
         // 更新所有点燃数据的目标引用
-        for (IgniteData data : igniteDataList) {
-            data.setTarget(target);
+        for (int i = 0; i < igniteDataList.size(); i++) {
+            IgniteData data = igniteDataList.get(i);
+            if (data.getTarget() != target) data.setTarget(target);
         }
 
-        List<IgniteData> toRemove = new ArrayList<>();
+        List<IgniteData> toRemove = null;
 
         for (IgniteData igniteData : igniteDataList) {
             if (!igniteData.isIgniting()) {
@@ -272,6 +278,7 @@ public class IgniteManager {
             }
 
             if (igniteData.isComplete(currentTick)) {
+                if (toRemove == null) toRemove = new ArrayList<>();
                 toRemove.add(igniteData);
                 continue;
             }
@@ -283,10 +290,10 @@ public class IgniteManager {
             }
         }
 
-        igniteDataList.removeAll(toRemove);
+        if (toRemove != null) igniteDataList.removeAll(toRemove);
 
         if (igniteDataList.isEmpty()) {
-            ENTITY_IGNITE_DATA.remove(targetUUID);
+            removeTarget(targetUUID);
         }
     }
 
@@ -358,5 +365,6 @@ public class IgniteManager {
      */
     public static void clearAllIgniteData() {
         ENTITY_IGNITE_DATA.clear();
+        tickTargets = null;
     }
 }

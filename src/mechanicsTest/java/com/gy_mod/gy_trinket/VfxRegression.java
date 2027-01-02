@@ -1,6 +1,7 @@
 package com.gy_mod.gy_trinket;
 
 import com.gy_mod.gy_trinket.client.effect.energywave.EnergyWaveVisualManager;
+import com.gy_mod.gy_trinket.client.effect.particle.ShieldShardMeshRegression;
 import com.gy_mod.gy_trinket.client.effect.reflectshield.ReflectShieldVisualManager;
 import com.gy_mod.gy_trinket.core.damage.ReflectDamageHandler;
 import com.gy_mod.gy_trinket.network.packet.ReflectShieldWavePacket;
@@ -9,6 +10,7 @@ import net.minecraft.network.FriendlyByteBuf;
 
 public final class VfxRegression {
     public static void main(String[] args) {
+        ShieldShardMeshRegression.run();
         equal(0.3, ReflectDamageHandler.BASE_EXPLOSION_DAMAGE);
         equal(0, ReflectDamageHandler.DAMAGE_THRESHOLD);
         double growth = ReflectDamageHandler.computeLengthGrowthRatio(2.0, 2.0);

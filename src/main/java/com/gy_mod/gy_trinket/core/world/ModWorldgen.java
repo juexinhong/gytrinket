@@ -13,7 +13,7 @@ import java.util.function.Supplier;
 import net.minecraftforge.registries.RegistryObject;
 
 /**
- * 战场维度的世界生成注册：残塔结构类型与结构片段类型。
+ * 主世界与孤岛的结构和结构片段。
  */
 public final class ModWorldgen {
 
@@ -22,6 +22,11 @@ public final class ModWorldgen {
 
     public static final DeferredRegister<StructurePieceType> STRUCTURE_PIECE_TYPES =
             DeferredRegister.create(Registries.STRUCTURE_PIECE, gytrinket.MODID);
+
+    public static final RegistryObject<StructureType<?>> CLOUD_CITY_RUIN =
+            registerStructure("cloud_city_ruin", CloudCityRuinStructure.CODEC);
+    public static final RegistryObject<StructurePieceType> CLOUD_CITY_RUIN_PIECE =
+            STRUCTURE_PIECE_TYPES.register("cloud_city_ruin", () -> (context, tag) -> new CloudCityRuinPiece(tag));
 
     /** 残破高塔的结构类型（对应 data/gytrinket/worldgen/structure/ruined_tower.json） */
     public static final RegistryObject<StructureType<?>> RUINED_TOWER =

@@ -19,5 +19,7 @@ record DefsClientView(
         Map<String, ShieldTypeOverride> stOverrides,
         Map<String, Map<String, Double>> shieldTypeParamDefaults,
         Map<String, Map<String, Map<String, ParamValue>>> itemMechanicValues,
+        List<String> dataPackSets,
+        MechanicNames names,
         DefsSnapshot base) {
 }

@@ -35,7 +35,7 @@ import java.util.List;
 import java.util.Map;
 
 public class NetworkHandler {
-    private static final String PROTOCOL_VERSION = "8";
+    private static final String PROTOCOL_VERSION = "9";
 
     public static final SimpleChannel INSTANCE = NetworkRegistry.newSimpleChannel(
         new ResourceLocation("gytrinket", "main"),
@@ -456,7 +456,7 @@ public class NetworkHandler {
     }
 
     /**
-     * 计算玩家光点核心各槽位禁用原因（27 槽，空串=未禁用）
+     * 计算玩家光点核心各槽位禁用原因（按当前容量，空串表示未禁用）
      * 玩家面板（ResponsePanelDataMessage）与容器界面（SyncDisabledReasonsMessage）共用此入口
      */
     public static java.util.List<String> buildDisabledReasons(ServerPlayer player) {

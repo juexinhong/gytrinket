@@ -1,1 +1,1 @@
-{"itemSet":"formation_array_required_items","titleKey":"formation_array","descKey":"formation_array_effect","color":"aqua"}
+{"itemSet":"formation_array_required_items","titleKey":"formation_array","descKey":"formation_array_effect","color":"aqua","params":[{"type":"value","source":"formationDamageMultiplier"},{"type":"value","source":"formationAttackSpeedMultiplier"}]}

@@ -62,7 +62,7 @@ public class LightPointCoreBlockEntity extends BlockEntity implements MenuProvid
         return new com.gy_mod.gy_trinket.menu.LightPointCoreMenu(containerId, playerInventory, new net.minecraft.world.Container() {
             /**
              * 获取容器大小
-             * @return 容器大小，这里是 27
+             * @return 当前玩家实际解锁的槽位数
              */
             @Override
             public int getContainerSize() {

@@ -12,7 +12,6 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.Mth;
 import net.minecraft.world.damagesource.DamageSource;
-import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.Level;
@@ -26,9 +25,6 @@ import java.util.UUID;
 
 public class NearDeathExplosionBehavior implements IDroneSpecialBehavior {
 
-    private static final String TAG_EXPLODING = "NDEExploding";
-    private static final String TAG_EXPLOSION_TIMER = "NDETimer";
-    private static final String TAG_EXPLOSION_SPEED = "NDESpeed";
     private static final String TAG_ROT_SPEED = "NDERotSpeed";
     private static final String TAG_PENDING_EXPLODE_X = "NDEPendingX";
     private static final String TAG_PENDING_EXPLODE_Y = "NDEPendingY";
@@ -86,15 +82,20 @@ public class NearDeathExplosionBehavior implements IDroneSpecialBehavior {
             return true;
         }
 
-        // Minecraft 端必须保留至少 1 点生命避免原版立即移除实体；不再添加无敌标记，也不再回满血。
-        drone.setHealth(1.0f);
-
         // 原版 kamikaze 时会清除自身护盾保护（isShielded=false）。
         UUID ownerUUID = drone.getOwnerUUID();
         if (ownerUUID != null) {
             ShieldTransferManager.removeProtectionForEntity(ownerUUID, drone.getUUID());
         }
 
+        // 使用冲锋自身的索敌规则（含归属玩家的有效标记），不能依赖阵列的朝向缓存。
+        if (findNearestDangerousEntity(drone) == null) {
+            drone.finishFinalDirective();
+            return true;
+        }
+
+        // 有目标才进入冲锋，保留 1 点生命，不提供无敌。
+        drone.setHealth(1.0f);
         int timeoutTicks = Config.NEAR_DEATH_EXPLOSION_TIMEOUT_TICKS.get();
         // 原版 dashSpeed = moveSpeed；项目没有单独 moveSpeed 字段，用基准移速 × 构造体移速倍率作为 moveSpeed。
         double moveSpeed = BASE_CONSTRUCT_MOVE_SPEED * Math.max(0.05D, drone.getMoveSpeedMultiplier());
@@ -105,9 +106,6 @@ public class NearDeathExplosionBehavior implements IDroneSpecialBehavior {
 
         drone.setExploding(true);
 
-        data.putBoolean(TAG_EXPLODING, true);
-        data.putInt(TAG_EXPLOSION_TIMER, timeoutTicks);
-        data.putDouble(TAG_EXPLOSION_SPEED, moveSpeed);
         data.putDouble(TAG_ROT_SPEED, rotSpeed);
         data.putDouble(TAG_MOVE_SPEED, moveSpeed);
         data.putDouble(TAG_VELOCITY_X, initialVelocity.x);
@@ -146,27 +144,21 @@ public class NearDeathExplosionBehavior implements IDroneSpecialBehavior {
             return;
         }
 
-        int timer = data.getInt(TAG_EXPLOSION_TIMER);
+        int timer = drone.getExplosionTimer();
         if (timer <= 0) {
             drone.explodeAndRemove();
             return;
         }
 
-        timer--;
-        data.putInt(TAG_EXPLOSION_TIMER, timer);
-        drone.setExplosionTimer(timer);
+        drone.setExplosionTimer(timer - 1);
 
-        double searchRadius = Config.NEAR_DEATH_EXPLOSION_SEARCH_RADIUS.get();
-        LivingEntity target = findNearestDangerousEntity(drone, searchRadius);
-        Vec3 steerTarget = null;
-        if (target != null) {
-            steerTarget = target.position().add(0, target.getEyeHeight() * 0.5, 0);
-        } else {
-            Entity owner = drone.getOwner();
-            if (owner != null && owner.isAlive()) {
-                steerTarget = owner.position().add(0, owner.getEyeHeight() * 0.5, 0);
-            }
+        LivingEntity target = findNearestDangerousEntity(drone);
+        if (target == null) {
+            // 已命中和已超时的结算优先；其余情况失去最后一个目标就结束，不回飞主人。
+            drone.finishFinalDirective();
+            return;
         }
+        Vec3 steerTarget = target.position().add(0, target.getEyeHeight() * 0.5, 0);
 
         // 原版每帧：
         //   rotSpeed += moveSpeed / 750
@@ -182,7 +174,7 @@ public class NearDeathExplosionBehavior implements IDroneSpecialBehavior {
                 ? data.getDouble(TAG_ROT_SPEED)
                 : Config.NEAR_DEATH_EXPLOSION_BASE_ROT_SPEED.get()
                         * Math.max(0.05D, drone.getRotationSpeedMultiplier());
-        double speed = data.getDouble(TAG_EXPLOSION_SPEED);
+        double speed = drone.getExplosionSpeed();
         double accelerationStep = moveSpeed / 150.0D;
         Vec3 velocity = new Vec3(
                 data.getDouble(TAG_VELOCITY_X),
@@ -191,40 +183,25 @@ public class NearDeathExplosionBehavior implements IDroneSpecialBehavior {
         for (int frame = 0; frame < GAME_FRAMES_PER_TICK; frame++) {
             rotSpeed += moveSpeedInGameUnits / 750.0D;
             speed = (speed + accelerationStep) * DASH_ACCELERATION_FACTOR;
-            if (steerTarget != null) {
-                rotateToward(drone, steerTarget, rotSpeed);
-            }
+            rotateToward(drone, steerTarget, rotSpeed);
             Vec3 desiredVelocity = drone.getLookDirection().scale(speed);
             velocity = velocity.add(desiredVelocity.subtract(velocity).scale(VELOCITY_STEER_FACTOR));
         }
-        data.putDouble(TAG_EXPLOSION_SPEED, speed);
         data.putDouble(TAG_ROT_SPEED, rotSpeed);
         data.putDouble(TAG_VELOCITY_X, velocity.x);
         data.putDouble(TAG_VELOCITY_Y, velocity.y);
         data.putDouble(TAG_VELOCITY_Z, velocity.z);
         drone.setExplosionSpeed(speed);
-        Vec3 movement = velocity;
-        drone.setDeltaMovement(movement);
+        drone.setDeltaMovement(velocity);
 
-        if (target != null) {
-            // 射线判定（取代原距离≤2格范围判定）：
-            // 本刻运动扫掠从本刻碰撞箱沿运动距离延伸（天然覆盖本刻重叠情况），
-            // 与目标碰撞箱相交 → 下一刻在相交位置（本刻预计算）自爆。
-            // 多体节：体节不注册进 level 实体列表，目标父实体的 AABB 可能只是头部，
-            // 逐个测体节碰撞箱（本方法每 tick 执行，探测外扩取 2 格）
-            AABB sweepBox = drone.getBoundingBox().expandTowards(movement);
-            boolean sweptHit = !MultipartHitScan.collectInRegion(level, sweepBox, drone.position(),
-                    entity -> entity == target,
-                    sweepBox::intersects,
-                    false,
-                    2.0D).isEmpty();
-            if (sweptHit) {
-                Vec3 hitPos = drone.position().add(movement);
-                data.putDouble(TAG_PENDING_EXPLODE_X, hitPos.x);
-                data.putDouble(TAG_PENDING_EXPLODE_Y, hitPos.y);
-                data.putDouble(TAG_PENDING_EXPLODE_Z, hitPos.z);
-                return;
-            }
+        // 本刻只检查已锁定目标，扫过任何一个受击箱即预约下一刻的一次自爆。
+        AABB sweepBox = drone.getBoundingBox().expandTowards(velocity);
+        if (MultipartHitScan.intersectsTarget(sweepBox, target)) {
+            Vec3 hitPos = drone.position().add(velocity);
+            data.putDouble(TAG_PENDING_EXPLODE_X, hitPos.x);
+            data.putDouble(TAG_PENDING_EXPLODE_Y, hitPos.y);
+            data.putDouble(TAG_PENDING_EXPLODE_Z, hitPos.z);
+            return;
         }
 
         if (level instanceof ServerLevel serverLevel) {
@@ -264,7 +241,8 @@ public class NearDeathExplosionBehavior implements IDroneSpecialBehavior {
         drone.setXRot(drone.getXRot() + (float) (deltaPitch * gain));
     }
 
-    private LivingEntity findNearestDangerousEntity(DroneConstructEntity drone, double searchRadius) {
+    private LivingEntity findNearestDangerousEntity(DroneConstructEntity drone) {
+        double searchRadius = Config.NEAR_DEATH_EXPLOSION_SEARCH_RADIUS.get();
         Level level = drone.level();
         Vec3 dronePos = drone.position();
 
@@ -273,7 +251,7 @@ public class NearDeathExplosionBehavior implements IDroneSpecialBehavior {
                 dronePos.x + searchRadius, dronePos.y + searchRadius, dronePos.z + searchRadius
         );
 
-        Player player = drone.getOwner() instanceof Player ? (Player) drone.getOwner() : null;
+        Player player = drone.getOwner() instanceof Player p ? p : null;
 
         // 多体节：体节不注册进 level 实体列表，只查父实体会漏掉伸出的身体节段；
         // 每个父实体只记一次（本方法每 tick 执行，体节探测外扩取 2 格）

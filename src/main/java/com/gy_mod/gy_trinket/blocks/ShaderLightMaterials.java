@@ -12,24 +12,18 @@ import static com.gy_mod.gy_trinket.blocks.ModBlocks.*;
 /**
  * 光影包各自定义材质编号。沿用当前包的相似原版光源，保留包作者对本模组
  * 的显式映射。这里只处理光源，云团的天光补色不能当成成千上万盏灯。
- * 本类不依赖客户端或 Oculus，专用服务器始终使用方块实体动画。
+ * 本类不依赖客户端或 Oculus。
  */
 public final class ShaderLightMaterials {
-    private static volatile boolean coreMarker;
     private static volatile boolean beaconMarker;
 
     private ShaderLightMaterials() {}
-
-    public static RenderShape coreShape() {
-        return coreMarker ? RenderShape.MODEL : RenderShape.ENTITYBLOCK_ANIMATED;
-    }
 
     public static RenderShape beaconShape() {
         return beaconMarker ? RenderShape.MODEL : RenderShape.ENTITYBLOCK_ANIMATED;
     }
 
     public static void clear() {
-        coreMarker = false;
         beaconMarker = false;
     }
 
@@ -43,9 +37,9 @@ public final class ShaderLightMaterials {
         assign(ids, STAR_GLASS_PANE.get(), Blocks.LANTERN, Blocks.OCHRE_FROGLIGHT, Blocks.GLOWSTONE);
         assign(ids, GOLDEN_LEAVES.get(), Blocks.OCHRE_FROGLIGHT, Blocks.GLOWSTONE, Blocks.LANTERN);
         assignStandard(ids);
-        // 动画由方块实体继续正常绘制。部分光影只将区块网格写进光源体素，
-        // 对应方块内部另发出一个小的材质标记，不在世界中放置任何额外方块。
-        coreMarker = assign(ids, LIGHT_POINT_CORE.get(), Blocks.SEA_LANTERN, Blocks.END_ROD, Blocks.GLOWSTONE);
+        // 核心外壳已写入区块网格，优先按信标区分白甲与灯带。
+        assign(ids, LIGHT_POINT_CORE.get(), Blocks.BEACON, Blocks.SEA_LANTERN, Blocks.END_ROD, Blocks.GLOWSTONE);
+        // 蓝龙信标仍由方块实体绘制，光影包有光源映射时才需要额外的体素标记。
         BlockState off = GLAUCUS_SUMMON_BEACON.get().defaultBlockState();
         boolean idle = assign(ids, off, Blocks.SOUL_LANTERN, Blocks.SOUL_TORCH, Blocks.SEA_LANTERN);
         boolean active = assign(ids, off.setValue(GlaucusSummonBeaconBlock.ACTIVE, true),

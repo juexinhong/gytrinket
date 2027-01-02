@@ -29,6 +29,8 @@
   "client": [
     "CloudLayerMixin",
     "CloudProgramMixin",
+    "IslandVertexBufferAccess",
+    "IslandTerrainMixin",
     "compat.CloudChunkRendererMixin",
     "compat.CloudEmbeddiumMixin",
     "compat.CloudOculusMixin",

@@ -90,6 +90,9 @@ public final class ConstructRecallTests {
         var source = owner.chunkPosition();
         boolean forced = level.setChunkForced(source.x, source.z, true);
         var wingman = deploy(owner, new WingmanConstruct("wingman", owner, 20));
+        // ServerLevel calls Mob.checkDespawn even for a frozen mob in a forced chunk.
+        // Keep this fixture registered for the full 256-block recall test.
+        wingman.setPersistenceRequired();
         wingman.canUpdate(false);
         // Let registration cleanup run before teleporting. Only the periodic server check can recover it.
         test.runAfterDelay(2, () -> owner.teleportTo(dest.x, dest.y, dest.z));

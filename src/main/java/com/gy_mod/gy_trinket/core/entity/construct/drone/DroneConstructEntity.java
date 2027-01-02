@@ -69,6 +69,9 @@ public class DroneConstructEntity extends AbstractConstructEntity {
     // 高 32 位为成员总数，低 32 位为槽位。仅在队形发生变化时同步。
     private static final EntityDataAccessor<Long> DATA_SLOT =
             SynchedEntityData.defineId(DroneConstructEntity.class, EntityDataSerializers.LONG);
+    // 冲锋由服务端驱动；客户端需要同步退出每刻直接定位的阵列行为。
+    private static final EntityDataAccessor<Boolean> DATA_EXPLODING =
+            SynchedEntityData.defineId(DroneConstructEntity.class, EntityDataSerializers.BOOLEAN);
     private long slotTick = Long.MIN_VALUE;
     private final FormationRelay relay = new FormationRelay();
     private FormationRelay downstream;
@@ -79,9 +82,9 @@ public class DroneConstructEntity extends AbstractConstructEntity {
 
     private final Set<DroneEffectTag> effectTags = new HashSet<>();
 
-    private boolean isExploding = false;
-    private double explosionSpeed = 0;
-    private int explosionTimer = 0;
+    // 计时和速度与其他冲锋参数共用实体持久化数据，移动和自爆读取同一份值。
+    private static final String TAG_EXPLOSION_TIMER = "NDETimer";
+    private static final String TAG_EXPLOSION_SPEED = "NDESpeed";
 
     /** 存储对应的 DroneConstruct 引用 */
     private DroneConstruct droneConstruct;
@@ -262,6 +265,7 @@ public class DroneConstructEntity extends AbstractConstructEntity {
         this.entityData.define(DATA_INSTANCE_KEY, "");
         this.entityData.define(DATA_FACING_TARGET, NO_FACING_TARGET);
         this.entityData.define(DATA_SLOT, 1L << 32);
+        this.entityData.define(DATA_EXPLODING, false);
     }
 
     @Override
@@ -271,7 +275,7 @@ public class DroneConstructEntity extends AbstractConstructEntity {
             long slot = entityData.get(DATA_SLOT);
             applySlot((int) slot, (int) (slot >>> 32));
         }
-        if (DATA_ARRAY_TYPE.equals(key)) {
+        if (DATA_ARRAY_TYPE.equals(key) || DATA_EXPLODING.equals(key)) {
             slotTick = Long.MIN_VALUE;
             downstream = null;
             relay.clear();
@@ -469,27 +473,27 @@ public class DroneConstructEntity extends AbstractConstructEntity {
     }
 
     public boolean isExploding() {
-        return isExploding;
+        return this.entityData.get(DATA_EXPLODING);
     }
 
     public void setExploding(boolean exploding) {
-        isExploding = exploding;
+        this.entityData.set(DATA_EXPLODING, exploding);
     }
 
     public double getExplosionSpeed() {
-        return explosionSpeed;
+        return getPersistentData().getDouble(TAG_EXPLOSION_SPEED);
     }
 
     public void setExplosionSpeed(double speed) {
-        this.explosionSpeed = speed;
+        getPersistentData().putDouble(TAG_EXPLOSION_SPEED, speed);
     }
 
     public int getExplosionTimer() {
-        return explosionTimer;
+        return getPersistentData().getInt(TAG_EXPLOSION_TIMER);
     }
 
     public void setExplosionTimer(int timer) {
-        this.explosionTimer = timer;
+        getPersistentData().putInt(TAG_EXPLOSION_TIMER, timer);
     }
 
     public Vec3 getLookDirection() {
@@ -507,7 +511,7 @@ public class DroneConstructEntity extends AbstractConstructEntity {
         }
 
         float maxHealth = this.getMaxHealth();
-        float speed = (float) this.explosionSpeed;
+        float speed = (float) getExplosionSpeed();
         float coefficient = Config.NEAR_DEATH_EXPLOSION_COEFFICIENT.get().floatValue();
         float damage = maxHealth * speed * coefficient;
         double radius = Config.NEAR_DEATH_EXPLOSION_RADIUS.get();
@@ -540,8 +544,14 @@ public class DroneConstructEntity extends AbstractConstructEntity {
                 "simulated_explosion"
         );
 
+        finishFinalDirective();
+    }
+
+    /** 有无爆炸都要清理注册、指挥官和构造体名额，不能再次进入死亡判定。 */
+    public void finishFinalDirective() {
+        if (this.level().isClientSide || isRemoved()) return;
         removeFromConstructManager();
-        this.remove(Entity.RemovalReason.DISCARDED);
+        discard();
     }
 
     // ===== 抽象方法实现 =====
@@ -595,6 +605,7 @@ public class DroneConstructEntity extends AbstractConstructEntity {
     protected void addTypeSpecificSaveData(CompoundTag tag) {
         tag.putInt("array_type", this.entityData.get(DATA_ARRAY_TYPE));
         tag.putInt("effects", this.entityData.get(DATA_EFFECT_TAGS));
+        tag.putBoolean("is_exploding", isExploding());
         tag.putInt("drone_index", this.droneIndex);
         tag.putInt("total_drones", this.totalDrones);
         tag.putBoolean("is_left_side", this.isLeftSide);
@@ -615,6 +626,10 @@ public class DroneConstructEntity extends AbstractConstructEntity {
         if (tag.contains("array_type")) {
             this.entityData.set(DATA_ARRAY_TYPE, tag.getInt("array_type"));
         }
+        // 旧版只在行为数据中保存标记，读入后统一由 DATA_EXPLODING 同步。
+        var data = getPersistentData();
+        setExploding(tag.contains("is_exploding") ? tag.getBoolean("is_exploding") : data.getBoolean("NDEExploding"));
+        data.remove("NDEExploding");
         if (tag.contains("effects")) {
             int effectData = tag.getInt("effects");
             effectTags.clear();
@@ -667,6 +682,7 @@ public class DroneConstructEntity extends AbstractConstructEntity {
     @Override
     public boolean hurt(DamageSource source, float amount) {
         boolean result = super.hurt(source, amount);
+        if (isRemoved()) return result;
         if (result && this.getHealth() <= this.getMaxHealth() * 0.2f && this.getHealth() > 0) {
             triggerSpecialBehaviorsOnNearDeath(source);
         }
@@ -691,6 +707,7 @@ public class DroneConstructEntity extends AbstractConstructEntity {
         List<IDroneSpecialBehavior> behaviors = DroneSpecialBehaviorManager.getInstance().getApplicableBehaviors(this);
         for (IDroneSpecialBehavior behavior : behaviors) {
             behavior.onTick(this);
+            if (isRemoved()) break;
         }
     }
 
@@ -741,8 +758,9 @@ public class DroneConstructEntity extends AbstractConstructEntity {
         }
 
         tickSpecialBehaviors();
+        if (isRemoved()) return;
 
-        if (isExploding) {
+        if (this.isExploding()) {
             tickIdleFade(false);
             return;
         }

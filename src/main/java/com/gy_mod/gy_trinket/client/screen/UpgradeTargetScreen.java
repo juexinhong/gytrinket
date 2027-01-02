@@ -124,9 +124,9 @@ public class UpgradeTargetScreen extends AbstractPanelScreen {
                         ScreenUtils.withAlpha(ScreenUtils.FLOW_BASE, 110), ScreenUtils.FLOW_SECONDARY);
             }
 
-            g.renderItem(baseStack, rowX + 6, rowY + 6);
+            SuperModuleColors.choice(g, baseStack, rowX + 6, rowY + 6, i * 2);
             ScreenUtils.drawArrowRight(g, rowX + 25, rowY + 14, rowX + 37, rowAccent);
-            g.renderItem(upgradedStack, rowX + 40, rowY + 6);
+            SuperModuleColors.choice(g, upgradedStack, rowX + 40, rowY + 6, i * 2 + 1);
 
             String baseName = baseStack.getHoverName().getString();
             String upgradedName = upgradedStack.getHoverName().getString();

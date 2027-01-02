@@ -28,28 +28,16 @@ public class LightPointStoreSlot implements IDataSlot<PlayerStore> {
 
     @Override
     public PlayerStore loadFromNBT(CompoundTag tag) {
-        UUID playerUUID = tag.contains("playerUUID") ? tag.getUUID("playerUUID") : null;
-        if (playerUUID == null) {
-            return null;
-        }
-        PlayerStore store = new PlayerStore(playerUUID);
-        if (tag.contains("Items")) {
-            ItemStackHandler handler = store.getItemHandler();
-            ListTag itemsTag = tag.getList("Items", 10);
-            for (int i = 0; i < handler.getSlots() && i < itemsTag.size(); i++) {
-                CompoundTag itemTag = itemsTag.getCompound(i);
-                if (!itemTag.isEmpty()) {
-                    ItemStack stack = ItemStack.of(itemTag);
-                    handler.setStackInSlot(i, stack);
-                }
-            }
-        }
+        if (!tag.hasUUID("playerUUID")) return null;
+        PlayerStore store = new PlayerStore(tag.getUUID("playerUUID"));
+        store.loadFromNBT(tag);
         return store;
     }
 
     @Override
     public void saveToNBT(CompoundTag tag, PlayerStore value) {
         tag.putUUID("playerUUID", value.getPlayerUUID());
+        tag.putInt(PlayerStore.EXPANSION_COUNT_TAG, value.getExpansionCount());
         ItemStackHandler handler = value.getItemHandler();
         ListTag itemsTag = new ListTag();
         for (int i = 0; i < handler.getSlots(); i++) {

@@ -79,6 +79,11 @@ public final class LightningRegression {
                 ElectricDischargeManager.computeContactBurnCharge(1.0, 1.0, 1.0));
         double fastLen = ElectricDischargeManager.computeLightningLength(4.0, 1.0, 0.5);
         double slowLen = ElectricDischargeManager.computeLightningLength(1.0, 1.0, 0.5);
+        com.gytrinket.shared.combat.DischargeRangeRegression.run();
+        // The same 12-step budget reaches the cutoff at step 10 only at base radius.
+        equal(13.65179658354828, ElectricDischargeManager.computeLightningLength(1.6, 1.0, 0.5));
+        equal(21.87069079742045, ElectricDischargeManager.computeLightningLength(1.6, 1.5, 0.5));
+        equal(29.16092106322727, ElectricDischargeManager.computeLightningLength(1.6, 2.0, 0.5));
         if (!(slowLen > fastLen * 1.4)) {
             throw new AssertionError("slower attack speed must noticeably extend lightning reach");
         }
@@ -95,6 +100,21 @@ public final class LightningRegression {
         boolean chainsT2 = chained.stream().anyMatch(s -> s.end().distanceTo(t2) < 1e-6);
         if (!chainsT2) {
             throw new AssertionError("chained lightning segments must pass through second cone target");
+        }
+
+        // A target just outside the range must not extend the trunk.
+        var shortBolt = ElectricDischargeManager.generateFractalLightningWithTargets(
+                start, new Vec3(0, 0, 1), List.of(t1), 4.9, new java.util.Random(77L), new java.util.HashSet<>());
+        if (shortBolt.stream().noneMatch(s -> s.end().distanceTo(start.add(0, 0, 4.9)) < 1e-6)) {
+            throw new AssertionError("first target must respect the length budget");
+        }
+
+        // An overlapping neighbour can skip the first leg. The next leg must still start inside the hit target.
+        var overlap = ElectricDischargeManager.generateFractalLightningWithTargets(
+                start, new Vec3(0, 0, 1), List.of(start.add(0, 0, 0.1), t1),
+                8.0, new java.util.Random(77L), new java.util.HashSet<>());
+        if (!overlap.get(0).start().equals(start) || overlap.stream().noneMatch(s -> s.end().equals(t1))) {
+            throw new AssertionError("overlapping targets must preserve the origin of the chain");
         }
 
         // 3D segment-to-AABB exact distance checks

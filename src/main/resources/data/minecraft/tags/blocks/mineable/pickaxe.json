@@ -1,6 +1,7 @@
 {
   "replace": false,
   "values": [
-    "gytrinket:light_point_core"
+    "gytrinket:light_point_core",
+    "gytrinket:inlaid_slate"
   ]
 }

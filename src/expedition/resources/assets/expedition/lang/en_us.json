@@ -21,5 +21,6 @@
   "item.gytrinket.shield_gy3": "Light Point Shield · Infernal",
   "item.gytrinket.modular_framework": "Module Base",
   "curios.identifier.shield": "Shield",
-  "expedition.starter_equipped": "Your starter Transmute Rune has been placed in the shield slot. All incoming damage is doubled; shield items only take effect in the single shield slot."
+  "expedition.starter_equipped": "Your starter Transmute Rune has been placed in the shield slot. All incoming damage is doubled; shield items only take effect in the single shield slot.",
+  "itemGroup.expedition": "Light Point Expedition"
 }

@@ -1,13 +1,15 @@
 package com.gytrinket.gytrinket.core.world;
 
 import com.gytrinket.gytrinket.client.world.CloudTopology;
+import com.gytrinket.gytrinket.core.world.terrain.BattlefieldTerrain;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
-/** Check the shipped cache through the same column lookup and block decoder used in worldgen. */
+/** Check the shipped city through the same block decoder used in worldgen. */
 public final class GoldenIslandRegression {
     private GoldenIslandRegression() {}
 
@@ -17,24 +19,21 @@ public final class GoldenIslandRegression {
                 || TownTemplatePlacer.hasBlocks(-19, 0) || TownTemplatePlacer.hasBlocks(18, 0)) {
             throw new AssertionError("Island skylight checks must stay within populated template chunks");
         }
-        height(-9, -159, 44);  // Northern landing. The block below the player is Y45.
+        checkSuspension();
+        checkNorthGate();
+        checkEaves();
         block(-9, 45, -159, "minecraft:stone_bricks");
         block(-9, 46, -159, "minecraft:air");
         block(-8, 45, -158, "minecraft:stone_brick_stairs[facing=north]");
-        height(-3, -151, 43);  // The lower lookout remains accessible.
         block(9, 50, -145, "gytrinket:archive_standard");
-        height(-76, 2, 31);
-        height(-76, -36, 31);
-        height(-190, 0, 32);
-        height(0, 271, TownTemplatePlacer.OUTSIDE);
-        height(-289, 0, TownTemplatePlacer.OUTSIDE);
-        // The upper stairs and the needle carry the high bit of the packed GIS2 record.
-        block(-76, 172, 2, "minecraft:gilded_blackstone");
+        // The upper stairs and tower carry the high bit of the packed GIS3 record.
+        block(-76, 172, 2, "gytrinket:inlaid_slate");
         block(-72, 213, 12, "minecraft:stone_brick_stairs[facing=east,half=bottom]");
         block(-73, 232, 9, "minecraft:stone_bricks");
         block(-73, 233, 9, "minecraft:air");
-        block(-68, 258, 18, "minecraft:gold_block");
-        block(-68, 2, 18, "minecraft:air"); // Would be overwritten by a truncated 8-bit height.
+        block(-68, 257, 18, "minecraft:smooth_stone");
+        block(-68, 258, 18, "minecraft:air");
+        block(-68, 1, 18, "minecraft:air"); // Truncating Y257 would put the top stone here.
         block(-76, 33, -39, "minecraft:air");
         // Full width of the low arch. The old hollow cloud met the threshold here.
         for (int x = -80; x <= -72; x++) {
@@ -73,6 +72,20 @@ public final class GoldenIslandRegression {
         block(-3, 21, -17, "minecraft:stone_bricks");
         block(-25, 21, -39, "minecraft:polished_andesite");
         block(-25, 42, -45, "minecraft:deepslate_tile_stairs[facing=south]");
+        // The former gold ornaments leave the tile ridges exposed.
+        block(39, 60, -108, "minecraft:deepslate_tile_stairs[facing=north]");
+        block(39, 61, -108, "minecraft:air");
+        block(39, 62, -108, "minecraft:air");
+        block(39, 63, -108, "minecraft:air");
+        block(-122, 57, -43, "minecraft:air"); // Invisible light beside a stair ridge.
+        block(21, 71, -161, "minecraft:deepslate_tiles");
+        block(21, 72, -161, "minecraft:air");
+        block(-22, 35, -85, "minecraft:air");
+        // Keep the inset stone, the slab end, and the stonework of the academy and gate.
+        block(61, 66, -78, "minecraft:chiseled_stone_bricks");
+        block(52, 73, -159, "minecraft:chiseled_stone_bricks");
+        block(-57, 68, -157, "minecraft:chiseled_stone_bricks");
+        block(-10, 82, -171, "minecraft:chiseled_stone_bricks");
         // Walkable entries to the fourth gallery from opposite sides of the town.
         for (int x : new int[]{-42, -110}) {
             block(x, 112, 2, "minecraft:polished_andesite");
@@ -97,28 +110,145 @@ public final class GoldenIslandRegression {
         // No air gap or far inner wall behind the translucent outer surface.
         boolean[] column = new boolean[51];
         TownTemplatePlacer.visitChunk(107 >> 4, -12 >> 4, (x, y, z, state) -> {
-            if (x == 107 && z == -12 && y >= 189 && y <= 239) {
-                column[y - 189] = TownTemplatePlacer.stateName(state).startsWith("gytrinket:cloud_");
+            int local = y - TownTemplatePlacer.LIFT;
+            if (x == 107 && z == -12 && local >= 189 && local <= 239) {
+                column[local - 189] = TownTemplatePlacer.stateName(state).startsWith("gytrinket:cloud_");
             }
         });
         for (int i = 0; i < column.length; i++) {
             if (!column[i]) throw new AssertionError("Cloud gap at Y" + (189 + i));
         }
         checkCloudGroups();
-        block(-3, 44, -151, "minecraft:stone_bricks");
-        for (int x = -70; x <= -2; x++) {
-            if (TownTemplatePlacer.ground(x, -64) >= 0) {
-                throw new AssertionError("Terrain collides with suspended street at " + x);
+    }
+
+    private static void checkEaves() {
+        // Both pitches on the reading hall and the transverse gable must
+        // finish at the stair itself, including the side facing the bridge.
+        for (int side : new int[]{-1, 1}) {
+            String alongX = side < 0 ? "east" : "west";
+            String alongZ = side < 0 ? "south" : "north";
+            for (int d = 1; d <= 6; d++) {
+                int x = 27 + side * d;
+                block(x, 68 - d, -117, "minecraft:polished_andesite_stairs[facing=" + alongX + "]");
+                block(x, 69 - d, -117, "minecraft:air");
             }
+            for (int d = 1; d <= 4; d++) {
+                int z = -110 + side * d;
+                block(21, 69 - d, z, "minecraft:polished_andesite_stairs[facing=" + alongZ + "]");
+                block(21, 70 - d, z, "minecraft:air");
+            }
+            block(-134 + side * 2, 76, -40, "minecraft:air");
         }
-        for (int x = -288; x < 288; x++) {
-            for (int z = -288; z < 288; z++) {
-                int h = TownTemplatePlacer.ground(x, z);
-                if ((x*x + z*z > 270*270) != (h == TownTemplatePlacer.OUTSIDE)) {
-                    throw new AssertionError("Wrong city boundary at " + x + "," + z);
+        // Check every course of the two T junctions, not just the end posts.
+        for (int x = 22; x <= 27; x++) {
+            block(x, 68, -110, "minecraft:deepslate_tiles");
+            block(x, 69, -110, "minecraft:deepslate_tile_slab");
+        }
+        for (int x = 22; x <= 31; x++) block(x, 75, -82, "minecraft:deepslate_tiles");
+        String right = "minecraft:deepslate_tile_stairs[facing=east,shape=inner_right]";
+        String left = "minecraft:deepslate_tile_stairs[facing=east,shape=inner_left]";
+        for (int d = 1; d <= 4; d++) {
+            block(27 - d, 68 - d, -110 - d, right);
+            block(27 - d, 68 - d, -110 + d, d == 4 ? "minecraft:polished_andesite_stairs[facing=east]" : left);
+            block(31 - d, 75 - d, -82 + d, left);
+        }
+        block(30, 74, -83, right);
+        block(20, 64, -113, "minecraft:polished_andesite_stairs[facing=east,half=top]");
+        block(20, 65, -113, "minecraft:lantern");
+        block(-27, 69, -22, "minecraft:deepslate_tile_stairs[facing=east,half=bottom]");
+        block(-23, 73, -17, "minecraft:air");
+        block(-84, 93, -35, "minecraft:air");
+        block(-113, 112, -13, "minecraft:smooth_stone");
+        block(-113, 113, -13, "minecraft:smooth_stone_slab");
+        block(11, 55, -103, "minecraft:air"); // Shop
+        block(-73, 49, -144, "minecraft:air"); // Academy
+        block(-8, 35, -117, "minecraft:deepslate_tile_stairs[facing=east,shape=inner_right]");
+        block(-23, 43, -42, "minecraft:deepslate_tile_stairs[facing=north]");
+        block(4, 23, -122, "minecraft:deepslate_tile_stairs[facing=south]");
+
+        // A ridge can cross chunk boundaries. Collect its tiles before
+        // checking neighbours so that a lone cap anywhere fails the test.
+        record Tile(int x, int y, int z) {}
+        Set<Tile> tiles = new HashSet<>();
+        for (int cz = -18; cz < 18; cz++) for (int cx = -18; cx < 18; cx++) {
+            TownTemplatePlacer.visitChunk(cx, cz, (x, y, z, state) -> {
+                if ("minecraft:deepslate_tile_slab".equals(TownTemplatePlacer.stateName(state))) {
+                    tiles.add(new Tile(x, y, z));
                 }
+            });
+        }
+        for (Tile t : tiles) {
+            if (!tiles.contains(new Tile(t.x()-1, t.y(), t.z())) && !tiles.contains(new Tile(t.x()+1, t.y(), t.z()))
+                    && !tiles.contains(new Tile(t.x(), t.y(), t.z()-1)) && !tiles.contains(new Tile(t.x(), t.y(), t.z()+1))) {
+                throw new AssertionError("Isolated ridge cap " + t);
             }
         }
+    }
+
+    // The builders use local elevations. Only the decoder adds the lift.
+    private static void checkNorthGate() {
+        for (int x = -4; x <= 0; x++) {
+            for (int z = -192; z <= -153; z++) {
+                int y = z < -185 ? 225 + z : z < -183 ? 39 : z < -177 ? 223 + z :
+                        z <= -159 ? 45 : -113 - z;
+                if (z >= -158 || z <= -178 && z != -184 && z != -185) {
+                    String dir = z >= -158 ? "north" : "south";
+                    block(x, y, z, "minecraft:stone_brick_stairs[facing=" + dir + "]");
+                }
+                walk(x, y, z);
+            }
+        }
+        for (int x = -16; x <= 31; x++) walk(x, 39, -151);
+        for (int x = -16; x <= 12; x++) walk(x, 39, -169);
+        for (int x = -46; x <= 41; x++) walk(x, 32, -195);
+        for (int x = -8; x <= 4; x++) walk(x, 59, -169);
+        for (int x = 141; x <= 164; x++) walk(x, 32, -164);
+        for (int z = -164; z <= -141; z++) walk(164, 32, z);
+        for (int z = 166; z <= 194; z++) {
+            block(25, 227-z, z, "minecraft:stone_brick_stairs[facing=north]");
+            walk(25, 227-z, z);
+        }
+    }
+
+    private static void checkSuspension() {
+        Set<String> materials = new HashSet<>();
+        int[] bottom = new int[576*576];
+        Arrays.fill(bottom, 320);
+        for (int cz = -18; cz < 18; cz++) for (int cx = -18; cx < 18; cx++) {
+            TownTemplatePlacer.visitChunk(cx, cz, (x, y, z, state) -> {
+                materials.add(TownTemplatePlacer.stateName(state));
+                int i = (z + 288)*576 + x + 288;
+                bottom[i] = Math.min(bottom[i], y);
+                if (y >= 320 || y < 40 || x == -9 && z == -159 && y > 101)
+                    throw new AssertionError("Outside cloud city or above arrival " + x + "," + y + "," + z);
+            });
+        }
+        for (String state : materials) {
+            String id = state.split("\\[", 2)[0];
+            if (id.matches("minecraft:(lightning_rod|gilded_blackstone|copper_block|.*_ore|ancient_debris|"
+                    + "budding_amethyst|(raw_)?(iron|gold|coal|diamond|emerald|lapis|redstone|netherite|amethyst)_block)")) {
+                throw new AssertionError("Unexpected storage block or old roof ornament in the city: " + id);
+            }
+        }
+        BattlefieldTerrain other = new BattlefieldTerrain(17012001);
+        BattlefieldTerrain terrain = new BattlefieldTerrain(42);
+        int low = 320, high = -64, varied = 0, clearance = 320;
+        for (int i = 0; i < bottom.length; i++) {
+            if (bottom[i] == 320) continue;
+            int x = i % 576 - 288, z = i / 576 - 288;
+            int h = (int) Math.floor(terrain.height(x, z));
+            int h2 = (int) Math.floor(other.height(x, z));
+            // Allow a one-block loose rock above the sampled surface.
+            clearance = Math.min(clearance, bottom[i] - Math.max(h, h2) - 2);
+            if (x*x + z*z < 150*150) {
+                low = Math.min(low, h);
+                high = Math.max(high, h);
+                if (h != h2) varied++;
+            }
+        }
+        if (clearance < 20 || high - low < 20 || varied < 30000)
+            throw new AssertionError("Terrain clearance " + clearance + ", relief " + (high-low) + ", varied " + varied);
+        System.out.println("Cloud city minimum clearance " + clearance + " blocks. Central relief " + (high-low));
     }
 
     private static void checkCloudGroups() {
@@ -140,7 +270,7 @@ public final class GoldenIslandRegression {
             }
         }
         CloudTopology.Grid grid = CloudTopology.build(parts);
-        if (grid == null || grid.groups() != 44) throw new AssertionError("Unexpected island cloud groups");
+        if (grid == null || grid.groups() != 52) throw new AssertionError("Unexpected island cloud groups");
         Set<Integer> groups = new HashSet<>();
         int blocks = 0;
         for (Source src : occupied) {
@@ -163,9 +293,13 @@ public final class GoldenIslandRegression {
                 }
             }
         }
-        if (blocks != 698306 || groups.size() != 44) throw new AssertionError("Wrong cloud count");
+        if (blocks != 972308 || groups.size() != 52) throw new AssertionError("Wrong cloud count");
+        if (grid.data().length * Float.BYTES > 2 * blocks) {
+            throw new AssertionError("Cloud visibility texture exceeds two bytes per cloud block");
+        }
         // Actual bank seen through a lower wisp at the quay. They must not hide one another.
-        int near = grid.groupAt(-32,57,-55), far = grid.groupAt(-18,56,-32);
+        int near = grid.groupAt(-32,57 + TownTemplatePlacer.LIFT,-55);
+        int far = grid.groupAt(-18,56 + TownTemplatePlacer.LIFT,-32);
         if (near == 0 || far == 0 || near == far) throw new AssertionError("Merged distant clouds");
         System.out.println("Clouds " + groups.size() + " groups, " + blocks + " blocks, "
                 + grid.data().length * 4 + " bytes of visibility data");
@@ -204,20 +338,50 @@ public final class GoldenIslandRegression {
         if (sparse.groups() != 2048 || sparse.groupAt(0,-16,0) == 0 || sparse.groupAt(1,-16,0) != 0) {
             throw new AssertionError("Diagonal clouds connected");
         }
-    }
 
-    private static void block(int x, int y, int z, String expected) {
-        String[] found = {"minecraft:air"};
-        TownTemplatePlacer.visitChunk(x >> 4, z >> 4, (bx, by, bz, state) -> {
-            if (bx == x && by == y && bz == z) found[0] = TownTemplatePlacer.stateName(state);
-        });
-        if (!expected.equals(found[0])) {
-            throw new AssertionError("Block at " + x + "," + y + "," + z + " was " + found[0]);
+        // Holes on both sides of each 24-bit channel boundary in a single connected tile.
+        int[] rows = new int[256];
+        for (int y = 0; y < 4; y++) for (int z = 0; z < 4; z++) rows[y * 16 + z] = 15;
+        for (int bit : new int[]{0, 23, 24, 47, 48, 63}) {
+            rows[(bit >> 4) * 16 + ((bit >> 2) & 3)] &= ~(1 << (bit & 3));
+        }
+        rows[0] |= 1 << 10;
+        var packed = CloudTopology.build(List.of(new CloudTopology.Section(0, 0, 0, rows)));
+        int body = packed.groupAt(1, 0, 0), single = packed.groupAt(10, 0, 0);
+        if (packed.groups() != 2 || body == 0 || single == 0 || body == single || ((body | single) & 3) != 0) {
+            throw new AssertionError("Invalid cloud group addresses");
+        }
+        for (int i = 0; i < 64; i++) {
+            int x = i & 3, y = i >> 4, z = (i >> 2) & 3;
+            int expected = (rows[y * 16 + z] & (1 << x)) == 0 ? 0 : body;
+            if (packed.groupAt(x, y, z) != expected) throw new AssertionError("Corrupt cloud mask at bit " + i);
+        }
+        int[] bounds = {10, 0, 0, 11, 1, 1};
+        for (int i = 0; i < bounds.length; i++) {
+            if (packed.data()[single + i] != bounds[i]) throw new AssertionError("Incorrect bounds for one cloud block");
         }
     }
 
-    private static void height(int x, int z, int expected) {
-        int h = TownTemplatePlacer.ground(x, z);
-        if (h != expected) throw new AssertionError("Ground at " + x + "," + z + " was " + h);
+    private static String stateAt(int x, int y, int z) {
+        String[] found = {"minecraft:air"};
+        TownTemplatePlacer.visitChunk(x >> 4, z >> 4, (bx, by, bz, state) -> {
+            if (bx == x && by == y + TownTemplatePlacer.LIFT && bz == z) found[0] = TownTemplatePlacer.stateName(state);
+        });
+        return found[0];
+    }
+
+    private static void block(int x, int y, int z, String expected) {
+        String actual = stateAt(x,y,z);
+        if (!expected.equals(actual)) {
+            throw new AssertionError("Block at " + x + "," + y + "," + z + " was " + actual);
+        }
+    }
+
+    private static void walk(int x, int y, int z) {
+        String floor = stateAt(x,y,z);
+        if (floor.equals("minecraft:air") || floor.startsWith("gytrinket:cloud_"))
+            throw new AssertionError("Missing pavement at " + x + "," + y + "," + z);
+        block(x, y+1, z, "minecraft:air");
+        block(x, y+2, z, "minecraft:air");
     }
 }

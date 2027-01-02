@@ -1,1 +1,1 @@
-{"itemSet":"attack_cooldown_efficiency_items","titleKey":"efficiency","descKey":"efficiency_effect","color":"gold","params":[{"type":"text","text":"20"}]}
+{"itemSet":"attack_cooldown_efficiency_items","titleKey":"efficiency","descKey":"efficiency_effect","color":"gold","params":[{"type":"signedPercent","source":"efficiencyRecovery"},{"type":"signedPercent","source":"efficiencyShieldCooldown"}],"branches":[{"param":"efficiencyShieldCooldown","value":0.0,"descKey":"efficiency_effect_recovery"},{"param":"efficiencyRecovery","value":0.0,"descKey":"efficiency_effect_shield"}]}

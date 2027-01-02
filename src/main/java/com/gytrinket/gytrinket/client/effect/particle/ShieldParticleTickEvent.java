@@ -8,7 +8,6 @@ import net.minecraftforge.event.level.LevelEvent;
 import com.gytrinket.gytrinket.core.ghost_fuselage.GhostFuselageClientData;
 import com.gytrinket.gytrinket.client.effect.energywave.EnergyWaveVisualManager;
 import com.gytrinket.gytrinket.client.attack_mode.charged_attack.ChargedSweepRenderer;
-import com.gytrinket.gytrinket.client.explosion.SimulatedExplosionFXRenderer;
 import com.gytrinket.gytrinket.core.attack_mode.electric_discharge.client.LightningRenderManager;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
@@ -42,6 +41,7 @@ public class ShieldParticleTickEvent {
 
     private static void unload(LevelEvent.Unload event) {
         if (!event.getLevel().isClientSide()) return;
+        ShieldParticleRenderEvent.clear();
         ShieldParticleRenderManager.getInstance().clear();
         GhostFuselageClientData.clearAll();
         EnergyWaveVisualManager.clear();
@@ -49,7 +49,6 @@ public class ShieldParticleTickEvent {
         com.gytrinket.gytrinket.core.entity.construct.drone.client.renderer.DroneBulletTrailManager.clear();
         com.gytrinket.gytrinket.client.effect.WorldEffectRender.clear();
         LightningRenderManager.clear();
-        SimulatedExplosionFXRenderer.clear();
         ChargedSweepRenderer.clear();
     }
 }

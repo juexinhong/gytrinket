@@ -1,0 +1,14 @@
+newmtl Surface
+Ka 0 0 0
+Kd 1 1 1
+map_Kd #skin
+
+newmtl Light
+Ka 1 1 1
+Kd 1 1 1
+map_Kd #skin
+
+newmtl Glass
+Ka 1 1 1
+Kd 1 1 1
+map_Kd #skin

@@ -39,6 +39,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 
@@ -92,6 +93,7 @@ final class DefsLoader {
         Map<String, Set<String>> entitySets = new ConcurrentHashMap<>();
         Set<String> specialMechanicItems = ConcurrentHashMap.newKeySet();
         Map<String, List<String>> specialMechanicSets = new ConcurrentHashMap<>();
+        Map<String, List<String>> legacyDataPackSets = new TreeMap<>();
         Map<String, Boolean> shieldTypes = new ConcurrentHashMap<>();
         Map<String, Map<String, ParamValue>> shieldTypeParamDefaults = new ConcurrentHashMap<>();
         Map<String, List<String>> itemShieldTypes = new ConcurrentHashMap<>();
@@ -104,7 +106,6 @@ final class DefsLoader {
         Map<String, List<String>> upgradePaths = new HashMap<>();
         List<TooltipRuleDef> tooltipRules = new CopyOnWriteArrayList<>();
         Map<String, ItemDefinition> itemDefinitions = new LinkedHashMap<>();
-        Set<String> itemDataPackIds = new HashSet<>();
         // 资源管理器可能处于数据包尚未就绪的瞬时状态（例如客户端刚进入世界时）。
         // 此时找不到定义类数据；若已有缓存数据则保留，避免空结果清空后导致
         // 工具提示/禁用判定等机制全部失效。
@@ -163,6 +164,7 @@ final class DefsLoader {
             if (def == null) continue;
             // 必须带命名空间前缀（如 gytrinket:journey_module），否则与物品注册名/覆盖 key 不匹配
             String itemId = e.getKey().getNamespace() + ":" + fileId(e.getKey());
+            if (!def.removed()) legacyDataPackSets.put(itemId, def.sets());
             // 统一 items 覆写显式接管机制声明时（removed / mechanic 非 null）跳过数据文件声明
             if (itemOverrideOwnsMechanic(overrides.items, itemId)) {
                 continue;
@@ -264,7 +266,6 @@ final class DefsLoader {
             if (file == null) continue;
             for (var item : file.items().entrySet()) {
                 String id = normalizeItemId(item.getKey());
-                itemDataPackIds.add(id);
                 fileDefinitions.merge(id, item.getValue(), ItemDefinition::merge);
             }
         }
@@ -284,10 +285,10 @@ final class DefsLoader {
         }
 
         // 解析全部成功后才一次性替换静态缓存：失败时旧缓存保持不变
-        DefsSnapshot snapshot = DefsSnapshot.capture(DefsManager.loadSequence + 1, itemSets, entitySets, specialMechanicItems,
+        DefsSnapshot snapshot = new DefsSnapshot(DefsManager.loadSequence + 1, itemSets, entitySets, specialMechanicItems,
                 specialMechanicSets, shieldTypes, shieldTypeParamDefaults, itemShieldTypes, attributeDefs,
                 disableTargets, dependencies, disableCategories, dependenciesAll, moduleTrees, upgradePaths,
-                tooltipRules, itemDefinitions, itemDataPackIds);
+                tooltipRules, itemDefinitions, fileDefinitions, legacyDataPackSets);
         DefsOverrideIO.publish(overrides);
         DefsManager.ITEM_SETS = itemSets;
         DefsManager.ENTITY_SETS = entitySets;
@@ -305,7 +306,7 @@ final class DefsLoader {
         DefsManager.UPGRADE_PATHS = upgradePaths;
         DefsManager.TOOLTIP_RULES = tooltipRules;
         DefsManager.ITEM_DEFINITIONS = itemDefinitions;
-        DefsManager.ITEM_DATA_PACK_IDS = itemDataPackIds;
+        DefsManager.ITEM_DATA_PACK_IDS = snapshot.itemDataPackIds;
         DefsManager.loadErrorCount = 0;
         DefsManager.loadSequence++;
         DefsManager.currentSnapshot = snapshot;

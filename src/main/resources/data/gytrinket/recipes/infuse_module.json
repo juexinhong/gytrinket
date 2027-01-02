@@ -1,0 +1,21 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "key": {
+    "O": {
+      "item": "minecraft:obsidian"
+    },
+    "B": {
+      "item": "gytrinket:light_bulb"
+    }
+  },
+  "pattern": [
+    "OOO",
+    "OBO",
+    "OOO"
+  ],
+  "result": {
+    "item": "gytrinket:infuse_module",
+    "count": 1
+  }
+}

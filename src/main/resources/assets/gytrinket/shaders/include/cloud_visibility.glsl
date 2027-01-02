@@ -5,26 +5,37 @@ uniform vec3 gyCloudEye;
 uniform ivec3 gyCloudSize;
 in vec4 gyCloudRay;
 
+// Pointers count floats. Four consecutive floats share one RGBA32F texel.
+ivec4 gyCloudRecord(int pointer) {
+    return ivec4(texelFetch(gyCloudCells, ivec2((pointer >> 2) & 511, pointer >> 11), 0));
+}
+
 int gyCloudRead(int pointer) {
-    return int(texelFetch(gyCloudCells, ivec2(pointer & 2047, pointer >> 11), 0).r);
+    return gyCloudRecord(pointer)[pointer & 3];
 }
 
 int gyCloudIndex(ivec3 p) {
     return (p.x & 3) + 4 * (p.z & 3) + 16 * (p.y & 3);
 }
 
-// An empty section costs one fetch, homogeneous 4x4x4 tiles cost two.
-// Positive values identify connected clouds. Negative values point to the 64 exact cells.
-int gyCloudGroup(ivec3 p, out int stride) {
+// Reuse the base pointer while the ray stays in the same 16x16x16 section.
+// Tiles spanning multiple components point to their exact per-voxel labels.
+int gyCloudGroup(ivec3 p, out int stride, inout ivec3 section, inout int base) {
     ivec3 s = p >> 4;
-    int base = gyCloudRead(s.x + gyCloudSize.x * (s.z + gyCloudSize.z * s.y));
+    if (s != section) {
+        base = gyCloudRead(s.x + gyCloudSize.x * (s.z + gyCloudSize.z * s.y));
+        section = s;
+    }
     stride = 16;
     if (base == 0) return 0;
-    int tile = gyCloudRead(base + gyCloudIndex(p >> 2));
+    ivec4 tile = gyCloudRecord(base + 4 * gyCloudIndex(p >> 2));
     stride = 4;
-    if (tile >= 0) return tile;
+    if (tile.x == 0 || tile.y < 0) return tile.x;
     stride = 1;
-    return gyCloudRead(gyCloudIndex(p) - tile);
+    int i = gyCloudIndex(p);
+    if (tile.x < 0) return gyCloudRead(i - tile.x);
+    int mask = i < 24 ? tile.y : (i < 48 ? tile.z : tile.w);
+    return (mask & (1 << (i % 24))) != 0 ? tile.x : 0;
 }
 
 bool gyCloudHidden() {
@@ -44,12 +55,15 @@ bool gyCloudHidden() {
     normal[a] = stepDir[a];
     ivec3 cell = ivec3(floor(hit - vec3(normal)*0.5));
     if (any(lessThan(cell, ivec3(0))) || any(greaterThanEqual(cell, gyCloudSize * 16))) return false;
+    ivec3 section = ivec3(-1);
+    int base = 0;
     int stride;
-    int groupId = gyCloudGroup(cell, stride);
+    int groupId = gyCloudGroup(cell, stride, section, base);
     if (groupId == 0) return false;
 
-    ivec3 lo = ivec3(gyCloudRead(groupId), gyCloudRead(groupId + 1), gyCloudRead(groupId + 2));
-    ivec3 hi = ivec3(gyCloudRead(groupId + 3), gyCloudRead(groupId + 4), gyCloudRead(groupId + 5));
+    ivec4 bounds = gyCloudRecord(groupId);
+    ivec3 lo = bounds.xyz;
+    ivec3 hi = ivec3(bounds.w, gyCloudRecord(groupId + 4).xy);
     hit[a] = floor(hit[a] + 0.5);
     cell += normal;
     vec3 reciprocal = vec3(stepDir) / max(abs(ray), vec3(1e-7));
@@ -58,7 +72,7 @@ bool gyCloudHidden() {
     int remaining = extent.x + extent.y + extent.z;
     for (int i = 0; i < remaining; ++i) {
         if (any(lessThan(cell, lo)) || any(greaterThanEqual(cell, hi))) return false;
-        if (gyCloudGroup(cell, stride) == groupId) return true;
+        if (gyCloudGroup(cell, stride, section, base) == groupId) return true;
         // Advance to the first exit plane of the empty or unrelated tile.
         // A tied edge/corner crosses two or three planes at once.
         ivec3 corner = cell & ivec3(-stride);

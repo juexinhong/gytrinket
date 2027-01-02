@@ -2,6 +2,8 @@ package com.gytrinket.gytrinket.event;
 
 import com.gytrinket.gytrinket.core.attack_mode.AttackModeManager;
 import com.gytrinket.gytrinket.core.attack_mode.PlayerAttackLockManager;
+import com.gytrinket.gytrinket.core.attribute.AttributeManager;
+import com.gytrinket.gytrinket.core.entity.construct.wingman.ExplosiveProjectile;
 import com.gytrinket.gytrinket.core.shield.ShieldData;
 import com.gytrinket.gytrinket.core.shield.type.IShieldType;
 import com.gytrinket.gytrinket.core.shield.type.ShieldTypeManager;
@@ -36,6 +38,29 @@ public class LightPointStoreSyncHandler {
         sendDataSnapshotToClient(player);
     }
 
+    // 核心变动会合并至下一刻重算，等禁用状态与属性更新完毕后再同步。
+    public static void onWingmanSplashChanged(PlayerAttributesCalculatedEvent event) {
+        ServerPlayer player = event.getPlayer();
+        if (player == null || player.connection == null) return;
+        if (!event.isFullRecalculation() && !affectsExplosionRadius(event)) return;
+        NetworkHandler.sendPlayerDataSnapshotToClient(player, wingmanSplashSnapshot(player));
+    }
+
+    private static boolean affectsExplosionRadius(PlayerAttributesCalculatedEvent event) {
+        for (String name : event.getDirtyAttributes()) {
+            var definition = AttributeManager.getAttributeDefinition(name);
+            if (definition != null && "explosion_radius".equals(definition.getGroup())) return true;
+        }
+        return false;
+    }
+
+    public static CompoundTag wingmanSplashSnapshot(ServerPlayer player) {
+        CompoundTag tag = new CompoundTag();
+        tag.putBoolean("wingmanShockwave", ExplosiveProjectile.hasShockwave(player));
+        tag.putDouble("wingmanRadiusMultiplier", AttributeManager.getGroupAttribute(player.getUUID(), "explosion_radius"));
+        return tag;
+    }
+
     private static CompoundTag attackInputModes(ServerPlayer player) {
         var modes = AttackModeManager.getPlayerModes(player.getUUID());
         CompoundTag tag = new CompoundTag();
@@ -58,6 +83,7 @@ public class LightPointStoreSyncHandler {
         var store = PlayerStoreManager.getPlayerStore(uuid);
         if (store != null) {
             snapshot.put("items", buildItemList(store, player));
+            snapshot.putInt("slotCount", store.getItemHandler().getSlots());
         }
 
         ShieldData shieldData = PlayerDataCenter.getData(uuid, "shield");

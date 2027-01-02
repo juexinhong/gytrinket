@@ -4,7 +4,6 @@ import com.gytrinket.gytrinket.client.datacenter.ClientDataCenter;
 import com.gytrinket.gytrinket.gytrinket;
 import com.mojang.datafixers.util.Either;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.ItemStack;
@@ -27,7 +26,7 @@ public class LightPointCoreScreenOverlay {
     /** 屏幕关闭时重置同步标志，避免普通箱子误显示遮罩 */
     @SubscribeEvent
     public static void onScreenClosing(ScreenEvent.Closing event) {
-        if (event.getScreen() instanceof AbstractContainerScreen<?>) {
+        if (event.getScreen() instanceof LightPointCoreScreen) {
             ClientDataCenter.setCoreContainerSynced(false);
         }
     }
@@ -36,23 +35,19 @@ public class LightPointCoreScreenOverlay {
     @SubscribeEvent
     public static void onGatherTooltip(RenderTooltipEvent.GatherComponents event) {
         Minecraft mc = Minecraft.getInstance();
-        if (!(mc.screen instanceof AbstractContainerScreen<?> container)) return;
+        if (!(mc.screen instanceof LightPointCoreScreen container)) return;
         if (!ClientDataCenter.isCoreContainerSynced()) return;
 
         String[] reasons = ClientDataCenter.getDisabledReasons();
-        if (reasons.length == 0) return;
+        Slot slot = container.getSlotUnderMouse();
+        if (slot == null || slot.index < 0 || slot.index >= container.getMenu().coreSlotCount()
+                || slot.index >= reasons.length || !ItemStack.isSame(slot.getItem(), event.getItemStack())) return;
 
-        int maxSlots = Math.min(27, Math.min(reasons.length, container.getMenu().slots.size()));
-        for (int i = 0; i < maxSlots; i++) {
-            String reason = reasons[i];
-            if (reason == null || reason.isEmpty()) continue;
-            Slot slot = container.getMenu().slots.get(i);
-            if (slot != null && ItemStack.isSame(slot.getItem(), event.getItemStack())) {
-                event.getTooltipElements().add(Either.left(
-                        (net.minecraft.network.chat.FormattedText) Component.literal(reason)
-                                .withStyle(net.minecraft.ChatFormatting.RED)));
-                return;
-            }
+        String reason = reasons[slot.index];
+        if (reason != null && !reason.isEmpty()) {
+            event.getTooltipElements().add(Either.left(
+                    (net.minecraft.network.chat.FormattedText) Component.literal(reason)
+                            .withStyle(net.minecraft.ChatFormatting.RED)));
         }
     }
 }

@@ -2,8 +2,13 @@ package com.gytrinket.gytrinket.core.entity.construct.turret;
 
 import com.gytrinket.gytrinket.event.PlayerAttributesCalculatedEvent;
 import com.gytrinket.gytrinket.gytrinket;
+import net.minecraft.world.entity.Mob;
+import net.minecraft.world.entity.MobCategory;
+import net.minecraft.world.entity.ai.memory.MemoryModuleType;
+import net.minecraftforge.eventbus.api.EventPriority;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod.EventBusSubscriber;
+import net.minecraftforge.event.entity.living.LivingChangeTargetEvent;
 import net.minecraftforge.event.server.ServerStoppingEvent;
 
 import java.util.ArrayList;
@@ -31,6 +36,30 @@ public final class PortableTurretManager {
     private static final Map<UUID, Set<TurretConstructEntity>> PORTABLE_TURRETS = new ConcurrentHashMap<>();
 
     private PortableTurretManager() {}
+
+    /** 损毁当刻解除附近的攻击目标。只清理指向本炮台的记录，不打断其他战斗。 */
+    static void releaseAttackers(TurretConstructEntity turret) {
+        var level = turret.getLevel();
+        if (level.isClientSide) return;
+        var area = turret.getBoundingBox().inflate(MobCategory.MONSTER.getDespawnDistance());
+        for (Mob mob : level.getEntitiesOfClass(Mob.class, area)) {
+            var brain = mob.getBrain();
+            boolean locked = mob.getTarget() == turret;
+            boolean remembered = brain.isMemoryValue(MemoryModuleType.ATTACK_TARGET, turret);
+            if (locked) mob.setTarget(null);
+            if (remembered) brain.eraseMemory(MemoryModuleType.ATTACK_TARGET);
+            if (locked || remembered) mob.getNavigation().stop();
+            if (mob.getLastHurtByMob() == turret) mob.setLastHurtByMob(null);
+        }
+    }
+
+    // 直接 setTarget 的反击或仇恨传播可以绕过原版 canAttack 检查。
+    @SubscribeEvent(priority = EventPriority.LOWEST)
+    public static void onTargetChange(LivingChangeTargetEvent event) {
+        if (event.getNewTarget() instanceof TurretConstructEntity turret && turret.isWrecked()) {
+            event.setCanceled(true);
+        }
+    }
 
     public static void register(TurretConstructEntity turret) {
         if (turret == null || !turret.isPortable() || turret.getLevel().isClientSide) {

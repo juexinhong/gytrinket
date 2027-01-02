@@ -3,6 +3,7 @@ package com.gytrinket.gytrinket.config;
 import com.gytrinket.gytrinket.core.defs.DefsTypes;
 
 import com.gytrinket.gytrinket.gytrinket;
+import com.gytrinket.gytrinket.storage.PlayerStore;
 import com.gytrinket.gytrinket.core.attribute.AttributeManager;
 import com.gytrinket.gytrinket.engine.math.AttributeType;
 import com.gytrinket.gytrinket.core.defs.DefsManager;
@@ -86,9 +87,6 @@ public class Config {
 
     // ===== 8. 易爆护盾 (explosive_shield) =====
 
-    // ===== 9. 电能释放 (electric_discharge) =====
-    public static final ForgeConfigSpec.IntValue ELECTRIC_DISCHARGE_BURN_DURATION;
-
     // ===== 10. 武器化护盾 (weaponized_shield) =====
 
     // ===== 11. 镀层 (coating_system) =====
@@ -143,7 +141,6 @@ public class Config {
 
     // ===== 21. 追击阵列/突击无人机 (pursuit_array) =====
     public static final ForgeConfigSpec.IntValue DRONE_MAX_COUNT;
-    public static final ForgeConfigSpec.DoubleValue DRONE_FOLLOW_RANGE;
     /** 无人机正常攻击间隔（秒）：物品级 attack_interval 未定义时的全局默认 */
     /** 无人机基础攻击范围（格）：物品级 attack_range 未定义时使用 */
     /** 无人机基础索敌范围（格）：物品级 target_range 未定义时使用 */
@@ -183,7 +180,6 @@ public class Config {
     public static final ForgeConfigSpec.DoubleValue SWARM_TIER_UPGRADE_CHANCE_STANDARD;
     public static final ForgeConfigSpec.DoubleValue SWARM_TIER_UPGRADE_CHANCE_ADVANCED;
     public static final ForgeConfigSpec.DoubleValue WINGMAN_EXPLOSION_DAMAGE;
-    public static final ForgeConfigSpec.DoubleValue WINGMAN_EXPLOSION_RADIUS;
     public static final ForgeConfigSpec.IntValue WINGMAN_INTERCEPTOR_CHARGE_DURATION_TICKS;
     public static final ForgeConfigSpec.IntValue WINGMAN_INTERCEPTOR_MAX_CHARGE_DURATION_TICKS;
     public static final ForgeConfigSpec.DoubleValue WINGMAN_INTERCEPTOR_CHARGED_SWEEP_BASE_RANGE;
@@ -210,9 +206,6 @@ public class Config {
 
     // ===== 35. 积怨 (grudge) =====
 
-    // ===== 幽灵机身 (ghost_fuselage) =====
-    public static final ForgeConfigSpec.IntValue GHOST_FUSELAGE_FULL_STEALTH_TICKS;
-
     // ===== 32. 升级系统 (upgrade_system) =====
     public static final ForgeConfigSpec.ConfigValue<Boolean> UPGRADE_SYSTEM_ENABLED;
 
@@ -225,6 +218,7 @@ public class Config {
     // ===== 蓝龙 Boss 配置 =====
     public static final ForgeConfigSpec.DoubleValue GLAUCUS_MAX_HEALTH;
     public static final ForgeConfigSpec.DoubleValue GLAUCUS_ATTACK_DAMAGE;
+    public static final ForgeConfigSpec.IntValue LIGHT_CONDENSER_MAX_USES;
 
     // ===== 护盾音效 (shield_sound) =====
     public static final ForgeConfigSpec.ConfigValue<String> SHIELD_HIT_SOUND;
@@ -327,18 +321,6 @@ public class Config {
         // ===== 7. 反射护盾 =====
 
         // ===== 8. 易爆护盾 =====
-
-        // ===== 9. 电能释放 =====
-        BUILDER.comment("电能释放系统配置").push("electric_discharge");
-
-
-        ELECTRIC_DISCHARGE_BURN_DURATION = BUILDER.comment(
-            "电能释放灼烧持续时间（刻）",
-            "每次闪电命中后灼烧效果的持续时间",
-            "范围：1 ~ 200"
-        ).defineInRange("electricDischargeBurnDuration", 10, 1, 200);
-
-        BUILDER.pop();
 
         // ===== 10. 武器化护盾 =====
 
@@ -491,18 +473,9 @@ public class Config {
         // ===== 21. 追击阵列/突击无人机 =====
         BUILDER.comment("追击阵列/突击无人机配置").push("pursuit_array");
 
-
-
         DRONE_MAX_COUNT = BUILDER.comment(
             "无人机最大数量"
         ).defineInRange("droneMaxCount", 3, 1, 20);
-
-        DRONE_FOLLOW_RANGE = BUILDER.comment(
-            "无人机跟随范围（格）"
-        ).defineInRange("droneFollowRange", 16.0, 4.0, 64.0);
-
-
-
 
         BUILDER.pop();
 
@@ -600,10 +573,6 @@ public class Config {
         WINGMAN_EXPLOSION_DAMAGE = BUILDER.comment(
             "爆破弹爆炸伤害"
         ).defineInRange("wingmanExplosionDamage", 0.5, 0.01, 100.0);
-
-        WINGMAN_EXPLOSION_RADIUS = BUILDER.comment(
-            "爆破弹爆炸半径（格）"
-        ).defineInRange("wingmanExplosionRadius", 2.0, 0.1, 10.0);
 
         WINGMAN_INTERCEPTOR_CHARGE_DURATION_TICKS = BUILDER.comment(
             "拦截机充能攻击基础充能时间（tick）",
@@ -742,24 +711,6 @@ public class Config {
 
         // ===== 35. 积怨 =====
 
-        // ===== 幽灵机身 =====
-        BUILDER.comment("幽灵机身配置").push("ghost_fuselage");
-
-
-
-
-
-
-
-
-        GHOST_FUSELAGE_FULL_STEALTH_TICKS = BUILDER.comment(
-            "达到完全隐身（80%进度）所需的tick数",
-            "默认40（即2秒）",
-            "范围：1 ~ 600（0.05秒 ~ 30秒）"
-        ).defineInRange("fullStealthTicks", 40, 1, 600);
-
-        BUILDER.pop();
-
         // ===== 32. 升级系统 =====
         BUILDER.comment("升级系统配置").push("upgrade_system");
 
@@ -807,6 +758,11 @@ public class Config {
             "设为 0 时蓝龙无法造成伤害",
             "范围：0.0 ~ 100000.0"
         ).defineInRange("attackDamage", 30.0, 0.0, 100000.0);
+
+        LIGHT_CONDENSER_MAX_USES = BUILDER.comment(
+            "每名玩家可累计使用凝光器的次数，默认 3。设为 0 可禁止继续扩容。",
+            "调低上限不会移除已解锁的槽位。"
+        ).defineInRange("lightCondenserMaxUses", 3, 0, PlayerStore.MAX_EXPANSIONS);
 
         BUILDER.pop();
 
@@ -1086,8 +1042,6 @@ public class Config {
             case "journeyMovementSpeedPerStack" -> getJourneyMovementSpeedPerStack();
             case "journeyDurationTicks" -> getJourneyDurationTicks();
             case "journeyMaxStacks" -> getJourneyMaxStacks();
-            case "ghostFuselageFullStealthTicks" -> getGhostFuselageFullStealthTicks();
-            case "electricDischargeBurnDuration" -> getElectricDischargeBurnDuration();
             case "glaucusMaxHealth" -> GLAUCUS_MAX_HEALTH.get();
             case "glaucusAttackDamage" -> GLAUCUS_ATTACK_DAMAGE.get();
             default -> 0;
@@ -1331,10 +1285,6 @@ public class Config {
         return DRONE_MAX_COUNT.get();
     }
 
-    public static double getDroneFollowRange() {
-        return DRONE_FOLLOW_RANGE.get();
-    }
-
     public static boolean isDefenseDroneModuleItem(Item item) {
         return isModuleItem("defense_drone_module", item);
     }
@@ -1423,10 +1373,6 @@ public class Config {
 
     public static int getJourneyDecayPerInterval() {
         return JOURNEY_DECAY_PER_INTERVAL.get();
-    }
-
-    public static double getWingmanExplosionRadius() {
-        return WINGMAN_EXPLOSION_RADIUS.get();
     }
 
     public static boolean isInterceptorModuleItem(Item item) {
@@ -1523,9 +1469,8 @@ public class Config {
         return isModuleItem("electric_discharge", item);
     }
 
-
-    public static int getElectricDischargeBurnDuration() {
-        return ELECTRIC_DISCHARGE_BURN_DURATION.get();
+    public static boolean isInfuseItem(Item item) {
+        return isModuleItem("infuse", item);
     }
 
     public static boolean isAttackCooldownEfficiencyItem(Item item) {
@@ -1695,17 +1640,6 @@ public class Config {
 
     public static boolean isGhostFuselageItem(Item item) {
         return isModuleItem("ghost_fuselage", item);
-    }
-
-
-
-
-
-
-
-
-    public static int getGhostFuselageFullStealthTicks() {
-        return GHOST_FUSELAGE_FULL_STEALTH_TICKS.get();
     }
 }
 

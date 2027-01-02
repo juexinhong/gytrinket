@@ -48,13 +48,37 @@ final class ShieldShardMesh {
     private static final int CORNERS = 6;
     private static final float[] CORNER_COS = new float[CORNERS];
     private static final float[] CORNER_SIN = new float[CORNERS];
+    private static final float[] CAP_U = new float[CORNERS];
+    private static final float[] CAP_V = new float[CORNERS];
+
+    // 每颗水晶只在写入顶点时使用这三圈坐标，下一颗会覆盖全部六个角。
+    private static final class Rings {
+        final float[] gx = new float[CORNERS], gy = new float[CORNERS], gz = new float[CORNERS];
+        final float[] ox = new float[CORNERS], oy = new float[CORNERS], oz = new float[CORNERS];
+        final float[] ix = new float[CORNERS], iy = new float[CORNERS], iz = new float[CORNERS];
+    }
+    private static final ThreadLocal<Rings> RINGS = ThreadLocal.withInitial(Rings::new);
+    private static final BufferBuilder HIGHLIGHTS = new BufferBuilder(8192);
 
     static {
         for (int j = 0; j < CORNERS; j++) {
             double angle = Math.PI / 6.0 + Math.PI * j / 3.0;
             CORNER_COS[j] = (float) Math.cos(angle);
             CORNER_SIN[j] = (float) Math.sin(angle);
+            CAP_U[j] = CORNER_COS[j] * (CAP_RADIUS / GIRDLE_RADIUS);
+            CAP_V[j] = CORNER_SIN[j] * (CAP_RADIUS / GIRDLE_RADIUS);
         }
+    }
+
+    /**
+     * drawWithShader 会释放本体批次。先复制到独立的构建器，避免本体缓冲复用或扩容使切片失效。
+     * 仅渲染线程调用，常规和破裂两批高光都会在本帧绘制并释放。
+     */
+    static BufferBuilder.RenderedBuffer copyForHighlight(BufferBuilder.RenderedBuffer body) {
+        var state = body.drawState();
+        HIGHLIGHTS.begin(state.mode(), state.format());
+        HIGHLIGHTS.putBulkData(body.vertexBuffer());
+        return HIGHLIGHTS.end();
     }
 
     static void buildShard(BufferBuilder buf, Matrix4f matrix,
@@ -63,27 +87,23 @@ final class ShieldShardMesh {
                            float size, float alpha, float seedA, float seedB, float heightT,
                            float viewDirX, float viewDirY, float viewDirZ) {
         float unit = GIRDLE_RADIUS * size;
-        float capScale = CAP_RADIUS / GIRDLE_RADIUS;
         float offset = CAP_OFFSET * size;
 
-        float[] gu = new float[CORNERS], gv = new float[CORNERS];
-        float[] gx = new float[CORNERS], gy = new float[CORNERS], gz = new float[CORNERS];
-        float[] ox = new float[CORNERS], oy = new float[CORNERS], oz = new float[CORNERS];
-        float[] ou = new float[CORNERS], ov = new float[CORNERS];
-        float[] ix = new float[CORNERS], iy = new float[CORNERS], iz = new float[CORNERS];
+        Rings rings = RINGS.get();
+        float[] gu = CORNER_COS, gv = CORNER_SIN;
+        float[] gx = rings.gx, gy = rings.gy, gz = rings.gz;
+        float[] ox = rings.ox, oy = rings.oy, oz = rings.oz;
+        float[] ou = CAP_U, ov = CAP_V;
+        float[] ix = rings.ix, iy = rings.iy, iz = rings.iz;
 
         for (int j = 0; j < CORNERS; j++) {
             float c = CORNER_COS[j];
             float s = CORNER_SIN[j];
 
-            gu[j] = c;
-            gv[j] = s;
             gx[j] = centerX + c * GIRDLE_RADIUS * size * right.x() + s * GIRDLE_RADIUS * size * up.x();
             gy[j] = centerY + c * GIRDLE_RADIUS * size * right.y() + s * GIRDLE_RADIUS * size * up.y();
             gz[j] = centerZ + c * GIRDLE_RADIUS * size * right.z() + s * GIRDLE_RADIUS * size * up.z();
 
-            ou[j] = c * capScale;
-            ov[j] = s * capScale;
             ox[j] = centerX + c * CAP_RADIUS * size * right.x() + s * CAP_RADIUS * size * up.x() + dir.x() * offset;
             oy[j] = centerY + c * CAP_RADIUS * size * right.y() + s * CAP_RADIUS * size * up.y() + dir.y() * offset;
             oz[j] = centerZ + c * CAP_RADIUS * size * right.z() + s * CAP_RADIUS * size * up.z() + dir.z() * offset;

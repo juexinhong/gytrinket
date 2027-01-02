@@ -1,0 +1,22 @@
+{
+  "parent": "gytrinket:story/obtain_basic_shield",
+  "display": {
+    "icon": { "item": "gytrinket:light_point_core" },
+    "title": { "translate": "advancements.gytrinket.story.cloud_city_ruin.title" },
+    "description": { "translate": "advancements.gytrinket.story.cloud_city_ruin.description" },
+    "announce_to_chat": false
+  },
+  "criteria": {
+    "find_tower": {
+      "trigger": "minecraft:location",
+      "conditions": {
+        "player": {
+          "location": {
+            "dimension": "minecraft:overworld",
+            "structure": "gytrinket:cloud_city_ruin"
+          }
+        }
+      }
+    }
+  }
+}

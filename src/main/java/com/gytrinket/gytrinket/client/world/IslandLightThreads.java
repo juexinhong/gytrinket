@@ -1,6 +1,7 @@
 package com.gytrinket.gytrinket.client.world;
 
 import com.gytrinket.gytrinket.client.shader.ModShaders;
+import com.gytrinket.gytrinket.core.world.TownTemplatePlacer;
 import com.mojang.blaze3d.vertex.BufferBuilder;
 import com.mojang.blaze3d.vertex.DefaultVertexFormat;
 import com.mojang.blaze3d.vertex.Tesselator;
@@ -63,7 +64,7 @@ final class IslandLightThreads {
 
     // Reuse the colour bytes for the signed tangent and intensity.
     private static void edge(BufferBuilder builder, Vec3 p, Vec3 tangent, float t, float side, float alpha) {
-        builder.vertex(p.x, p.y, p.z).uv(t, side)
+        builder.vertex(p.x, p.y + TownTemplatePlacer.LIFT, p.z).uv(t, side)
                 .color((float) (0.5 + 0.5 * tangent.x), (float) (0.5 + 0.5 * tangent.y),
                        (float) (0.5 + 0.5 * tangent.z), alpha).endVertex();
     }

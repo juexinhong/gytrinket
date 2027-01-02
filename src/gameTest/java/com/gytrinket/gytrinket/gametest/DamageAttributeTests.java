@@ -220,6 +220,18 @@ public final class DamageAttributeTests {
         });
     }
 
+    static void linkShield(ServerPlayer victim, LivingEntity mob) {
+        var saved = new CompoundTag();
+        var transfers = new ListTag();
+        var data = new CompoundTag();
+        data.putUUID("ownerUUID", victim.getUUID());
+        data.putUUID("playerUUID", victim.getUUID());
+        data.putUUID("protectedEntityUUID", mob.getUUID());
+        transfers.add(data);
+        saved.put("gytrinket.shield_transfers", transfers);
+        ShieldTransferManager.loadTransfersFromNBT(saved);
+    }
+
     @GameTest(template = "verify_empty", batch = "outgoing_damage")
     public static void playersAndTransferredShield(GameTestHelper test) {
         var level = test.getLevel();
@@ -261,15 +273,7 @@ public final class DamageAttributeTests {
             DamageAttributionWindow.unmark(mob);
         }
         near(1, OutgoingDamage.global(mob, source, 1), "Closed attribution");
-        var saved = new CompoundTag();
-        var transfers = new ListTag();
-        var data = new CompoundTag();
-        data.putUUID("ownerUUID", victim.getUUID());
-        data.putUUID("playerUUID", victim.getUUID());
-        data.putUUID("protectedEntityUUID", mob.getUUID());
-        transfers.add(data);
-        saved.put("gytrinket.shield_transfers", transfers);
-        ShieldTransferManager.loadTransfersFromNBT(saved);
+        linkShield(victim, mob);
         try {
             var melee = DamageSource.playerAttack(attacker);
             hit(mob, melee, 2, 0, "Transferred shield absorbs global");

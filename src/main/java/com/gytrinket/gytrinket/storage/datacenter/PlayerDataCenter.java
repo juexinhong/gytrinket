@@ -40,6 +40,10 @@ public class PlayerDataCenter {
         return sortedSlots;
     }
 
+    static boolean isPlayerLoaded(UUID playerUUID) {
+        return PLAYER_DATA.containsKey(playerUUID);
+    }
+
     public static <T> T getData(UUID playerUUID, String key) {
         ReentrantReadWriteLock lock = PLAYER_LOCKS.computeIfAbsent(playerUUID, k -> new ReentrantReadWriteLock());
         lock.readLock().lock();

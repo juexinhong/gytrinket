@@ -22,7 +22,7 @@ import java.util.UUID;
 public class EngineeringFuselageManager {
 
     private static final String NAMESPACE = "engineering_fuselage";
-    private static final double BUILD_SPEED_PER_UNDEPLOYED = 0.02;
+    public static final double BUILD_SPEED_PER_UNDEPLOYED = 0.02;
 
     private EngineeringFuselageManager() {}
 

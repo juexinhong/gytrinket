@@ -83,6 +83,8 @@ public final class EventWiring {
         bus.on(PlayerAttributesUpdateEvent.Post.class, GyBus.NORMAL,
                 com.gytrinket.gytrinket.network.LightPointCoreMenuSyncHandler::onPlayerAttributesPost);
 
+        bus.on(PlayerAttributesCalculatedEvent.class, GyBus.LOW,
+                com.gytrinket.gytrinket.event.LightPointStoreSyncHandler::onWingmanSplashChanged);
         bus.on(PlayerAttributesCalculatedEvent.class, GyBus.NORMAL,
                 com.gytrinket.gytrinket.core.entity.construct.turret.TurretManager::onAttributesCalculated);
         bus.on(PlayerAttributesCalculatedEvent.class, GyBus.NORMAL,

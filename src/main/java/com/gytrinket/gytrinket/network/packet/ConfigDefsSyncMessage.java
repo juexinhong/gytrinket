@@ -1,10 +1,12 @@
 package com.gytrinket.gytrinket.network.packet;
 import com.gytrinket.gytrinket.core.defs.DefsClientView;
+import com.gytrinket.gytrinket.core.defs.DefsQueries;
 
 import com.gytrinket.gytrinket.core.defs.DefsTypes;
 
 import com.gytrinket.gytrinket.core.attribute.AttributeManager;
 import com.gytrinket.gytrinket.core.defs.DefsManager;
+import com.gytrinket.gytrinket.core.defs.MechanicNames;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraftforge.network.NetworkEvent;
 
@@ -35,6 +37,9 @@ public class ConfigDefsSyncMessage {
     /** 物品机制数值生效快照：itemId -> 机制集合 -> 参数 -> 值（含 stackable），供专用服客户端 tooltip/模拟使用 */
     private final Map<String, Map<String, Map<String, DefsTypes.ParamValue>>> itemMechanicValues;
 
+    private final List<String> dataPackSets;
+    private final MechanicNames names;
+
     public ConfigDefsSyncMessage(Map<String, Boolean> shieldTypes,
                                  List<String> specialMechanicItems,
                                  Map<String, List<String>> itemToSets,
@@ -57,6 +62,14 @@ public class ConfigDefsSyncMessage {
         this.attributeDefs = attributeDefs;
         this.revision = revision;
         this.itemMechanicValues = itemMechanicValues;
+        this.dataPackSets = DefsQueries.getServerDataPackMechanicSets();
+        this.names = DefsManager.getServerMechanicNames();
+    }
+
+    public void applyDefinitions() {
+        DefsClientView.applyClientSync(shieldTypes, specialMechanicItems, itemToSets, tooltipRules,
+                specialMechanicOverrides, shieldTypeOverrides, shieldTypeParamDefaults,
+                revision, attributeDefs, itemMechanicValues, dataPackSets, names);
     }
 
     public void toBytes(FriendlyByteBuf buf) {
@@ -197,6 +210,8 @@ public class ConfigDefsSyncMessage {
         buf.writeLong(revision);
         // itemMechanicValues：物品 id -> 机制集合 -> (参数键 -> 值 + 是否可叠加)
         writeItemMechanicValues(buf, itemMechanicValues);
+        buf.writeNbt(names.toTag());
+        buf.writeCollection(dataPackSets, FriendlyByteBuf::writeUtf);
     }
 
     /** 编码 itemId -> 机制集合 -> 参数 -> ParamValue 的三层映射 */
@@ -382,14 +397,15 @@ public class ConfigDefsSyncMessage {
         }
         this.revision = buf.readLong();
         this.itemMechanicValues = readItemMechanicValues(buf);
+        this.names = MechanicNames.fromTag(buf.readNbt());
+        this.dataPackSets = List.copyOf(buf.readList(FriendlyByteBuf::readUtf));
     }
 
     public void handle(Supplier<NetworkEvent.Context> contextSupplier) {
         NetworkEvent.Context context = contextSupplier.get();
         if (context.getSender() == null) {
             // 客户端接收
-            DefsClientView.applyClientSync(shieldTypes, specialMechanicItems, itemToSets, tooltipRules, specialMechanicOverrides, shieldTypeOverrides, shieldTypeParamDefaults, revision,
-                    attributeDefs == null ? List.of() : attributeDefs, itemMechanicValues);
+            applyDefinitions();
             // 专用服联机时客户端不跑 datapack 重载，必须在这里重建 Config 的模块物品集合，
             // 否则 isAssaultItem/isChargedAttackItem 等客户端判定永远为 false（强袭/充能攻击失效）
             com.gytrinket.gytrinket.config.Config.applyClientDefs();

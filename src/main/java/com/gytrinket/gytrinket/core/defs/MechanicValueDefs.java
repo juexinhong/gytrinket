@@ -1,5 +1,6 @@
 package com.gytrinket.gytrinket.core.defs;
 
+import com.gytrinket.gytrinket.core.attack_cooldown.EfficiencyEffects;
 import com.gytrinket.gytrinket.core.damage.ReflectDamageHandler;
 
 import java.util.LinkedHashMap;
@@ -19,6 +20,22 @@ import java.util.function.DoubleSupplier;
  * {@link DefsManager#clientResolveMechanicValue}（客户端），未覆盖回退此处默认值。
  */
 public final class MechanicValueDefs {
+    /** Shared by the editor and the server. Runtime aggregation still applies its own bounds. */
+    public static boolean validEdit(String set, String key, double value) {
+        if (key == null || key.isBlank() || !Double.isFinite(value)) return false;
+        if (EfficiencyEffects.SET.equals(set)) {
+            if (EfficiencyEffects.TRIGGER.equals(key)) return EfficiencyEffects.validTrigger(value);
+            if (EfficiencyEffects.VULNERABILITY.equals(key)) return value >= 0 && value <= Float.MAX_VALUE;
+        }
+        if (!"infuse_items".equals(set)) return true;
+        return switch (key) {
+            case "shield_cost_ratio" -> value >= 0 && value <= 1;
+            case "minimum_shield", "added_damage_multiplier" -> value >= 0;
+            case "discharges_per_second" -> value >= 1 && value <= 20 && value == Math.rint(value);
+            default -> false;
+        };
+    }
+
 
     /** 单个机制参数：参数键 + 显示翻译键 + 静态默认值提供者 */
     public record ParamDef(String key, String nameKey, DoubleSupplier defaultSupplier) {
@@ -36,6 +53,10 @@ public final class MechanicValueDefs {
     private static final double WEAPONIZED_VULNERABILITY = 0.2;
     private static final double ELECTRIC_BURN_DURATION = 5.0;
     private static final double ELECTRIC_BURN_CHARGE = 1.0;
+    private static final double INFUSE_MINIMUM_SHIELD = 0.1;
+    private static final double INFUSE_SHIELD_COST_RATIO = 0.08;
+    private static final double INFUSE_ADDED_DAMAGE_MULTIPLIER = 4.0;
+    private static final double INFUSE_DISCHARGES_PER_SECOND = 12.0;
 
     /** 以下机制的行为参数已迁移到 item_definitions 的 values 段（Config 全局项已移除） */
     private static final double NEAR_DEATH_INVINCIBLE_DURATION = 20.0;
@@ -136,6 +157,17 @@ public final class MechanicValueDefs {
     private static final double TURRET_RELOAD_DURATION_SECONDS = 1.5;
 
     static {
+        // 效率按来源物品先选时机再合并。旧定义沿用两项各 20%，扩展定义只启用显式配置项。
+        register("attack_cooldown_efficiency_items",
+                new ParamDef("trigger", nameKey("attack_cooldown_efficiency_items", "trigger"),
+                        () -> 0.0),
+                new ParamDef("vulnerability", nameKey("attack_cooldown_efficiency_items", "vulnerability"),
+                        () -> 0.0),
+                new ParamDef("recovery_efficiency", nameKey("attack_cooldown_efficiency_items", "recovery_efficiency"),
+                        () -> 0.2),
+                new ParamDef("shield_cooldown_reduction", nameKey("attack_cooldown_efficiency_items", "shield_cooldown_reduction"),
+                        () -> 0.2));
+
         // ===== 炮台构建模块 (turret_module，实例化机制：每个来源物品一个炮台实例) =====
         register("turret_module_items",
                 new ParamDef("build_time", nameKey("turret_module_items", "build_time"),
@@ -314,6 +346,18 @@ public final class MechanicValueDefs {
                         () -> ELECTRIC_BURN_DURATION),
                 new ParamDef("burn_charge", nameKey("electric_discharge_items", "burn_charge"),
                         () -> ELECTRIC_BURN_CHARGE)
+        );
+
+        // ===== 灌注弹 (infuse) =====
+        register("infuse_items",
+                new ParamDef("minimum_shield", nameKey("infuse_items", "minimum_shield"),
+                        () -> INFUSE_MINIMUM_SHIELD),
+                new ParamDef("shield_cost_ratio", nameKey("infuse_items", "shield_cost_ratio"),
+                        () -> INFUSE_SHIELD_COST_RATIO),
+                new ParamDef("added_damage_multiplier", nameKey("infuse_items", "added_damage_multiplier"),
+                        () -> INFUSE_ADDED_DAMAGE_MULTIPLIER),
+                new ParamDef("discharges_per_second", nameKey("infuse_items", "discharges_per_second"),
+                        () -> INFUSE_DISCHARGES_PER_SECOND)
         );
 
         // ===== 强袭 (assault，非实例化：对齐新星漂移 Siege Weaponry 时间曲线与指数自伤) =====

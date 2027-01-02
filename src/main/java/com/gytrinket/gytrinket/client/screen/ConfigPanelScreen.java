@@ -1,17 +1,22 @@
 package com.gytrinket.gytrinket.client.screen;
 import com.gytrinket.gytrinket.core.defs.DefsClientView;
 
+import com.gytrinket.gytrinket.core.attack_cooldown.EfficiencyEffects;
+import com.gytrinket.gytrinket.core.defs.DefsTypes.ParamValue;
+import com.gytrinket.gytrinket.core.defs.MechanicValueDefs.ParamDef;
 import com.gytrinket.shared.display.DisplayOrder;
 import com.gytrinket.shared.display.DisplayOrder.Category;
 import com.gytrinket.gytrinket.core.defs.DefsTypes;
 
 import com.mojang.blaze3d.vertex.PoseStack;
 
+import com.gytrinket.gytrinket.core.defs.MechanicNames;
 import com.gytrinket.gytrinket.core.defs.MechanicValueDefs;
 import com.gytrinket.gytrinket.core.defs.ShieldValueDefs;
 import com.gytrinket.gytrinket.network.NetworkHandler;
 import com.gytrinket.gytrinket.network.packet.*;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
@@ -39,7 +44,12 @@ public class ConfigPanelScreen extends AbstractPanelScreen {
     private static final int MECHANIC_VALUES_OVERLAY_H = 180;
     private static final int MECHANIC_VALUES_TAB_Y = 16;
     private static final int MECHANIC_VALUES_PARAMS_TOP = 30;
+    private static final int MECHANIC_PARAM_LIST_TOP = MECHANIC_VALUES_PARAMS_TOP + 19;
+    private static final int MECHANIC_VALUES_LIST_BOTTOM_MARGIN = 34;
     private static final int MECHANIC_VALUES_ROW_H = 12;
+    private static final int MECHANIC_PARAM_HEIGHT = MECHANIC_VALUES_OVERLAY_H - MECHANIC_PARAM_LIST_TOP
+            - MECHANIC_VALUES_LIST_BOTTOM_MARGIN;
+    private static final int MECHANIC_PARAM_ROWS = Math.max(1, MECHANIC_PARAM_HEIGHT / MECHANIC_VALUES_ROW_H);
     /** 保存按钮距 overlay 底边的距离 */
     private static final int MECHANIC_VALUES_SAVE_FROM_BOTTOM = 26;
 
@@ -49,6 +59,7 @@ public class ConfigPanelScreen extends AbstractPanelScreen {
     private static final int ATTR_PICKER_ROWS = (ATTR_PICKER_H - ATTR_PICKER_TOP - 10) / 10;
 
     private final ListTag itemConfigData = new ListTag();
+    private final List<String> registeredAttributes = new ArrayList<>();
     private final List<String> allAttributeNames = new ArrayList<>();
     private final List<Category> attributeTabs = new ArrayList<>();
     private final Map<Category, Integer> firstAttribute = new EnumMap<>(Category.class);
@@ -103,15 +114,19 @@ public class ConfigPanelScreen extends AbstractPanelScreen {
 
     /** 特殊机制数值编辑器 overlay 状态 */
     private boolean isEditingMechanicValues = false;
+    private EditBox mechanicAliasBox;
+    private String originalMechanicAlias = "";
+    private String aliasBeforeFocus = "";
+    private MechanicDraft initialMechanicDraft;
     /** 正在编辑数值的物品 ID */
     private String mechanicValuesItemId = "";
     /** 当前编辑的机制集合（物品声明多个机制时通过 tab 行切换） */
     private String mechanicValuesSet = "";
-    /** 当前机制集合的参数键顺序（与 MechanicValueDefs 注册顺序一致） */
-    private final List<String> mechanicValuesParamKeys = new ArrayList<>();
-    /** 参数草稿文本（paramKey → 用户输入；仅在覆盖时非空） */
+    private final ScrollBarComponent mechanicValuesScrollBar = new ScrollBarComponent();
+    private int mechanicValuesScrollRow = 0;
+    private final List<ParamDef> mechanicParams = new ArrayList<>();
+    private Map<String, ParamValue> mechanicDefaults = Map.of();
     private final Map<String, String> mechanicValuesDraft = new LinkedHashMap<>();
-    /** 已覆盖参数集合（仅这些参数会随保存发送覆盖值） */
     private final Set<String> mechanicValuesOverridden = new HashSet<>();
     private final Map<String, Boolean> mechanicValuesStackable = new LinkedHashMap<>();
     /** 当前正在输入的参数行索引（-1 = 无） */
@@ -172,6 +187,9 @@ public class ConfigPanelScreen extends AbstractPanelScreen {
     protected void init() {
         super.init();
         initPanelSize(400, 300, 20, 46);
+        if (isEditingMechanicValues) {
+            mechanicAliasBox = createMechanicAliasBox(mechanicAliasBox.getValue(), mechanicAliasBox.isFocused());
+        }
 
         int btnY = panelY + panelHeight + 5;
         List<Component> labels = List.of(Component.translatable("screen.gytrinket.add_item"),
@@ -227,7 +245,7 @@ public class ConfigPanelScreen extends AbstractPanelScreen {
         } else {
             for (String set : DefsClientView.clientSpecialMechanicSets(itemId)) {
                 mechanicPickList.add(set);
-                mechanicPickNames.add(DefsClientView.clientMechanicDisplayName(set));
+                mechanicPickNames.add(mechanicConfigLabel(itemId, set));
             }
         }
         selectingMechanicAdd = add;
@@ -257,43 +275,164 @@ public class ConfigPanelScreen extends AbstractPanelScreen {
     private void rebuildMechanicValuesDraft(String set) {
         cancelMechanicValueEdit();
         mechanicValuesSet = set;
-        mechanicValuesParamKeys.clear();
+        mechanicValuesScrollRow = 0;
+        mechanicValuesScrollBar.setScrollOffset(0);
+        mechanicParams.clear();
+        mechanicDefaults = Map.of();
         mechanicValuesDraft.clear();
         mechanicValuesOverridden.clear();
         mechanicValuesStackable.clear();
-        for (MechanicValueDefs.ParamDef def : MechanicValueDefs.getParams(set)) {
-            mechanicValuesParamKeys.add(def.key());
-        }
+        mechanicParams.addAll(MechanicValueDefs.getParams(set));
         DefsTypes.SpecialMechanicOverride ov = DefsClientView.getClientSpecialMechanicOverride(mechanicValuesItemId);
-        if (ov != null && !ov.removed() && ov.values() != null) {
-            Map<String, DefsTypes.ParamValue> existing = ov.values().get(set);
-            if (existing != null) {
-                for (Map.Entry<String, DefsTypes.ParamValue> e : existing.entrySet()) {
-                    if (mechanicValuesParamKeys.contains(e.getKey()) && e.getValue() != null) {
-                        mechanicValuesDraft.put(e.getKey(), formatValue(e.getValue().value()));
-                        mechanicValuesOverridden.add(e.getKey());
-                        mechanicValuesStackable.put(e.getKey(), e.getValue().stackable());
-                    }
-                }
+        Map<String, ParamValue> existing = ov == null || ov.removed() || ov.values() == null
+                ? null : ov.values().get(set);
+        if (isEfficiencyEditor()) {
+            // 服务器按机制整体替换数据包参数。草稿需包含完整生效值，保存一项时才不会丢失其余属性。
+            mechanicDefaults = efficiencyParams(DefsClientView.clientMechanicParamDefaults(mechanicValuesItemId, set));
+            var params = efficiencyParams(DefsClientView.clientMechanicParamsForItem(mechanicValuesItemId, set));
+            var keys = new LinkedHashSet<>(params.keySet());
+            keys.addAll(mechanicDefaults.keySet());
+            keys.stream().filter(k -> k.startsWith(EfficiencyEffects.ATTRIBUTE_PREFIX))
+                    .sorted(Comparator.comparing(ConfigPanelScreen::efficiencyAttribute, DisplayOrder.ATTRIBUTES))
+                    .forEach(this::addEfficiencyRow);
+            params.forEach(this::setDraftParam);
+            if (existing != null) mechanicValuesOverridden.addAll(keys);
+        } else if (isInfuseEditor()) {
+            mechanicDefaults = DefsClientView.clientMechanicParamDefaults(mechanicValuesItemId, set);
+            DefsClientView.clientMechanicParamsForItem(mechanicValuesItemId, set).forEach(this::setDraftParam);
+            if (existing != null) mechanicValuesOverridden.addAll(existing.keySet());
+        } else if (existing != null) {
+            for (ParamDef def : mechanicParams) {
+                ParamValue param = existing.get(def.key());
+                if (param == null) continue;
+                mechanicValuesDraft.put(def.key(), formatValue(param.value()));
+                mechanicValuesOverridden.add(def.key());
+                mechanicValuesStackable.put(def.key(), param.stackable());
             }
         }
+        initialMechanicDraft = mechanicDraft();
+        originalMechanicAlias = MechanicNames.clientAlias(mechanicValuesItemId, set);
+        mechanicAliasBox = createMechanicAliasBox(originalMechanicAlias, false);
+    }
+
+    private EditBox createMechanicAliasBox(String value, boolean focused) {
+        int overlayW = mechanicValuesOverlayWidth();
+        int overlayX = panelX + panelWidth / 2 - overlayW / 2;
+        int overlayY = panelY + panelHeight / 2 - MECHANIC_VALUES_OVERLAY_H / 2;
+        Component label = Component.translatable("gui.gytrinket.mechanic_alias");
+        int offset = 14 + Math.min(font.width(label), overlayW / 3);
+        EditBox box = new EditBox(font, overlayX + offset, overlayY + MECHANIC_VALUES_PARAMS_TOP,
+                overlayW - offset - 8, 15, label);
+        box.setMaxLength(MechanicNames.MAX_LENGTH);
+        box.setFilter(MechanicNames::valid);
+        box.setValue(value);
+        box.setFocus(focused);
+        return box;
+    }
+
+    @Override
+    public void tick() {
+        super.tick();
+        if (mechanicAliasBox != null) mechanicAliasBox.tick();
+    }
+
+    private boolean isEfficiencyEditor() {
+        return EfficiencyEffects.SET.equals(mechanicValuesSet);
+    }
+
+    private boolean isInfuseEditor() {
+        return "infuse_items".equals(mechanicValuesSet);
+    }
+
+    private boolean usesItemDefaults() {
+        return isEfficiencyEditor() || isInfuseEditor();
+    }
+
+    private boolean isEfficiencyTrigger(String key) {
+        return isEfficiencyEditor() && EfficiencyEffects.TRIGGER.equals(key);
+    }
+
+    private boolean canStackMechanicValue(String key) {
+        return !isEfficiencyTrigger(key) && !MechanicValueDefs.isInstanceSet(mechanicValuesSet);
+    }
+
+    private static String efficiencyAttribute(String key) {
+        return key.substring(EfficiencyEffects.ATTRIBUTE_PREFIX.length());
+    }
+
+    private static final Map<String, String> EFFICIENCY_ALIASES = Map.of(
+            "recovery_efficiency_independent", "recovery_efficiency",
+            "shield_cooldown_reduction_independent", "shield_cooldown_reduction");
+
+    /** 两个旧属性始终只显示一次。长键转换为短键时，保留原先的自定义模式。 */
+    private static Map<String, ParamValue> efficiencyParams(Map<String, ParamValue> source) {
+        Map<String, ParamValue> result = new LinkedHashMap<>(source);
+        EFFICIENCY_ALIASES.forEach((name, shortKey) -> {
+            ParamValue value = result.remove(EfficiencyEffects.ATTRIBUTE_PREFIX + name);
+            if (value != null) result.put(shortKey, value);
+        });
+        if (!EfficiencyEffects.legacy(source) && EfficiencyEffects.legacyKeys(result.keySet())) {
+            result.put(EfficiencyEffects.TRIGGER, new ParamValue(0, false));
+        }
+        return result;
+    }
+
+    private void setDraftParam(String key, ParamValue param) {
+        if (!Double.isFinite(param.value())) return;
+        // 未编辑的属性不得被显示用的三位小数格式截断。
+        mechanicValuesDraft.put(key, java.math.BigDecimal.valueOf(param.value()).stripTrailingZeros().toPlainString());
+        mechanicValuesStackable.put(key, !isEfficiencyTrigger(key) && param.stackable());
+    }
+
+    private void addEfficiencyRow(String key) {
+        mechanicParams.add(new ParamDef(key, "tooltip.gytrinket.attr." + efficiencyAttribute(key), () -> 0));
+    }
+
+    private void selectEfficiencyAttribute(String name) {
+        String key = EfficiencyEffects.ATTRIBUTE_PREFIX + name;
+        addEfficiencyRow(key);
+        mechanicValueEditIndex = mechanicParams.size() - 1;
+        mechanicValueEditBuffer = "";
+        int visibleRows = MECHANIC_PARAM_ROWS;
+        mechanicValuesScrollRow = Math.max(0, mechanicParams.size() - visibleRows);
+    }
+
+    private boolean efficiencyAttacking() {
+        return "1".equals(mechanicValuesDraft.get(EfficiencyEffects.TRIGGER));
+    }
+
+    private String efficiencyValueText(ParamDef def) {
+        if (isEfficiencyTrigger(def.key())) {
+            String trigger = mechanicValuesDraft.getOrDefault(def.key(), "0");
+            if (!EfficiencyEffects.validTrigger(Double.parseDouble(trigger))) return "[" + trigger + " ?]";
+            String label = efficiencyAttacking() ? "when_attacking" : "when_idle";
+            return "[" + translated("gui.gytrinket.mechanic_value.attack_cooldown_efficiency." + label) + "]";
+        }
+        double fallback = EfficiencyEffects.legacyKeys(mechanicValuesDraft.keySet()) ? def.defaultValue() : 0;
+        return mechanicValuesDraft.getOrDefault(def.key(), formatValue(fallback));
     }
 
     /** 确认当前参数行输入：合法数值写入草稿并标记覆盖；空/非法输入放弃本次编辑 */
     private void confirmMechanicValueEdit() {
-        if (mechanicValueEditIndex < 0 || mechanicValueEditIndex >= mechanicValuesParamKeys.size()) {
+        if (mechanicValueEditIndex < 0 || mechanicValueEditIndex >= mechanicParams.size()) {
             mechanicValueEditIndex = -1;
             mechanicValueEditBuffer = "";
             return;
         }
-        String key = mechanicValuesParamKeys.get(mechanicValueEditIndex);
+        String key = mechanicParams.get(mechanicValueEditIndex).key();
         String buffer = mechanicValueEditBuffer.trim();
         if (!buffer.isEmpty()) {
             try {
                 double v = Double.parseDouble(buffer);
-                mechanicValuesDraft.put(key, formatValue(v));
-                mechanicValuesOverridden.add(key);
-                mechanicValuesStackable.putIfAbsent(key, Boolean.TRUE);
+                if (MechanicValueDefs.validEdit(mechanicValuesSet, key, v)) {
+                    if (usesItemDefaults()) {
+                        setDraftParam(key, new ParamValue(v, mechanicValuesStackable.getOrDefault(key, false)));
+                    } else {
+                        mechanicValuesDraft.put(key, formatValue(v));
+                        mechanicValuesStackable.putIfAbsent(key, Boolean.TRUE);
+                    }
+                    mechanicValuesOverridden.add(key);
+                }
             } catch (NumberFormatException ignored) {
                 // 非法数值：保持原状
             }
@@ -311,36 +450,70 @@ public class ConfigPanelScreen extends AbstractPanelScreen {
 
     /** 取消当前参数行的输入（不动草稿） */
     private void cancelMechanicValueEdit() {
+        if (isEfficiencyEditor() && mechanicValueEditIndex >= 0 && mechanicValueEditIndex < mechanicParams.size()) {
+            String key = mechanicParams.get(mechanicValueEditIndex).key();
+            if (key.startsWith(EfficiencyEffects.ATTRIBUTE_PREFIX)
+                    && !mechanicValuesDraft.containsKey(key) && !mechanicDefaults.containsKey(key)) {
+                mechanicParams.remove(mechanicValueEditIndex);
+            }
+        }
         mechanicValueEditIndex = -1;
         mechanicValueEditBuffer = "";
     }
 
-    /** 重置参数：移除覆盖标记，回退 Config 默认值显示 */
+    /** 重置参数：移除覆盖标记，回退物品定义 / 类型默认值显示 */
     private void resetMechanicValue(String paramKey) {
-        if (mechanicValueEditIndex >= 0 && mechanicValueEditIndex < mechanicValuesParamKeys.size()
-                && mechanicValuesParamKeys.get(mechanicValueEditIndex).equals(paramKey)) {
+        if (mechanicValueEditIndex >= 0 && mechanicValueEditIndex < mechanicParams.size()
+                && mechanicParams.get(mechanicValueEditIndex).key().equals(paramKey)) {
             cancelMechanicValueEdit();
         }
         mechanicValuesDraft.remove(paramKey);
         mechanicValuesOverridden.remove(paramKey);
+        mechanicValuesStackable.remove(paramKey);
+        if (usesItemDefaults()) {
+            ParamValue base = mechanicDefaults.get(paramKey);
+            if (base != null) {
+                setDraftParam(paramKey, base);
+            } else if (paramKey.startsWith(EfficiencyEffects.ATTRIBUTE_PREFIX)) {
+                confirmMechanicValueEdit();
+                mechanicParams.removeIf(def -> def.key().equals(paramKey));
+            }
+        }
     }
 
-    /** 保存当前机制集合的数值覆盖并发送到服务端（无覆盖 = 清除该机制的物品级数值） */
-    private void saveMechanicValues() {
+    private record MechanicDraft(Map<String, Double> values, Map<String, Boolean> stackables) {}
+
+    private MechanicDraft mechanicDraft() {
         Map<String, Double> values = new LinkedHashMap<>();
         Map<String, Boolean> stackables = new LinkedHashMap<>();
-        for (String key : mechanicValuesOverridden) {
+        Set<String> toSave = usesItemDefaults() && !mechanicValuesOverridden.isEmpty()
+                ? mechanicValuesDraft.keySet() : mechanicValuesOverridden;
+        for (String key : toSave) {
             String draft = mechanicValuesDraft.get(key);
             if (draft == null || draft.isEmpty()) continue;
             try {
                 values.put(key, Double.parseDouble(draft));
-                stackables.put(key, mechanicValuesStackable.getOrDefault(key, Boolean.TRUE));
+                stackables.put(key, !isEfficiencyTrigger(key) && mechanicValuesStackable.getOrDefault(key, Boolean.TRUE));
             } catch (NumberFormatException ignored) {
             }
         }
+        return new MechanicDraft(values, stackables);
+    }
+
+    private void saveMechanicValues() {
+        confirmMechanicValueEdit();
         if (!mechanicValuesItemId.isEmpty() && !mechanicValuesSet.isEmpty()) {
-            NetworkHandler.INSTANCE.sendToServer(new ConfigMechanicValuesMessage(
-                    mechanicValuesItemId, mechanicValuesSet, values, stackables));
+            MechanicDraft draft = mechanicDraft();
+            String alias = mechanicAliasBox.getValue().strip();
+            if (alias.equals(originalMechanicAlias)) alias = null;
+            // 仅改名时不回写界面格式化后的数值，也不创建或清空任何数值覆盖。
+            if (!draft.equals(initialMechanicDraft)) {
+                NetworkHandler.INSTANCE.sendToServer(new ConfigMechanicValuesMessage(
+                        mechanicValuesItemId, mechanicValuesSet, draft.values(), draft.stackables(), alias));
+            } else if (alias != null) {
+                NetworkHandler.INSTANCE.sendToServer(new ConfigMechanicValuesMessage(
+                        mechanicValuesItemId, mechanicValuesSet, alias));
+            }
         }
         closeMechanicValuesEditor();
     }
@@ -348,9 +521,14 @@ public class ConfigPanelScreen extends AbstractPanelScreen {
     /** 关闭机制数值编辑器并清空状态 */
     private void closeMechanicValuesEditor() {
         isEditingMechanicValues = false;
+        mechanicAliasBox = null;
+        initialMechanicDraft = null;
+        mechanicValuesScrollRow = 0;
+        mechanicValuesScrollBar.setScrollOffset(0);
         mechanicValuesItemId = "";
         mechanicValuesSet = "";
-        mechanicValuesParamKeys.clear();
+        mechanicParams.clear();
+        mechanicDefaults = Map.of();
         mechanicValuesDraft.clear();
         mechanicValuesOverridden.clear();
         mechanicValuesStackable.clear();
@@ -359,7 +537,10 @@ public class ConfigPanelScreen extends AbstractPanelScreen {
     }
 
     /** 机制参数显示名（翻译缺失时回退参数键） */
-    private String mechanicValueDisplayName(MechanicValueDefs.ParamDef def) {
+    private String mechanicValueDisplayName(ParamDef def) {
+        if (isEfficiencyEditor() && def.key().startsWith(EfficiencyEffects.ATTRIBUTE_PREFIX)) {
+            return attributeName(efficiencyAttribute(def.key()));
+        }
         String translated = Component.translatable(def.nameKey()).getString();
         return translated.equals(def.nameKey()) ? def.key() : translated;
     }
@@ -598,6 +779,17 @@ public class ConfigPanelScreen extends AbstractPanelScreen {
             return true;
         }
         if (isEditingMechanicValues) {
+            if (mechanicAliasBox.isFocused()) {
+                if (keyCode == 256) {
+                    mechanicAliasBox.setValue(aliasBeforeFocus);
+                    mechanicAliasBox.setFocus(false);
+                } else if (keyCode == 257 || keyCode == 335 || keyCode == 258) {
+                    mechanicAliasBox.setFocus(false);
+                } else {
+                    mechanicAliasBox.keyPressed(keyCode, scanCode, modifiers);
+                }
+                return true;
+            }
             if (keyCode == 257 || keyCode == 335) { // Enter：确认当前参数行输入
                 confirmMechanicValueEdit();
                 return true;
@@ -644,6 +836,10 @@ public class ConfigPanelScreen extends AbstractPanelScreen {
             return true;
         }
         if (isEditingMechanicValues) {
+            if (mechanicAliasBox.isFocused()) {
+                mechanicAliasBox.charTyped(codePoint, modifiers);
+                return true;
+            }
             if (mechanicValueEditIndex >= 0
                     && (codePoint == '-' || codePoint == '.' || (codePoint >= '0' && codePoint <= '9'))) {
                 mechanicValueEditBuffer += codePoint;
@@ -798,6 +994,12 @@ public class ConfigPanelScreen extends AbstractPanelScreen {
             int maxOffset = Math.max(0, mechanicPickList.size() - mechanicVisibleRows());
             mechanicScrollOffset = Math.max(0, Math.min(mechanicScrollOffset - step, maxOffset));
             mechanicScrollBar.setScrollOffset(mechanicScrollOffset * MECHANIC_ROW_HEIGHT);
+        } else if (isEditingMechanicValues && !isSelectingAttr) {
+            int step = (int) (delta * 8);
+            int visibleRows = MECHANIC_PARAM_ROWS;
+            int maxRow = Math.max(0, mechanicParams.size() - visibleRows);
+            mechanicValuesScrollRow = Math.max(0, Math.min(mechanicValuesScrollRow - step, maxRow));
+            mechanicValuesScrollBar.setScrollOffset(mechanicValuesScrollRow * MECHANIC_VALUES_ROW_H);
         } else if (isSelectingAttr) {
             int step = (int) (delta * 8);
             scrollAttributesTo(selectAttrScrollOffset - step);
@@ -814,8 +1016,38 @@ public class ConfigPanelScreen extends AbstractPanelScreen {
         selectAttrScrollOffset = Math.max(0, Math.min(offset, limit));
     }
 
+    private void openAttributePicker() {
+        isSelectingAttr = true;
+        selectAttrScrollOffset = 0;
+        refreshAttributePicker();
+    }
+
+    private void refreshAttributePicker() {
+        allAttributeNames.clear();
+        for (String name : registeredAttributes) {
+            if (isEfficiencyEditor() && (EFFICIENCY_ALIASES.containsKey(name)
+                    || EfficiencyEffects.VULNERABILITY.equals(name))) continue;
+            allAttributeNames.add(name);
+        }
+        firstAttribute.clear();
+        for (int i = 0; i < allAttributeNames.size(); i++) {
+            Category category = DisplayOrder.category(allAttributeNames.get(i));
+            firstAttribute.putIfAbsent(category, i);
+        }
+        attributeTabs.clear();
+        attributeTabs.addAll(firstAttribute.keySet());
+        scrollAttributesTo(selectAttrScrollOffset);
+        refreshExistingAttrs();
+    }
+
     private void refreshExistingAttrs() {
         existingAttrs.clear();
+        if (isEfficiencyEditor()) {
+            for (ParamDef def : mechanicParams) {
+                if (def.key().startsWith(EfficiencyEffects.ATTRIBUTE_PREFIX)) existingAttrs.add(efficiencyAttribute(def.key()));
+            }
+            return;
+        }
         if (selectedItemIndex < 0 || selectedItemIndex >= itemConfigData.size()) return;
         ListTag attrs = itemConfigData.getCompound(selectedItemIndex).getList("attributes", 10);
         for (int j = 0; j < attrs.size(); j++) {
@@ -834,7 +1066,8 @@ public class ConfigPanelScreen extends AbstractPanelScreen {
         if (!isMechanic) {
             return Component.translatable("screen.gytrinket.status_mechanic_undeclared").getString();
         }
-        List<String> names = DefsClientView.clientSpecialMechanicNames(itemId);
+        List<String> names = DefsClientView.clientSpecialMechanicSets(itemId).stream()
+                .map(set -> mechanicConfigLabel(itemId, set)).toList();
         return names.isEmpty() ? Component.translatable("screen.gytrinket.status_mechanic_declared").getString()
                 : String.join("  ", names);
     }
@@ -969,7 +1202,7 @@ public class ConfigPanelScreen extends AbstractPanelScreen {
             renderMechanicOverlay(guiGraphics, mouseX, mouseY);
         }
 
-        if (isEditingMechanicValues) {
+        if (isEditingMechanicValues && !isSelectingAttr) {
             renderMechanicValuesOverlay(guiGraphics, mouseX, mouseY);
         }
 
@@ -1062,7 +1295,7 @@ public class ConfigPanelScreen extends AbstractPanelScreen {
             boolean uiDisabled = itemTag.getBoolean("uiDisabled");
             String disabledLabel = uiDisabled ? " " + translated("screen.gytrinket.item_disabled") : "";
             if (itemStack != ItemStack.EMPTY) {
-                guiGraphics.renderItem(itemStack, panelX + 10, y + 1);
+                SuperModuleColors.listItem(guiGraphics, itemStack, panelX + 10, y + 1, i);
                 String itemName = itemStack.getHoverName().getString();
                 drawFittedText(guiGraphics, itemName + disabledLabel, panelX + 28, y + 3, delX - panelX - 32,
                         uiDisabled ? renderer.getHintColor() : renderer.getTextColor());
@@ -1254,7 +1487,7 @@ public class ConfigPanelScreen extends AbstractPanelScreen {
 
         ItemStack itemStack = itemIcon(itemId);
         if (itemStack != ItemStack.EMPTY) {
-            guiGraphics.renderItem(itemStack, panelX + 10, dragY + 1);
+            SuperModuleColors.listItem(guiGraphics, itemStack, panelX + 10, dragY + 1, dragFromIndex);
             String itemName = itemStack.getHoverName().getString();
             drawFittedText(guiGraphics, itemName, panelX + 28, dragY + 3, panelWidth - 36, renderer.getTextColor());
         } else {
@@ -1411,8 +1644,13 @@ public class ConfigPanelScreen extends AbstractPanelScreen {
         return Math.min(Math.max(MECHANIC_VALUES_OVERLAY_W, tabsWidth), this.width - 12);
     }
 
+    private String mechanicConfigLabel(String itemId, String set) {
+        String original = DefsClientView.clientMechanicDisplayName(set);
+        return MechanicNames.label(original, MechanicNames.clientAlias(itemId, set));
+    }
+
     private String valueTabLabel(String key, boolean shield) {
-        String name = shield ? getShieldTypeDisplayName(key) : DefsClientView.clientMechanicDisplayName(key);
+        String name = shield ? getShieldTypeDisplayName(key) : mechanicConfigLabel(mechanicValuesItemId, key);
         return "[" + name + "]";
     }
 
@@ -1448,6 +1686,10 @@ public class ConfigPanelScreen extends AbstractPanelScreen {
         }
     }
 
+    private String efficiencyAddLabel(int width, String saveText) {
+        return truncateToWidth("[+] " + translated("screen.gytrinket.select_attribute"), width - 28 - font.width(saveText));
+    }
+
     private void renderMechanicValuesOverlay(GuiCanvas guiGraphics, int mouseX, int mouseY) {
         int overlayW = mechanicValuesOverlayWidth();
         int overlayH = MECHANIC_VALUES_OVERLAY_H;
@@ -1465,22 +1707,56 @@ public class ConfigPanelScreen extends AbstractPanelScreen {
         renderValueTabs(guiGraphics, valueTabs(sets, false, overlayX, overlayW),
                 mechanicValuesSet, overlayY + MECHANIC_VALUES_TAB_Y, mouseX, mouseY);
 
-        // 参数行：覆盖值高亮；未覆盖显示 Config 默认值（带"默认"标记）
-        List<MechanicValueDefs.ParamDef> defs = MechanicValueDefs.getParams(mechanicValuesSet);
-        int rowY = overlayY + MECHANIC_VALUES_PARAMS_TOP;
+        drawFittedText(guiGraphics, translated("gui.gytrinket.mechanic_alias"), overlayX + 8,
+                overlayY + MECHANIC_VALUES_PARAMS_TOP + 4, overlayW / 3, renderer.getTextColor());
+        String hint = translated("gui.gytrinket.mechanic_alias_hint");
+        int nameWidth = mechanicAliasBox.getWidth() - 10;
+        String alias = mechanicAliasBox.getValue();
+        mechanicAliasBox.setSuggestion(alias.isEmpty() ? truncateToWidth(hint, nameWidth) : null);
+        mechanicAliasBox.render(guiGraphics.pose(), mouseX, mouseY, 0);
+        if (!mechanicAliasBox.isFocused() && mechanicAliasBox.isMouseOver(mouseX, mouseY)) {
+            String full = alias.isEmpty() ? hint : alias;
+            if (font.width(full) > nameWidth) hoveredText = full;
+        }
+
+        // 参数行：覆盖值高亮；未覆盖显示物品定义默认值（带"默认"标记）；行数过多时滚动显示，底部为保存/提示预留区
+        List<ParamDef> defs = mechanicParams;
+        int listTop = overlayY + MECHANIC_PARAM_LIST_TOP;
+        int listBottom = listTop + MECHANIC_PARAM_HEIGHT;
+        int visibleRows = MECHANIC_PARAM_ROWS;
+        int maxScrollRow = Math.max(0, defs.size() - visibleRows);
+        if (mechanicValuesScrollRow > maxScrollRow) {
+            mechanicValuesScrollRow = maxScrollRow;
+        }
+        int listHeight = listBottom - listTop;
+        int totalPx = defs.size() * MECHANIC_VALUES_ROW_H;
+        int visiblePx = visibleRows * MECHANIC_VALUES_ROW_H;
+        mechanicValuesScrollBar.setScrollOffset(mechanicValuesScrollRow * MECHANIC_VALUES_ROW_H);
+        mechanicValuesScrollBar.updateMaxScroll(totalPx, visiblePx);
+        // 滑块占位宽度（显示滑块时行文本/悬停区右侧让位）
+        int scrollReserve = mechanicValuesScrollBar.needsScrollbar() ? 10 : 0;
+
+        int rowY = listTop;
         if (defs.isEmpty()) {
             // 该机制未注册数值参数：明确提示，避免误以为点击无效
             drawFittedText(guiGraphics, Component.translatable("screen.gytrinket.mechanic_values_no_params").getString(),
                     overlayX + 8, rowY + 4, overlayW - 16, renderer.getHintColor());
         }
-        for (int idx = 0; idx < defs.size(); idx++) {
-            MechanicValueDefs.ParamDef def = defs.get(idx);
+        for (int idx = mechanicValuesScrollRow; idx < defs.size(); idx++) {
+            if (rowY + MECHANIC_VALUES_ROW_H > listBottom) break;
+            ParamDef def = defs.get(idx);
             String name = mechanicValueDisplayName(def);
             String valueText;
             int valueColor;
             if (idx == mechanicValueEditIndex) {
                 valueText = mechanicValueEditBuffer + "_";
                 valueColor = renderer.getAccentColor();
+            } else if (usesItemDefaults()) {
+                boolean overridden = mechanicValuesOverridden.contains(def.key());
+                valueText = isEfficiencyEditor() ? efficiencyValueText(def)
+                        : mechanicValuesDraft.getOrDefault(def.key(), formatValue(def.defaultValue()));
+                if (!overridden) valueText += translated("screen.gytrinket.mechanic_value_default_tag");
+                valueColor = overridden || isEfficiencyTrigger(def.key()) ? renderer.getValueColor() : renderer.getHintColor();
             } else if (mechanicValuesOverridden.contains(def.key())) {
                 valueText = mechanicValuesDraft.getOrDefault(def.key(), "");
                 valueColor = renderer.getValueColor();
@@ -1494,20 +1770,25 @@ public class ConfigPanelScreen extends AbstractPanelScreen {
             int buttonZone = 0;
             if (mechanicValuesOverridden.contains(def.key())) {
                 buttonZone = font.width(Component.translatable("screen.gytrinket.mechanic_value_reset_btn").getString());
-                if (!MechanicValueDefs.isInstanceSet(mechanicValuesSet)) {
+                if (canStackMechanicValue(def.key())) {
                     buttonZone += font.width(stackableLabel(def.key())) + 6;
                 }
             }
 
-            boolean rowHovered = mouseX >= overlayX + 5 && mouseX < overlayX + overlayW - 5
+            boolean rowHovered = mouseX >= overlayX + 5 && mouseX < overlayX + overlayW - 5 - scrollReserve
                     && mouseY >= rowY && mouseY < rowY + MECHANIC_VALUES_ROW_H;
             if (rowHovered) {
                 hoveredMechanicValueRow = idx;
-                guiGraphics.fill(overlayX + 4, rowY - 1, overlayX + overlayW - 4,
+                guiGraphics.fill(overlayX + 4, rowY - 1, overlayX + overlayW - 4 - scrollReserve,
                         rowY + MECHANIC_VALUES_ROW_H - 1, 0xFF2A4A8A);
             }
             drawParameterText(guiGraphics, name, valueText, overlayX + 8, rowY + 2,
-                    overlayW - 22 - buttonZone, valueColor, rowHovered, idx == mechanicValueEditIndex);
+                    overlayW - 22 - scrollReserve - buttonZone, valueColor, rowHovered, idx == mechanicValueEditIndex);
+
+            if (rowHovered && isEfficiencyTrigger(def.key())) {
+                hoveredText = translated(efficiencyAttacking()
+                        ? "tooltip.gytrinket.efficiency_when_attacking" : "tooltip.gytrinket.efficiency_when_idle");
+            }
 
             // 行尾 [叠/单] 切换 + [重置]：仅已覆盖参数显示（叠 = 多物品求和，单 = 各物品独立比对取最大）
             // 实例化机制（反射护盾/无人机模块）参数按物品独立解析，叠/单无意义，仅显示 [重置]
@@ -1515,7 +1796,7 @@ public class ConfigPanelScreen extends AbstractPanelScreen {
                 String resetText = Component.translatable("screen.gytrinket.mechanic_value_reset_btn").getString();
                 int resetW = font.width(resetText);
                 int resetX = overlayX + overlayW - 8 - resetW;
-                if (!MechanicValueDefs.isInstanceSet(mechanicValuesSet)) {
+                if (canStackMechanicValue(def.key())) {
                     boolean stackable = mechanicValuesStackable.getOrDefault(def.key(), Boolean.TRUE);
                     String stackText = stackableLabel(def.key());
                     int stackX = resetX - font.width(stackText) - 6;
@@ -1532,6 +1813,12 @@ public class ConfigPanelScreen extends AbstractPanelScreen {
             rowY += MECHANIC_VALUES_ROW_H;
         }
 
+        // 右侧滑块（参数行超出可视区时显示，支持拖动与滚轮）
+        if (mechanicValuesScrollBar.needsScrollbar()) {
+            mechanicValuesScrollBar.render(guiGraphics, renderer,
+                    overlayX + overlayW - 6, listTop, listHeight, visiblePx, totalPx);
+        }
+
         // 底部保存按钮 + 提示
         String saveText = Component.translatable("screen.gytrinket.mechanic_values_save").getString();
         int saveX = overlayX + 8;
@@ -1541,12 +1828,26 @@ public class ConfigPanelScreen extends AbstractPanelScreen {
         guiGraphics.drawString(font, saveText, saveX, saveY,
                 saveHovered ? renderer.getAccentColor() : renderer.getValueColor());
 
+        if (isEfficiencyEditor()) {
+            String add = efficiencyAddLabel(overlayW, saveText);
+            int addX = overlayX + overlayW - 8 - font.width(add);
+            boolean hover = mouseX >= addX - 2 && mouseX < addX + font.width(add) + 2
+                    && mouseY >= saveY - 2 && mouseY < saveY + 11;
+            guiGraphics.drawString(font, add, addX, saveY, hover ? renderer.getAccentColor() : renderer.getValueColor());
+        }
+
         // 提示按机制类型区分：实例化机制无叠/单切换
         String hintKey = MechanicValueDefs.isInstanceSet(mechanicValuesSet)
                 ? "screen.gytrinket.mechanic_values_hint_instance" : "screen.gytrinket.mechanic_values_hint";
         guiGraphics.drawString(font, truncateToWidth(
                 Component.translatable(hintKey).getString(), overlayW - 16),
                 overlayX + 8, overlayY + overlayH - 12, renderer.getHintColor());
+    }
+
+    /** 护盾数值编辑器列表总行数 = 参数行（空类型为提示占位行）+ 穿盾行（列表末行） */
+    private int shieldValuesTotalRows() {
+        List<ShieldValueDefs.ParamDef> defs = ShieldValueDefs.getParams(shieldValuesType);
+        return defs.size() + (defs.isEmpty() ? 1 : 0) + 1;
     }
 
     /** 参数显示默认值：基础四项优先取护盾类型定义（服务端同步的 shield_types 数据），未定义回退 ParamDef 硬编码 */
@@ -1739,7 +2040,7 @@ public class ConfigPanelScreen extends AbstractPanelScreen {
     public boolean mouseClicked(double mouseX, double mouseY, int button) {
         if (button != 0) return super.mouseClicked(mouseX, mouseY, button);
 
-        if (scrollBar.needsScrollbar()) {
+        if (!isEditingMechanicValues && scrollBar.needsScrollbar()) {
             int contentY = panelY + 20;
             int contentBottom = panelY + panelHeight - 6;
             int scrollBarX = panelX + panelWidth - 6;
@@ -1811,8 +2112,12 @@ public class ConfigPanelScreen extends AbstractPanelScreen {
                     if (mouseY >= y && mouseY < y + 10) {
                         String attrName = allAttributeNames.get(idx);
                         if (!existingAttrs.contains(attrName)) {
-                            addAttributeLocally(attrName, 0);
                             isSelectingAttr = false;
+                            if (isEfficiencyEditor()) {
+                                selectEfficiencyAttribute(attrName);
+                                return true;
+                            }
+                            addAttributeLocally(attrName, 0);
 
                             editingAttrName = attrName;
                             editingValue = "0";
@@ -1943,6 +2248,29 @@ public class ConfigPanelScreen extends AbstractPanelScreen {
                 return true;
             }
 
+            if (mechanicAliasBox.isMouseOver(mouseX, mouseY)) {
+                confirmMechanicValueEdit();
+                if (!mechanicAliasBox.isFocused()) aliasBeforeFocus = mechanicAliasBox.getValue();
+                mechanicAliasBox.setFocus(true);
+                mechanicAliasBox.mouseClicked(mouseX, mouseY, button);
+                return true;
+            }
+            mechanicAliasBox.setFocus(false);
+
+            // 右侧滑块：点击开始拖动（行数超出可视区时）
+            int listTop = overlayY + MECHANIC_PARAM_LIST_TOP;
+            int listBottom = listTop + MECHANIC_PARAM_HEIGHT;
+            int listHeight = listBottom - listTop;
+            int totalPx = mechanicParams.size() * MECHANIC_VALUES_ROW_H;
+            int visibleRows = MECHANIC_PARAM_ROWS;
+            int visiblePx = visibleRows * MECHANIC_VALUES_ROW_H;
+            mechanicValuesScrollBar.setScrollOffset(mechanicValuesScrollRow * MECHANIC_VALUES_ROW_H);
+            mechanicValuesScrollBar.updateMaxScroll(totalPx, visiblePx);
+            if (mechanicValuesScrollBar.mouseClicked(mouseX, mouseY,
+                    overlayX + overlayW - 6, listTop, listHeight, visiblePx, totalPx)) {
+                return true;
+            }
+
             // 机制集合 tab 切换
             List<String> sets = DefsClientView.clientSpecialMechanicSets(mechanicValuesItemId);
             for (ValueTab tab : valueTabs(sets, false, overlayX, overlayW)) {
@@ -1964,16 +2292,26 @@ public class ConfigPanelScreen extends AbstractPanelScreen {
                 return true;
             }
 
-            // 参数行：先判行尾 [叠/单]，再判 [重置]，最后判行（进入编辑）
-            List<MechanicValueDefs.ParamDef> defs = MechanicValueDefs.getParams(mechanicValuesSet);
-            int rowY = overlayY + MECHANIC_VALUES_PARAMS_TOP;
-            for (int idx = 0; idx < defs.size(); idx++) {
-                MechanicValueDefs.ParamDef def = defs.get(idx);
+            if (isEfficiencyEditor() && mouseY >= saveY - 2 && mouseY < saveY + 11) {
+                int right = overlayX + overlayW - 8;
+                if (mouseX >= right - font.width(efficiencyAddLabel(overlayW, saveText)) - 2 && mouseX < right + 2) {
+                    confirmMechanicValueEdit();
+                    openAttributePicker();
+                    return true;
+                }
+            }
+
+            // 参数行：先判行尾 [叠/单]，再判 [重置]，最后判行（进入编辑）；仅可视区内的行可点击
+            List<ParamDef> defs = mechanicParams;
+            int rowY = listTop;
+            for (int idx = mechanicValuesScrollRow; idx < defs.size(); idx++) {
+                ParamDef def = defs.get(idx);
+                if (rowY + MECHANIC_VALUES_ROW_H > listBottom) break;
                 if (mouseY >= rowY && mouseY < rowY + MECHANIC_VALUES_ROW_H) {
                     if (mechanicValuesOverridden.contains(def.key())) {
                         String resetText = Component.translatable("screen.gytrinket.mechanic_value_reset_btn").getString();
                         int resetX = overlayX + overlayW - 8 - font.width(resetText);
-                        if (!MechanicValueDefs.isInstanceSet(mechanicValuesSet)) {
+                        if (canStackMechanicValue(def.key())) {
                             String stackText = stackableLabel(def.key());
                             int stackX = resetX - font.width(stackText) - 6;
                             if (mouseX >= stackX - 1 && mouseX < stackX + font.width(stackText) + 1) {
@@ -1985,6 +2323,12 @@ public class ConfigPanelScreen extends AbstractPanelScreen {
                             resetMechanicValue(def.key());
                             return true;
                         }
+                    }
+                    if (isEfficiencyTrigger(def.key())) {
+                        confirmMechanicValueEdit();
+                        setDraftParam(def.key(), new ParamValue(efficiencyAttacking() ? 0 : 1, false));
+                        mechanicValuesOverridden.add(def.key());
+                        return true;
                     }
                     if (mechanicValueEditIndex != idx) {
                         confirmMechanicValueEdit();
@@ -2098,9 +2442,7 @@ public class ConfigPanelScreen extends AbstractPanelScreen {
 
         if (hoveredAddBtn && hoveredItemIndex >= 0) {
             selectedItemIndex = hoveredItemIndex;
-            isSelectingAttr = true;
-            refreshExistingAttrs();
-            selectAttrScrollOffset = 0;
+            openAttributePicker();
             return true;
         }
 
@@ -2169,6 +2511,7 @@ public class ConfigPanelScreen extends AbstractPanelScreen {
             dragTargetIndex = -1;
             return true;
         }
+        mechanicValuesScrollBar.mouseReleased();
         mechanicScrollBar.mouseReleased();
         scrollBar.mouseReleased();
         return super.mouseReleased(mouseX, mouseY, button);
@@ -2176,6 +2519,16 @@ public class ConfigPanelScreen extends AbstractPanelScreen {
 
     @Override
     public boolean mouseDragged(double mouseX, double mouseY, int button, double dragX, double dragY) {
+        if (mechanicValuesScrollBar.isDraggingScrollbar() && isEditingMechanicValues) {
+            int overlayY = panelY + panelHeight / 2 - MECHANIC_VALUES_OVERLAY_H / 2;
+            int listY = overlayY + MECHANIC_PARAM_LIST_TOP;
+            int listHeight = MECHANIC_PARAM_HEIGHT;
+            int visibleRows = MECHANIC_PARAM_ROWS;
+            int totalPx = mechanicParams.size() * MECHANIC_VALUES_ROW_H;
+            mechanicValuesScrollBar.mouseDragged(mouseY, listY, listHeight, visibleRows * MECHANIC_VALUES_ROW_H, totalPx);
+            mechanicValuesScrollRow = mechanicValuesScrollBar.getScrollOffset() / MECHANIC_VALUES_ROW_H;
+            return true;
+        }
         if (mechanicScrollBar.isDraggingScrollbar() && isSelectingMechanic) {
             int overlayY = panelY + panelHeight / 2 - MECHANIC_OVERLAY_H / 2;
             int listY = overlayY + MECHANIC_LIST_TOP;
@@ -2253,18 +2606,10 @@ public class ConfigPanelScreen extends AbstractPanelScreen {
             sortAttributes(item.getList("attributes", 10));
             if (item.getString("itemId").equals(selectedId)) selectedItemIndex = i;
         }
-        allAttributeNames.clear();
-        if (newAllAttributeNames != null) allAttributeNames.addAll(newAllAttributeNames);
-        allAttributeNames.sort(DisplayOrder.ATTRIBUTES);
-        firstAttribute.clear();
-        for (int i = 0; i < allAttributeNames.size(); i++) {
-            Category category = DisplayOrder.category(allAttributeNames.get(i));
-            firstAttribute.putIfAbsent(category, i);
-        }
-        attributeTabs.clear();
-        attributeTabs.addAll(firstAttribute.keySet());
-        scrollAttributesTo(selectAttrScrollOffset);
-        if (isSelectingAttr) refreshExistingAttrs();
+        registeredAttributes.clear();
+        if (newAllAttributeNames != null) registeredAttributes.addAll(newAllAttributeNames);
+        registeredAttributes.sort(DisplayOrder.ATTRIBUTES);
+        if (isSelectingAttr) refreshAttributePicker();
         if (selectedItemIndex < 0 || selectedItemIndex >= itemConfigData.size()) {
             selectedItemIndex = -1;
             isEditing = false;
@@ -2275,6 +2620,7 @@ public class ConfigPanelScreen extends AbstractPanelScreen {
             isDeletingAttr = false;
             isSelectingShieldTypes = false;
             shieldTypeSelection.clear();
+            closeMechanicValuesEditor();
             isSelectingMechanic = false;
         }
         if (isEditing && editingAttrName != null && selectedItemIndex >= 0 && selectedItemIndex < itemConfigData.size()) {

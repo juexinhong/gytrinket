@@ -46,7 +46,7 @@ public final class DisplayOrder {
             """
                 precision_construct_module self_destruct_module taskmaster_module shield_transfer_module
                 turret_module turret_point_defense_module turret_war_machine_module turret_counter_artillery_module
-                wrench empty_portable_turret_pack portable_turret_pack
+                wrench empty_portable_turret_pack portable_turret_pack eternal_turret
                 drone_module wide_protocol_module advanced_engineering_module
                 assault_drone_module last_order_module line_formation_module wing_commander_module
                 defense_drone_module counter_pulse_module arc_barrier_module reshaping_module
@@ -54,7 +54,7 @@ public final class DisplayOrder {
                 """,
             // 超越模块
             """
-                charged_shield_module grudge_module apex_apparatus_module furnace_core_module
+                charged_shield_module grudge_module apex_apparatus_module furnace_core_module infuse_module
                 """,
             // 材料与零件沿用上述模块的分类顺序
             """
@@ -71,7 +71,7 @@ public final class DisplayOrder {
                 """,
             // 代币与特殊物品
             """
-                token war_soul glaucus_summon_beacon glaucus_spawn_egg
+                token war_soul light_condenser glaucus_summon_beacon glaucus_spawn_egg
                 """);
 
     public enum Category {

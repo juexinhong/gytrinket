@@ -49,6 +49,12 @@ import com.gytrinket.gytrinket.core.defs.DefsTypes.TooltipRuleDef;
  * 客户端在首次查询时惰性加载本地数据包、联机时等服务端同步。
  */
 public class DefsManager {
+    static volatile MechanicNames serverNames = MechanicNames.EMPTY;
+
+    public static MechanicNames getServerMechanicNames() {
+        return serverNames;
+    }
+
 
     // ===== 运行时覆盖层（绕过数据包验证：编辑写入独立 JSON，玩家手动「应用」生效） =====
 

@@ -2,6 +2,7 @@ package com.gytrinket.gytrinket.network.packet;
 import com.gytrinket.gytrinket.core.defs.DefsItemOverrides;
 
 import com.gytrinket.gytrinket.core.attribute.AttributeManager;
+import com.gytrinket.gytrinket.core.defs.MechanicNames;
 import com.gytrinket.gytrinket.core.defs.DefsManager;
 import com.gytrinket.gytrinket.network.NetworkHandler;
 import net.minecraft.network.FriendlyByteBuf;
@@ -19,6 +20,7 @@ import java.util.function.Supplier;
  * <p>
  * values 为该物品某机制集合的参数覆盖（paramKey -> value）；空 map 表示清除覆盖（回退 Config 默认）。
  * stackables 与 values 平行（paramKey -> 是否可叠加；多物品合并时可叠加求和、不可叠加取最大），缺省视为可叠加。
+ * alias 缺省保留原设置，空串恢复原名。单独提交名称时 values 为 null，省略数值写入。
  * 仅对已声明该机制的物品生效；写入运行时覆盖文件后立即重新加载生效。
  * 权限：需 2 级（管理员）。
  */
@@ -28,10 +30,22 @@ public class ConfigMechanicValuesMessage {
     private final Map<String, Double> values;
     private final Map<String, Boolean> stackables;
 
+    private final String alias;
+
+    public ConfigMechanicValuesMessage(String itemId, String mechanicSet, String alias) {
+        this(itemId, mechanicSet, null, null, java.util.Objects.requireNonNull(alias));
+    }
+
     public ConfigMechanicValuesMessage(String itemId, String mechanicSet, Map<String, Double> values, Map<String, Boolean> stackables) {
+        this(itemId, mechanicSet, values, stackables, null);
+    }
+
+    public ConfigMechanicValuesMessage(String itemId, String mechanicSet, Map<String, Double> values,
+                                       Map<String, Boolean> stackables, String alias) {
+        this.alias = alias;
         this.itemId = itemId;
         this.mechanicSet = mechanicSet;
-        this.values = values;
+        this.values = values == null && alias == null ? Map.of() : values;
         this.stackables = stackables;
     }
 
@@ -54,6 +68,11 @@ public class ConfigMechanicValuesMessage {
                 buf.writeBoolean(e.getValue());
             }
         }
+        buf.writeBoolean(alias != null);
+        if (alias != null) {
+            buf.writeUtf(alias, MechanicNames.MAX_LENGTH);
+            buf.writeBoolean(values == null);
+        }
     }
 
     public ConfigMechanicValuesMessage(FriendlyByteBuf buf) {
@@ -68,7 +87,6 @@ public class ConfigMechanicValuesMessage {
                 vals.put(k, v);
             }
         }
-        this.values = vals;
         int sn = buf.readVarInt();
         Map<String, Boolean> stacks = new HashMap<>();
         for (int i = 0; i < sn; i++) {
@@ -78,6 +96,8 @@ public class ConfigMechanicValuesMessage {
                 stacks.put(k, s);
             }
         }
+        this.alias = buf.readBoolean() ? buf.readUtf(MechanicNames.MAX_LENGTH) : null;
+        this.values = alias != null && buf.readBoolean() ? null : vals;
         this.stackables = stacks;
     }
 
@@ -96,11 +116,14 @@ public class ConfigMechanicValuesMessage {
             if (itemId == null || ResourceLocation.tryParse(itemId) == null) return;
             if (mechanicSet == null || mechanicSet.isEmpty()) return;
 
-            DefsItemOverrides.updateSpecialMechanicValues(player.server, itemId, mechanicSet, values, stackables);
-
-            // 立即重算玩家属性并同步覆盖层到所有客户端（编辑即生效）
-            for (var p : player.server.getPlayerList().getPlayers()) {
-                AttributeManager.recalculateAndCachePlayerAttributes(p);
+            if (!DefsItemOverrides.editMechanic(player.server, itemId, mechanicSet, values, stackables, alias)) {
+                player.sendSystemMessage(Component.translatable("message.gytrinket.mechanic_save_failed"));
+                return;
+            }
+            if (values != null) {
+                for (var p : player.server.getPlayerList().getPlayers()) {
+                    AttributeManager.recalculateAndCachePlayerAttributes(p);
+                }
             }
             NetworkHandler.sendDefsOverridesToAllPlayers(player);
             player.sendSystemMessage(Component.translatable("message.gytrinket.defs_applied"));

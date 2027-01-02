@@ -97,7 +97,56 @@ public final class DefsSnapshotRegression {
         check(DefsLoader.loadCandidate(resources(false), changed), "repaired pack loads");
         check(DefsManager.loadSequence == sequence + 1 && !DefsManager.ITEM_UI_OWNED.contains(ID)
                 && cooldown() == 42, "successful reload publishes the entire candidate");
+        var removed = new DefsOverrideIO.State();
+        removed.mechanics.put("gytrinket:local", DefsTypes.SpecialMechanicOverride.removedState());
+        check(DefsLoader.loadCandidate(resources(false), removed), "remove the only legacy association");
+        check(!DefsQueries.getServerAllEffectiveSets().containsKey("gytrinket:local")
+                        && DefsQueries.getServerDataPackMechanicSets().equals(List.of("attack_cooldown_efficiency_items", "legacy")),
+                "legacy candidate survives UI removal, but replaced and removed data-pack definitions do not");
+        checkSyncedMechanicDefaults();
         check(DefsLoader.loadCandidate(resources(false), new DefsOverrideIO.State()), "remove test overrides");
+    }
+
+    private static void checkSyncedMechanicDefaults() {
+        String item = "minecraft:red_wool";
+        String set = "attack_cooldown_efficiency_items";
+        var recovery = new DefsTypes.ParamValue(0.15, false);
+        var attack = Map.of("trigger", new DefsTypes.ParamValue(1, false),
+                "vulnerability", new DefsTypes.ParamValue(0.5, false));
+        var state = new DefsOverrideIO.State();
+        state.items.put(item, new DefsTypes.ItemDefinition(true, false, List.of(set), null,
+                null, Map.of(set, attack), null));
+        check(DefsLoader.loadCandidate(resources(false), state), "load explicit UI override over a data pack");
+        check(DefsManager.currentSnapshot().itemDefinitions.get(item).values().get(set).equals(attack),
+                "server uses the merged attack-only definition");
+        var defaults = DefsQueries.getServerItemMechanicValues();
+        check(defaults.get(item).get(set).equals(Map.of("recovery_efficiency", recovery)),
+                "the sync baseline preserves data pack values and stacking flags before UI overrides");
+        try {
+            DefsClientView.applyClientSync(Map.of(), List.of(item), Map.of(item, List.of(set)), List.of(),
+                    DefsQueries.getServerSpecialMechanicOverrides(), Map.of(), Map.of(), 78L, List.of(), defaults);
+            check(DefsClientView.clientMechanicParamsForItem(item, set).equals(attack)
+                    && DefsClientView.clientResolveMechanicValueForItem(item, set, "recovery_efficiency", 0) == 0,
+                    "synced attack-only effects cannot leak the original recovery value");
+            DefsClientView.applyClientSync(Map.of(), List.of(item), Map.of(item, List.of(set)), List.of(),
+                    Map.of(), Map.of(), Map.of(), 79L, List.of(), defaults);
+            check(DefsClientView.clientMechanicParamsForItem(item, set).equals(Map.of("recovery_efficiency", recovery)),
+                    "resetting the UI override restores the original recovery-only definition");
+        } finally {
+            DefsClientView.clearClientSync();
+        }
+        state.items.put(item, new DefsTypes.ItemDefinition(true, false, List.of(set, "other"), null,
+                null, Map.of("other", attack), null));
+        check(DefsLoader.loadCandidate(resources(false), state), "retain another group's UI override after reset");
+        check(DefsQueries.effectiveMechanicValuesOf(item).get(set).equals(Map.of("recovery_efficiency", recovery))
+                && DefsQueries.effectiveMechanicValuesOf(item).get("other").equals(attack),
+                "server restores the data pack group independently of unrelated UI edits");
+        state.items.put(item, new DefsTypes.ItemDefinition(null, false, null, null,
+                null, Map.of(set, attack), null));
+        check(DefsLoader.loadCandidate(resources(false), state), "load a value-only layer");
+        check(!DefsQueries.getServerSpecialMechanicOverrides().containsKey(item)
+                && DefsQueries.getServerItemMechanicValues().get(item).get(set).equals(attack),
+                "a value-only layer stays in the sync baseline when no explicit mechanism is sent");
     }
 
     private static String shieldJson(int cooldown) {
@@ -110,14 +159,31 @@ public final class DefsSnapshotRegression {
         return DefsManager.SERVER_ITEM_OVERRIDES.get(ID).shieldValues().get("cooldown").value();
     }
 
+    private static Resource legacy(String set) {
+        String json = "{\"sets\":[\"" + set + "\"]}";
+        return new Resource("test", () -> new ByteArrayInputStream(json.getBytes(StandardCharsets.UTF_8)));
+    }
+
     private static ResourceManager resources(boolean broken) {
         return (ResourceManager) Proxy.newProxyInstance(ResourceManager.class.getClassLoader(),
                 new Class<?>[]{ResourceManager.class}, (proxy, method, args) -> {
                     if (!method.getName().equals("listResources")) throw new AssertionError(method);
                     String folder = (String) args[0];
+                    if (folder.equals("gytrinket/special_mechanics")) {
+                        return Map.of(new ResourceLocation("gytrinket", folder + "/local.json"), legacy("legacy"),
+                                new ResourceLocation("minecraft", folder + "/red_wool.json"), legacy("replaced"),
+                                new ResourceLocation("minecraft", folder + "/blue_wool.json"), legacy("deleted"));
+                    }
                     String json = switch (folder) {
                         case "gytrinket/item_sets" -> "{\"items\":[\"" + ID + "\"]}";
-                        case "gytrinket/item_definitions" -> broken ? "{\"items\":false}" : "{\"items\":{}}";
+                        case "gytrinket/item_definitions" -> broken ? "{\"items\":false}" : """
+                                {"items":{"minecraft:red_wool":{
+                                  "mechanic":true,"sets":["attack_cooldown_efficiency_items"],
+                                  "values":{"attack_cooldown_efficiency_items":{
+                                    "recovery_efficiency":{"value":0.15,"stackable":false}
+                                  }}
+                                },"minecraft:blue_wool":{"removed":true}}}
+                                """;
                         default -> null;
                     };
                     if (json == null) return Map.of();

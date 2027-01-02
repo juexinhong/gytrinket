@@ -21,7 +21,7 @@ import java.util.Set;
  */
 public final class NetChannel {
 
-    public static final String PROTOCOL_VERSION = "9";
+    public static final String PROTOCOL_VERSION = "10";
     public static final int EXPECTED_MESSAGES = 77;
 
     public static final SimpleChannel INSTANCE = NetworkRegistry.newSimpleChannel(

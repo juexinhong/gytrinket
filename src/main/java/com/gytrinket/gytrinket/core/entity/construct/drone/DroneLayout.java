@@ -23,7 +23,7 @@ final class DroneLayout {
         int commanders = 0;
         for (Entity entity : active.values()) {
             if (entity instanceof DroneConstructEntity drone && drone.getLevel() == owner.getLevel()
-                    && drone.isAlive() && drone.getBehavior() == behavior) {
+                    && drone.isAlive() && !drone.isExploding() && drone.getBehavior() == behavior) {
                 members.add(drone);
                 if (formation && drone.isCommander()) commanders++;
             }

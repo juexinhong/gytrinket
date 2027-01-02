@@ -9,8 +9,12 @@ import com.gytrinket.gytrinket.core.entity.construct.drone.DroneConstructEntity;
 import com.gytrinket.gytrinket.core.entity.construct.swarm.SwarmConstruct;
 import com.gytrinket.gytrinket.core.entity.construct.turret.TurretConstruct;
 import com.gytrinket.gytrinket.core.entity.construct.wingman.WingmanConstruct;
+import com.gytrinket.gytrinket.core.entity.construct.wingman.WingmanConstructEntity;
+import io.netty.channel.embedded.EmbeddedChannel;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.players.PlayerList;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.phys.Vec3;
@@ -76,6 +80,84 @@ public final class ConstructRecallTests {
             if (forced) level.setChunkForced(source.x, source.z, false);
         }
         test.succeed();
+    }
+
+    // GameTestServer in 1.19.2 has no profile cache for placeNewPlayer. The server
+    // scheduler walks the list, not the UUID index installed by newPlayer.
+    @SuppressWarnings("unchecked")
+    private static List<ServerPlayer> tickPlayers(PlayerList players) {
+        try {
+            var field = PlayerList.class.getDeclaredField("players");
+            field.setAccessible(true);
+            return (List<ServerPlayer>) field.get(players);
+        } catch (ReflectiveOperationException e) {
+            throw new AssertionError(e);
+        }
+    }
+
+    @GameTest(template = "verify_empty", batch = "construct_recall_server")
+    public static void serverTickRecallsFrozenWingman(GameTestHelper test) {
+        var level = test.getLevel();
+        var players = tickPlayers(level.getServer().getPlayerList());
+        var destination = test.absoluteVec(new Vec3(2, 2, 2));
+        var owner = ProjectileSplashTests.newPlayer(test);
+        var channel = (EmbeddedChannel) owner.connection.connection.channel();
+        owner.setPos(destination.add(256, 0, 0));
+        var source = owner.chunkPosition();
+        boolean forced = level.setChunkForced(source.x, source.z, true);
+        Runnable cleanup = () -> {
+            try {
+                MANAGER.destroyAllConstructEntities(owner);
+                MANAGER.clearPlayerData(owner);
+                players.remove(owner);
+                level.removePlayerImmediately(owner, Entity.RemovalReason.DISCARDED);
+                CoreTestSupport.releasePlayer(owner);
+            } finally {
+                if (forced) level.setChunkForced(source.x, source.z, false);
+                channel.finishAndReleaseAll();
+            }
+        };
+        try {
+            players.add(owner);
+            level.addNewPlayer(owner);
+            var construct = new WingmanConstruct("wingman", owner, 20);
+            // Forge 43.2 still calls tick() on non-passengers with canUpdate(false).
+            // Suppress all self-movement but keep the normal manager recall implementation.
+            var wingman = new WingmanConstructEntity(level, owner.getUUID(), construct) {
+                @Override public void tick() {}
+            };
+            wingman.setPersistenceRequired();
+            wingman.setPos(owner.position().add(0, 2, 0));
+            check(level.addFreshEntity(wingman), "Could not spawn frozen wingman");
+            MANAGER.registerConstructEntity(owner.getUUID(), construct.getConstructId(), wingman);
+            MANAGER.addConstruct(owner, construct.createData(wingman.getUUID()));
+
+            // Consume the registration check at the source before the 20-tick periodic check.
+            test.runAfterDelay(2, () -> {
+                try {
+                    owner.teleportTo(destination.x, destination.y, destination.z);
+                    check(wingman.distanceToSqr(owner) >= 256 * 256, "Wingman did not stay at the source");
+                } catch (RuntimeException | Error failure) {
+                    cleanup.run();
+                    throw failure;
+                }
+            });
+            test.runAfterDelay(24, () -> {
+                try {
+                    check(owner.tickCount >= 20 && owner.distanceToSqr(destination) < 1, "Owner did not tick at destination");
+                    check(wingman.isAlive() && wingman.distanceToSqr(owner) < 64
+                            && level.getEntity(wingman.getUUID()) == wingman
+                            && MANAGER.activeEntityView(owner.getUUID(), "wingman").get(wingman.getUUID()) == wingman,
+                            "Server left the frozen wingman behind or replaced it");
+                } finally {
+                    cleanup.run();
+                }
+                test.succeed();
+            });
+        } catch (RuntimeException | Error failure) {
+            cleanup.run();
+            throw failure;
+        }
     }
 
     @GameTest(template = "verify_empty", batch = "construct_recall")

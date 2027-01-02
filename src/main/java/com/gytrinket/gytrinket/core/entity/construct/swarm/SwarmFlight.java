@@ -16,7 +16,7 @@ public final class SwarmFlight {
 
     // 槽位只与数量有关。覆盖配置允许的 1~100，只缓存不可变的几何数据。
     private static final ConcurrentHashMap<Integer, Layout> LAYOUTS = new ConcurrentHashMap<>();
-    private record Layout(Slot[] slots, Vec3[] offsets) {}
+    private record Layout(Member[] resting, Vec3[] offsets) {}
 
     private SwarmFlight() {}
 
@@ -105,16 +105,19 @@ public final class SwarmFlight {
 
         public Member[] update(List<Vec3> positions) {
             int count = positions.size();
-            if (count != layout.slots.length) throw new IllegalArgumentException("Formation size changed");
+            if (count != layout.resting.length) throw new IllegalArgumentException("Formation size changed");
             Vec3[] separation = BoidCalculator.groupSeparation(positions, layout.offsets, SEPARATION_RANGE);
             Member[] members = new Member[count];
-            for (int i = 0; i < count; i++) members[i] = new Member(layout.slots[i], separation[i]);
+            for (int i = 0; i < count; i++) {
+                Member resting = layout.resting[i];
+                members[i] = separation[i] == Vec3.ZERO ? resting : new Member(resting.slot, separation[i]);
+            }
             return members;
         }
     }
 
     private static Layout layout(int count) {
-        Slot[] slots = new Slot[count];
+        Member[] resting = new Member[count];
         Vec3[] slotPositions = new Vec3[count];
         int bands = count <= 9 ? 1 : count <= 21 ? 2 : 3;
         for (int i = 0; i < count; i++) {
@@ -122,11 +125,11 @@ public final class SwarmFlight {
             int bandSize = (count + bands - 1 - band) / bands;
             double angle = FULL_TURN * (i / bands + 0.5D * band) / bandSize;
             double heightBand = band - (bands - 1) * 0.5D;
-            slots[i] = new Slot(angle, heightBand);
+            resting[i] = new Member(new Slot(angle, heightBand), Vec3.ZERO);
             slotPositions[i] = new Vec3(Math.cos(angle), heightBand * 0.45D, Math.sin(angle));
         }
 
-        return new Layout(slots, slotPositions);
+        return new Layout(resting, slotPositions);
     }
 
     /**

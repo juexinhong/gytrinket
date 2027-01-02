@@ -1,0 +1,53 @@
+{
+  "items": {
+    "minecraft:red_wool": {
+      "mechanic": true,
+      "sets": [
+        "attack_cooldown_efficiency_items"
+      ],
+      "values": {
+        "attack_cooldown_efficiency_items": {
+          "recovery_efficiency": {
+            "value": 0.15,
+            "stackable": false
+          },
+          "shield_cooldown_reduction": {
+            "value": 0,
+            "stackable": false
+          }
+        }
+      }
+    },
+    "minecraft:black_wool": {
+      "mechanic": true,
+      "sets": ["attack_cooldown_efficiency_items"],
+      "values": {
+        "attack_cooldown_efficiency_items": {
+          "trigger": {"value": 1, "stackable": false},
+          "vulnerability": {"value": 0.5, "stackable": false}
+        }
+      }
+    },
+    "minecraft:gray_wool": {
+      "mechanic": true,
+      "sets": ["attack_cooldown_efficiency_items"],
+      "values": {
+        "attack_cooldown_efficiency_items": {
+          "trigger": {"value": 0, "stackable": false},
+          "attribute.melee_damage": {"value": 2, "stackable": false}
+        }
+      }
+    },
+    "minecraft:purple_wool": {
+      "mechanic": true,
+      "sets": ["attack_cooldown_efficiency_items"],
+      "values": {
+        "attack_cooldown_efficiency_items": {
+          "trigger": {"value": 1, "stackable": false},
+          "attribute.melee_damage": {"value": -1, "stackable": false},
+          "attribute.ranged_damage_percent": {"value": 0.1, "stackable": false}
+        }
+      }
+    }
+  }
+}

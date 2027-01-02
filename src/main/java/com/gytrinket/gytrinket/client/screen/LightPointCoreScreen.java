@@ -21,7 +21,7 @@ public class LightPointCoreScreen extends AbstractContainerScreen<LightPointCore
     public LightPointCoreScreen(LightPointCoreMenu menu, Inventory playerInventory, Component title) {
         super(menu, playerInventory, title);
         this.imageWidth = 196;
-        this.imageHeight = 180;
+        this.imageHeight = 180 + menu.extraHeight();
         this.theme = UITheme.currentMode();
     }
 
@@ -37,14 +37,15 @@ public class LightPointCoreScreen extends AbstractContainerScreen<LightPointCore
                 ScreenUtils.FLOW_BASE, ScreenUtils.FLOW_SECONDARY);
 
         GuiBatch batch = new GuiBatch(g);
-        batch.fill(x + 8, y + 77, x + this.imageWidth - 8, y + 78, ScreenUtils.withAlpha(theme.dividerColor, 185));
+        int dividerY = y + 77 + this.menu.extraHeight();
+        batch.fill(x + 8, dividerY, x + this.imageWidth - 8, dividerY + 1, ScreenUtils.withAlpha(theme.dividerColor, 185));
 
         int border = ScreenUtils.flowingColor(ScreenUtils.FLOW_BASE, ScreenUtils.FLOW_SECONDARY,
                 System.currentTimeMillis(), 0.5f, 2.0f);
         for (Slot slot : this.menu.slots) {
             int sx = x + slot.x - 1;
             int sy = y + slot.y - 1;
-            boolean isCore = slot.index < 27;
+            boolean isCore = slot.index < this.menu.coreSlotCount();
             batch.fill(sx, sy, sx + 18, sy + 18, theme.slotFill);
             batch.chamfer(sx, sy, 18, 18, 2, ScreenUtils.withAlpha(border, isCore ? 105 : 70));
         }
@@ -58,7 +59,7 @@ public class LightPointCoreScreen extends AbstractContainerScreen<LightPointCore
                 .withStyle(ChatFormatting.BOLD);
         ScreenUtils.drawFittedLabel(g, this.font, boldHeader, 8, 5, this.imageWidth - 16, 0xFF3EE0C8);
         ScreenUtils.drawFittedLabel(g, this.font, Component.translatable("container.gytrinket.player_inventory"),
-                8, 79, this.imageWidth - 16, theme.accent);
+                8, 79 + this.menu.extraHeight(), this.imageWidth - 16, theme.accent);
     }
 
     @Override
@@ -85,7 +86,7 @@ public class LightPointCoreScreen extends AbstractContainerScreen<LightPointCore
         if (ClientDataCenter.isCoreContainerSynced()) {
             String[] reasons = ClientDataCenter.getDisabledReasons();
             for (Slot slot : this.menu.slots) {
-                if (slot.index >= 0 && slot.index < 27 && slot.index < reasons.length) {
+                if (slot.index >= 0 && slot.index < this.menu.coreSlotCount() && slot.index < reasons.length) {
                     String reason = reasons[slot.index];
                     if (reason != null && !reason.isEmpty()) {
                         int sx = this.leftPos + slot.x - 1;
@@ -116,6 +117,6 @@ public class LightPointCoreScreen extends AbstractContainerScreen<LightPointCore
     private boolean isMouseOverContainerArea(double mouseX, double mouseY) {
         double x = mouseX - this.leftPos;
         double y = mouseY - this.topPos;
-        return x >= 8 && x < 188 && y >= 18 && y < 78;
+        return x >= 8 && x < 188 && y >= 18 && y < 78 + this.menu.extraHeight();
     }
 }

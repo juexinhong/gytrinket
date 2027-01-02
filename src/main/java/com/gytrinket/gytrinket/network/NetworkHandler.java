@@ -118,11 +118,11 @@ public class NetworkHandler {
         specs.add(spec(Direction.S2C, "request_refresh_random_pool", RequestRefreshRandomPoolMessage.class, RequestRefreshRandomPoolMessage::toBytes, RequestRefreshRandomPoolMessage::new, RequestRefreshRandomPoolMessage::handle));
         specs.add(spec(Direction.S2C, "sort_light_point_core", SortLightPointCoreMessage.class, SortLightPointCoreMessage::toBytes, SortLightPointCoreMessage::new, SortLightPointCoreMessage::handle));
         specs.add(spec(Direction.S2C, "projectile_scale", ProjectileScaleMessage.class, ProjectileScaleMessage::toBytes, ProjectileScaleMessage::new, ProjectileScaleMessage::handle));
-        specs.add(spec(Direction.S2C, "config_values_request", ConfigValuesRequestMessage.class, ConfigValuesRequestMessage::toBytes, ConfigValuesRequestMessage::new, ConfigValuesRequestMessage::handle));
-        specs.add(spec(Direction.S2C, "config_value_update", ConfigValueUpdateMessage.class, ConfigValueUpdateMessage::toBytes, ConfigValueUpdateMessage::new, ConfigValueUpdateMessage::handle));
+        specs.add(spec(Direction.C2S, "config_values_request", ConfigValuesRequestMessage.class, ConfigValuesRequestMessage::toBytes, ConfigValuesRequestMessage::new, ConfigValuesRequestMessage::handle));
+        specs.add(spec(Direction.C2S, "config_value_update", ConfigValueUpdateMessage.class, ConfigValueUpdateMessage::toBytes, ConfigValueUpdateMessage::new, ConfigValueUpdateMessage::handle));
         specs.add(spec(Direction.S2C, "config_values_sync", ConfigValuesSyncMessage.class, ConfigValuesSyncMessage::toBytes, ConfigValuesSyncMessage::new, ConfigValuesSyncMessage::handle));
-        specs.add(spec(Direction.S2C, "config_mechanic_values", ConfigMechanicValuesMessage.class, ConfigMechanicValuesMessage::toBytes, ConfigMechanicValuesMessage::new, ConfigMechanicValuesMessage::handle));
-        specs.add(spec(Direction.S2C, "config_shield_values", ConfigShieldValuesMessage.class, ConfigShieldValuesMessage::toBytes, ConfigShieldValuesMessage::new, ConfigShieldValuesMessage::handle));
+        specs.add(spec(Direction.C2S, "config_mechanic_values", ConfigMechanicValuesMessage.class, ConfigMechanicValuesMessage::toBytes, ConfigMechanicValuesMessage::new, ConfigMechanicValuesMessage::handle));
+        specs.add(spec(Direction.C2S, "config_shield_values", ConfigShieldValuesMessage.class, ConfigShieldValuesMessage::toBytes, ConfigShieldValuesMessage::new, ConfigShieldValuesMessage::handle));
         specs.add(spec(Direction.S2C, "shield_break_burst", ShieldBreakBurstPacket.class, ShieldBreakBurstPacket::toBytes, ShieldBreakBurstPacket::new, ShieldBreakBurstPacket::handle));
         specs.add(spec(Direction.S2C, "amplifier_links", AmplifierLinksMessage.class, AmplifierLinksMessage::toBytes, AmplifierLinksMessage::read, AmplifierLinksMessage::handle));
         specs.add(spec(Direction.S2C, "shield_decals", ShieldDecalsMessage.class, ShieldDecalsMessage::toBytes, ShieldDecalsMessage::read, ShieldDecalsMessage::handle));
@@ -452,7 +452,7 @@ public class NetworkHandler {
     }
 
     /**
-     * 计算玩家光点核心各槽位禁用原因（27 槽，空串=未禁用）
+     * 计算玩家光点核心各槽位禁用原因（按当前容量，空串表示未禁用）
      * 玩家面板（ResponsePanelDataMessage）与容器界面（SyncDisabledReasonsMessage）共用此入口
      */
     public static java.util.List<String> buildDisabledReasons(ServerPlayer player) {

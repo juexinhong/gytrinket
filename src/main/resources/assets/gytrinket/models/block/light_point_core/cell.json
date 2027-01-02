@@ -1,0 +1,11 @@
+{
+  "loader": "forge:obj",
+  "model": "gytrinket:models/block/light_point_core/cell.obj",
+  "automatic_culling": false,
+  "flip_v": true,
+  "emissive_ambient": true,
+  "textures": {
+    "skin": "gytrinket:block/light_point_core",
+    "particle": "gytrinket:item/light_point_core_block_gy"
+  }
+}

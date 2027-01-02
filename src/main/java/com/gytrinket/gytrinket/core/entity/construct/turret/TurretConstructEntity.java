@@ -11,7 +11,9 @@ import com.gytrinket.gytrinket.core.entity.construct.drone.ModEntities;
 import com.gytrinket.gytrinket.core.level.ModLevelManager;
 import com.gytrinket.gytrinket.core.sound.ModSounds;
 import com.gytrinket.shared.combat.TurretLineOfSight;
+import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.network.chat.Component;
 import net.minecraft.network.syncher.EntityDataAccessor;
 import net.minecraft.network.syncher.EntityDataSerializers;
 import net.minecraft.network.syncher.SynchedEntityData;
@@ -113,6 +115,11 @@ public class TurretConstructEntity extends AbstractConstructEntity {
     /** 是否为便携炮台包装部署的独立便携炮台（不计入构造体上限、免疫自伤/重力/推挤、体型 +50%、免疫缔造与待机阵列） */
     private static final EntityDataAccessor<Boolean> DATA_PORTABLE =
             SynchedEntityData.defineId(TurretConstructEntity.class, EntityDataSerializers.BOOLEAN);
+    private static final EntityDataAccessor<Boolean> DATA_ETERNAL =
+            SynchedEntityData.defineId(TurretConstructEntity.class, EntityDataSerializers.BOOLEAN);
+    private static final EntityDataAccessor<Boolean> DATA_WRECKED =
+            SynchedEntityData.defineId(TurretConstructEntity.class, EntityDataSerializers.BOOLEAN);
+    private int eternalRepairTicks;
 
     @Nullable
     private TurretConstruct turretConstruct;
@@ -220,6 +227,8 @@ public class TurretConstructEntity extends AbstractConstructEntity {
         this.entityData.define(DATA_AIM_PITCH, 0.0F);
         this.entityData.define(DATA_BASE_YAW, 0.0F);
         this.entityData.define(DATA_PORTABLE, false);
+        this.entityData.define(DATA_ETERNAL, false);
+        this.entityData.define(DATA_WRECKED, false);
     }
 
     public float getBaseYaw() {
@@ -257,6 +266,48 @@ public class TurretConstructEntity extends AbstractConstructEntity {
             this.setPersistenceRequired();
         } else {
             this.redstoneEnergy = 0.0D;
+            setEternal(false);
+        }
+    }
+
+    public boolean isEternal() {
+        return this.entityData.get(DATA_ETERNAL);
+    }
+
+    public void setEternal(boolean eternal) {
+        this.entityData.set(DATA_ETERNAL, eternal && isPortable());
+        if (!isEternal()) {
+            this.entityData.set(DATA_WRECKED, false);
+            eternalRepairTicks = 0;
+        }
+    }
+
+    @Override
+    protected Component getTypeName() {
+        return isEternal() ? Component.translatable("item.gytrinket.eternal_turret") : super.getTypeName();
+    }
+
+    public boolean isWrecked() {
+        return this.entityData.get(DATA_WRECKED);
+    }
+
+    private void enterWreckedState(int repairTicks) {
+        clearCombatState();
+        setTarget(null);
+        setAimPitch(35.0F);
+        eternalRepairTicks = Mth.clamp(repairTicks, 0, 19);
+        this.entityData.set(DATA_WRECKED, true);
+    }
+
+    private void tickEternalRepair() {
+        if (getHealth() < getMaxHealth() && ++eternalRepairTicks >= 20) {
+            eternalRepairTicks = 0;
+            setHealth(PortableTurretRepairMath.eternalRepairStep(getHealth(), getMaxHealth()));
+        }
+        if (getHealth() >= getMaxHealth()) {
+            this.entityData.set(DATA_WRECKED, false);
+            eternalRepairTicks = 0;
+            setAimPitch(0.0F);
         }
     }
 
@@ -629,6 +680,9 @@ public class TurretConstructEntity extends AbstractConstructEntity {
             this.yHeadRot = this.getYRot();
             this.clientPrevAimPitch = this.clientAimPitch;
             this.clientAimPitch = getAimPitch();
+            if (isWrecked() && tickCount % 5 == 0) {
+                this.getLevel().addParticle(ParticleTypes.SMOKE, getX(), getY(0.85D), getZ(), 0.0D, 0.04D, 0.0D);
+            }
             this.setXRot(this.clientAimPitch);
             if (!this.clientEjectedShells.isEmpty()) {
                 float nowTick = (float) this.tickCount;
@@ -652,7 +706,7 @@ public class TurretConstructEntity extends AbstractConstructEntity {
             refreshCachedInstanceParams();
             if (this.isPortable()) {
                 PortableTurretManager.register(this);
-                repairWithRedstone();
+                if (!isWrecked()) repairWithRedstone();
                 UUID ownerUuid = this.getOwnerUUID();
                 if (ownerUuid != null) {
                     setVariantFlags(TurretVariantManager.getVariantFlags(ownerUuid));
@@ -665,6 +719,12 @@ public class TurretConstructEntity extends AbstractConstructEntity {
             refreshCachedInstanceParams();
         }
         updateRedstoneComparators(this.isPortable() ? PortableTurretRedstone.comparatorOutput(this.redstoneEnergy) : 0);
+
+        // 先修复再判断是否允许进入索敌、反制和导弹逻辑。离线时也能修复。
+        if (isWrecked()) {
+            tickEternalRepair();
+            if (isWrecked()) return;
+        }
 
         // 新星漂移炮台机制：持续生命流失（便携炮台免疫所有构造体自伤，跳过被动流失）
         if (!this.isPortable() && this.tickCount > 0 && this.tickCount % DEGEN_INTERVAL_TICKS == 0) {
@@ -870,8 +930,21 @@ public class TurretConstructEntity extends AbstractConstructEntity {
         }
     }
 
+    // 原版 canBeSeenAsEnemy 读取通用无敌状态；只拦截具体伤害源不会阻止索敌。
+    // 直接复用同步的损毁状态，恢复时保留命令或其他模组设置的 Invulnerable。
+    @Override
+    public boolean isInvulnerable() {
+        return isWrecked() || super.isInvulnerable();
+    }
+
+    @Override
+    public boolean isInvulnerableTo(DamageSource source) {
+        return isWrecked() || super.isInvulnerableTo(source);
+    }
+
     @Override
     public boolean hurt(DamageSource source, float amount) {
+        if (isWrecked()) return false;
         if (this.isPortable() && ModDamageTypes.is(source, ModDamageTypes.CONSTRUCT_SELF_DAMAGE)) {
             return false;
         }
@@ -880,6 +953,15 @@ public class TurretConstructEntity extends AbstractConstructEntity {
 
     @Override
     public void die(DamageSource source) {
+        // 在基类触发自毁、掉落与注销之前截断死亡，保留实体供空包装回收。
+        if (isEternal()) {
+            if (!isWrecked()) {
+                setHealth(1.0F);
+                enterWreckedState(0);
+                PortableTurretManager.releaseAttackers(this);
+            }
+            return;
+        }
         clearCombatState();
         super.die(source);
     }
@@ -1197,6 +1279,8 @@ public class TurretConstructEntity extends AbstractConstructEntity {
         if (this.isPortable()) {
             tag.putBoolean("portable", true);
             tag.putDouble("redstoneEnergy", this.redstoneEnergy);
+            if (isEternal()) tag.putBoolean("eternal", true);
+            if (isWrecked()) tag.putInt("eternalRepairTicks", eternalRepairTicks);
         }
     }
 
@@ -1244,6 +1328,10 @@ public class TurretConstructEntity extends AbstractConstructEntity {
         }
         boolean portable = tag.getBoolean("portable");
         setPortable(portable);
+        setEternal(tag.getBoolean("eternal"));
+        if (isEternal() && tag.contains("eternalRepairTicks")) {
+            enterWreckedState(tag.getInt("eternalRepairTicks"));
+        }
         setRedstoneEnergy(tag.getDouble("redstoneEnergy"));
         this.noPhysics = false;
         this.setNoGravity(false);

@@ -44,8 +44,9 @@ public class QuickEquipEvent {
             return;
         }
 
-        // 代币指定物品：即使注册了属性或特殊机制，也禁止快速装备（代币右键用于打开玩家面板）
-        if (stack.getItem() == RandomBuildManager.getTokenItem()) {
+        // 自定义属性或特殊机制不能抢占代币和凝光器的右键用途。
+        if (stack.getItem() == RandomBuildManager.getTokenItem()
+                || stack.getItem() instanceof com.gytrinket.gytrinket.items.LightCondenserItem) {
             return;
         }
 

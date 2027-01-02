@@ -1,0 +1,24 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "ingredients": [
+    {
+      "item": "gytrinket:cloud_silver"
+    },
+    {
+      "item": "gytrinket:cloud_silver"
+    },
+    {
+      "item": "gytrinket:cloud_silver"
+    },
+    {
+      "item": "gytrinket:cloud_silver"
+    },
+    {
+      "item": "minecraft:yellow_dye"
+    }
+  ],
+  "result": {
+    "item": "gytrinket:cloud_pearl",
+    "count": 4
+  }
+}

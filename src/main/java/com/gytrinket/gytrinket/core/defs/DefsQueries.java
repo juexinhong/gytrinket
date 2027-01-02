@@ -1,5 +1,6 @@
 package com.gytrinket.gytrinket.core.defs;
 
+import java.util.function.Consumer;
 import com.gytrinket.gytrinket.core.defs.DefsTypes.TooltipRuleDef;
 import com.gytrinket.gytrinket.core.defs.DefsTypes.ParamValue;
 import com.gytrinket.gytrinket.core.defs.DefsTypes.SpecialMechanicOverride;
@@ -103,16 +104,15 @@ public final class DefsQueries {
         return result;
     }
 
-    /** 物品级机制数值查询（统一 items 覆写 → 权威 item_definitions.values → 旧段覆盖；供多物品合并管线取值） */
+    /** 读取按机制整组替换后的参数。重置一组时，其他组的 UI 覆写不能遮掉已恢复的数据包参数。 */
     static Map<String, Map<String, ParamValue>> effectiveMechanicValuesOf(String itemId) {
-        ItemDefinition item = DefsManager.SERVER_ITEM_OVERRIDES.get(itemId);
-        if (item != null && !item.removed() && item.values() != null) {
-            return item.values();
-        }
-        // 权威 item_definitions（数据文件定义的每件物品默认数值）：以前只做展示，运行时与 tooltip 都没读，导致"实际数值"丢失
         ItemDefinition def = DefsManager.ITEM_DEFINITIONS.get(itemId);
         if (def != null && !def.removed() && def.values() != null) {
             return def.values();
+        }
+        ItemDefinition item = DefsManager.SERVER_ITEM_OVERRIDES.get(itemId);
+        if (item != null && !item.removed() && item.values() != null) {
+            return item.values();
         }
         SpecialMechanicOverride ov = DefsManager.SERVER_SPECIAL_MECHANIC_OVERRIDES.get(itemId);
         return ov != null && !ov.removed() ? ov.values() : null;
@@ -153,15 +153,19 @@ public final class DefsQueries {
         ItemDefinition item = DefsManager.SERVER_ITEM_OVERRIDES.get(itemId);
         if (item != null && !item.removed() && item.values() != null) {
             params = item.values().get(mechanicSet);
-            ParamValue pv = params == null ? null : params.get(paramKey);
-            if (pv != null) return pv.value();
+            if (params != null) {
+                ParamValue pv = params.get(paramKey);
+                return pv != null ? pv.value() : fallback;
+            }
         }
         // 权威 item_definitions（数据文件里每件物品声明的机制数值）：UI 未覆盖时必须读它，才能反映"实际数值"
         ItemDefinition defined = DefsManager.ITEM_DEFINITIONS.get(itemId);
         if (defined != null && !defined.removed() && defined.values() != null) {
             params = defined.values().get(mechanicSet);
-            ParamValue pv = params == null ? null : params.get(paramKey);
-            if (pv != null) return pv.value();
+            if (params != null) {
+                ParamValue pv = params.get(paramKey);
+                return pv != null ? pv.value() : fallback;
+            }
         }
         // 旧段覆盖兜底
         SpecialMechanicOverride ov = DefsManager.SERVER_SPECIAL_MECHANIC_OVERRIDES.get(itemId);
@@ -179,6 +183,12 @@ public final class DefsQueries {
         /** 未装备任何有效提供者。只声明机制、没有覆写参数的物品仍然生效。 */
         public boolean isEmpty() {
             return first == null;
+        }
+
+        /** 原始参数按来源逐件读取，供需先按物品触发条件分组再合并的机制使用。 */
+        public void forEachProvider(Consumer<Map<String, ParamValue>> action) {
+            if (first != null) action.accept(first);
+            if (extra != null) extra.forEach(action);
         }
 
         void add(Map<String, Map<String, ParamValue>> values, String mechanicSet) {
@@ -361,6 +371,11 @@ public final class DefsQueries {
         return new ArrayList<>(DefsManager.SPECIAL_MECHANIC_ITEMS);
     }
 
+    public static List<String> getServerDataPackMechanicSets() {
+        DefsSnapshot snapshot = DefsManager.currentSnapshot();
+        return snapshot == null ? List.of() : snapshot.dataPackMechanicSets;
+    }
+
     public static Map<String, List<String>> getServerAllEffectiveSets() {
         Map<String, List<String>> map = new HashMap<>();
         for (String itemId : DefsManager.SPECIAL_MECHANIC_ITEMS) {
@@ -374,13 +389,18 @@ public final class DefsQueries {
     }
 
     /**
-     * 服务端：导出所有物品的机制数值生效快照（item_definitions.values 数据包定义 + UI 覆写合并结果），
+     * 服务端：导出客户端的机制参数基线。显式机制覆写单独同步，保留重置所需的数据包原值。
      * 供 {@code ConfigDefsSyncMessage} 同步到专用服务器客户端显示。
      */
     public static Map<String, Map<String, Map<String, ParamValue>>> getServerItemMechanicValues() {
         Map<String, Map<String, Map<String, ParamValue>>> result = new LinkedHashMap<>();
-        for (var e : DefsManager.ITEM_DEFINITIONS.entrySet()) {
-            ItemDefinition def = e.getValue();
+        DefsSnapshot snapshot = DefsManager.currentSnapshot();
+        var definitions = snapshot == null ? DefsManager.ITEM_DEFINITIONS : snapshot.itemDefinitions;
+        for (var e : definitions.entrySet()) {
+            ItemDefinition override = DefsManager.SERVER_ITEM_OVERRIDES.get(e.getKey());
+            // 未显式接管机制的条目不会通过 smOverrides 下发，仍需使用合并后的值。
+            ItemDefinition def = snapshot != null && override != null && Boolean.TRUE.equals(override.mechanic())
+                    ? snapshot.itemDataPackDefinitions.get(e.getKey()) : e.getValue();
             if (def != null && !def.removed() && def.values() != null && !def.values().isEmpty()) {
                 result.put(e.getKey(), def.values());
             }

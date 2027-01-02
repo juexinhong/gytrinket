@@ -1,10 +1,22 @@
 {
-    "items":  {
-                  "gytrinket:efficiency_module":  {
-                                                      "mechanic":  true,
-                                                      "sets":  [
-                                                                   "attack_cooldown_efficiency_items"
-                                                               ]
-                                                  }
-              }
+  "items": {
+    "gytrinket:efficiency_module": {
+      "mechanic": true,
+      "sets": [
+        "attack_cooldown_efficiency_items"
+      ],
+      "values": {
+        "attack_cooldown_efficiency_items": {
+          "recovery_efficiency": {
+            "value": 0.2,
+            "stackable": false
+          },
+          "shield_cooldown_reduction": {
+            "value": 0.2,
+            "stackable": false
+          }
+        }
+      }
+    }
+  }
 }

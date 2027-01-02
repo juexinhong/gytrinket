@@ -1,5 +1,6 @@
 package com.gytrinket.gytrinket.core.damage;
 
+import com.gytrinket.gytrinket.core.attack_mode.electric_discharge.InfuseManager;
 import com.gytrinket.gytrinket.core.projectile.ConstructProjectile;
 import com.gytrinket.gytrinket.core.attribute.AttributeManager;
 import com.gytrinket.gytrinket.core.entity.construct.AbstractConstructEntity;
@@ -48,7 +49,11 @@ public final class OutgoingDamage {
                 || type == ModDamageTypes.PROTOCOL_SHIELD_SELF_DAMAGE;
     }
 
-    public static float specialize(DamageSource source, float amount) {
+    public static float specialize(Entity target, DamageSource source, float amount) {
+        return InfuseManager.addDamage(target, source, weaponDamage(source, amount));
+    }
+
+    private static float weaponDamage(DamageSource source, float amount) {
         if (!(amount > 0) || !Float.isFinite(amount) || !(source.getEntity() instanceof ServerPlayer player)
                 || isForwardedOrSelf(source) || source.isExplosion()) return amount;
         Entity direct = source.getDirectEntity();
@@ -111,6 +116,6 @@ public final class OutgoingDamage {
 
     /** 供先于常规命中事件拦截的护盾和自行结算的非生物实体使用。 */
     public static float resolve(Entity target, DamageSource source, float amount) {
-        return global(target, source, specialize(source, amount));
+        return global(target, source, specialize(target, source, amount));
     }
 }

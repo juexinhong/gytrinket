@@ -116,8 +116,6 @@ public final class PanelStatSummary {
                 total += instance.getMaxCooldown() / 20.0;
             }
             shieldCooldown = total / shieldInstances.size();
-        } else {
-            shieldCooldown = AttributeManager.getPlayerAttribute(uuid, "shield_cooldown_time");
         }
         stats.put(SHIELD_COOLDOWN, shieldCooldown);
 

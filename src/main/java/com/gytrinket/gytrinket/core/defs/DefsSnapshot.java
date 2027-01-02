@@ -3,6 +3,7 @@ package com.gytrinket.gytrinket.core.defs;
 import com.gytrinket.shared.defs.DefinitionIndex;
 
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -37,9 +38,12 @@ public final class DefsSnapshot {
     public final Map<String, List<String>> upgradePaths;
     public final List<DefsTypes.TooltipRuleDef> tooltipRules;
     public final Map<String, DefsTypes.ItemDefinition> itemDefinitions;
+    /** 叠加 UI 前的数据包定义，单独为编辑器提供可重置的原始参数。 */
+    final Map<String, DefsTypes.ItemDefinition> itemDataPackDefinitions;
+    final List<String> dataPackMechanicSets;
     public final Set<String> itemDataPackIds;
 
-    private DefsSnapshot(long loadId,
+    DefsSnapshot(long loadId,
                          Map<String, Set<String>> itemSets,
                          Map<String, Set<String>> entitySets,
                          Set<String> specialMechanicItems,
@@ -56,7 +60,8 @@ public final class DefsSnapshot {
                          Map<String, List<String>> upgradePaths,
                          List<DefsTypes.TooltipRuleDef> tooltipRules,
                          Map<String, DefsTypes.ItemDefinition> itemDefinitions,
-                         Set<String> itemDataPackIds) {
+                         Map<String, DefsTypes.ItemDefinition> itemDataPackDefinitions,
+                         Map<String, List<String>> legacyDataPackSets) {
         this.loadId = loadId;
         this.itemSets = DefinitionIndex.freeze(itemSets, DefinitionIndex::freezeSet);
         this.entitySets = DefinitionIndex.freeze(entitySets, DefinitionIndex::freezeSet);
@@ -76,13 +81,24 @@ public final class DefsSnapshot {
         this.upgradePaths = DefinitionIndex.freeze(upgradePaths, List::copyOf);
         this.tooltipRules = List.copyOf(tooltipRules);
         this.itemDefinitions = DefinitionIndex.freezeMap(itemDefinitions);
-        this.itemDataPackIds = DefinitionIndex.freezeSet(itemDataPackIds);
+        this.itemDataPackDefinitions = DefinitionIndex.freezeMap(itemDataPackDefinitions);
+        // Only data-pack declarations can replace a legacy candidate. A UI override changes membership alone.
+        var candidates = new LinkedHashSet<>(DefinitionIndex.declaredMechanicSets(this.itemDataPackDefinitions.values()));
+        legacyDataPackSets.forEach((itemId, sets) -> {
+            var item = this.itemDataPackDefinitions.get(itemId);
+            if (item != null && (item.removed() || item.mechanic() != null)) return;
+            for (String set : sets) {
+                if (set != null && !set.isBlank()) candidates.add(set);
+            }
+        });
+        this.dataPackMechanicSets = List.copyOf(candidates);
+        this.itemDataPackIds = this.itemDataPackDefinitions.keySet();
 
         long first = Integer.toUnsignedLong(Objects.hash(this.itemSets, this.entitySets, this.specialMechanicItems,
                 this.specialMechanicSets, this.shieldTypes, this.shieldTypeParamDefaults, this.itemShieldTypes));
         long second = Integer.toUnsignedLong(Objects.hash(this.attributeDefs, this.disableTargets, this.dependencies,
                 this.disableCategories, this.dependenciesAll, this.moduleTrees, this.upgradePaths,
-                this.tooltipRules, this.itemDefinitions, this.itemDataPackIds));
+                this.tooltipRules, this.itemDefinitions, this.itemDataPackDefinitions, this.dataPackMechanicSets));
         this.revision = (first << 32) | second;
     }
 
@@ -103,10 +119,10 @@ public final class DefsSnapshot {
                                        Map<String, List<String>> upgradePaths,
                                        List<DefsTypes.TooltipRuleDef> tooltipRules,
                                        Map<String, DefsTypes.ItemDefinition> itemDefinitions,
-                                       Set<String> itemDataPackIds) {
+                                       Map<String, DefsTypes.ItemDefinition> itemDataPackDefinitions) {
         return new DefsSnapshot(loadId, itemSets, entitySets, specialMechanicItems, specialMechanicSets, shieldTypes,
                 shieldTypeParamDefaults, itemShieldTypes, attributeDefs, disableTargets, dependencies, disableCategories,
-                dependenciesAll, moduleTrees, upgradePaths, tooltipRules, itemDefinitions, itemDataPackIds);
+                dependenciesAll, moduleTrees, upgradePaths, tooltipRules, itemDefinitions, itemDataPackDefinitions, Map.of());
     }
 
     /** 诊断用计数：各 kind 的条目数（不暴露数据本体）。 */

@@ -45,6 +45,8 @@ public final class DefsClientView {
      */
     static final class ClientSnapshot {
         final long revision;
+        final List<String> dataPackSets;
+        final MechanicNames names;
         final Map<String, Map<String, Map<String, ParamValue>>> itemValues;
         final Map<String, Boolean> shieldTypes;
         final Set<String> specialMechanicItems;
@@ -67,8 +69,11 @@ public final class DefsClientView {
                        Map<String, List<String>> itemShieldTypes,
                        Map<String, Set<String>> itemSets,
                        Map<String, Map<String, Double>> shieldTypeParamDefaults,
-                       long revision, Map<String, Map<String, Map<String, ParamValue>>> itemValues) {
+                       long revision, Map<String, Map<String, Map<String, ParamValue>>> itemValues,
+                       List<String> dataPackSets, MechanicNames names) {
             this.revision = revision;
+            this.dataPackSets = List.copyOf(dataPackSets);
+            this.names = names;
             this.itemValues = itemValues;
             this.shieldTypes = shieldTypes;
             this.specialMechanicItems = specialMechanicItems;
@@ -84,7 +89,7 @@ public final class DefsClientView {
     }
 
     private static final ClientSnapshot EMPTY = new ClientSnapshot(Map.of(), Set.of(), Map.of(),
-            List.of(), List.of(), Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), -1L, Map.of());
+            List.of(), List.of(), Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), -1L, Map.of(), List.of(), MechanicNames.EMPTY);
 
     /** 客户端不可变快照（原子发布；null = 尚未同步，回退读静态缓存） */
     static final AtomicReference<ClientSnapshot> CLIENT_SNAPSHOT = new AtomicReference<>();
@@ -206,31 +211,9 @@ public final class DefsClientView {
     public static double clientResolveMechanicValueForItem(String itemId, String mechanicSet,
                                                            String paramKey, double fallback) {
         if (itemId == null) return fallback;
-        // 客户端同步的 UI 覆盖优先
-        DefsLoader.ensureClientLoaded();
-        ClientSnapshot snapshot = CLIENT_SNAPSHOT.get();
-        SpecialMechanicOverride ov = snapshot == null ? DefsManager.CLIENT_SPECIAL_MECHANIC_OVERRIDES.get(itemId)
-                : snapshot.smOverrides.get(itemId);
-        if (ov != null && !ov.removed()) {
-            Map<String, ParamValue> params = ov.values().get(mechanicSet);
-            ParamValue pv = params == null ? null : params.get(paramKey);
-            if (pv != null) return pv.value();
-        }
-        // 服务端同步的权威 item_definitions.values（专用服务器客户端没有本地数据包）
-        Map<String, Map<String, ParamValue>> synced = snapshot == null ? null : snapshot.itemValues.get(itemId);
-        if (synced != null) {
-            Map<String, ParamValue> params = synced.get(mechanicSet);
-            ParamValue pv = params == null ? null : params.get(paramKey);
-            return pv != null ? pv.value() : fallback;
-        }
-        if (snapshot != null) return fallback;
-        ItemDefinition def = DefsManager.ITEM_DEFINITIONS.get(itemId);
-        if (def != null && !def.removed() && def.values() != null) {
-            Map<String, ParamValue> params = def.values().get(mechanicSet);
-            ParamValue pv = params == null ? null : params.get(paramKey);
-            if (pv != null) return pv.value();
-        }
-        return fallback;
+        // UI 以整组参数替换物品定义。组内省略的字段只使用调用方默认值。
+        ParamValue pv = clientMechanicParamsForItem(itemId, mechanicSet).get(paramKey);
+        return pv == null ? fallback : pv.value();
     }
 
     /** 查询属性的组合方式（客户端 tooltip 格式化使用），未找到返回 null */
@@ -316,28 +299,21 @@ public final class DefsClientView {
     /** 客户端查询：所有可选的特殊机制集合名（覆盖层优先合并） */
     public static List<String> clientAllMechanicSets() {
         ClientSnapshot snap = CLIENT_SNAPSHOT.get();
-        if (snap != null) {
-            Set<String> sets = new LinkedHashSet<>();
-            for (String itemId : snap.specialMechanicItems) {
-                sets.addAll(clientSpecialMechanicSets(itemId));
-            }
-            for (SpecialMechanicOverride ov : snap.smOverrides.values()) {
-                if (!ov.removed()) {
-                    sets.addAll(ov.sets());
-                }
-            }
-            return new ArrayList<>(sets);
-        }
-        Set<String> sets = new LinkedHashSet<>();
-        for (String itemId : DefsManager.SPECIAL_MECHANIC_ITEMS) {
-            sets.addAll(clientSpecialMechanicSets(itemId));
-        }
-        for (SpecialMechanicOverride ov : DefsManager.CLIENT_SPECIAL_MECHANIC_OVERRIDES.values()) {
-            if (!ov.removed()) {
-                sets.addAll(ov.sets());
-            }
+        Set<String> sets = new LinkedHashSet<>(snap == null ? DefsQueries.getServerDataPackMechanicSets() : snap.dataPackSets);
+        var effective = snap == null ? CLIENT_EFFECTIVE_SETS : snap.effectiveSets;
+        var overrides = snap == null ? DefsManager.CLIENT_SPECIAL_MECHANIC_OVERRIDES : snap.smOverrides;
+        effective.forEach((id, active) -> {
+            if (!overrides.containsKey(id)) sets.addAll(active);
+        });
+        for (SpecialMechanicOverride override : overrides.values()) {
+            if (!override.removed()) sets.addAll(override.sets());
         }
         return new ArrayList<>(sets);
+    }
+
+    static MechanicNames clientMechanicNames() {
+        ClientSnapshot snapshot = CLIENT_SNAPSHOT.get();
+        return snapshot == null ? MechanicNames.EMPTY : snapshot.names;
     }
 
     /** 客户端查询：机制集合显示名（tooltip_rules titleKey 翻译；无条目则回退：去掉 _items 后缀按集合名翻译，再回退原集合名） */
@@ -421,6 +397,34 @@ public final class DefsClientView {
         return result;
     }
 
+    /** 单件物品生效的机制参数，优先使用同步的 UI 整组覆写。 */
+    public static Map<String, ParamValue> clientMechanicParamsForItem(String itemId, String mechanicSet) {
+        if (itemId == null) return Map.of();
+        DefsLoader.ensureClientLoaded();
+        ClientSnapshot snap = CLIENT_SNAPSHOT.get();
+        SpecialMechanicOverride ov = snap == null ? DefsManager.CLIENT_SPECIAL_MECHANIC_OVERRIDES.get(itemId)
+                : snap.smOverrides.get(itemId);
+        if (ov != null && !ov.removed() && ov.values() != null) {
+            var params = ov.values().get(mechanicSet);
+            if (params != null) return params;
+        }
+        return mechanicDefaults(snap, itemId, mechanicSet);
+    }
+
+    /** 保留数据包里的叠加标记，供面板编辑及重置。连接服务器后只读取同步的默认参数。 */
+    public static Map<String, ParamValue> clientMechanicParamDefaults(String itemId, String mechanicSet) {
+        if (itemId == null) return Map.of();
+        DefsLoader.ensureClientLoaded();
+        return mechanicDefaults(CLIENT_SNAPSHOT.get(), itemId, mechanicSet);
+    }
+
+    private static Map<String, ParamValue> mechanicDefaults(ClientSnapshot snap, String itemId, String mechanicSet) {
+        if (snap != null) return snap.itemValues.getOrDefault(itemId, Map.of()).getOrDefault(mechanicSet, Map.of());
+        ItemDefinition def = DefsManager.ITEM_DEFINITIONS.get(itemId);
+        if (def == null || def.removed() || def.values() == null) return Map.of();
+        return def.values().getOrDefault(mechanicSet, Map.of());
+    }
+
     /** 客户端机制数值来源：同步快照/本地定义 + UI 覆写按机制整体覆盖。 */
     private static Map<String, Map<String, ParamValue>> clientEffectiveMechanicValues(String itemId) {
         DefsLoader.ensureClientLoaded();
@@ -490,7 +494,7 @@ public final class DefsClientView {
             ClientSnapshot s = current == null ? EMPTY : current;
             return new ClientSnapshot(s.shieldTypes, s.specialMechanicItems, s.effectiveSets, s.tooltipRules,
                     s.attributeDefs, s.smOverrides, s.stOverrides, s.itemShieldTypes, s.itemSets,
-                    s.shieldTypeParamDefaults, s.revision, values);
+                    s.shieldTypeParamDefaults, s.revision, values, s.dataPackSets, s.names);
         });
     }
 
@@ -516,6 +520,20 @@ public final class DefsClientView {
                                        Map<String, Map<String, Double>> typeParamDefaults,
                                        long revision, List<AttributeEntry> attributes,
                                        Map<String, Map<String, Map<String, ParamValue>>> itemValues) {
+        applyClientSync(shieldTypes, specialMechanicItems, itemToSets, tooltipRules, smOverrides,
+                stOverrides, typeParamDefaults, revision, attributes, itemValues, List.of(), MechanicNames.EMPTY);
+    }
+
+    public static void applyClientSync(Map<String, Boolean> shieldTypes,
+                                       List<String> specialMechanicItems,
+                                       Map<String, List<String>> itemToSets,
+                                       List<TooltipRuleDef> tooltipRules,
+                                       Map<String, SpecialMechanicOverride> smOverrides,
+                                       Map<String, ShieldTypeOverride> stOverrides,
+                                       Map<String, Map<String, Double>> typeParamDefaults,
+                                       long revision, List<AttributeEntry> attributes,
+                                       Map<String, Map<String, Map<String, ParamValue>>> itemValues,
+                                       List<String> dataPackSets, MechanicNames names) {
         Map<String, Set<String>> effective = new HashMap<>();
         Map<String, Set<String>> bySet = new HashMap<>();
         itemToSets.forEach((id, sets) -> {
@@ -531,7 +549,8 @@ public final class DefsClientView {
                 DefinitionIndex.freeze(stOverrides, ov -> new ShieldTypeOverride(List.copyOf(ov.types()),
                         DefinitionIndex.freeze(ov.values(), Map::copyOf))),
                 Map.copyOf(itemTypes), DefinitionIndex.freeze(bySet, Set::copyOf),
-                DefinitionIndex.freeze(typeParamDefaults, Map::copyOf), revision, freezeValues(itemValues));
+                DefinitionIndex.freeze(typeParamDefaults, Map::copyOf), revision, freezeValues(itemValues),
+                dataPackSets, names);
         CLIENT_SNAPSHOT.set(snapshot);
     }
 

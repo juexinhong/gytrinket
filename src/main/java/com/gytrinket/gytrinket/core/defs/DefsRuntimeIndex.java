@@ -41,6 +41,7 @@ public final class DefsRuntimeIndex {
             {"adaptive_armor", "adaptive_armor_items"},
             {"adaptive_armor_shield_effect", "adaptive_armor_shield_effect_items"},
             {"electric_discharge", "electric_discharge_items"},
+            {"infuse", "infuse_items"},
             {"attack_cooldown_efficiency", "attack_cooldown_efficiency_items"},
             {"barrier", "barrier_items"},
             {"shield_natural_recovery", "shield_natural_recovery_items"},

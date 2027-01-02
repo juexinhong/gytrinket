@@ -739,15 +739,15 @@ public class ShieldParticleRenderer {
                 GlStateManager.DestFactor.ONE_MINUS_SRC_ALPHA,
                 GlStateManager.SourceFactor.SRC_ALPHA,
                 GlStateManager.DestFactor.ONE_MINUS_SRC_ALPHA);
-        drawBodyPass(bodyShader, normalPoses, matrix, 0.0F);
-        drawBodyPass(bodyShader, breakPoses, matrix, breakHeat);
+        BufferBuilder.RenderedBuffer normalHighlight = drawBodyPass(bodyShader, normalPoses, matrix, 0.0F);
+        BufferBuilder.RenderedBuffer breakHighlight = drawBodyPass(bodyShader, breakPoses, matrix, breakHeat);
 
         // ---- Pass 3: 加色高光（切面反射 / 倒角棱线 / 虹彩）----
         setPassMode(hiShader, 2.0F);
         RenderSystem.setShader(() -> hiShader);
         RenderSystem.blendFunc(GlStateManager.SourceFactor.SRC_ALPHA, GlStateManager.DestFactor.ONE);
-        drawBodyPass(hiShader, normalPoses, matrix, 0.0F);
-        drawBodyPass(hiShader, breakPoses, matrix, breakHeat);
+        drawHighlightPass(hiShader, normalHighlight, 0.0F);
+        drawHighlightPass(hiShader, breakHighlight, breakHeat);
 
         RenderSystem.depthMask(true);
         RenderSystem.enableCull();
@@ -774,11 +774,12 @@ public class ShieldParticleRenderer {
         BufferUploader.drawWithShader(haloBuffer.end());
     }
 
-    /** 本体 / 高光 Pass：网格相同，只靠各自 ShaderInstance 的 PassMode 在着色器里分叉 */
-    private static void drawBodyPass(ShaderInstance shader,
-                                     java.util.List<Pose> poses, Matrix4f matrix, float heat) {
+    /** 本体和高光共用同一帧的顶点，但仍按原顺序绘制、分别设置混合和白热。 */
+    @Nullable
+    private static BufferBuilder.RenderedBuffer drawBodyPass(ShaderInstance shader,
+                                                             java.util.List<Pose> poses, Matrix4f matrix, float heat) {
         if (poses.isEmpty()) {
-            return;
+            return null;
         }
         setBreakHeat(shader, heat);
         BufferBuilder bodyBuffer = Tesselator.getInstance().getBuilder();
@@ -786,7 +787,16 @@ public class ShieldParticleRenderer {
         for (Pose pose : poses) {
             emitShard(bodyBuffer, matrix, pose);
         }
-        BufferUploader.drawWithShader(bodyBuffer.end());
+        BufferBuilder.RenderedBuffer body = bodyBuffer.end();
+        BufferBuilder.RenderedBuffer highlight = ShieldShardMesh.copyForHighlight(body);
+        BufferUploader.drawWithShader(body);
+        return highlight;
+    }
+
+    private static void drawHighlightPass(ShaderInstance shader, @Nullable BufferBuilder.RenderedBuffer highlight, float heat) {
+        if (highlight == null) return;
+        setBreakHeat(shader, heat);
+        BufferUploader.drawWithShader(highlight);
     }
 
     /** 破裂白热：0 = 常规水晶，1 = 刚碎开的白热瞬间（着色器里化作白光与炸裂纹） */

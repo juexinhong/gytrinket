@@ -38,7 +38,6 @@ public final class PlayerTickDispatcher {
                 com.gytrinket.gytrinket.core.shield.type.ShieldTypeManager::onPlayerTick
         };
         endHandlers = new Handler[]{
-                com.gytrinket.gytrinket.core.attack_cooldown.AttackCooldownEfficiencyModifier::onPlayerTick,
                 com.gytrinket.gytrinket.core.attack_mode.AttackSpeedPenaltyManager::onPlayerTick,
                 com.gytrinket.gytrinket.core.attack_mode.AttackModeManager::onAssaultTick,
                 com.gytrinket.gytrinket.core.attack_mode.burst_fire.BurstFireManager::onPlayerTick,
@@ -50,8 +49,8 @@ public final class PlayerTickDispatcher {
                 com.gytrinket.gytrinket.core.journey.JourneyManager::onPlayerTick,
                 com.gytrinket.gytrinket.core.random_build.TokenSyncHandler::onPlayerTick,
                 com.gytrinket.gytrinket.core.shield.ChargedShieldManager::onPlayerTick,
-                com.gytrinket.gytrinket.core.shield.cooldown.ShieldCooldownManager::onPlayerTick,
                 com.gytrinket.gytrinket.core.shield.NaturalRecoveryManager::onPlayerTick,
+                com.gytrinket.gytrinket.core.shield.cooldown.ShieldCooldownManager::onPlayerTick,
                 com.gytrinket.gytrinket.core.special_effect.weaponized_shield.WeaponizedShieldManager::onPlayerTick,
                 com.gytrinket.gytrinket.core.world.IslandTeleporter::onPlayerTick,
                 com.gytrinket.gytrinket.core.attack_mode.AttackModeManager::onAttackTickFinished

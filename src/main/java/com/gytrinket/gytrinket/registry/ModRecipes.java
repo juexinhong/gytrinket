@@ -2,6 +2,7 @@ package com.gytrinket.gytrinket.registry;
 
 import com.gytrinket.gytrinket.core.random_build.PoolRefundRecipe;
 import com.gytrinket.gytrinket.gytrinket;
+import com.gytrinket.gytrinket.core.entity.construct.turret.EternalTurretUpgradeRecipe;
 import com.gytrinket.gytrinket.core.entity.construct.turret.PortableTurretRepairRecipe;
 import net.minecraft.world.item.crafting.RecipeSerializer;
 import net.minecraftforge.registries.DeferredRegister;
@@ -20,6 +21,9 @@ public class ModRecipes {
 
     public static final RegistryObject<PortableTurretRepairRecipe.Serializer> PORTABLE_TURRET_REPAIR =
             SERIALIZERS.register("portable_turret_repair", PortableTurretRepairRecipe.Serializer::new);
+
+    public static final RegistryObject<EternalTurretUpgradeRecipe.Serializer> ETERNAL_TURRET_UPGRADE =
+            SERIALIZERS.register("eternal_turret_upgrade", EternalTurretUpgradeRecipe.Serializer::new);
 
     private ModRecipes() {}
 }

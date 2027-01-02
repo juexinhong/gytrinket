@@ -1,0 +1,12 @@
+{
+  "itemSet": "infuse_items",
+  "titleKey": "infuse",
+  "descKey": "infuse_effect",
+  "color": "gold",
+  "params": [
+    { "type": "value", "source": "infuseMinimumShield" },
+    { "type": "percent", "source": "infuseShieldCostRatio" },
+    { "type": "value", "source": "infuseAddedDamageMultiplier" },
+    { "type": "int", "source": "infuseDischargesPerSecond" }
+  ]
+}

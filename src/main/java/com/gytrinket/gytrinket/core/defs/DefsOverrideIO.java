@@ -35,6 +35,7 @@ public final class DefsOverrideIO {
 
     /** Server-thread override contents for one reload attempt; layers are parsed into fresh states before publication. */
     static final class State {
+        MechanicNames names = MechanicNames.EMPTY;
         final Map<String, SpecialMechanicOverride> mechanics = new HashMap<>();
         final Map<String, ShieldTypeOverride> shields = new HashMap<>();
         final Map<String, ItemDefinition> items = new HashMap<>();
@@ -88,6 +89,7 @@ public final class DefsOverrideIO {
     }
 
     static void publish(State merged) {
+        DefsManager.serverNames = merged.names;
         DefsManager.SERVER_SPECIAL_MECHANIC_OVERRIDES.clear();
         DefsManager.SERVER_SHIELD_TYPE_OVERRIDES.clear();
         DefsManager.SERVER_ITEM_OVERRIDES.clear();
@@ -111,6 +113,7 @@ public final class DefsOverrideIO {
         State state = new State();
         try {
             com.google.gson.JsonObject root = com.google.gson.JsonParser.parseString(Files.readString(file, StandardCharsets.UTF_8)).getAsJsonObject();
+            if (isUiOverrideFile) state.names = MechanicNames.readJson(root);
             // 物品级条目暂存：UI 文件条目（旧段升级 + items 直读，回存 UI 文件）与分层文件 items 条目（仅生效不回存）分开登记
             Map<String, ItemDefinition> upgraded = new LinkedHashMap<>();
             Map<String, ItemDefinition> layeredUpgraded = new LinkedHashMap<>();
@@ -179,6 +182,7 @@ public final class DefsOverrideIO {
     }
 
     private static void applyState(State target, State layer) {
+        if (layer.names != MechanicNames.EMPTY) target.names = layer.names;
         target.mechanics.putAll(layer.mechanics);
         target.shields.putAll(layer.shields);
         target.items.putAll(layer.items);
@@ -363,8 +367,8 @@ public final class DefsOverrideIO {
         return result;
     }
 
-    /** 将服务端内存中的覆盖数据写入覆盖文件（编辑操作持久化，不触发重载）；仅写 items 段（统一权威结构，仅 UI 拥有条目） */
-    static boolean saveOverridesToFile(MinecraftServer server, Map<String, ItemDefinition> edits) {
+    /** 只持久化界面编辑的物品与显示名，保留数据包和分层配置的独立性。 */
+    static boolean saveOverridesToFile(MinecraftServer server, Map<String, ItemDefinition> edits, MechanicNames names) {
         try {
             com.google.gson.JsonObject root = new com.google.gson.JsonObject();
             com.google.gson.JsonObject items = new com.google.gson.JsonObject();
@@ -374,6 +378,7 @@ public final class DefsOverrideIO {
                 items.add(e.getKey(), defJson);
             }
             root.add("items", items);
+            names.writeJson(root);
             Path file = getOverridesFile(server);
             Files.createDirectories(file.getParent());
             Path tmp = Files.createTempFile(file.getParent(), "gytrinket-ui-", ".tmp");

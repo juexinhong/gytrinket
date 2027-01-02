@@ -1,0 +1,16 @@
+{
+  "items": {
+    "minecraft:pink_wool": {
+      "mechanic": true,
+      "attributes": { "shield_self_damage_reduction": -0.5 },
+      "sets": ["infuse_items"],
+      "values": {
+        "infuse_items": {
+          "shield_cost_ratio": { "value": 0.2, "stackable": false },
+          "added_damage_multiplier": { "value": 1.5, "stackable": false },
+          "discharges_per_second": { "value": 2, "stackable": false }
+        }
+      }
+    }
+  }
+}

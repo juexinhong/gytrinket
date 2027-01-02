@@ -20,7 +20,11 @@ import com.gytrinket.gytrinket.items.ModMenus;
 import com.gytrinket.gytrinket.particle.ModParticles;
 import com.gytrinket.gytrinket.registry.ModRecipes;
 import com.gytrinket.gytrinket.core.entity.construct.turret.TurretConstructEntity;
+import com.gytrinket.gytrinket.gytrinket;
+import net.minecraft.core.Registry;
 import net.minecraftforge.event.entity.EntityAttributeCreationEvent;
+import net.minecraftforge.eventbus.api.SubscribeEvent;
+import net.minecraftforge.registries.MissingMappingsEvent;
 
 /**
  * 注册表模块：所有 DeferredRegister 与实体属性注册都在这里，主类不再逐个接线。
@@ -48,6 +52,19 @@ public final class RegistryModule implements GyModule {
         OwnedMobScale.register(context.modBus());
         MeteorEntities.register(context.modBus());
         context.modBus().addListener(RegistryModule::registerEntityAttributes);
+        context.registerForge(this);
+    }
+
+    // 凝光器沿用原物品 ID，只停用旧方块的映射。
+    @SubscribeEvent
+    public void retireOldMappings(MissingMappingsEvent event) {
+        for (var mapping : event.getMappings(Registry.BLOCK_REGISTRY, gytrinket.MODID)) {
+            String path = mapping.getKey().getPath();
+            if ("spire_finial".equals(path) || "light_condenser".equals(path)) mapping.ignore();
+        }
+        for (var mapping : event.getMappings(Registry.ITEM_REGISTRY, gytrinket.MODID)) {
+            if ("spire_finial".equals(mapping.getKey().getPath())) mapping.ignore();
+        }
     }
 
     private static void registerEntityAttributes(EntityAttributeCreationEvent event) {

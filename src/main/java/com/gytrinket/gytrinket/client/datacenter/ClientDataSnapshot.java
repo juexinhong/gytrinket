@@ -1,8 +1,8 @@
 package com.gytrinket.gytrinket.client.datacenter;
 
+import com.gytrinket.gytrinket.core.entity.construct.wingman.ExplosiveProjectile;
+import com.gytrinket.gytrinket.client.storage.ClientPlayerStoreManager;
 import net.minecraft.nbt.CompoundTag;
-import net.minecraft.nbt.ListTag;
-import net.minecraft.nbt.Tag;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 
@@ -19,25 +19,18 @@ public class ClientDataSnapshot {
     private double maxShield = 0;
     private Boolean chargedAttackEnabled;
     private Boolean assaultEnabled;
+    private boolean wingmanShockwave;
+    private double wingmanRadiusMultiplier = 1.0D;
     private String activeShieldType = "none";
     private Map<String, Double> keyAttributes = new HashMap<>();
 
     public void loadFromNBT(CompoundTag tag) {
         if (tag.contains("chargedAttackEnabled")) chargedAttackEnabled = tag.getBoolean("chargedAttackEnabled");
         if (tag.contains("assaultEnabled")) assaultEnabled = tag.getBoolean("assaultEnabled");
+        if (tag.contains("wingmanShockwave")) wingmanShockwave = tag.getBoolean("wingmanShockwave");
+        if (tag.contains("wingmanRadiusMultiplier")) wingmanRadiusMultiplier = tag.getDouble("wingmanRadiusMultiplier");
         if (tag.contains("items")) {
-            ListTag itemList = tag.getList("items", Tag.TAG_COMPOUND);
-            items = new ItemStack[27];
-            for (int i = 0; i < 27; i++) {
-                items[i] = ItemStack.EMPTY;
-            }
-            for (int i = 0; i < itemList.size(); i++) {
-                CompoundTag itemTag = itemList.getCompound(i);
-                int slot = itemTag.contains("Slot") ? itemTag.getByte("Slot") : i;
-                if (slot >= 0 && slot < 27) {
-                    items[slot] = ItemStack.of(itemTag);
-                }
-            }
+            items = ClientPlayerStoreManager.readCoreItems(tag);
         }
 
         if (tag.contains("currentShield")) {
@@ -145,9 +138,18 @@ public class ClientDataSnapshot {
     public Boolean chargedAttackEnabled() { return chargedAttackEnabled; }
     public Boolean assaultEnabled() { return assaultEnabled; }
 
+    /** 服务端确认有效装备与范围属性，震撼弹倍率随同步配置实时更新。 */
+    public double wingmanSplashLength() {
+        double length = ExplosiveProjectile.splashLength(wingmanShockwave) * wingmanRadiusMultiplier;
+        return Double.isFinite(length) ? Math.max(0.0D, length) : 0.0D;
+    }
+
+
     public void reset() {
         chargedAttackEnabled = null;
         assaultEnabled = null;
+        wingmanShockwave = false;
+        wingmanRadiusMultiplier = 1.0D;
         items = new ItemStack[0];
         curiosItems = new ItemStack[0];
         currentShield = 0;

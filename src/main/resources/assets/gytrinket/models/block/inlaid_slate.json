@@ -1,0 +1,7 @@
+{
+  "parent": "minecraft:block/cube_column",
+  "textures": {
+    "end": "gytrinket:block/inlaid_slate_top",
+    "side": "gytrinket:block/inlaid_slate"
+  }
+}

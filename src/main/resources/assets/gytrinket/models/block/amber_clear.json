@@ -1,8 +1,9 @@
 {
-  "parent": "minecraft:block/cube_all",
+  "parent": "minecraft:block/cube_column",
   "render_type": "minecraft:translucent",
   "ambientocclusion": false,
   "textures": {
-    "all": "gytrinket:block/amber_clear"
+    "side": "gytrinket:block/amber_clear",
+    "end": "gytrinket:block/amber_cap"
   }
 }
